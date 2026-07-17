@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import UniformTypeIdentifiers
 
 struct EPUBPreparedDocument: Sendable {
     let fragment: String
@@ -86,6 +87,29 @@ enum EPUBDocumentBuilder {
         return "\(hash).\(pathExtension)"
     }
 
+    static func resourceMIMEType(for remoteURL: URL) -> String {
+        let resourcePath = URLComponents(url: remoteURL, resolvingAgainstBaseURL: false)?
+            .queryItems?
+            .first(where: { $0.name.caseInsensitiveCompare("file") == .orderedSame })?
+            .value
+        let pathExtension = resourcePath
+            .flatMap { URL(fileURLWithPath: $0).pathExtension.nilIfEmpty }
+            ?? remoteURL.pathExtension.nilIfEmpty
+        guard let pathExtension = pathExtension?.lowercased() else {
+            return "application/octet-stream"
+        }
+        let knownFontType: String? = switch pathExtension {
+        case "woff": "font/woff"
+        case "woff2": "font/woff2"
+        case "ttf": "font/ttf"
+        case "otf": "font/otf"
+        default: nil
+        }
+        return knownFontType
+            ?? UTType(filenameExtension: pathExtension)?.preferredMIMEType
+            ?? "application/octet-stream"
+    }
+
     static func unwrapServerPage(_ data: Data) throws -> String {
         if let decoded = try? JSONDecoder().decode(String.self, from: data) { return decoded }
         guard let raw = String(data: data, encoding: .utf8) else { throw KavitaClientError.invalidResponse }
@@ -137,7 +161,7 @@ enum EPUBDocumentBuilder {
         case .serif: "ui-serif, Georgia, serif"
         }
         let pagination = preferences.mode == .paged
-            ? "html,body{height:100%;overflow:hidden}.book-content{height:100%;column-width:calc(100vw - \(preferences.horizontalMargin * 2)px);column-gap:\(preferences.horizontalMargin * 2)px;overflow:visible}"
+            ? "html{height:100%;overflow-x:auto;overflow-y:hidden}body{height:100%;overflow:visible}.book-content{height:100%;width:auto;column-width:calc(100vw - \(preferences.horizontalMargin * 2)px);column-gap:\(preferences.horizontalMargin * 2)px;column-fill:auto;overflow:visible}"
             : "html,body{min-height:100%;overflow-x:hidden}.book-content{max-width:760px;margin:0 auto}"
         return """
         <!doctype html>

@@ -38,17 +38,17 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-07-16.
+- Snapshot date: 2026-07-17.
 - Marketing version: `1.0`.
-- Current build number: `20` in both `project.yml` and the checked-in Xcode
+- Current build number: `21` in both `project.yml` and the checked-in Xcode
   project.
-- Build 20 was successfully archived and uploaded to App Store Connect on
-  2026-07-16. Apple reported that the uploaded package was processing.
+- Build 21 was successfully archived and uploaded to App Store Connect on
+  2026-07-17. Apple reported that the uploaded package was processing.
 - App Store Connect Apple ID: `6791371915`.
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
-- Latest unit result: 63 passed, 0 failed, and one credential-gated live test
+- Latest unit result: 65 passed, 0 failed, and one credential-gated live test
   skipped, on the iOS 26.5 iPhone 17 Pro simulator. The live Kavita suite also
   passed separately against Kavita 0.9.0.2 with its original read state restored.
 - This directory is a Git worktree whose private Forgejo origin is
@@ -172,8 +172,11 @@ Reader layout invariants:
 - Opening a vertical or RTL reader must not accidentally write the last page.
 - Page preloading currently keeps two pages behind and six pages ahead.
 - EPUB reader edge taps paginate only in paged mode; scrolling-mode taps only
-  toggle dark chrome. Server HTML is sanitized and may load only same-origin
-  resources through the `tsundoku-resource` scheme.
+  toggle dark chrome. Paged EPUB also supports horizontal swipes and its bottom
+  arrows turn rendered pages, crossing spines only at page boundaries. Server
+  HTML is sanitized and may load only same-origin resources through the
+  `tsundoku-resource` scheme. Preserve percent-encoded Kavita `book-resources`
+  file paths and derive response MIME types from their `file` query item.
 
 ## Current implemented feature set
 
@@ -183,7 +186,7 @@ Reader layout invariants:
 - Home with Continue Reading, recently updated, history, and downloads.
 - Library selection including All Libraries and a per-server default library.
 - Series, collections, readlists, search, cached catalog fallback, and manual
-  cover refresh.
+  cover refresh. Series content uses deterministic numeric/natural ordering.
 - Consistently cropped manga-cover cards.
 - Paged LTR, paged RTL, and vertical continuous reader modes.
 - Spreads, cover-alone handling, wide-page splitting, border crop, pinch and

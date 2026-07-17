@@ -35,7 +35,9 @@ final class KavitaLiveIntegrationTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(connection.version, KavitaClient.minimumVersion)
         let libraries = try await client.libraries()
         XCTAssertFalse(libraries.isEmpty)
-        let page = try await client.series(page: 0, pageSize: 10, libraryID: libraries.first?.id)
+        let testLibrary = libraries.first(where: { $0.name.localizedCaseInsensitiveContains("light novel") })
+            ?? libraries.first
+        let page = try await client.series(page: 0, pageSize: 10, libraryID: testLibrary?.id)
         let firstSeries = try XCTUnwrap(page.content.first)
         let hydratedSeries = try await client.series(id: firstSeries.key.remoteID)
         XCTAssertFalse(hydratedSeries.title.isEmpty)
@@ -69,6 +71,8 @@ final class KavitaLiveIntegrationTests: XCTestCase {
         )
         XCTAssertFalse(prepared.html.localizedCaseInsensitiveContains("apikey="))
         if let resource = prepared.resources.values.first {
+            let resourceURL = try XCTUnwrap(URL(string: resource))
+            XCTAssertNotEqual(EPUBDocumentBuilder.resourceMIMEType(for: resourceURL), "application/octet-stream")
             let request = try await client.epubResourceRequest(book: book, reference: resource)
             XCTAssertNil(request.url?.queryItems?.first(where: { $0.name.caseInsensitiveCompare("apiKey") == .orderedSame }))
             let resourceData = try await client.data(for: request)

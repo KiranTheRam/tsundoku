@@ -40,6 +40,27 @@ final class EPUBTests: XCTestCase {
             relativeTo: baseURL
         )
         XCTAssertEqual(safe?.query, "file=style.css")
+
+        let kavitaPath = EPUBResourceReference.sanitized(
+            "//kavita.example.com/api/book/156/book-resources?apiKey=secret&file=..%2FImages%2FCover.jpg",
+            relativeTo: baseURL
+        )
+        XCTAssertEqual(
+            kavitaPath.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedQuery },
+            "file=..%2FImages%2FCover.jpg"
+        )
+    }
+
+    func testResourceMIMETypeUsesKavitaFileQuery() throws {
+        let remote = try XCTUnwrap(URL(
+            string: "https://kavita.example.com/api/book/156/book-resources?file=..%2FImages%2FCover.jpg"
+        ))
+        XCTAssertEqual(EPUBDocumentBuilder.resourceMIMEType(for: remote), "image/jpeg")
+
+        let font = try XCTUnwrap(URL(
+            string: "https://kavita.example.com/api/book/156/book-resources?file=Fonts%2Freader.woff2"
+        ))
+        XCTAssertEqual(EPUBDocumentBuilder.resourceMIMEType(for: font), "font/woff2")
     }
 
     func testLegacyBackgroundDescriptorDefaultsToImagePage() throws {

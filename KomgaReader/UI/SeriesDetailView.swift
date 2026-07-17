@@ -116,7 +116,7 @@ struct SeriesDetailView: View {
             async let refreshed = client.series(id: series.key.remoteID)
             async let page = client.books(seriesID: series.key.remoteID)
             series = try await refreshed
-            books = try await page.content
+            books = SeriesBookOrdering.sorted(try await page.content)
             cacheBooks()
             cacheSeries()
             errorMessage = nil
@@ -201,7 +201,20 @@ struct SeriesDetailView: View {
         let descriptor = FetchDescriptor<CachedBookRecord>(predicate: #Predicate { $0.serverID == serverID && $0.seriesID == seriesID })
         books = ((try? appState.modelContainer.mainContext.fetch(descriptor)) ?? [])
             .compactMap { try? JSONDecoder().decode(Book.self, from: $0.payload) }
-            .sorted { $0.numberSort < $1.numberSort }
+        books = SeriesBookOrdering.sorted(books)
+    }
+}
+
+enum SeriesBookOrdering {
+    static func sorted(_ books: [Book]) -> [Book] {
+        books.sorted { lhs, rhs in
+            if lhs.numberSort != rhs.numberSort { return lhs.numberSort < rhs.numberSort }
+            let numberOrder = lhs.number.localizedStandardCompare(rhs.number)
+            if numberOrder != .orderedSame { return numberOrder == .orderedAscending }
+            let titleOrder = lhs.displayTitle.localizedStandardCompare(rhs.displayTitle)
+            if titleOrder != .orderedSame { return titleOrder == .orderedAscending }
+            return lhs.key.remoteID.localizedStandardCompare(rhs.key.remoteID) == .orderedAscending
+        }
     }
 }
 

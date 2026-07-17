@@ -189,6 +189,37 @@ final class KavitaTests: XCTestCase {
         XCTAssertEqual(detail.allChapters.map(\.id), [2, 1])
     }
 
+    func testSeriesBooksUseNumericThenNaturalOrdering() {
+        let serverID = ServerID()
+        let seriesKey = SeriesKey(serverID: serverID, remoteID: "series")
+        func book(id: String, number: String, numberSort: Double) -> Book {
+            Book(
+                key: BookKey(serverID: serverID, remoteID: id),
+                seriesKey: seriesKey,
+                title: "Volume \(number)",
+                number: number,
+                numberSort: numberSort,
+                sizeBytes: 0,
+                fileHash: id,
+                mediaType: "application/epub+zip",
+                pageCount: 1,
+                readPage: nil,
+                completed: false,
+                readProgressModifiedAt: nil,
+                lastModified: nil,
+                contentKind: .epub
+            )
+        }
+
+        let unordered = [
+            book(id: "10", number: "10", numberSort: 0),
+            book(id: "2", number: "2", numberSort: 0),
+            book(id: "1", number: "1", numberSort: -1),
+            book(id: "3", number: "3", numberSort: 3)
+        ]
+        XCTAssertEqual(SeriesBookOrdering.sorted(unordered).map(\.key.remoteID), ["1", "2", "10", "3"])
+    }
+
     private func makeClient() -> KavitaClient {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [KavitaMockURLProtocol.self]

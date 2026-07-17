@@ -700,10 +700,10 @@ enum EPUBResourceReference {
         components.user = nil
         components.password = nil
         components.fragment = nil
-        components.queryItems = components.queryItems?.filter { item in
+        components.percentEncodedQueryItems = components.percentEncodedQueryItems?.filter { item in
             !credentialQueryNames.contains { $0.caseInsensitiveCompare(item.name) == .orderedSame }
         }
-        if components.queryItems?.isEmpty == true { components.queryItems = nil }
+        if components.percentEncodedQueryItems?.isEmpty == true { components.percentEncodedQueryItems = nil }
         return components.url
     }
 }

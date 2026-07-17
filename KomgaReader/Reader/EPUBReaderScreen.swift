@@ -31,6 +31,9 @@ struct EPUBReaderScreen: View {
     @State private var errorMessage: String?
     @State private var loadID = 0
     @State private var didRestorePreferences = false
+    @State private var pageNavigationRequest: EPUBPageNavigationRequest?
+    @State private var pageNavigationSequence = 0
+    @State private var loadSpineAtEnd = false
 
     init(book: Book, seriesTitle: String) {
         _book = State(initialValue: book)
@@ -48,9 +51,13 @@ struct EPUBReaderScreen: View {
                     client: appState.activeClient,
                     offlineManifest: offlineManifest,
                     mode: preferences.mode,
+                    documentID: loadID,
                     initialLocator: currentLocator,
+                    initialAtEnd: loadSpineAtEnd,
+                    navigationRequest: pageNavigationRequest,
                     onLocationChanged: locationChanged,
                     onLocationSettled: locationSettled,
+                    onPageBoundary: pageBoundaryReached,
                     onToggleChrome: { withAnimation(.snappy) { showsChrome.toggle() } }
                 )
                 .id("\(book.id):\(currentSpine):\(loadID):\(preferences.hashValue)")
@@ -148,10 +155,11 @@ struct EPUBReaderScreen: View {
                     )
                 }
                 HStack {
-                    Button { Task { await moveToAdjacent(next: false) } } label: {
+                    Button { requestPageTurn(next: false) } label: {
                         Image(systemName: "chevron.backward").frame(width: 44, height: 44)
                     }
-                    .accessibilityLabel("Previous book")
+                    .accessibilityLabel("Previous page")
+                    .accessibilityIdentifier("epub.previousPage")
                     Spacer()
                     VStack(spacing: 2) {
                         Text("Spine \(currentSpine + 1) of \(max(1, spineCount))")
@@ -160,10 +168,11 @@ struct EPUBReaderScreen: View {
                     }
                     .font(.caption)
                     Spacer()
-                    Button { Task { await moveToAdjacent(next: true) } } label: {
+                    Button { requestPageTurn(next: true) } label: {
                         Image(systemName: "chevron.forward").frame(width: 44, height: 44)
                     }
-                    .accessibilityLabel("Next book")
+                    .accessibilityLabel("Next page")
+                    .accessibilityIdentifier("epub.nextPage")
                 }
                 .buttonStyle(.plain)
             }
@@ -226,7 +235,7 @@ struct EPUBReaderScreen: View {
         }
     }
 
-    private func loadSpine(locator: String?) async {
+    private func loadSpine(locator: String?, atEnd: Bool = false) async {
         preparedHTML = ""
         do {
             let fragment: String
@@ -248,6 +257,7 @@ struct EPUBReaderScreen: View {
             )
             currentLocator = locator
             currentPercentage = 0
+            loadSpineAtEnd = atEnd
             resourceMap = prepared.resources
             preparedHTML = prepared.html
             loadID &+= 1
@@ -276,7 +286,7 @@ struct EPUBReaderScreen: View {
         recordHistory(page: currentSpine + 1)
     }
 
-    private func flushCurrentLocation() {
+    private func flushCurrentLocation(noticePolicy: ProgressNoticePolicy = .afterReaderExit) {
         guard let client = appState.activeClient, spineCount > 0 else { return }
         let checkpoint = ReadingCheckpoint(
             book: book,
@@ -285,14 +295,41 @@ struct EPUBReaderScreen: View {
             completed: currentSpine == spineCount - 1 && currentPercentage >= 0.98,
             epubLocator: currentLocator
         )
-        progress.record(checkpoint, client: client, immediate: true, noticePolicy: .afterReaderExit)
+        progress.record(checkpoint, client: client, immediate: true, noticePolicy: noticePolicy)
         recordHistory(page: currentSpine + 1)
         progress.beginBackgroundFlush(client: client)
     }
 
+    private func requestPageTurn(next: Bool) {
+        pageNavigationSequence &+= 1
+        pageNavigationRequest = EPUBPageNavigationRequest(
+            id: pageNavigationSequence,
+            documentID: loadID,
+            direction: next ? .next : .previous
+        )
+    }
+
+    private func pageBoundaryReached(next: Bool) {
+        Task { await moveToSpine(next: next) }
+    }
+
+    private func moveToSpine(next: Bool) async {
+        if next, currentSpine < spineCount - 1 {
+            currentSpine += 1
+            currentLocator = nil
+            await loadSpine(locator: nil)
+        } else if !next, currentSpine > 0 {
+            currentSpine -= 1
+            currentLocator = nil
+            await loadSpine(locator: nil, atEnd: true)
+        } else {
+            await moveToAdjacent(next: next)
+        }
+    }
+
     private func moveToAdjacent(next: Bool) async {
         guard let client = appState.activeClient else { return }
-        flushCurrentLocation()
+        flushCurrentLocation(noticePolicy: .silent)
         do {
             let adjacent = try await client.adjacentBook(from: book, next: next)
             guard adjacent.contentKind == .epub else {
@@ -362,6 +399,17 @@ struct EPUBReaderScreen: View {
     }
 }
 
+private struct EPUBPageNavigationRequest: Equatable {
+    enum Direction {
+        case previous
+        case next
+    }
+
+    let id: Int
+    let documentID: Int
+    let direction: Direction
+}
+
 private struct EPUBWebView: UIViewRepresentable {
     let html: String
     let resourceMap: [String: String]
@@ -369,17 +417,24 @@ private struct EPUBWebView: UIViewRepresentable {
     let client: ServerClient?
     let offlineManifest: EPUBPackageManifest?
     let mode: EPUBReaderMode
+    let documentID: Int
     let initialLocator: String?
+    let initialAtEnd: Bool
+    let navigationRequest: EPUBPageNavigationRequest?
     let onLocationChanged: (String?, Double) -> Void
     let onLocationSettled: (String?, Double) -> Void
+    let onPageBoundary: (Bool) -> Void
     let onToggleChrome: () -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
             mode: mode,
+            documentID: documentID,
             initialLocator: initialLocator,
+            initialAtEnd: initialAtEnd,
             onLocationChanged: onLocationChanged,
             onLocationSettled: onLocationSettled,
+            onPageBoundary: onPageBoundary,
             onToggleChrome: onToggleChrome
         )
     }
@@ -410,34 +465,61 @@ private struct EPUBWebView: UIViewRepresentable {
         tap.cancelsTouchesInView = false
         tap.delegate = context.coordinator
         webView.addGestureRecognizer(tap)
+        if mode == .paged {
+            let previous = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.swiped(_:)))
+            previous.direction = .right
+            previous.delegate = context.coordinator
+            let next = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.swiped(_:)))
+            next.direction = .left
+            next.delegate = context.coordinator
+            tap.require(toFail: previous)
+            tap.require(toFail: next)
+            webView.scrollView.panGestureRecognizer.require(toFail: previous)
+            webView.scrollView.panGestureRecognizer.require(toFail: next)
+            webView.addGestureRecognizer(previous)
+            webView.addGestureRecognizer(next)
+        }
         context.coordinator.webView = webView
         webView.loadHTMLString(html, baseURL: URL(string: "about:blank"))
         return webView
     }
 
-    func updateUIView(_ webView: WKWebView, context: Context) {}
+    func updateUIView(_ webView: WKWebView, context: Context) {
+        context.coordinator.handle(navigationRequest)
+    }
 
     @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UIGestureRecognizerDelegate {
         weak var webView: WKWebView?
         var resourceHandler: EPUBResourceSchemeHandler?
         private let mode: EPUBReaderMode
+        private let documentID: Int
         private let initialLocator: String?
+        private let initialAtEnd: Bool
         private let onLocationChanged: (String?, Double) -> Void
         private let onLocationSettled: (String?, Double) -> Void
+        private let onPageBoundary: (Bool) -> Void
         private let onToggleChrome: () -> Void
         private var didRestoreInitialLocation = false
+        private var lastNavigationRequestID: Int?
+        private var pendingNavigationRequest: EPUBPageNavigationRequest?
 
         init(
             mode: EPUBReaderMode,
+            documentID: Int,
             initialLocator: String?,
+            initialAtEnd: Bool,
             onLocationChanged: @escaping (String?, Double) -> Void,
             onLocationSettled: @escaping (String?, Double) -> Void,
+            onPageBoundary: @escaping (Bool) -> Void,
             onToggleChrome: @escaping () -> Void
         ) {
             self.mode = mode
+            self.documentID = documentID
             self.initialLocator = initialLocator
+            self.initialAtEnd = initialAtEnd
             self.onLocationChanged = onLocationChanged
             self.onLocationSettled = onLocationSettled
+            self.onPageBoundary = onPageBoundary
             self.onToggleChrome = onToggleChrome
         }
 
@@ -446,9 +528,14 @@ private struct EPUBWebView: UIViewRepresentable {
                 .flatMap { String(data: $0, encoding: .utf8) }
                 .map { String($0.dropFirst().dropLast()) }
                 ?? "null"
-            webView.evaluateJavaScript(Self.observationScript(locatorJSON: locatorJSON)) { [weak self] _, _ in
+            webView.evaluateJavaScript(Self.observationScript(locatorJSON: locatorJSON, initialAtEnd: initialAtEnd)) { [weak self] _, _ in
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                    self?.didRestoreInitialLocation = true
+                    guard let self else { return }
+                    self.didRestoreInitialLocation = true
+                    if let pending = self.pendingNavigationRequest {
+                        self.pendingNavigationRequest = nil
+                        self.handle(pending)
+                    }
                 }
             }
         }
@@ -468,11 +555,35 @@ private struct EPUBWebView: UIViewRepresentable {
             guard mode == .paged else { onToggleChrome(); return }
             let edge = min(64, max(44, webView.bounds.width * 0.15))
             if point.x <= edge {
-                webView.evaluateJavaScript("window.scrollBy({left:-window.innerWidth,behavior:'smooth'});window.tsundokuReport(true)")
+                turnPage(next: false)
             } else if point.x >= webView.bounds.width - edge {
-                webView.evaluateJavaScript("window.scrollBy({left:window.innerWidth,behavior:'smooth'});window.tsundokuReport(true)")
+                turnPage(next: true)
             } else {
                 onToggleChrome()
+            }
+        }
+
+        @objc func swiped(_ gesture: UISwipeGestureRecognizer) {
+            turnPage(next: gesture.direction == .left)
+        }
+
+        func handle(_ request: EPUBPageNavigationRequest?) {
+            guard let request,
+                  request.documentID == documentID,
+                  request.id != lastNavigationRequestID else { return }
+            guard didRestoreInitialLocation else {
+                pendingNavigationRequest = request
+                return
+            }
+            lastNavigationRequestID = request.id
+            turnPage(next: request.direction == .next)
+        }
+
+        private func turnPage(next: Bool) {
+            guard didRestoreInitialLocation else { return }
+            webView?.evaluateJavaScript("window.tsundokuTurnPage(\(next ? 1 : -1))") { [weak self] result, error in
+                guard error == nil, let moved = result as? Bool else { return }
+                if !moved { self?.onPageBoundary(next) }
             }
         }
 
@@ -484,6 +595,11 @@ private struct EPUBWebView: UIViewRepresentable {
             }
             return true
         }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool { true }
 
         func webView(
             _ webView: WKWebView,
@@ -508,7 +624,7 @@ private struct EPUBWebView: UIViewRepresentable {
             windowFeatures: WKWindowFeatures
         ) -> WKWebView? { nil }
 
-        private static func observationScript(locatorJSON: String) -> String {
+        private static func observationScript(locatorJSON: String, initialAtEnd: Bool) -> String {
             """
             (() => {
               const xpath = el => {
@@ -534,10 +650,26 @@ private struct EPUBWebView: UIViewRepresentable {
                 const offset = horizontal ? root.scrollLeft : root.scrollTop;
                 window.webkit.messageHandlers.readerEvent.postMessage({locator:xpath(target), percentage:max > 0 ? offset/max : 0, settled:!!settled});
               };
+              window.tsundokuTurnPage = direction => {
+                const root = document.scrollingElement;
+                const horizontal = root.scrollWidth > root.clientWidth + 2;
+                const viewport = horizontal ? root.clientWidth : Math.max(1, root.clientHeight * .9);
+                const offset = horizontal ? root.scrollLeft : root.scrollTop;
+                const max = horizontal ? root.scrollWidth - root.clientWidth : root.scrollHeight - root.clientHeight;
+                const target = Math.max(0, Math.min(max, offset + direction * viewport));
+                if (Math.abs(target - offset) < 2) return false;
+                root.scrollTo(horizontal ? {left:target,behavior:'smooth'} : {top:target,behavior:'smooth'});
+                clearTimeout(timer);
+                timer=setTimeout(() => window.tsundokuReport(true), 400);
+                return true;
+              };
               addEventListener('scroll', () => { window.tsundokuReport(false); clearTimeout(timer); timer=setTimeout(() => window.tsundokuReport(true), 350); }, {passive:true});
               const initial = \(locatorJSON);
               if (initial) {
                 try { const node = document.evaluate(initial, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue; if (node) node.scrollIntoView({block:'start',inline:'start'}); } catch (_) {}
+              } else if (\(initialAtEnd ? "true" : "false")) {
+                const root = document.scrollingElement;
+                root.scrollTo({left:root.scrollWidth,top:root.scrollHeight});
               }
               requestAnimationFrame(() => requestAnimationFrame(() => window.tsundokuReport(false)));
             })();
@@ -580,8 +712,7 @@ private final class EPUBResourceSchemeHandler: NSObject, WKURLSchemeHandler, @un
                 } else {
                     throw ServerClientError.unsupported("The EPUB resource is unavailable offline.")
                 }
-                let type = UTType(filenameExtension: remoteURL.pathExtension)?.preferredMIMEType
-                    ?? "application/octet-stream"
+                let type = EPUBDocumentBuilder.resourceMIMEType(for: remoteURL)
                 let response = URLResponse(url: customURL, mimeType: type, expectedContentLength: data.count, textEncodingName: nil)
                 urlSchemeTask.didReceive(response)
                 urlSchemeTask.didReceive(data)
