@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import Tsundoku
 
@@ -37,5 +38,13 @@ struct ReaderPreloadTests {
         #expect(PageLoadingProgress.fraction(totalBytesWritten: 25, expectedBytes: 100) == 0.25)
         #expect(PageLoadingProgress.fraction(totalBytesWritten: 125, expectedBytes: 100) == 1)
         #expect(PageLoadingProgress.fraction(totalBytesWritten: 25, expectedBytes: -1) == nil)
+    }
+
+    @Test("Visible page loads retry transient transport failures")
+    func visiblePageRetryPolicy() {
+        #expect(PageLoadRetryPolicy.shouldRetry(URLError(.timedOut), attempt: 1, priority: .visible))
+        #expect(!PageLoadRetryPolicy.shouldRetry(URLError(.timedOut), attempt: 2, priority: .visible))
+        #expect(!PageLoadRetryPolicy.shouldRetry(URLError(.timedOut), attempt: 1, priority: .prefetch))
+        #expect(!PageLoadRetryPolicy.shouldRetry(URLError(.cancelled), attempt: 1, priority: .visible))
     }
 }

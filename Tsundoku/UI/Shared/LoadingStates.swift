@@ -5,16 +5,17 @@ import SwiftUI
 struct SeriesCardPlaceholder: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Rectangle()
-                .fill(.quaternary)
-                .aspectRatio(SeriesCardMetrics.coverAspectRatio, contentMode: .fit)
-                .frame(maxWidth: .infinity)
-                .clipShape(.rect(cornerRadius: DesignTokens.cardCornerRadius))
+            GeometryReader { proxy in
+                Rectangle()
+                    .fill(.quaternary)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .clipShape(.rect(cornerRadius: DesignTokens.cardCornerRadius))
+            }
+            .aspectRatio(SeriesCardMetrics.coverAspectRatio, contentMode: .fit)
             Text("Series title")
                 .font(.headline)
                 .lineLimit(2, reservesSpace: true)
-            ProgressView(value: 0.4)
-                .frame(height: SeriesCardMetrics.progressHeight)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .redacted(reason: .placeholder)

@@ -4,6 +4,14 @@ import Observation
 import SwiftData
 import UIKit
 
+enum StartupConnectionErrorPolicy {
+    static let requiredConsecutiveFailures = 3
+
+    static func message(failureCount: Int, latestError: String) -> String? {
+        failureCount >= requiredConsecutiveFailures ? latestError : nil
+    }
+}
+
 @MainActor @Observable
 final class AppState {
     enum CloudSyncStatus: Equatable {
@@ -24,7 +32,8 @@ final class AppState {
     private enum ActivationResult: Equatable {
         case connected
         case missingCredential
-        case failed
+        case superseded
+        case failed(String)
     }
 
     let modelContainer: ModelContainer
@@ -319,7 +328,7 @@ final class AppState {
                 _ = try await kavita.validateConnection()
                 client = ServerClient(kavita: kavita, profile: profile)
             }
-            guard activationRequestID == requestID else { return .failed }
+            guard activationRequestID == requestID else { return .superseded }
             activeClient = client
             activeProfile = profile
             downloads.register(client)
@@ -344,9 +353,11 @@ final class AppState {
             return .connected
         } catch {
             if activationRequestID == requestID {
-                startupError = error.localizedDescription
+                if !missingCredentialIsTransient {
+                    startupError = error.localizedDescription
+                }
             }
-            return .failed
+            return .failed(error.localizedDescription)
         }
     }
 
@@ -372,6 +383,7 @@ final class AppState {
         let delays: [Duration] = [.zero, .seconds(2), .seconds(5), .seconds(10), .seconds(20), .seconds(30)]
         var attempt = 0
         var missingCredentialAttempts = 0
+        var connectionFailureAttempts = 0
         while !Task.isCancelled {
             let delay = delays[min(attempt, delays.count - 1)]
             if delay != .zero { try? await Task.sleep(for: delay) }
@@ -402,14 +414,25 @@ final class AppState {
                 case .connected:
                     setupSyncStatus = .ready
                     missingCredentialAttempts = 0
+                    connectionFailureAttempts = 0
                 case .missingCredential:
                     missingCredentialAttempts += 1
+                    connectionFailureAttempts = 0
                     if missingCredentialAttempts >= delays.count {
                         startupError = "Your server setup arrived from iCloud, but its credential has not arrived from iCloud Keychain yet. Keep Tsundoku open and try again shortly."
                     }
-                case .failed:
-                    // The setup itself is present. Keep the connection error and
-                    // retry without misreporting it as a Keychain sync problem.
+                case .superseded:
+                    connectionFailureAttempts = 0
+                case .failed(let message):
+                    connectionFailureAttempts += 1
+                    if let sustainedError = StartupConnectionErrorPolicy.message(
+                        failureCount: connectionFailureAttempts,
+                        latestError: message
+                    ) {
+                        startupError = sustainedError
+                    }
+                    // The setup itself is present. Retry in the background and
+                    // surface only a sustained outage, not a startup network blip.
                     setupSyncStatus = .ready
                 }
             }

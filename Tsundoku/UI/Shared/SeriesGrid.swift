@@ -29,27 +29,25 @@ struct SeriesCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            RemotePosterView(series: series)
-                .aspectRatio(SeriesCardMetrics.coverAspectRatio, contentMode: .fit)
-                .frame(maxWidth: .infinity)
-                .clipShape(.rect(cornerRadius: DesignTokens.cardCornerRadius))
-                .contentShape(.rect(cornerRadius: DesignTokens.cardCornerRadius))
-                .cardShadow()
-                .overlay(alignment: .bottomTrailing) {
-                    if series.unreadCount > 0 {
-                        Text("\(series.unreadCount)")
-                            .font(.caption.bold()).padding(.horizontal, 7).padding(.vertical, 4)
-                            .background(.tint, in: Capsule()).foregroundStyle(.white).padding(7)
+            GeometryReader { proxy in
+                RemotePosterView(series: series)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .clipShape(.rect(cornerRadius: DesignTokens.cardCornerRadius))
+                    .contentShape(.rect(cornerRadius: DesignTokens.cardCornerRadius))
+                    .cardShadow()
+                    .overlay(alignment: .bottomTrailing) {
+                        if series.unreadCount > 0 {
+                            Text("\(series.unreadCount)")
+                                .font(.caption.bold()).padding(.horizontal, 7).padding(.vertical, 4)
+                                .background(.tint, in: Capsule()).foregroundStyle(.white).padding(7)
+                        }
                     }
                 }
+            .aspectRatio(SeriesCardMetrics.coverAspectRatio, contentMode: .fit)
             Text(series.title)
                 .font(.headline)
                 .lineLimit(2, reservesSpace: true)
-            ProgressView(value: series.booksCount > 0 ? series.progress : 0)
-                .tint(.accentColor)
-                .opacity(series.booksCount > 0 ? 1 : 0)
-                .frame(height: SeriesCardMetrics.progressHeight)
-                .accessibilityHidden(series.booksCount == 0)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .accessibilityElement(children: .combine)
@@ -60,5 +58,4 @@ enum SeriesCardMetrics {
     /// A consistent 2:3 silhouette matches common manga volumes while allowing
     /// unusually sized source artwork to be center-cropped inside the frame.
     static let coverAspectRatio: CGFloat = 2.0 / 3.0
-    static let progressHeight: CGFloat = 4
 }

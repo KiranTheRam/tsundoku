@@ -39,4 +39,10 @@ struct DefaultLibraryTests {
 
         #expect(state.cachedLibraries(for: serverID) == libraries)
     }
+
+    @Test func startupConnectionErrorRequiresSustainedFailures() {
+        #expect(StartupConnectionErrorPolicy.message(failureCount: 1, latestError: "Offline") == nil)
+        #expect(StartupConnectionErrorPolicy.message(failureCount: 2, latestError: "Offline") == nil)
+        #expect(StartupConnectionErrorPolicy.message(failureCount: 3, latestError: "Offline") == "Offline")
+    }
 }

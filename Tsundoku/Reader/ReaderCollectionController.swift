@@ -183,13 +183,55 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
             mode: preferences.mode
         )
         preloadTask?.cancel()
-        preloadTask = Task(priority: .utility) { [book, client, loader, units] in
+        let cropPolicy = preferences.cropPolicy
+        preloadTask = Task(priority: .utility) { [book, client, loader, units, cropPolicy] in
+            let jobs = indexes.enumerated().flatMap { offset, displayIndex -> [(segment: PageSegment, decode: Bool)] in
+                guard units.indices.contains(displayIndex) else { return [] }
+                return units[displayIndex].segments.map { ($0, offset < 2) }
+            }
             await withTaskGroup(of: Void.self) { group in
-                for displayIndex in indexes where units.indices.contains(displayIndex) {
-                    for segment in units[displayIndex].segments {
-                        group.addTask {
-                            guard !Task.isCancelled else { return }
-                            _ = try? await loader.data(for: book, zeroBasedPage: segment.pageIndex, client: client)
+                var iterator = jobs.makeIterator()
+                for _ in 0..<min(3, jobs.count) {
+                    guard let job = iterator.next() else { break }
+                    group.addTask {
+                        guard !Task.isCancelled else { return }
+                        if job.decode {
+                            _ = try? await loader.image(
+                                for: book,
+                                segment: job.segment,
+                                cropPolicy: cropPolicy,
+                                client: client,
+                                priority: .prefetch
+                            )
+                        } else {
+                            _ = try? await loader.data(
+                                for: book,
+                                zeroBasedPage: job.segment.pageIndex,
+                                client: client,
+                                priority: .prefetch
+                            )
+                        }
+                    }
+                }
+                while await group.next() != nil {
+                    guard let job = iterator.next(), !Task.isCancelled else { continue }
+                    group.addTask {
+                        guard !Task.isCancelled else { return }
+                        if job.decode {
+                            _ = try? await loader.image(
+                                for: book,
+                                segment: job.segment,
+                                cropPolicy: cropPolicy,
+                                client: client,
+                                priority: .prefetch
+                            )
+                        } else {
+                            _ = try? await loader.data(
+                                for: book,
+                                zeroBasedPage: job.segment.pageIndex,
+                                client: client,
+                                priority: .prefetch
+                            )
                         }
                     }
                 }
@@ -386,15 +428,14 @@ private final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
             let progressRelay = ReaderPageProgressRelay(cell: self, pageView: pageView, configurationID: configurationID)
             return Task { [weak self, weak pageView] in
                 do {
-                    let data = try await loader.data(
+                    let image = try await loader.image(
                         for: book,
-                        zeroBasedPage: segment.pageIndex,
+                        segment: segment,
+                        cropPolicy: preferences.cropPolicy,
                         client: client,
+                        priority: .visible,
                         progress: { fraction in progressRelay.update(fraction) }
                     )
-                    let image = await Task.detached(priority: .userInitiated) {
-                        ImageProcessor.image(from: data, segment: segment, cropPolicy: preferences.cropPolicy)
-                    }.value
                     guard !Task.isCancelled, self?.configurationID == configurationID else { return }
                     if let image { pageView?.show(image: image) }
                     else { pageView?.showFailure() }
