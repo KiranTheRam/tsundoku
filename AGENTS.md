@@ -42,8 +42,8 @@ Important UX preferences established through testing:
 - Marketing version: `1.0`.
 - Current build number: `20` in both `project.yml` and the checked-in Xcode
   project.
-- Build 20 is the current release candidate. Update this line only after its
-  archive/upload result is known.
+- Build 20 was successfully archived and uploaded to App Store Connect on
+  2026-07-16. Apple reported that the uploaded package was processing.
 - App Store Connect Apple ID: `6791371915`.
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
