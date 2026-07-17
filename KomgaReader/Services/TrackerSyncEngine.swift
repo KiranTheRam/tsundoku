@@ -89,7 +89,7 @@ final class TrackerSyncEngine {
         try context.save()
     }
 
-    func komgaDidAcknowledge(_ checkpoint: ReadingCheckpoint) async {
+    func serverDidAcknowledge(_ checkpoint: ReadingCheckpoint) async {
         guard checkpoint.completed else { return }
         let context = container.mainContext
         let bookID = checkpoint.book.remoteID

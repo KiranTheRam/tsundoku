@@ -127,7 +127,7 @@ private struct TrackerServiceSettingsView: View {
             }
 
             Section {
-                Text("Reading updates are sent only after Komga accepts progress. A tracker outage never blocks Komga synchronization.")
+                Text("Reading updates are sent only after the active content server accepts progress. A tracker outage never blocks reading synchronization.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

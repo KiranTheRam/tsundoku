@@ -21,7 +21,7 @@ struct LibraryView: View {
     @Binding private var scope: LibraryCatalogScope
     private let showsCatalogPicker: Bool
     @State private var configuredServerID: String?
-    @State private var isRefreshingFromKomga = false
+    @State private var isRefreshingFromServer = false
 
     init(scope: Binding<LibraryCatalogScope>, showsCatalogPicker: Bool = true) {
         _scope = scope
@@ -47,7 +47,7 @@ struct LibraryView: View {
                 }
             }
         }
-        .refreshable { await refreshFromKomga() }
+        .refreshable { await refreshFromServer() }
         .task(id: libraryLoadTaskID) { await loadLibraries() }
         .task(id: catalogTaskID) { if scope == .series { await reload() } }
         .alert("Library error", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
@@ -59,16 +59,16 @@ struct LibraryView: View {
     private var librarySelector: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("Komga Library", systemImage: "books.vertical.fill")
+                Label("\(appState.activeProfile?.kind.title ?? "Server") Library", systemImage: "books.vertical.fill")
                     .font(.headline)
                 Spacer()
                 Text(selectedLibraryName)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Button {
-                    Task { await refreshFromKomga() }
+                    Task { await refreshFromServer() }
                 } label: {
-                    if isRefreshingFromKomga {
+                    if isRefreshingFromServer {
                         ProgressView()
                             .controlSize(.small)
                     } else {
@@ -76,22 +76,33 @@ struct LibraryView: View {
                     }
                 }
                 .buttonStyle(.borderless)
-                .disabled(isRefreshingFromKomga || appState.activeClient == nil)
-                .accessibilityLabel("Refresh from Komga")
+                .disabled(isRefreshingFromServer || appState.activeClient == nil)
+                .accessibilityLabel("Refresh from server")
                 .accessibilityHint("Reloads the catalog and fetches current cover artwork")
                 .accessibilityIdentifier("library.refreshFromKomga")
             }
             .padding(.horizontal)
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    libraryButton(title: "All Libraries", id: nil)
-                    ForEach(libraries.filter { !$0.unavailable }) { library in
-                        libraryButton(title: library.name, id: library.id)
-                    }
-                }
+            if isServerWideScope {
+                Label(
+                    "Kavita collections and reading lists span all libraries.",
+                    systemImage: "info.circle"
+                )
+                .font(.footnote)
+                .foregroundStyle(.secondary)
                 .padding(.horizontal)
                 .padding(.bottom, 12)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        libraryButton(title: "All Libraries", id: nil)
+                        ForEach(libraries.filter { !$0.unavailable }) { library in
+                            libraryButton(title: library.name, id: library.id)
+                        }
+                    }
+                    .padding(.horizontal)
+                    .padding(.bottom, 12)
+                }
             }
         }
         .padding(.top, 10)
@@ -121,13 +132,13 @@ struct LibraryView: View {
 
     @ViewBuilder private var libraryContent: some View {
         if scope == .collections {
-            CollectionsCatalogView(libraryID: selectedLibrary)
+            CollectionsCatalogView(libraryID: isServerWideScope ? nil : selectedLibrary)
         } else if scope == .readLists {
-            ReadListsCatalogView(libraryID: selectedLibrary)
+            ReadListsCatalogView(libraryID: isServerWideScope ? nil : selectedLibrary)
         } else if isLoading && items.isEmpty {
             ProgressView().frame(maxWidth: .infinity, minHeight: 300)
         } else if items.isEmpty {
-            ContentUnavailableView("No series", systemImage: "books.vertical", description: Text("This Komga library is empty or unavailable."))
+            ContentUnavailableView("No series", systemImage: "books.vertical", description: Text("This library is empty or unavailable."))
                 .frame(minHeight: 350)
         } else {
             SeriesGrid(series: items, onLoadMore: isLast ? nil : { loadMore() })
@@ -136,8 +147,16 @@ struct LibraryView: View {
     }
 
     private var selectedLibraryName: String {
+        if isServerWideScope { return "All Libraries" }
         guard let selectedLibrary else { return "All Libraries" }
         return libraries.first(where: { $0.id == selectedLibrary })?.name ?? "Selected Library"
+    }
+
+    private var isServerWideScope: Bool {
+        guard scope != .series, let client = appState.activeClient else { return false }
+        return scope == .collections
+            ? !client.capabilities.collectionsAreLibraryScoped
+            : !client.capabilities.readingListsAreLibraryScoped
     }
 
     private var catalogTaskID: String {
@@ -186,10 +205,10 @@ struct LibraryView: View {
         await loadPage(0, replacing: true)
     }
 
-    private func refreshFromKomga() async {
-        guard !isRefreshingFromKomga else { return }
-        isRefreshingFromKomga = true
-        defer { isRefreshingFromKomga = false }
+    private func refreshFromServer() async {
+        guard !isRefreshingFromServer else { return }
+        isRefreshingFromServer = true
+        defer { isRefreshingFromServer = false }
         await appState.refreshPosterArtwork()
         await loadLibraries()
         if scope == .series { await reload() }

@@ -180,7 +180,7 @@ struct ReaderScreen: View {
     private func load() async {
         guard let client = appState.activeClient else { return }
         do {
-            async let loadedPages = client.pages(bookID: book.key.remoteID)
+            async let loadedPages = client.pages(book: book)
             async let refreshedBook = client.book(id: book.key.remoteID)
             let (remotePages, remoteBook) = try await (loadedPages, refreshedBook)
             pages = remotePages
@@ -212,7 +212,7 @@ struct ReaderScreen: View {
         guard let client = appState.activeClient else { return }
         flushCurrentPage()
         do {
-            book = try await client.adjacentBook(from: book.key.remoteID, next: next)
+            book = try await client.adjacentBook(from: book, next: next)
             pages = []
             currentPage = 0
             await load()
@@ -238,14 +238,14 @@ struct ReaderScreen: View {
     private func pageSettled(_ page: Int) {
         currentPage = page
         guard let client = appState.activeClient else { return }
-        let checkpoint = ReadingCheckpoint(book: book.key, zeroBasedPage: page, pageCount: pages.count, completed: page == pages.count - 1)
+        let checkpoint = ReadingCheckpoint(book: book, zeroBasedPage: page, pageCount: pages.count, completed: page == pages.count - 1)
         progress.record(checkpoint, client: client, immediate: checkpoint.completed, noticePolicy: .silent)
         recordHistory(page: page + 1)
     }
 
     private func flushCurrentPage() {
         guard let client = appState.activeClient, !pages.isEmpty else { return }
-        let checkpoint = ReadingCheckpoint(book: book.key, zeroBasedPage: currentPage, pageCount: pages.count)
+        let checkpoint = ReadingCheckpoint(book: book, zeroBasedPage: currentPage, pageCount: pages.count)
         progress.record(checkpoint, client: client, immediate: true, noticePolicy: .afterReaderExit)
         recordHistory(page: checkpoint.page)
         progress.beginBackgroundFlush(client: client)
@@ -287,7 +287,7 @@ struct ReaderScreen: View {
     }
 }
 
-private extension View {
+extension View {
     func readerChromePanel() -> some View {
         background {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -327,7 +327,7 @@ enum ReaderResumePosition {
         if pendingIsNewer {
             oneBasedPage = pendingOneBasedPage ?? 1
         } else if let remoteOneBasedPage {
-            // A live Komga checkpoint is authoritative across devices. CloudKit
+            // A live content-server checkpoint is authoritative across devices. CloudKit
             // history is metadata/offline fallback and never wins by page number.
             oneBasedPage = remoteOneBasedPage
         } else {

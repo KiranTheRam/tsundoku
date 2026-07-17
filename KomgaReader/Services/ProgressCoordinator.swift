@@ -19,15 +19,18 @@ struct ProgressSyncNotice: Identifiable, Equatable, Sendable {
     let id = UUID()
     let state: State
     let operation: Operation
+    let providerName: String
 
-    init(state: State, page: Int) {
+    init(state: State, page: Int, providerName: String) {
         self.state = state
         operation = .progress(page: page)
+        self.providerName = providerName
     }
 
-    init(state: State, operation: Operation) {
+    init(state: State, operation: Operation, providerName: String) {
         self.state = state
         self.operation = operation
+        self.providerName = providerName
     }
 }
 
@@ -56,7 +59,7 @@ final class ProgressCoordinator {
 
     func record(
         _ checkpoint: ReadingCheckpoint,
-        client: KomgaClient,
+        client: ServerClient,
         immediate: Bool = false,
         noticePolicy: ProgressNoticePolicy = .silent
     ) {
@@ -72,7 +75,7 @@ final class ProgressCoordinator {
         }
     }
 
-    func retryAll(client: KomgaClient) async {
+    func retryAll(client: ServerClient) async {
         let records = (try? container.mainContext.fetch(FetchDescriptor<PendingProgressRecord>())) ?? []
         for record in records {
             guard let checkpoint = try? JSONDecoder().decode(ReadingCheckpoint.self, from: record.payload), checkpoint.book.serverID == client.profile.id else { continue }
@@ -80,36 +83,35 @@ final class ProgressCoordinator {
         }
     }
 
-    func intentionalRewind(book: Book, toOneBasedPage page: Int, client: KomgaClient) {
-        let checkpoint = ReadingCheckpoint(book: book.key, zeroBasedPage: max(0, page - 1), pageCount: book.pageCount, intentionalRegression: true)
+    func intentionalRewind(book: Book, toOneBasedPage page: Int, client: ServerClient) {
+        let checkpoint = ReadingCheckpoint(book: book, zeroBasedPage: max(0, page - 1), intentionalRegression: true)
         record(checkpoint, client: client, immediate: true)
     }
 
     @discardableResult
-    func setReadStatus(book: Book, read: Bool, client: KomgaClient) async -> Bool {
+    func setReadStatus(book: Book, read: Bool, client: ServerClient) async -> Bool {
         let operation: ProgressSyncNotice.Operation = read
             ? .markRead(title: book.displayTitle)
             : .markUnread(title: book.displayTitle)
         cancelPendingProgress(for: book.key)
-        showNotice(.init(state: .syncing, operation: operation))
+        showNotice(.init(state: .syncing, operation: operation, providerName: client.providerName))
         do {
             if read {
-                try await client.markProgress(bookID: book.key.remoteID, page: book.pageCount, completed: true)
+                try await client.markRead(book: book)
                 let checkpoint = ReadingCheckpoint(
-                    book: book.key,
+                    book: book,
                     zeroBasedPage: max(0, book.pageCount - 1),
-                    pageCount: book.pageCount,
                     completed: true
                 )
                 onAcknowledged?(checkpoint)
             } else {
-                try await client.markUnread(bookID: book.key.remoteID)
+                try await client.markUnread(book: book)
             }
-            showNotice(.init(state: .succeeded, operation: operation), dismissAfter: .seconds(3.5))
+            showNotice(.init(state: .succeeded, operation: operation, providerName: client.providerName), dismissAfter: .seconds(3.5))
             return true
         } catch {
             guard ProgressSyncFailurePolicy.shouldReport(error) else { return false }
-            showNotice(.init(state: .failed(error.localizedDescription), operation: operation), dismissAfter: .seconds(6))
+            showNotice(.init(state: .failed(error.localizedDescription), operation: operation, providerName: client.providerName), dismissAfter: .seconds(6))
             return false
         }
     }
@@ -123,9 +125,9 @@ final class ProgressCoordinator {
 
     /// Gives the final checkpoint a finite iOS background-execution window.
     /// The pending SwiftData record remains durable if the request cannot finish.
-    func beginBackgroundFlush(client: KomgaClient) {
+    func beginBackgroundFlush(client: ServerClient) {
         guard backgroundFlushTask == nil else { return }
-        backgroundTaskIdentifier = UIApplication.shared.beginBackgroundTask(withName: "Komga read progress") { [weak self] in
+        backgroundTaskIdentifier = UIApplication.shared.beginBackgroundTask(withName: "Tsundoku read progress") { [weak self] in
             Task { @MainActor in self?.finishBackgroundFlush(cancel: true) }
         }
         backgroundFlushTask = Task { [weak self] in
@@ -135,7 +137,7 @@ final class ProgressCoordinator {
         }
     }
 
-    func flushAllImmediately(client: KomgaClient) async {
+    func flushAllImmediately(client: ServerClient) async {
         debounceTasks.values.forEach { $0.cancel() }
         debounceTasks.removeAll()
         await retryAll(client: client)
@@ -173,48 +175,53 @@ final class ProgressCoordinator {
         refreshProblemCount()
     }
 
-    private func flush(_ checkpoint: ReadingCheckpoint, client: KomgaClient) async {
+    private func flush(_ checkpoint: ReadingCheckpoint, client: ServerClient) async {
         do {
             guard isCurrent(checkpoint) else { return }
             if shouldShowNotice(for: checkpoint) {
-                showNotice(.init(state: .syncing, page: checkpoint.page))
+                showNotice(.init(state: .syncing, page: checkpoint.page, providerName: client.providerName))
             }
-            let remote = try await client.book(id: checkpoint.book.remoteID)
+            let book = resolvedBook(for: checkpoint)
+            let remote = try await client.remoteProgress(for: book)
             guard isCurrent(checkpoint) else { return }
             switch mergePolicy.resolve(
                 local: checkpoint,
-                remotePage: remote.readPage,
+                remotePage: remote.position,
                 remoteCompleted: remote.completed,
-                remoteObservedAt: remote.readProgressModifiedAt
+                remoteObservedAt: remote.modifiedAt
             ) {
             case .keepRemote:
                 break
             case .pushLocal:
-                try await client.markProgress(bookID: checkpoint.book.remoteID, page: checkpoint.page)
+                try await client.markProgress(book: book, position: checkpoint.page, locator: checkpoint.epubLocator)
             case .pushCompletion:
-                try await client.markProgress(bookID: checkpoint.book.remoteID, page: checkpoint.page, completed: true)
+                try await client.markProgress(book: book, position: checkpoint.page, completed: true, locator: checkpoint.epubLocator)
             case .pushRegression:
-                try await client.markUnread(bookID: checkpoint.book.remoteID)
-                if checkpoint.page > 1 {
-                    try await client.markProgress(bookID: checkpoint.book.remoteID, page: checkpoint.page)
+                if client.capabilities.regressionRequiresReset {
+                    try await client.markUnread(book: book)
+                    if checkpoint.page > 1 {
+                        try await client.markProgress(book: book, position: checkpoint.page, locator: checkpoint.epubLocator)
+                    }
+                } else {
+                    try await client.markProgress(book: book, position: checkpoint.page, locator: checkpoint.epubLocator)
                 }
             }
             guard isCurrent(checkpoint) else { return }
             deleteRecord(matching: checkpoint)
             onAcknowledged?(checkpoint)
             if consumeNoticeRequest(for: checkpoint) {
-                showNotice(.init(state: .succeeded, page: checkpoint.page), dismissAfter: .seconds(3.5))
+                showNotice(.init(state: .succeeded, page: checkpoint.page, providerName: client.providerName), dismissAfter: .seconds(3.5))
             }
         } catch {
             // An immediate background flush deliberately cancels the pending
             // debounce and retries the same durable checkpoint. Cancellation is
-            // coordination, not a Komga failure, and must never flash an error
+            // coordination, not a content-server failure, and must never flash an error
             // before the replacement request succeeds.
             guard ProgressSyncFailurePolicy.shouldReport(error) else { return }
             if isCurrent(checkpoint) {
                 updateFailure(id: checkpoint.book.id, error: error)
                 if consumeNoticeRequest(for: checkpoint) {
-                    showNotice(.init(state: .failed(error.localizedDescription), page: checkpoint.page), dismissAfter: .seconds(6))
+                    showNotice(.init(state: .failed(error.localizedDescription), page: checkpoint.page, providerName: client.providerName), dismissAfter: .seconds(6))
                 }
             }
         }
@@ -222,6 +229,36 @@ final class ProgressCoordinator {
 
     private func shouldShowNotice(for checkpoint: ReadingCheckpoint) -> Bool {
         noticeCheckpoints[checkpoint.book.id] == checkpoint
+    }
+
+    private func resolvedBook(for checkpoint: ReadingCheckpoint) -> Book {
+        let id = checkpoint.book.id
+        let descriptor = FetchDescriptor<CachedBookRecord>(predicate: #Predicate { $0.id == id })
+        if let record = try? container.mainContext.fetch(descriptor).first,
+           let value = try? JSONDecoder().decode(Book.self, from: record.payload) {
+            return value
+        }
+        let context = checkpoint.remoteContext ?? RemoteBookContext(
+            seriesID: "",
+            chapterID: checkpoint.book.remoteID
+        )
+        return Book(
+            key: checkpoint.book,
+            seriesKey: SeriesKey(serverID: checkpoint.book.serverID, remoteID: context.seriesID),
+            title: "Book \(checkpoint.book.remoteID)",
+            number: "",
+            numberSort: 0,
+            sizeBytes: 0,
+            fileHash: "",
+            mediaType: "application/octet-stream",
+            pageCount: checkpoint.pageCount,
+            readPage: nil,
+            completed: false,
+            readProgressModifiedAt: nil,
+            lastModified: nil,
+            contentKind: checkpoint.epubLocator == nil ? .images : .epub,
+            remoteContext: context
+        )
     }
 
     private func consumeNoticeRequest(for checkpoint: ReadingCheckpoint) -> Bool {

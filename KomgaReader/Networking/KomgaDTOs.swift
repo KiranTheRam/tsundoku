@@ -22,7 +22,9 @@ struct KomgaCollectionDTO: Decodable, Sendable {
     let name: String
     let ordered: Bool
     let seriesIds: [String]
-    var domain: KomgaCollection { KomgaCollection(id: id, name: name, ordered: ordered, seriesIDs: seriesIds) }
+    var domain: CatalogCollection {
+        CatalogCollection(id: id, name: name, ordered: ordered, itemCount: seriesIds.count)
+    }
 }
 
 struct KomgaReadListDTO: Decodable, Sendable {
@@ -31,7 +33,9 @@ struct KomgaReadListDTO: Decodable, Sendable {
     let summary: String
     let ordered: Bool
     let bookIds: [String]
-    var domain: KomgaReadList { KomgaReadList(id: id, name: name, summary: summary, ordered: ordered, bookIDs: bookIds) }
+    var domain: CatalogReadingList {
+        CatalogReadingList(id: id, name: name, summary: summary, ordered: ordered, itemCount: bookIds.count)
+    }
 }
 
 struct KomgaCollectionPageDTO: Decodable, Sendable {

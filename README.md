@@ -1,65 +1,82 @@
-# Komga Reader
+# Tsundoku
 
-A native Swift 6/SwiftUI reader for iPhone and iPad, targeting iOS/iPadOS 26 and Komga 1.25 or newer.
+Tsundoku is a native Swift 6/SwiftUI reader for iPhone and iPad. It targets iOS/iPadOS 26+, Komga 1.25+, and Kavita 0.9.0.2+.
+
+The app is personal/internal TestFlight software. Komga and Kavita are first-class content providers; no third-party source extensions are used.
 
 ## Current implementation
 
-- Adaptive iPhone tab shell and iPad split-view shell.
-- Multiple Komga profiles with server-scoped identifiers and synchronizable Keychain API keys.
+- Multiple mixed Komga and Kavita profiles with server-scoped identifiers and synchronizable Keychain credentials.
+- Provider-neutral libraries, series, collections, reading lists, search, recent updates, covers, chapter adjacency, downloads, and progress synchronization.
 - HTTPS enforcement with a narrow exception for private, link-local, loopback, `.local`, and unqualified LAN HTTP hosts.
-- Komga library, collection, readlist, series, book, search, poster, page-manifest, and page-streaming APIs.
-- Offline catalog fallback and device-local rendered-page packages.
-- UIKit collection-view reader hosted in SwiftUI:
+- Offline catalog fallback that remains visible while a server refresh is in progress or unavailable.
+- Archive/image and server-rendered PDF reading through the existing UIKit collection reader:
   - right-to-left and left-to-right paging;
   - vertical continuous reading;
   - automatic/single/double spreads and cover-alone handling;
   - direction-aware wide-page splitting;
   - automatic border crop;
   - pinch and double-tap zoom;
-  - brightness overlay, page slider, bookmarks, status-bar control, keyboard navigation, prefetch, and bounded caches;
-  - next/previous Komga book transitions.
-- Debounced, persistent Komga progress writes with one-based conversion, last-page completion, newest-checkpoint conflict resolution, deliberate rewind support, exit/background flush, and exponential retry. Komga is authoritative across devices.
-- Manual per-book Mark Read and Mark Unread actions that wait for Komga acknowledgement and report success or failure.
-- Background page downloads with four connections per host, pause/resume/cancel, Wi-Fi-only configuration, file protection, and iCloud-backup exclusion.
-- AniList implicit OAuth and MyAnimeList OAuth with PKCE, tracker search/link previews, both tracker formulas, and queued outbound updates only after Komga acknowledges completion.
-- Split SwiftData storage: CloudKit-eligible user metadata and device-local caches, downloads, and pending queues.
+  - brightness, page slider, bookmarks, keyboard navigation, prefetch, and bounded caches.
+- Kavita EPUB reading through an ephemeral `WKWebView`:
+  - paginated-column and continuous-scrolling modes;
+  - table of contents, precise XPath resume, bookmarks, and cross-book navigation;
+  - persistent theme, font, type size, line height, and margin settings;
+  - script removal, restrictive content security policy, same-origin authenticated resources, and explicit external-link handling.
+- Timestamp-aware progress with durable retries, deliberate rewind support, silent debounced in-reader writes, final-exit sync feedback, and explicit Mark Read/Mark Unread feedback.
+- Background packages for image/PDF pages and Kavita EPUB spine/resource content, with pause/resume, protected files, and iCloud-backup exclusion.
+- AniList implicit OAuth and MyAnimeList PKCE scaffolding, tracker search/link UI, configurable progress formulas, and queued updates only after the active content server acknowledges progress.
+- Split SwiftData storage: CloudKit-backed user metadata and device-local catalogs, downloads, and pending mutations.
+
+## Provider setup
+
+### Komga
+
+- Komga 1.25+ and the `PAGE_STREAMING` role are required.
+- Enter an existing API key, or use email/password once so Tsundoku can create a device-specific API key. The password is discarded.
+- Komga progress is normalized to one-based positions inside the app. Explicit rewinds use Mark Unread followed by a page write when needed.
+
+### Kavita
+
+- Kavita 0.9.0.2+ is required.
+- Create an Auth Key in Kavita user settings and enter it with the server base URL.
+- A full Kavita OPDS URL may be pasted as a convenience; Tsundoku extracts the base URL and Auth Key, then uses Kavita's richer REST API rather than OPDS.
+- EPUB locator progress interoperates with Kavita through `bookScrollId`.
+
+Secrets are held in Keychain and are never stored in SwiftData, download manifests, cached HTML, or logs. Public servers must use trusted HTTPS. Local HTTP is accepted, but exposes credentials and reading activity to the LAN.
 
 ## Local configuration
 
 1. Install XcodeGen if needed: `brew install xcodegen`.
 2. Copy `Config/Personal.xcconfig.example` to `Config/Personal.xcconfig`.
-3. Fill in your Apple development team, unique bundle identifier, and optional tracker client IDs.
-4. Configure the OAuth providers with these callback values:
-   - AniList redirect URL: `komgareader://oauth/anilist`
-   - MyAnimeList redirect URL: `komgareader://oauth/mal`
-5. Generate the project with `xcodegen generate` and open `KomgaReader.xcodeproj`.
-6. Select your personal team. Xcode should create the private CloudKit container named `iCloud.<your bundle identifier>`.
+3. Fill in the Apple development team, unique bundle identifier, and optional tracker client IDs.
+4. Configure tracker callbacks as `komgareader://oauth/anilist` and `komgareader://oauth/mal`. The legacy callback scheme is intentionally retained for installed-app compatibility.
+5. Run `xcodegen generate` and open `KomgaReader.xcodeproj`.
+6. Select a personal team. Xcode should create the private CloudKit container `iCloud.<your bundle identifier>`.
 
-The application also works if CloudKit or iCloud Keychain is unavailable. Secrets are never stored in SwiftData.
-
-## Komga setup
-
-- Komga 1.25+ is required.
-- The user must have the `PAGE_STREAMING` role.
-- Enter an existing API key, or use email/password once so the app can create a device-specific API key. The password is not retained.
-- Public hosts must use trusted HTTPS. Local HTTP is accepted but exposes the API key and reading activity to other devices on the LAN.
+The internal target/module name, bundle ID, CloudKit container, Keychain service, background-session identifiers, and OAuth callback scheme intentionally remain `KomgaReader`-based to preserve upgrades and stored data.
 
 ## Build and verification
 
 ```sh
 xcodegen generate
-DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer \
-  xcodebuild -project KomgaReader.xcodeproj \
+xcodebuild test -quiet \
+  -project KomgaReader.xcodeproj \
   -scheme KomgaReader \
-  -destination 'generic/platform=iOS Simulator' \
-  -derivedDataPath DerivedData \
-  CODE_SIGNING_ALLOWED=NO build-for-testing
+  -destination 'platform=iOS Simulator,id=4D297291-A112-4C59-9E2D-C79108A540D4' \
+  -only-testing:KomgaReaderTests \
+  CODE_SIGNING_ALLOWED=NO
 ```
 
-The unit suite covers URL policy, Komga DTOs, zero/one-based progress conversion, conflict resolution, intentional regressions, reader page planning, and tracker formulas.
+The credential-gated live Kavita test also accepts `KAVITA_LIVE_URL` and `KAVITA_LIVE_AUTH_KEY` as build settings. It restores the selected book's original read state even when an assertion fails.
 
-## Additional hardening still required
+Coverage includes legacy-provider migration, Komga DTOs and progress behavior, Kavita version/auth/header/filter/pagination/error policies, archive/PDF request construction, list mapping, forward/backward/complete EPUB progress, sanitization and credential removal, offline manifest completeness, reader page/tap/preload math, navigation, and tracker formulas.
 
-The app is in active personal TestFlight testing against the target Komga instance. Remaining high-value validation work includes tracker token expiry/refresh behavior, background transfer relaunch on physical devices, two-device CloudKit metadata conflicts, 500-page memory profiling, thumbnail scrubbing, and automatic beyond-last-page cross-book advancement.
+## Known validation gaps
 
-The generated `.xcodeproj` is checked in for convenience; `project.yml` remains its source of truth.
+- Live Kavita validation depends on the formats present in the supplied account. Image/archive and PDF paths have deterministic request/DTO coverage when those formats are absent from the live server.
+- Physical-device background relaunch, force-quit behavior, long offline sessions, and interrupted EPUB-resource downloads still need extended field testing.
+- Live AniList/MAL token expiry and end-to-end tracker synchronization remain deferred.
+- Continue profiling very large image books for memory growth and stale image requests.
+
+`project.yml` is the source of truth; the generated `KomgaReader.xcodeproj` is checked in for convenience.

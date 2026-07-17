@@ -66,14 +66,14 @@ struct HomeView: View {
                 }
 
                 if recentlyUpdated.isEmpty && history.isEmpty && !isLoadingUpdates && updateError == nil {
-                    ContentUnavailableView("Your reading home", systemImage: "books.vertical", description: Text("Connect to Komga and start reading to fill this page."))
+                    ContentUnavailableView("Your reading home", systemImage: "books.vertical", description: Text("Connect a content server and start reading to fill this page."))
                         .frame(maxWidth: .infinity, minHeight: 400)
                 }
             }.padding(.vertical)
         }
         .navigationTitle("Home")
         .navigationDestination(for: Series.self) { SeriesDetailView(series: $0) }
-        .refreshable { await refreshFromKomga() }
+        .refreshable { await refreshFromServer() }
         .task(id: homeLoadTaskID) { await loadRecentlyUpdated() }
         .task(id: continueReadingTaskID) { await loadContinueReading() }
     }
@@ -116,7 +116,7 @@ struct HomeView: View {
         isLoadingUpdates = false
     }
 
-    private func refreshFromKomga() async {
+    private func refreshFromServer() async {
         await appState.refreshPosterArtwork()
         await loadRecentlyUpdated()
         await loadContinueReading()

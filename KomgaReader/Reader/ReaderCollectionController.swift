@@ -5,7 +5,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     private let units: [ReaderDisplayUnit]
     private let pages: [BookPage]
     private let book: Book
-    private let client: KomgaClient
+    private let client: ServerClient
     private let loader: PageLoader
     private let preferences: ReaderPreferences
     private let initialPage: Int
@@ -22,7 +22,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
         units: [ReaderDisplayUnit],
         pages: [BookPage],
         book: Book,
-        client: KomgaClient,
+        client: ServerClient,
         loader: PageLoader,
         preferences: ReaderPreferences,
         initialPage: Int,
@@ -66,12 +66,12 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
               let index = ReaderInitialPosition.displayIndex(for: initialPage, in: units) else { return }
         // RTL display order starts with the final page at content offset zero.
         // Suppress every visibility callback until layout exists and the
-        // collection is physically positioned at the Komga checkpoint.
+        // collection is physically positioned at the server checkpoint.
         collectionView.layoutIfNeeded()
         collectionView.scrollToItem(at: IndexPath(item: index, section: 0), at: preferences.mode == .verticalContinuous ? .top : .centeredHorizontally, animated: false)
         collectionView.layoutIfNeeded()
         hasPositionedInitially = true
-        // Restoring the Komga checkpoint is not a reading action. Update the
+        // Restoring the server checkpoint is not a reading action. Update the
         // visible-page UI, but don't emit a settled checkpoint (and therefore
         // don't write progress or show a sync toast) until the user navigates.
         report(page: initialPage, settled: false)
@@ -189,10 +189,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
                     for segment in units[displayIndex].segments {
                         group.addTask {
                             guard !Task.isCancelled else { return }
-                            _ = try? await loader.data(
-                                for: PageKey(book: book.key, index: segment.pageIndex),
-                                client: client
-                            )
+                            _ = try? await loader.data(for: book, zeroBasedPage: segment.pageIndex, client: client)
                         }
                     }
                 }
@@ -374,7 +371,7 @@ private final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
         scrollView.zoomScale = 1
     }
 
-    func configure(unit: ReaderDisplayUnit, book: Book, client: KomgaClient, loader: PageLoader, preferences: ReaderPreferences) {
+    func configure(unit: ReaderDisplayUnit, book: Book, client: ServerClient, loader: PageLoader, preferences: ReaderPreferences) {
         loadTasks.forEach { $0.cancel() }
         loadTasks.removeAll()
         let configurationID = UUID()
@@ -390,7 +387,8 @@ private final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
             return Task { [weak self, weak pageView] in
                 do {
                     let data = try await loader.data(
-                        for: PageKey(book: book.key, index: segment.pageIndex),
+                        for: book,
+                        zeroBasedPage: segment.pageIndex,
                         client: client,
                         progress: { fraction in progressRelay.update(fraction) }
                     )

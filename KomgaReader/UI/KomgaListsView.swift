@@ -3,7 +3,7 @@ import SwiftUI
 struct CollectionsCatalogView: View {
     @Environment(AppState.self) private var appState
     let libraryID: String?
-    @State private var values: [KomgaCollection] = []
+    @State private var values: [CatalogCollection] = []
     @State private var errorMessage: String?
 
     var body: some View {
@@ -15,7 +15,7 @@ struct CollectionsCatalogView: View {
                             .font(.title2).frame(width: 42, height: 56).background(.quaternary, in: .rect(cornerRadius: 9))
                         VStack(alignment: .leading) {
                             Text(collection.name).font(.headline)
-                            Text("\(collection.seriesIDs.count) series").foregroundStyle(.secondary)
+                            Text("\(collection.itemCount) series").foregroundStyle(.secondary)
                         }
                         Spacer()
                         Image(systemName: "chevron.right").foregroundStyle(.tertiary)
@@ -26,7 +26,7 @@ struct CollectionsCatalogView: View {
                 Divider().padding(.leading, 70)
             }
         }
-        .navigationDestination(for: KomgaCollection.self) { CollectionDetailView(collection: $0) }
+        .navigationDestination(for: CatalogCollection.self) { CollectionDetailView(collection: $0) }
         .task(id: libraryID) { await load() }
         .overlay { if values.isEmpty && errorMessage == nil { ProgressView() } }
         .alert("Collections error", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
@@ -43,7 +43,7 @@ struct CollectionsCatalogView: View {
 
 private struct CollectionDetailView: View {
     @Environment(AppState.self) private var appState
-    let collection: KomgaCollection
+    let collection: CatalogCollection
     @State private var series: [Series] = []
     @State private var errorMessage: String?
 
@@ -64,7 +64,7 @@ private struct CollectionDetailView: View {
 struct ReadListsCatalogView: View {
     @Environment(AppState.self) private var appState
     let libraryID: String?
-    @State private var values: [KomgaReadList] = []
+    @State private var values: [CatalogReadingList] = []
     @State private var errorMessage: String?
 
     var body: some View {
@@ -76,7 +76,7 @@ struct ReadListsCatalogView: View {
                         VStack(alignment: .leading) {
                             Text(readList.name).font(.headline)
                             if !readList.summary.isEmpty { Text(readList.summary).lineLimit(2).foregroundStyle(.secondary) }
-                            Text("\(readList.bookIDs.count) books").font(.caption).foregroundStyle(.secondary)
+                            Text("\(readList.itemCount) books").font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Image(systemName: "chevron.right").foregroundStyle(.tertiary)
@@ -87,7 +87,7 @@ struct ReadListsCatalogView: View {
                 Divider().padding(.leading, 70)
             }
         }
-        .navigationDestination(for: KomgaReadList.self) { ReadListDetailView(readList: $0) }
+        .navigationDestination(for: CatalogReadingList.self) { ReadListDetailView(readList: $0) }
         .task(id: libraryID) { await load() }
         .overlay { if values.isEmpty && errorMessage == nil { ProgressView() } }
         .alert("Readlists error", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
@@ -104,7 +104,7 @@ struct ReadListsCatalogView: View {
 
 private struct ReadListDetailView: View {
     @Environment(AppState.self) private var appState
-    let readList: KomgaReadList
+    let readList: CatalogReadingList
     @State private var books: [Book] = []
     @State private var selection: Book?
     @State private var errorMessage: String?
@@ -131,7 +131,16 @@ private struct ReadListDetailView: View {
         .fullScreenCover(item: $selection, onDismiss: {
             Task { await reloadBooks() }
         }) { book in
-            ReaderScreen(book: book, seriesTitle: readList.name, seriesReadingDirection: "RIGHT_TO_LEFT", seriesTags: [])
+            if book.contentKind == .epub {
+                EPUBReaderScreen(book: book, seriesTitle: readList.name)
+            } else {
+                ReaderScreen(
+                    book: book,
+                    seriesTitle: readList.name,
+                    seriesReadingDirection: book.remoteContext.readingDirection ?? "RIGHT_TO_LEFT",
+                    seriesTags: []
+                )
+            }
         }
         .alert("Readlist error", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK") {}

@@ -18,7 +18,7 @@ actor PosterCache {
         memory.totalCostLimit = 80 * 1_024 * 1_024
     }
 
-    func data(for series: Series, client: KomgaClient) async throws -> Data {
+    func data(for series: Series, client: ServerClient) async throws -> Data {
         let key = series.id
         if let cached = memory.object(forKey: key as NSString) {
             return cached as Data

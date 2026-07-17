@@ -9,7 +9,13 @@ enum CredentialStoreError: LocalizedError {
 }
 
 actor CredentialStore {
-    enum Kind: String, Sendable { case komgaAPIKey, aniListToken, myAnimeListToken, myAnimeListRefreshToken }
+    enum Kind: String, Sendable {
+        case komgaAPIKey
+        case kavitaAuthKey
+        case aniListToken
+        case myAnimeListToken
+        case myAnimeListRefreshToken
+    }
     private let service = Bundle.main.bundleIdentifier ?? "KomgaReader"
 
     func save(_ value: String, kind: Kind, account: String, synchronizable: Bool = true) throws {
@@ -53,4 +59,3 @@ actor CredentialStore {
         guard status == errSecSuccess || status == errSecItemNotFound else { throw CredentialStoreError.keychain(status) }
     }
 }
-

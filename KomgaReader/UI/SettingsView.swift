@@ -7,7 +7,7 @@ struct SettingsView: View {
     @Environment(AppState.self) private var appState
     @Query private var pending: [PendingProgressRecord]
     @State private var showsConnection = false
-    @State private var removeCandidate: KomgaServerProfile?
+    @State private var removeCandidate: ServerProfile?
     @State private var libraries: [Library] = []
     @State private var defaultLibrarySelection = Self.allLibraries
     @State private var libraryLoadError: String?
@@ -17,13 +17,13 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section("Komga servers") {
+            Section("Content servers") {
                 ForEach(appState.profiles) { profile in
                     Button { Task { await appState.activate(profile) } } label: {
                         HStack {
                             VStack(alignment: .leading) {
                                 Text(profile.name).foregroundStyle(.primary)
-                                Text(profile.baseURL.absoluteString).font(.caption).foregroundStyle(.secondary)
+                                Text("\(profile.kind.title) · \(profile.baseURL.absoluteString)").font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
                             if profile.id == appState.activeProfile?.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint) }
@@ -33,7 +33,7 @@ struct SettingsView: View {
                         Button("Remove", systemImage: "trash", role: .destructive) { removeCandidate = profile }
                     }
                 }
-                Button("Add Komga server", systemImage: "plus") { showsConnection = true }
+                Button("Add server", systemImage: "plus") { showsConnection = true }
             }
 
             Section("Library") {
@@ -58,7 +58,7 @@ struct SettingsView: View {
             }
 
             Section("Synchronization") {
-                LabeledContent("Komga progress", value: "Source of truth")
+                LabeledContent("\(appState.activeProfile?.kind.title ?? "Server") progress", value: "Source of truth")
                 LabeledContent("iCloud metadata") {
                     Label(cloudStatusTitle, systemImage: cloudStatusSymbol)
                         .foregroundStyle(cloudStatusColor)
@@ -102,7 +102,7 @@ struct SettingsView: View {
                 }
                 .disabled(isRefreshingArtwork || appState.activeClient == nil)
                 .accessibilityIdentifier("settings.refreshCoverArtwork")
-                Text("Clears cached covers and fetches the current artwork from Komga. Downloads and reading data are not removed.")
+                Text("Clears cached covers and fetches current artwork from the active server. Downloads and reading data are not removed.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Text("Downloaded pages use complete file protection, are excluded from backup, and remain on this device.")
@@ -110,7 +110,8 @@ struct SettingsView: View {
             }
 
             Section("About") {
-                LabeledContent("Requires", value: "iOS 26 · Komga 1.25+")
+                LabeledContent("App", value: "Tsundoku")
+                LabeledContent("Requires", value: "iOS 26 · Komga 1.25+ · Kavita 0.9.0.2+")
                 Text("HTTP is allowed only for local addresses. Local HTTP exposes credentials and reading activity to the LAN; use HTTPS when possible.")
                     .font(.footnote).foregroundStyle(.secondary)
             }

@@ -124,15 +124,91 @@ struct ReadingCheckpoint: Hashable, Codable, Sendable {
     var completed: Bool
     var observedAt: Date
     var intentionalRegression: Bool
+    var remoteContext: RemoteBookContext?
+    var epubLocator: String?
 
-    init(book: BookKey, zeroBasedPage: Int, pageCount: Int, completed: Bool = false, observedAt: Date = .now, intentionalRegression: Bool = false) {
+    init(
+        book: BookKey,
+        zeroBasedPage: Int,
+        pageCount: Int,
+        completed: Bool = false,
+        observedAt: Date = .now,
+        intentionalRegression: Bool = false,
+        remoteContext: RemoteBookContext? = nil,
+        epubLocator: String? = nil
+    ) {
         self.book = book
         page = max(0, zeroBasedPage) + 1
         self.pageCount = pageCount
         self.completed = completed || page >= pageCount
         self.observedAt = observedAt
         self.intentionalRegression = intentionalRegression
+        self.remoteContext = remoteContext
+        self.epubLocator = epubLocator
     }
+
+    init(
+        book: Book,
+        zeroBasedPage: Int,
+        pageCount: Int? = nil,
+        completed: Bool = false,
+        observedAt: Date = .now,
+        intentionalRegression: Bool = false,
+        epubLocator: String? = nil
+    ) {
+        self.init(
+            book: book.key,
+            zeroBasedPage: zeroBasedPage,
+            pageCount: pageCount ?? book.pageCount,
+            completed: completed,
+            observedAt: observedAt,
+            intentionalRegression: intentionalRegression,
+            remoteContext: book.remoteContext,
+            epubLocator: epubLocator
+        )
+    }
+}
+
+struct RemoteProgress: Hashable, Codable, Sendable {
+    let position: Int?
+    let completed: Bool
+    let modifiedAt: Date?
+    let epubLocator: String?
+}
+
+enum EPUBReaderMode: String, Codable, CaseIterable, Sendable, Identifiable {
+    case paged
+    case scrolling
+
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+}
+
+enum EPUBTheme: String, Codable, CaseIterable, Sendable, Identifiable {
+    case dark
+    case light
+    case sepia
+
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+}
+
+enum EPUBFontFamily: String, Codable, CaseIterable, Sendable, Identifiable {
+    case publisher
+    case system
+    case serif
+
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+}
+
+struct EPUBReaderPreferences: Codable, Hashable, Sendable {
+    var mode: EPUBReaderMode = .paged
+    var theme: EPUBTheme = .dark
+    var fontFamily: EPUBFontFamily = .publisher
+    var fontSize: Double = 18
+    var lineHeight: Double = 1.55
+    var horizontalMargin: Double = 24
 }
 
 enum ProgressConflictResolution: Equatable, Sendable {

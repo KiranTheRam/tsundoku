@@ -1,0 +1,128 @@
+import Foundation
+import XCTest
+@testable import KomgaReader
+
+final class KavitaLiveIntegrationTests: XCTestCase {
+    func testLiveCatalogEPUBAndProgressRoundTrip() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let urlValue = environment["KAVITA_LIVE_URL"],
+              let authKey = environment["KAVITA_LIVE_AUTH_KEY"],
+              !urlValue.isEmpty,
+              !authKey.isEmpty,
+              !urlValue.contains("$("),
+              !authKey.contains("$("),
+              let url = URL(string: urlValue),
+              url.scheme != nil else {
+            throw XCTSkip("Live Kavita credentials were not supplied to the test process.")
+        }
+        let profile = ServerProfile(
+            id: ServerID(),
+            name: "Live Kavita",
+            baseURL: url,
+            userID: "",
+            username: "",
+            isActive: true,
+            kind: .kavita
+        )
+        let client = KavitaClient(
+            profile: profile,
+            authKey: authKey,
+            deviceID: "tsundoku-live-validation",
+            userAgent: "Tsundoku-iOS/LiveValidation"
+        )
+
+        let connection = try await client.validateConnection()
+        XCTAssertGreaterThanOrEqual(connection.version, KavitaClient.minimumVersion)
+        let libraries = try await client.libraries()
+        XCTAssertFalse(libraries.isEmpty)
+        let page = try await client.series(page: 0, pageSize: 10, libraryID: libraries.first?.id)
+        let firstSeries = try XCTUnwrap(page.content.first)
+        let hydratedSeries = try await client.series(id: firstSeries.key.remoteID)
+        XCTAssertFalse(hydratedSeries.title.isEmpty)
+        let booksPage = try await client.books(seriesID: firstSeries.key.remoteID)
+        let book = try XCTUnwrap(booksPage.content.first)
+        XCTAssertEqual(book.contentKind, .epub)
+        let poster = try await client.posterData(seriesID: firstSeries.key.remoteID)
+        let search = try await client.series(search: hydratedSeries.title)
+        XCTAssertFalse(poster.isEmpty)
+        XCTAssertFalse(search.content.isEmpty)
+        _ = try await client.updatedSeries(pageSize: 5, libraryID: libraries.first?.id)
+        let collections = try await client.collections()
+        if let collection = collections.content.first {
+            _ = try await client.collectionSeries(collectionID: collection.id)
+        }
+        let readingLists = try await client.readLists()
+        if let readingList = readingLists.content.first {
+            _ = try await client.readListBooks(readListID: readingList.id)
+        }
+
+        let info = try await client.epubInfo(book: book)
+        let toc = try await client.epubTableOfContents(book: book)
+        let fragment = try await client.epubPage(book: book, index: 0)
+        XCTAssertGreaterThan(info.pages, 0)
+        XCTAssertFalse(toc.isEmpty)
+        XCTAssertFalse(fragment.isEmpty)
+        let prepared = EPUBDocumentBuilder.prepare(
+            fragment: fragment,
+            preferences: EPUBReaderPreferences(),
+            baseURL: url
+        )
+        XCTAssertFalse(prepared.html.localizedCaseInsensitiveContains("apikey="))
+        if let resource = prepared.resources.values.first {
+            let request = try await client.epubResourceRequest(book: book, reference: resource)
+            XCTAssertNil(request.url?.queryItems?.first(where: { $0.name.caseInsensitiveCompare("apiKey") == .orderedSame }))
+            let resourceData = try await client.data(for: request)
+            XCTAssertFalse(resourceData.isEmpty)
+        }
+
+        let original = try await client.remoteProgress(for: book)
+        func restore() async throws {
+            if original.completed {
+                try await client.markRead(book: book)
+            } else if let position = original.position {
+                try await client.markProgress(
+                    book: book,
+                    position: position,
+                    completed: false,
+                    locator: original.epubLocator
+                )
+            } else {
+                try await client.markUnread(book: book)
+            }
+        }
+
+        do {
+            let forwardPosition = min(max(2, original.position ?? 2), max(2, book.pageCount - 1))
+            let locator = "//body/main[1]/p[1]"
+            try await client.markProgress(book: book, position: forwardPosition, completed: false, locator: locator)
+            let forward = try await client.remoteProgress(for: book)
+            XCTAssertEqual(forward.position, forwardPosition)
+            XCTAssertEqual(forward.epubLocator, locator)
+
+            try await client.markProgress(book: book, position: 1, completed: false, locator: "//body/main[1]")
+            let backward = try await client.remoteProgress(for: book)
+            XCTAssertEqual(backward.position, 1)
+
+            try await client.markRead(book: book)
+            let markedRead = try await client.remoteProgress(for: book)
+            XCTAssertTrue(markedRead.completed)
+            try await client.markUnread(book: book)
+            let markedUnread = try await client.remoteProgress(for: book)
+            XCTAssertFalse(markedUnread.completed)
+        } catch {
+            try? await restore()
+            throw error
+        }
+        try await restore()
+        let restored = try await client.remoteProgress(for: book)
+        XCTAssertEqual(restored.completed, original.completed)
+        XCTAssertEqual(restored.position, original.position ?? 1)
+        XCTAssertEqual(restored.epubLocator, original.epubLocator)
+    }
+}
+
+private extension URL {
+    var queryItems: [URLQueryItem]? {
+        URLComponents(url: self, resolvingAgainstBaseURL: false)?.queryItems
+    }
+}

@@ -9,6 +9,7 @@ struct ConnectionView: View {
 
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
+    @State private var provider: ServerKind = .komga
     @State private var name = ""
     @State private var url = ""
     @State private var authentication: Authentication = .apiKey
@@ -21,19 +22,29 @@ struct ConnectionView: View {
     var body: some View {
         Form {
             Section {
+                Picker("Provider", selection: $provider) {
+                    ForEach(ServerKind.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
                 TextField("Server name", text: $name)
-                TextField("https://komga.example.com", text: $url)
+                TextField(provider == .komga ? "https://komga.example.com" : "https://kavita.example.com", text: $url)
                     .textContentType(.URL)
                     .textInputAutocapitalization(.never)
                     .keyboardType(.URL)
-            } header: { Text("Komga server") }
+            } header: { Text("Content server") }
 
             Section {
-                Picker("Authentication", selection: $authentication) {
-                    ForEach(Authentication.allCases) { Text($0.rawValue).tag($0) }
+                if provider == .komga {
+                    Picker("Authentication", selection: $authentication) {
+                        ForEach(Authentication.allCases) { Text($0.rawValue).tag($0) }
+                    }
                 }
-                if authentication == .apiKey {
-                    SecureField("API key", text: $apiKey)
+                if provider == .kavita || authentication == .apiKey {
+                    SecureField(provider == .kavita ? "Auth Key" : "API key", text: $apiKey)
+                    if provider == .kavita {
+                        Text("Create an Auth Key in Kavita user settings. You can also paste a full Kavita OPDS URL above and Tsundoku will extract its Auth Key.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 } else {
                     TextField("Email", text: $email).textContentType(.username).textInputAutocapitalization(.never)
                     SecureField("Password", text: $password).textContentType(.password)
@@ -59,10 +70,10 @@ struct ConnectionView: View {
                         if isConnecting { ProgressView() }
                     }
                 }
-                .disabled(isConnecting || url.isEmpty || (authentication == .apiKey ? apiKey.isEmpty : email.isEmpty || password.isEmpty))
+                .disabled(isConnecting || url.isEmpty || !hasAuthenticationInput)
             }
         }
-        .navigationTitle("Connect to Komga")
+        .navigationTitle("Add Server")
         .alert("Couldn’t connect", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(errorMessage ?? "Unknown error") }
@@ -73,11 +84,12 @@ struct ConnectionView: View {
         Task {
             do {
                 try await appState.addServer(
+                    kind: provider,
                     name: name,
                     urlInput: url,
-                    apiKey: authentication == .apiKey ? apiKey : nil,
-                    email: authentication == .password ? email : nil,
-                    password: authentication == .password ? password : nil
+                    apiKey: provider == .kavita || authentication == .apiKey ? apiKey : nil,
+                    email: provider == .komga && authentication == .password ? email : nil,
+                    password: provider == .komga && authentication == .password ? password : nil
                 )
                 dismiss()
             } catch {
@@ -86,5 +98,11 @@ struct ConnectionView: View {
             isConnecting = false
         }
     }
-}
 
+    private var hasAuthenticationInput: Bool {
+        if provider == .kavita {
+            return !apiKey.isEmpty || (try? KavitaURLParser.parse(url).pastedAuthKey) != nil
+        }
+        return authentication == .apiKey ? !apiKey.isEmpty : !email.isEmpty && !password.isEmpty
+    }
+}

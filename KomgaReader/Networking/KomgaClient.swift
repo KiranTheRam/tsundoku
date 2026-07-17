@@ -19,12 +19,12 @@ enum KomgaClientError: LocalizedError, Equatable {
 }
 
 actor KomgaClient {
-    let profile: KomgaServerProfile
+    let profile: ServerProfile
     private let apiKey: String
     private let session: URLSession
     private let decoder = JSONDecoder.komga
 
-    init(profile: KomgaServerProfile, apiKey: String, session: URLSession? = nil) {
+    init(profile: ServerProfile, apiKey: String, session: URLSession? = nil) {
         self.profile = profile
         self.apiKey = apiKey
         self.session = session ?? Self.makeSession()
@@ -43,7 +43,7 @@ actor KomgaClient {
         keyRequest.httpMethod = "POST"
         keyRequest.setValue("Basic \(credential)", forHTTPHeaderField: "Authorization")
         keyRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        keyRequest.httpBody = try JSONEncoder().encode(["comment": "Komga Reader · \(deviceName)"])
+        keyRequest.httpBody = try JSONEncoder().encode(["comment": "Tsundoku · \(deviceName)"])
         let (keyData, keyResponse) = try await session.data(for: keyRequest)
         try validate(keyResponse, data: keyData)
         let created = try JSONDecoder.komga.decode(KomgaAPIKeyDTO.self, from: keyData)
@@ -62,7 +62,7 @@ actor KomgaClient {
         return try decoder.decode([KomgaLibraryDTO].self, from: data).map { Library(id: $0.id, name: $0.name, unavailable: $0.unavailable) }
     }
 
-    func collections(page: Int = 0, pageSize: Int = 100, libraryID: String? = nil) async throws -> PageResult<KomgaCollection> {
+    func collections(page: Int = 0, pageSize: Int = 100, libraryID: String? = nil) async throws -> PageResult<CatalogCollection> {
         var query: [URLQueryItem] = [.init(name: "page", value: String(page)), .init(name: "size", value: String(pageSize))]
         if let libraryID { query.append(.init(name: "library_id", value: libraryID)) }
         let data = try await request(path: "api/v1/collections", queryItems: query)
@@ -76,7 +76,7 @@ actor KomgaClient {
         return PageResult(content: result.content.map { $0.domain(serverID: profile.id) }, page: result.number, totalPages: result.totalPages, totalElements: result.totalElements, isLast: result.last)
     }
 
-    func readLists(page: Int = 0, pageSize: Int = 100, libraryID: String? = nil) async throws -> PageResult<KomgaReadList> {
+    func readLists(page: Int = 0, pageSize: Int = 100, libraryID: String? = nil) async throws -> PageResult<CatalogReadingList> {
         var query: [URLQueryItem] = [.init(name: "page", value: String(page)), .init(name: "size", value: String(pageSize))]
         if let libraryID { query.append(.init(name: "library_id", value: libraryID)) }
         let data = try await request(path: "api/v1/readlists", queryItems: query)

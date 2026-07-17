@@ -1,4 +1,4 @@
-# Komga Reader agent handoff
+# Tsundoku agent handoff
 
 This is the authoritative onboarding document for coding agents working in
 `/Users/ram/AI/reader`. Read it before changing the project. The similarly named
@@ -6,11 +6,11 @@ This is the authoritative onboarding document for coding agents working in
 
 ## Product and user expectations
 
-Komga Reader is a personal, native Swift 6/SwiftUI manga and comics reader for
-iPhone and iPad. It targets iOS/iPadOS 26+ and Komga 1.25+. Komga is the only
-content source and the source of truth for reading progress. The intended
-experience is comparable to Tachimanga's core reader, without third-party
-source extensions.
+Tsundoku is a personal, native Swift 6/SwiftUI books, manga, and comics reader
+for iPhone and iPad. It targets iOS/iPadOS 26+, Komga 1.25+, and Kavita 0.9.0.2+.
+Komga and Kavita are first-class content sources and each active provider is the
+source of truth for its own reading progress. The intended experience is
+comparable to Tachimanga's core reader, without third-party source extensions.
 
 The user is actively testing through TestFlight and normally expects a requested
 fix to be implemented, verified, assigned a new build number, signed, and
@@ -25,8 +25,8 @@ Important UX preferences established through testing:
   regardless of the page artwork.
 - Reader taps: only the far left/right edges turn pages in paged modes. A center
   tap toggles chrome. Top/bottom taps in vertical mode must never move position.
-- In-reader Komga checkpoint writes are silent. Show a sync toast only for the
-  final checkpoint after leaving the reader.
+- In-reader content-server checkpoint writes are silent. Show a sync toast only
+  for the final checkpoint after leaving the reader.
 - Manual Mark Read/Mark Unread actions always show completion or error toasts.
 - Library/catalog data should remain visible from cache during refreshes.
 - Covers use a consistent manga-cover aspect ratio and crop to fill.
@@ -40,35 +40,43 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-07-16.
 - Marketing version: `1.0`.
-- Current build number: `19` in both `project.yml` and the checked-in Xcode
+- Current build number: `20` in both `project.yml` and the checked-in Xcode
   project.
-- Build 19 was successfully archived and uploaded to App Store Connect and was
-  processing when this handoff was written.
+- Build 20 is the current release candidate. Update this line only after its
+  archive/upload result is known.
 - App Store Connect Apple ID: `6791371915`.
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
-- Latest unit result: 42 tests passed, 0 failed, on the iOS 26.5 iPhone 17 Pro
-  simulator.
-- This directory is currently **not a Git worktree**. Do not assume commits,
-  branches, or rollback through Git are available.
+- Latest unit result: 63 passed, 0 failed, and one credential-gated live test
+  skipped, on the iOS 26.5 iPhone 17 Pro simulator. The live Kavita suite also
+  passed separately against Kavita 0.9.0.2 with its original read state restored.
+- This directory is a Git worktree whose private Forgejo origin is
+  `https://forgejo.ram-home.org/kiran/tsundoku.git` on branch `main`.
 - `project.yml` is the project source of truth; the generated
   `KomgaReader.xcodeproj` is also checked in for convenience.
 
 ## Security and live services
 
 - The user's real Komga endpoint is `https://komga.kirantheram.com`.
+- The user's real Kavita endpoint is `https://kavita.kirantheram.com`.
 - Credentials and API keys are deliberately not documented here or committed.
   The user supplied credentials in an earlier private conversation, and some
   existing simulator installations already have a device API key in Keychain.
   Ask the user if fresh authentication is necessary.
-- Never print, commit, or add Komga passwords/API keys, tracker secrets, Apple
-  tokens, or Keychain contents to onboarding files or logs.
+- Never print, commit, or add Komga passwords/API keys, Kavita Auth Keys,
+  tracker secrets, Apple tokens, or Keychain contents to onboarding files or logs.
+- `kavita_creds.txt` is local-only, ignored by Git, and must never be modified,
+  printed, or committed. Read individual values without echoing them when a live
+  validation is explicitly authorized.
 - `Config/Personal.xcconfig` is gitignored and contains personal signing and
   tracker values. Do not expose its values. Use
   `Config/Personal.xcconfig.example` when documenting setup.
 - Live Komga testing is authorized, but avoid bulk/destructive changes. If a
   test changes read state, restore it and report what was changed.
+- Live Kavita testing is authorized under the same constraints. The server had
+  EPUB content but no image/archive or PDF series on 2026-07-16, so those two
+  content paths retain deterministic unit coverage rather than live coverage.
 - AniList and MyAnimeList can be configured in the app, but live tracker syncing
   has intentionally been deferred by the user. Do not assume it is validated.
 
@@ -84,10 +92,20 @@ Start with these files:
 - `KomgaReader/Networking/KomgaClient.swift`: REST transport and Komga endpoints.
 - `KomgaReader/Networking/KomgaDTOs.swift`: DTO-to-domain mapping, including
   Komga read-progress modification timestamps.
+- `KomgaReader/Networking/KavitaClient.swift`: Kavita REST transport, catalog,
+  prepared EPUB, covers, lists, adjacency, and progress endpoints.
+- `KomgaReader/Networking/KavitaDTOs.swift`: Kavita wire models, domain mapping,
+  date parsing, format mapping, and zero/one-based progress policy.
+- `KomgaReader/Networking/ServerClient.swift`: provider-neutral client facade and
+  capability flags used outside networking.
 - `KomgaReader/Reader/ReaderScreen.swift`: reader SwiftUI state, live Komga
   resume fetch, reader preferences, exit checkpoint.
 - `KomgaReader/Reader/ReaderCollectionController.swift`: UIKit collection reader,
   layout, paging/scrolling, taps, realtime visible-page reporting, preloading.
+- `KomgaReader/Reader/EPUBReaderScreen.swift`: controlled WKWebView EPUB reader,
+  TOC/settings/bookmarks, XPath resume, and authenticated/offline resources.
+- `KomgaReader/Reader/EPUBDocument.swift`: EPUB sanitization, CSP wrapping,
+  resource rewriting, and offline package manifest.
 - `KomgaReader/Services/ProgressCoordinator.swift`: durable progress queue,
   conflict resolution, background flush, toasts, manual read/unread operations.
 - `KomgaReader/Services/PageLoader.swift`: page transfers and decoded/data caches.
@@ -110,20 +128,21 @@ There are two SwiftData configurations:
 
 - CloudKit-backed (`cloudKitDatabase: .automatic`): server profiles without
   secrets, preferences, bookmarks, history metadata, and tracker links.
-- Device-local: catalog cache, pending Komga progress, downloads, and tracker
-  mutations.
+- Device-local: catalog cache, pending content-server progress, downloads, and
+  tracker mutations.
 
 Do not reintroduce the removed local-only fallback for the CloudKit store. The
 app now exposes iCloud availability in Settings instead of silently disabling
 CloudKit. The archive must retain the iCloud container and remote-notification
 entitlements.
 
-Komga progress rules:
+Content-server progress rules:
 
-1. On reader open, fetch both the live book and page manifest. A live Komga
-   checkpoint wins over CloudKit/local history. A newer unacknowledged local
+1. On reader open, fetch both the live book/progress and its manifest. A live
+   server checkpoint wins over CloudKit/local history. A newer unacknowledged local
    pending checkpoint may win until it is sent.
-2. Internal page indices are zero-based; Komga progress is one-based.
+2. Internal normalized positions are one-based. Komga consumes one-based pages;
+   Kavita uses a raw zero-based page index and `pageNum == pageCount` for completion.
 3. The initial reader restore updates visible UI but is **not** a settled reading
    event and must not write progress or show a toast.
 4. Settled in-reader page changes are saved locally and synced with a two-second
@@ -132,13 +151,17 @@ Komga progress rules:
    task, and is the only automatic progress operation that requests a toast.
 6. Pending mutations survive launch and retry with backoff. Cancellation caused
    by replacing a debounce is coordination, not a user-visible error.
-7. Explicit progress regressions are supported. A backwards write uses Komga
-   Mark Unread followed by a page write when the target is beyond page 1.
+7. Explicit progress regressions are supported. Komga uses Mark Unread followed
+   by a page write when the target is beyond page 1; Kavita accepts a direct raw
+   page regression.
 8. A newer server checkpoint beats an older local checkpoint; a newer local
    checkpoint can move forwards or backwards. Do not restore the old “furthest
    page wins” behavior.
 9. Manual Mark Read/Mark Unread cancels stale pending progress for that book,
-   awaits Komga, refreshes the row, and shows a dedicated success/error toast.
+   awaits the active provider, refreshes the row, and shows a dedicated
+   success/error toast.
+10. EPUB checkpoints carry Kavita-compatible XPath `bookScrollId` locators. The
+    initial locator restore is not a settled reading event and must not write.
 
 Reader layout invariants:
 
@@ -148,10 +171,14 @@ Reader layout invariants:
   viewport center, to avoid skipping short pages.
 - Opening a vertical or RTL reader must not accidentally write the last page.
 - Page preloading currently keeps two pages behind and six pages ahead.
+- EPUB reader edge taps paginate only in paged mode; scrolling-mode taps only
+  toggle dark chrome. Server HTML is sanitized and may load only same-origin
+  resources through the `tsundoku-resource` scheme.
 
 ## Current implemented feature set
 
-- Multiple Komga profiles with synchronizable Keychain API keys.
+- Mixed Komga and Kavita profiles with provider-specific synchronizable Keychain
+  credentials and backward migration of existing profiles to Komga.
 - Trusted HTTPS, with narrowly restricted LAN-only HTTP support.
 - Home with Continue Reading, recently updated, history, and downloads.
 - Library selection including All Libraries and a per-server default library.
@@ -162,10 +189,13 @@ Reader layout invariants:
 - Spreads, cover-alone handling, wide-page splitting, border crop, pinch and
   double-tap zoom, brightness, bookmarks, slider, keyboard controls, cross-book
   navigation, realtime page number, loading progress, and prefetch.
-- Komga progress write-back, cross-device resume through Komga, offline durable
-  queue, exit/background flush, and sync-problem UI.
-- Manual volume/chapter Mark Read and Mark Unread with Komga acknowledgement.
-- Background rendered-page downloads with storage controls.
+- Kavita catalog/search/covers/collections/reading lists, image/PDF page APIs,
+  progress/adjacency, and paged/scrolling EPUB with TOC, typography, bookmarks,
+  precise resume, and controlled external links.
+- Provider-neutral progress write-back, cross-device resume, durable queue,
+  manual read/unread acknowledgement, exit/background flush, and sync-problem UI.
+- Background image/PDF page and prepared EPUB spine/resource packages with
+  storage controls and resumable task descriptors.
 - AniList implicit OAuth and MAL PKCE scaffolding, matching/link UI, and queued
   outbound tracker updates.
 
@@ -258,7 +288,10 @@ session was expired when last checked; command-line upload does not depend on it
 - Live AniList/MAL end-to-end syncing and token expiry behavior remain deferred.
 - CloudKit entitlements and local configuration are verified, but the production
   schema was not recently audited in CloudKit Console because the web session
-  expired. Komga progress does not depend on CloudKit.
+  expired. Content-server progress does not depend on CloudKit.
+- The live Kavita account supplied for build 20 contained EPUBs only. Archive
+  image and PDF request construction is tested, but needs a live-format pass when
+  representative content becomes available.
 - Physical-device background transfer relaunch, force-quit behavior, and long
   offline sessions still need more testing.
 - Continue profiling 500-page books for memory growth and stale image requests.
@@ -274,7 +307,8 @@ session was expired when last checked; command-line upload does not depend on it
 - Keep changes scoped and preserve cached/offline behavior.
 - Add or update tests for pure policies, page math, and state transitions.
 - Verify both iPhone and iPad layouts when navigation or reader chrome changes.
-- Verify Komga write-back rather than assuming a local row update means success.
+- Verify active-provider write-back rather than assuming a local row update
+  means success.
 - Do not claim a TestFlight build is available until upload succeeds; distinguish
   “processing” from “ready to install.”
 - Update this file when architecture, build numbers, validation status, or major

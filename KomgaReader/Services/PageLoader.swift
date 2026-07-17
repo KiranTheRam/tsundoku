@@ -15,10 +15,12 @@ actor PageLoader {
     }
 
     func data(
-        for key: PageKey,
-        client: KomgaClient,
+        for book: Book,
+        zeroBasedPage: Int,
+        client: ServerClient,
         progress: @escaping ProgressHandler = { _ in }
     ) async throws -> Data {
+        let key = PageKey(book: book.key, index: zeroBasedPage)
         let cacheKey = key.id as NSString
         if let cached = memory.object(forKey: cacheKey) {
             progress(1)
@@ -38,11 +40,7 @@ actor PageLoader {
             progress(1)
             return data
         }
-        var request = try await client.authenticatedRequest(
-            path: "api/v1/books/\(key.book.remoteID)/pages/\(key.index)",
-            queryItems: [.init(name: "zero_based", value: "true")],
-            accept: "image/*"
-        )
+        var request = try await client.pageRequest(book: book, zeroBasedPage: zeroBasedPage)
         request.timeoutInterval = 90
         let data = try await transfer.data(for: request, progress: progress)
         try? data.write(to: disk, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
@@ -139,11 +137,11 @@ private final class PageTransferSession: NSObject, URLSessionDownloadDelegate, @
         guard let job = removeJob(for: downloadTask.taskIdentifier) else { return }
         do {
             guard let response = downloadTask.response as? HTTPURLResponse else {
-                throw KomgaClientError.invalidResponse
+                throw ServerClientError.unsupported("The page server returned an invalid response.")
             }
             guard (200..<300).contains(response.statusCode) else {
                 let message = HTTPURLResponse.localizedString(forStatusCode: response.statusCode)
-                throw KomgaClientError.server(status: response.statusCode, message: message)
+                throw ServerClientError.unsupported("Page request failed (\(response.statusCode)): \(message)")
             }
             // The system removes this temporary file after the delegate returns,
             // so the page must own its bytes rather than memory-map the URL.

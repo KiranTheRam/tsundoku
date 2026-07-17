@@ -48,9 +48,9 @@ struct ProgressSyncToast: View {
             }
         case .succeeded:
             switch notice.operation {
-            case .progress: "Progress saved to Komga"
-            case .markRead: "Marked read in Komga"
-            case .markUnread: "Marked unread in Komga"
+            case .progress: "Progress saved to \(notice.providerName)"
+            case .markRead: "Marked read in \(notice.providerName)"
+            case .markUnread: "Marked unread in \(notice.providerName)"
             }
         case .failed:
             switch notice.operation {

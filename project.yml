@@ -10,7 +10,7 @@ settings:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "19"
+    CURRENT_PROJECT_VERSION: "20"
     GENERATE_INFOPLIST_FILE: YES
     DEVELOPMENT_TEAM: "$(PERSONAL_DEVELOPMENT_TEAM)"
     ANILIST_CLIENT_ID: "$(PERSONAL_ANILIST_CLIENT_ID)"
@@ -35,7 +35,7 @@ targets:
     info:
       path: KomgaReader/Resources/Info.plist
       properties:
-        CFBundleDisplayName: Komga Reader
+        CFBundleDisplayName: Tsundoku
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         UIApplicationSceneManifest:
@@ -49,7 +49,7 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        NSLocalNetworkUsageDescription: Komga Reader connects directly to your Komga server to browse and read your library.
+        NSLocalNetworkUsageDescription: Tsundoku connects directly to your Komga or Kavita server to browse and read your library.
         AniListClientID: "$(ANILIST_CLIENT_ID)"
         MALClientID: "$(MAL_CLIENT_ID)"
         NSAppTransportSecurity:
@@ -95,5 +95,8 @@ schemes:
         KomgaReader: all
         KomgaReaderTests: [test]
     test:
+      environmentVariables:
+        KAVITA_LIVE_URL: "$(KAVITA_LIVE_URL)"
+        KAVITA_LIVE_AUTH_KEY: "$(KAVITA_LIVE_AUTH_KEY)"
       targets:
         - KomgaReaderTests

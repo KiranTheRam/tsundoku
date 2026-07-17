@@ -17,7 +17,7 @@ struct SearchView: View {
     var body: some View {
         ScrollView {
             if query.isEmpty {
-                ContentUnavailableView("Search Komga", systemImage: "magnifyingglass", description: Text("Search titles, authors, tags, and metadata across the active server."))
+                ContentUnavailableView("Search Tsundoku", systemImage: "magnifyingglass", description: Text("Search titles and metadata across the active server."))
                     .frame(minHeight: 400)
             } else if isSearching {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 300)
@@ -32,7 +32,7 @@ struct SearchView: View {
             text: $query,
             isPresented: $isSearchPresented,
             placement: .navigationBarDrawer(displayMode: .always),
-            prompt: "Search your Komga library"
+            prompt: "Search your library"
         )
         .searchFocused($isSearchFocused)
         .task(id: activationID) {

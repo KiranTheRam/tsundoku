@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import SwiftData
 
 @Model final class ServerProfileRecord {
@@ -8,21 +9,31 @@ import SwiftData
     var userID: String = ""
     var username: String = ""
     var isActive: Bool = false
+    var providerRaw: String = ServerKind.komga.rawValue
     var modifiedAt: Date = Date()
 
-    init(profile: KomgaServerProfile) {
+    init(profile: ServerProfile) {
         id = profile.id.description
         name = profile.name
         baseURL = profile.baseURL.absoluteString
         userID = profile.userID
         username = profile.username
         isActive = profile.isActive
+        providerRaw = profile.kind.rawValue
         modifiedAt = .now
     }
 
-    var value: KomgaServerProfile? {
+    var value: ServerProfile? {
         guard let serverID = ServerID(string: id), let url = URL(string: baseURL) else { return nil }
-        return KomgaServerProfile(id: serverID, name: name, baseURL: url, userID: userID, username: username, isActive: isActive)
+        return ServerProfile(
+            id: serverID,
+            name: name,
+            baseURL: url,
+            userID: userID,
+            username: username,
+            isActive: isActive,
+            kind: ServerKind(rawValue: providerRaw) ?? .komga
+        )
     }
 }
 
@@ -46,6 +57,7 @@ import SwiftData
     var serverID: String = ""
     var bookID: String = ""
     var page: Int = 0
+    var locator: String?
     var title: String = ""
     var createdAt: Date = Date()
 
@@ -54,6 +66,16 @@ import SwiftData
         serverID = key.book.serverID.description
         bookID = key.book.remoteID
         page = key.index
+        self.title = title
+    }
+
+    init(book: BookKey, page: Int, locator: String, title: String) {
+        let locatorID = SHA256.hash(data: Data(locator.utf8)).map { String(format: "%02x", $0) }.joined()
+        id = "\(book.id):epub:\(page):\(locatorID)"
+        serverID = book.serverID.description
+        bookID = book.remoteID
+        self.page = page
+        self.locator = locator
         self.title = title
     }
 }
@@ -142,6 +164,7 @@ enum DownloadState: String, Codable, CaseIterable {
     var seriesTitle: String = ""
     var bookTitle: String = ""
     var fileHash: String = ""
+    var contentKindRaw: String = BookContentKind.images.rawValue
     var pageCount: Int = 0
     var completedPages: Int = 0
     var sizeBytes: Int64 = 0
@@ -156,12 +179,19 @@ enum DownloadState: String, Codable, CaseIterable {
         self.seriesTitle = seriesTitle
         bookTitle = book.displayTitle
         fileHash = book.fileHash
+        contentKindRaw = book.contentKind.rawValue
         pageCount = book.pageCount
     }
 
     var state: DownloadState {
         get { DownloadState(rawValue: stateRaw) ?? .failed }
         set { stateRaw = newValue.rawValue }
+    }
+
+
+    var contentKind: BookContentKind {
+        get { BookContentKind(rawValue: contentKindRaw) ?? .images }
+        set { contentKindRaw = newValue.rawValue }
     }
 }
 

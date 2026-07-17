@@ -90,12 +90,16 @@ struct SeriesDetailView: View {
         .fullScreenCover(item: $selectedBook, onDismiss: {
             Task { await load() }
         }) { book in
-            ReaderScreen(
-                book: book,
-                seriesTitle: series.title,
-                seriesReadingDirection: series.readingDirection,
-                seriesTags: series.tags
-            )
+            if book.contentKind == .epub {
+                EPUBReaderScreen(book: book, seriesTitle: series.title)
+            } else {
+                ReaderScreen(
+                    book: book,
+                    seriesTitle: series.title,
+                    seriesReadingDirection: series.readingDirection,
+                    seriesTags: series.tags
+                )
+            }
         }
         .sheet(isPresented: $showsTrackerLink) { TrackerLinkView(series: series) }
         .alert("Series error", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
@@ -127,7 +131,7 @@ struct SeriesDetailView: View {
     private func download(_ book: Book) async {
         guard let client = appState.activeClient else { return }
         do {
-            let pages = try await client.pages(bookID: book.key.remoteID)
+            let pages = book.contentKind == .epub ? [] : try await client.pages(book: book)
             try await appState.downloads.start(book: book, pages: pages, seriesTitle: series.title, client: client)
         } catch { errorMessage = error.localizedDescription }
     }
@@ -212,7 +216,7 @@ private struct BookRow: View {
                 Text(book.displayTitle).foregroundStyle(.primary)
                 HStack {
                     Text("#\(book.number)")
-                    Text("\(book.pageCount) pages")
+                    Text("\(book.pageCount) \(book.contentKind == .epub ? "spines" : "pages")")
                     Text(ByteCountFormatter.string(fromByteCount: book.sizeBytes, countStyle: .file))
                 }
                 .font(.caption).foregroundStyle(.secondary)

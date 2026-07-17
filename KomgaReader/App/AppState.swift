@@ -24,9 +24,9 @@ final class AppState {
 
     private let defaults: UserDefaults
 
-    private(set) var profiles: [KomgaServerProfile] = []
-    private(set) var activeProfile: KomgaServerProfile?
-    private(set) var activeClient: KomgaClient?
+    private(set) var profiles: [ServerProfile] = []
+    private(set) var activeProfile: ServerProfile?
+    private(set) var activeClient: ServerClient?
     private(set) var posterCacheRevision = 0
     private(set) var cloudSyncStatus: CloudSyncStatus = .checking
     var startupError: String?
@@ -45,7 +45,7 @@ final class AppState {
         progress = ProgressCoordinator(modelContainer: modelContainer)
         downloads = DownloadManager(modelContainer: modelContainer)
         progress.onAcknowledged = { [weak trackers] checkpoint in
-            Task { await trackers?.komgaDidAcknowledge(checkpoint) }
+            Task { await trackers?.serverDidAcknowledge(checkpoint) }
         }
         loadProfiles()
         if !Self.isRunningUnitTests {
@@ -91,44 +91,111 @@ final class AppState {
         }
     }
 
-    func addServer(name: String, urlInput: String, apiKey: String?, email: String?, password: String?) async throws {
-        let baseURL = try KomgaURLValidator.validate(urlInput)
-        let provisional = KomgaServerProfile(id: ServerID(), name: name.isEmpty ? (baseURL.host ?? "Komga") : name, baseURL: baseURL, userID: "", username: email ?? "", isActive: true)
+    func addServer(
+        kind: ServerKind = .komga,
+        name: String,
+        urlInput: String,
+        apiKey: String?,
+        email: String?,
+        password: String?
+    ) async throws {
         let resolvedKey: String
-        let user: KomgaUserDTO
+        var profile: ServerProfile
+        switch kind {
+        case .komga:
+            let baseURL = try KomgaURLValidator.validate(urlInput)
+            let provisional = ServerProfile(
+                id: ServerID(),
+                name: name.isEmpty ? (baseURL.host ?? "Komga") : name,
+                baseURL: baseURL,
+                userID: "",
+                username: email ?? "",
+                isActive: true,
+                kind: .komga
+            )
+            let user: KomgaUserDTO
+            if let apiKey, !apiKey.isEmpty {
+                let client = KomgaClient(profile: provisional, apiKey: apiKey)
+                user = try await client.currentUser()
+                resolvedKey = apiKey
+            } else {
+                guard let email, let password, !email.isEmpty, !password.isEmpty else {
+                    throw KomgaClientError.unauthorized
+                }
+                (user, resolvedKey) = try await KomgaClient.createAPIKey(
+                    baseURL: baseURL,
+                    email: email,
+                    password: password,
+                    deviceName: UIDevice.current.name
+                )
+            }
+            profile = provisional
+            profile.userID = user.id
+            profile.username = user.email
 
-        if let apiKey, !apiKey.isEmpty {
-            let client = KomgaClient(profile: provisional, apiKey: apiKey)
-            user = try await client.currentUser()
-            resolvedKey = apiKey
-        } else {
-            guard let email, let password, !email.isEmpty, !password.isEmpty else { throw KomgaClientError.unauthorized }
-            (user, resolvedKey) = try await KomgaClient.createAPIKey(baseURL: baseURL, email: email, password: password, deviceName: UIDevice.current.name)
+        case .kavita:
+            let parsed = try KavitaURLParser.parse(urlInput)
+            let key = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+                ?? parsed.pastedAuthKey
+            guard let key else { throw KavitaClientError.unauthorized }
+            let provisional = ServerProfile(
+                id: ServerID(),
+                name: name.isEmpty ? (parsed.baseURL.host ?? "Kavita") : name,
+                baseURL: parsed.baseURL,
+                userID: "",
+                username: "",
+                isActive: true,
+                kind: .kavita
+            )
+            let client = KavitaClient(
+                profile: provisional,
+                authKey: key,
+                deviceID: installationDeviceID,
+                userAgent: userAgent
+            )
+            let connection = try await client.validateConnection()
+            profile = provisional
+            profile.userID = String(connection.user.id)
+            profile.username = connection.user.username ?? connection.user.email ?? "Kavita user"
+            resolvedKey = key
         }
 
-        var profile = provisional
-        profile.userID = user.id
-        profile.username = user.email
         let context = modelContainer.mainContext
         let existing = try context.fetch(FetchDescriptor<ServerProfileRecord>())
         existing.forEach { $0.isActive = false }
         context.insert(ServerProfileRecord(profile: profile))
         try context.save()
-        try await credentials.save(resolvedKey, kind: .komgaAPIKey, account: profile.id.description)
+        try await credentials.save(resolvedKey, kind: credentialKind(for: profile.kind), account: profile.id.description)
         loadProfiles()
         await activate(profile)
     }
 
-    func activate(_ profile: KomgaServerProfile) async {
+    func activate(_ profile: ServerProfile) async {
+        activeClient = nil
         do {
-            guard let key = try await credentials.value(kind: .komgaAPIKey, account: profile.id.description) else {
-                startupError = "The API key for \(profile.name) is missing. Reconnect the server on this device."
+            guard let key = try await credentials.value(kind: credentialKind(for: profile.kind), account: profile.id.description) else {
+                startupError = "The credential for \(profile.name) is missing. Reconnect the server on this device."
                 return
             }
-            let client = KomgaClient(profile: profile, apiKey: key)
-            _ = try await client.currentUser()
+            let client: ServerClient
+            switch profile.kind {
+            case .komga:
+                let komga = KomgaClient(profile: profile, apiKey: key)
+                _ = try await komga.currentUser()
+                client = ServerClient(komga: komga, profile: profile)
+            case .kavita:
+                let kavita = KavitaClient(
+                    profile: profile,
+                    authKey: key,
+                    deviceID: installationDeviceID,
+                    userAgent: userAgent
+                )
+                _ = try await kavita.validateConnection()
+                client = ServerClient(kavita: kavita, profile: profile)
+            }
             activeClient = client
             activeProfile = profile
+            downloads.register(client)
             let context = modelContainer.mainContext
             let records = try context.fetch(FetchDescriptor<ServerProfileRecord>())
             records.forEach { $0.isActive = $0.id == profile.id.description }
@@ -145,13 +212,13 @@ final class AppState {
         }
     }
 
-    func remove(_ profile: KomgaServerProfile) async throws {
+    func remove(_ profile: ServerProfile) async throws {
         let context = modelContainer.mainContext
         let id = profile.id.description
         let descriptor = FetchDescriptor<ServerProfileRecord>(predicate: #Predicate { $0.id == id })
         try context.fetch(descriptor).forEach(context.delete)
         try context.save()
-        try await credentials.delete(kind: .komgaAPIKey, account: id)
+        try await credentials.delete(kind: credentialKind(for: profile.kind), account: id)
         defaults.removeObject(forKey: defaultLibraryKey(serverID: id))
         defaults.removeObject(forKey: cachedLibrariesKey(serverID: id))
         loadProfiles()
@@ -226,6 +293,17 @@ final class AppState {
         try? context.save()
     }
 
+    func epubReaderPreferences() -> EPUBReaderPreferences {
+        defaults.data(forKey: epubReaderPreferencesKey)
+            .flatMap { try? JSONDecoder().decode(EPUBReaderPreferences.self, from: $0) }
+            ?? EPUBReaderPreferences()
+    }
+
+    func setEPUBReaderPreferences(_ preferences: EPUBReaderPreferences) {
+        guard let data = try? JSONEncoder().encode(preferences) else { return }
+        defaults.set(data, forKey: epubReaderPreferencesKey)
+    }
+
     private func defaultLibraryKey(serverID: String) -> String {
         "defaultLibrary.\(serverID)"
     }
@@ -236,6 +314,24 @@ final class AppState {
 
     private var readerPreferencesDataKey: String { "readerPreferences.global.data" }
     private var readerPreferencesModifiedAtKey: String { "readerPreferences.global.modifiedAt" }
+    private var epubReaderPreferencesKey: String { "epubReaderPreferences.global.data" }
+
+    private var installationDeviceID: String {
+        let key = "tsundoku.installationDeviceID"
+        if let value = defaults.string(forKey: key), UUID(uuidString: value) != nil { return value }
+        let value = UUID().uuidString
+        defaults.set(value, forKey: key)
+        return value
+    }
+
+    private var userAgent: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+        return "Tsundoku-iOS/\(version)"
+    }
+
+    private func credentialKind(for serverKind: ServerKind) -> CredentialStore.Kind {
+        serverKind == .komga ? .komgaAPIKey : .kavitaAuthKey
+    }
 
     private func mirrorReaderPreferencesLocally(_ preferences: ReaderPreferences, modifiedAt: Date) {
         guard let data = try? JSONEncoder().encode(preferences) else { return }

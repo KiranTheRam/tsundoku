@@ -25,7 +25,8 @@ struct ProgressCoordinatorTests {
             username: "user@example.com",
             isActive: true
         )
-        let client = KomgaClient(profile: profile, apiKey: "test")
+        let komga = KomgaClient(profile: profile, apiKey: "test")
+        let client = ServerClient(komga: komga, profile: profile)
 
         coordinator.record(
             ReadingCheckpoint(book: book, zeroBasedPage: 293, pageCount: 353, observedAt: Date(timeIntervalSince1970: 1_000)),

@@ -8,8 +8,8 @@ enum KomgaURLValidationError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .invalidURL: "Enter a complete Komga URL."
-        case .unsupportedScheme: "Komga URLs must use HTTPS or local-network HTTP."
+        case .invalidURL: "Enter a complete server URL."
+        case .unsupportedScheme: "Server URLs must use HTTPS or local-network HTTP."
         case .publicHTTP: "Unencrypted HTTP is only allowed for private or local-network hosts."
         case .embeddedCredentials: "Do not put credentials in the server URL."
         }
@@ -45,3 +45,38 @@ enum KomgaURLValidator {
     }
 }
 
+struct KavitaConnectionInput: Equatable, Sendable {
+    let baseURL: URL
+    let pastedAuthKey: String?
+}
+
+enum KavitaURLParser {
+    static func parse(_ input: String) throws -> KavitaConnectionInput {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var components = URLComponents(string: trimmed), let host = components.host else {
+            throw KomgaURLValidationError.invalidURL
+        }
+        let pastedKey = components.queryItems?
+            .first { $0.name.caseInsensitiveCompare("apiKey") == .orderedSame }?
+            .value?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        components.query = nil
+        components.fragment = nil
+        if let apiRange = components.path.range(of: "/api/", options: [.caseInsensitive]) {
+            components.path = String(components.path[..<apiRange.lowerBound])
+        } else if components.path.lowercased().hasSuffix("/api") {
+            components.path.removeLast(4)
+        }
+        while components.path.count > 1 && components.path.hasSuffix("/") {
+            components.path.removeLast()
+        }
+        guard let candidate = components.url else { throw KomgaURLValidationError.invalidURL }
+        let validated = try KomgaURLValidator.validate(candidate.absoluteString)
+        guard validated.host == host else { throw KomgaURLValidationError.invalidURL }
+        return KavitaConnectionInput(
+            baseURL: validated,
+            pastedAuthKey: pastedKey?.isEmpty == false ? pastedKey : nil
+        )
+    }
+}
