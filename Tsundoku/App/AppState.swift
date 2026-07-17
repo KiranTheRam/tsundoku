@@ -384,6 +384,7 @@ final class AppState {
             trackers.refreshConfiguration()
             await trackers.reconcileKeychainConfiguration()
             await trackers.reconcileKeychainLinks()
+            await trackers.reconcileKeychainPromptState()
             await trackers.refreshConnections()
             await trackers.retryPending()
 

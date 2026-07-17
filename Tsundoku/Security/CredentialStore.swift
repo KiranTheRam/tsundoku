@@ -19,6 +19,7 @@ actor CredentialStore {
         case trackerSetup
         case homeState
         case trackerLinks
+        case trackerPromptState
     }
     private let service = Bundle.main.bundleIdentifier ?? "KomgaReader"
 

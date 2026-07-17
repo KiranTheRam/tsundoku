@@ -2,6 +2,11 @@ import Foundation
 import Observation
 import SwiftData
 
+enum TrackerAutomaticSetupOutcome: Equatable {
+    case noAction
+    case needsManualConfiguration([TrackerService])
+}
+
 @MainActor @Observable
 final class TrackerSyncEngine {
     private struct ClientIDs: Codable, Equatable {
@@ -55,6 +60,7 @@ final class TrackerSyncEngine {
         Task {
             await reconcileKeychainConfiguration()
             await reconcileKeychainLinks()
+            await reconcileKeychainPromptState()
             await refreshConnections()
             await retryPending()
         }
@@ -143,12 +149,16 @@ final class TrackerSyncEngine {
     func eraseSyncedConfiguration() async throws {
         try await saveKeychainConfiguration(ClientIDs(), modifiedAt: .now)
         try await saveKeychainLinks([], modifiedAt: .now)
+        let resetPromptState = TrackerPromptState(decisions: [], resetAt: .now)
+        persistPromptState(resetPromptState)
+        try await saveKeychainPromptState(resetPromptState)
         let recordID = clientIDsRecordID
         let descriptor = FetchDescriptor<PreferenceRecord>(predicate: #Predicate { $0.id == recordID })
         try container.mainContext.fetch(descriptor).forEach(container.mainContext.delete)
         try container.mainContext.save()
         defaults.removeObject(forKey: clientIDsDataKey)
         defaults.removeObject(forKey: clientIDsModifiedAtKey)
+        defaults.removeObject(forKey: promptStateDataKey)
         TrackerService.allCases.forEach { defaults.removeObject(forKey: clientIDKey(for: $0)) }
     }
 
@@ -210,6 +220,51 @@ final class TrackerSyncEngine {
         return try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate {
             $0.serverID == serverID && $0.seriesID == seriesID && $0.service == serviceRaw
         })).first?.mediaTitle
+    }
+
+    func prepareAutomaticTracking(for series: Series) async -> TrackerAutomaticSetupOutcome {
+        guard trackingAllowed(
+            serverID: series.key.serverID.description,
+            seriesID: series.key.remoteID
+        ) else { return .noAction }
+        let unlinked = connected.subtracting(linkedServices(for: series))
+            .sorted { $0.rawValue < $1.rawValue }
+        guard !unlinked.isEmpty else { return .noAction }
+
+        var uncertain: [TrackerService] = []
+        for service in unlinked {
+            do {
+                let candidates = try await search(service, title: series.title)
+                guard let match = TrackerMatchPolicy.confidentMatch(for: series.title, in: candidates) else {
+                    uncertain.append(service)
+                    continue
+                }
+                try link(
+                    series: series,
+                    service: service,
+                    media: match,
+                    rule: .bookNumber(offset: 0)
+                )
+            } catch {
+                // A temporary tracker or network error is retried on a future
+                // series refresh and must not consume the one-time prompt.
+            }
+        }
+
+        guard !uncertain.isEmpty else { return .noAction }
+        let seriesID = series.key.id
+        var state = localPromptState()
+        guard !state.decisions.contains(where: { $0.seriesID == seriesID }) else { return .noAction }
+        state = TrackerPromptSyncPolicy.merge(
+            state,
+            TrackerPromptState(
+                decisions: [TrackerPromptDecision(seriesID: seriesID, handledAt: .now)],
+                resetAt: nil
+            )
+        )
+        persistPromptState(state)
+        Task { try? await saveKeychainPromptState(state) }
+        return .needsManualConfiguration(uncertain)
     }
 
     /// Reconciles tracker progress from the latest cached server state. This
@@ -288,6 +343,7 @@ final class TrackerSyncEngine {
         })).first,
               let completedBook = try? JSONDecoder().decode(Book.self, from: cached.payload) else { return }
         let seriesID = completedBook.seriesKey.remoteID
+        guard trackingAllowed(serverID: serverID, seriesID: seriesID) else { return }
         let links = (try? context.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate { $0.serverID == serverID && $0.seriesID == seriesID }))) ?? []
         let cachedBooks = (try? context.fetch(FetchDescriptor<CachedBookRecord>(predicate: #Predicate { $0.serverID == serverID && $0.seriesID == seriesID }))) ?? []
         var progressBooks = cachedBooks.compactMap { try? JSONDecoder().decode(Book.self, from: $0.payload) }.map {
@@ -310,6 +366,7 @@ final class TrackerSyncEngine {
     }
 
     private func syncSeries(serverID: String, seriesID: String) async {
+        guard trackingAllowed(serverID: serverID, seriesID: seriesID) else { return }
         let context = container.mainContext
         let links = (try? context.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate {
             $0.serverID == serverID && $0.seriesID == seriesID
@@ -326,6 +383,24 @@ final class TrackerSyncEngine {
             )
         }
         await publish(progressBooks: progressBooks, links: links)
+    }
+
+    private func trackingAllowed(serverID: String, seriesID: String) -> Bool {
+        let records = (try? container.mainContext.fetch(FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate {
+            $0.serverID == serverID && $0.remoteID == seriesID
+        }))) ?? []
+        if let series = records.compactMap({ try? JSONDecoder().decode(Series.self, from: $0.payload) }).first,
+           let libraryContentType = series.libraryContentType {
+            return libraryContentType == .manga
+        }
+
+        let profile = (try? container.mainContext.fetch(FetchDescriptor<ServerProfileRecord>(predicate: #Predicate {
+            $0.id == serverID
+        })).first)?.value
+        // An older Kavita cache is ineligible until a catalog refresh proves
+        // that the library is Manga. Komga has no library-type concept here and
+        // retains its existing tracker behavior.
+        return profile?.kind != .kavita
     }
 
     private func publish(progressBooks: [TrackerBookProgress], links: [TrackerLinkRecord]) async {
@@ -418,9 +493,28 @@ final class TrackerSyncEngine {
         return try await task.value
     }
 
+    func reconcileKeychainPromptState() async {
+        let local = localPromptState()
+        do {
+            guard let value = try await credentials.value(kind: .trackerPromptState, account: "default") else {
+                guard local != .empty else { return }
+                try await saveKeychainPromptState(local)
+                return
+            }
+            guard let data = value.data(using: .utf8),
+                  let remote = try? JSONDecoder().decode(TrackerPromptState.self, from: data) else { return }
+            let merged = TrackerPromptSyncPolicy.merge(local, remote)
+            if merged != local { persistPromptState(merged) }
+            if merged != remote { try await saveKeychainPromptState(merged) }
+        } catch {
+            // Prompt suppression remains device-local until Keychain is ready.
+        }
+    }
+
     private var clientIDsRecordID: String { "trackerClientIDs.global.v1" }
     private var clientIDsDataKey: String { "trackerClientIDs.global.data" }
     private var clientIDsModifiedAtKey: String { "trackerClientIDs.global.modifiedAt" }
+    private var promptStateDataKey: String { "trackerPromptState.global.data" }
 
     private func localClientIDs() -> ClientIDs {
         defaults.data(forKey: clientIDsDataKey)
@@ -458,6 +552,23 @@ final class TrackerSyncEngine {
         let data = try JSONEncoder().encode(snapshot)
         guard let value = String(data: data, encoding: .utf8) else { return }
         try await credentials.save(value, kind: .trackerSetup, account: "default")
+    }
+
+    private func localPromptState() -> TrackerPromptState {
+        defaults.data(forKey: promptStateDataKey)
+            .flatMap { try? JSONDecoder().decode(TrackerPromptState.self, from: $0) }
+            ?? .empty
+    }
+
+    private func persistPromptState(_ state: TrackerPromptState) {
+        guard let data = try? JSONEncoder().encode(state) else { return }
+        defaults.set(data, forKey: promptStateDataKey)
+    }
+
+    private func saveKeychainPromptState(_ state: TrackerPromptState) async throws {
+        let data = try JSONEncoder().encode(state)
+        guard let value = String(data: data, encoding: .utf8) else { return }
+        try await credentials.save(value, kind: .trackerPromptState, account: "default")
     }
 
     private func linkValues() -> [LinkValue] {

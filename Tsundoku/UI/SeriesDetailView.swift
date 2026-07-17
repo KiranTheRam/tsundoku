@@ -94,7 +94,9 @@ struct SeriesDetailView: View {
                 .accessibilityIdentifier("series.togglePin")
 
                 Menu {
-                    Button("Link tracker", systemImage: "link") { showsTrackerLink = true }
+                    if series.libraryContentType != .other {
+                        Button("Tracker settings", systemImage: "link") { showsTrackerLink = true }
+                    }
                     Button("Download unread books", systemImage: "arrow.down.circle") {
                         Task { for book in books where !book.completed { await download(book) } }
                     }
@@ -125,7 +127,7 @@ struct SeriesDetailView: View {
             get: { trackerLinkReminder != nil },
             set: { if !$0 { trackerLinkReminder = nil } }
         )) {
-            Button("Link now") { showsTrackerLink = true }
+            Button("Configure") { showsTrackerLink = true }
             Button("Later", role: .cancel) {}
         } message: {
             Text(trackerLinkReminder ?? "")
@@ -143,6 +145,15 @@ struct SeriesDetailView: View {
             books = SeriesBookOrdering.sorted(try await page.content)
             cacheBooks()
             cacheSeries()
+            if books.contains(where: { $0.completed || $0.readPage != nil }) {
+                switch await appState.trackers.prepareAutomaticTracking(for: series) {
+                case .noAction:
+                    break
+                case .needsManualConfiguration(let services):
+                    let names = services.map(\.title).joined(separator: " and ")
+                    trackerLinkReminder = "Tsundoku couldn't confidently match \(series.title) on \(names). Configure the tracker match now, or choose Later and use Tracker Settings whenever you're ready."
+                }
+            }
             await appState.trackers.syncLinkedProgress(for: series)
             loadErrorMessage = nil
         } catch is CancellationError {
@@ -165,12 +176,6 @@ struct SeriesDetailView: View {
         guard let client = appState.activeClient else { return }
         if await progress.setReadStatus(book: book, read: true, client: client) {
             await load()
-            let connected = appState.trackers.connected
-            let linked = appState.trackers.linkedServices(for: series)
-            let missing = connected.subtracting(linked).map(\.title).sorted()
-            if !missing.isEmpty {
-                trackerLinkReminder = "The volume was marked read in \(client.providerName), but \(missing.joined(separator: " and ")) still needs this series linked before Tsundoku can update it."
-            }
         }
     }
 

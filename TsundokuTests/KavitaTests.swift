@@ -56,6 +56,7 @@ final class KavitaTests: XCTestCase {
         XCTAssertEqual(result.totalElements, 3)
         XCTAssertFalse(result.isLast)
         XCTAssertEqual(result.content.first?.readingDirection, "RIGHT_TO_LEFT")
+        XCTAssertEqual(result.content.first?.libraryContentType, .manga)
 
         let request = try XCTUnwrap(KavitaMockURLProtocol.requests.first { $0.url?.path == "/api/Series/all-v2" })
         let components = try XCTUnwrap(URLComponents(url: try XCTUnwrap(request.url), resolvingAgainstBaseURL: false))
@@ -69,6 +70,20 @@ final class KavitaTests: XCTestCase {
         XCTAssertEqual(statements.first?["field"] as? Int, 19)
         XCTAssertEqual(statements.first?["comparison"] as? Int, 0)
         XCTAssertEqual(statements.first?["value"] as? String, "2")
+    }
+
+    func testKavitaLibraryTypeControlsTrackerEligibility() throws {
+        let manga = try JSONDecoder.kavita.decode(
+            KavitaLibraryDTO.self,
+            from: Data(#"{"id":1,"name":"Manga","type":0}"#.utf8)
+        )
+        let books = try JSONDecoder.kavita.decode(
+            KavitaLibraryDTO.self,
+            from: Data(#"{"id":2,"name":"Books","type":2}"#.utf8)
+        )
+
+        XCTAssertEqual(manga.domain.contentType, .manga)
+        XCTAssertEqual(books.domain.contentType, .other)
     }
 
     func testConnectionRejectsOldKavita() async throws {

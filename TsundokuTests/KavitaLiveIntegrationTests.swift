@@ -47,6 +47,8 @@ final class KavitaLiveIntegrationTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(connection.version, KavitaClient.minimumVersion)
         let libraries = try await client.libraries()
         XCTAssertFalse(libraries.isEmpty)
+        XCTAssertTrue(libraries.contains { $0.contentType == .manga })
+        XCTAssertTrue(libraries.contains { $0.contentType == .other })
         let testLibrary = libraries.first(where: { $0.name.localizedCaseInsensitiveContains("light novel") })
             ?? libraries.first
         let page = try await client.series(page: 0, pageSize: 10, libraryID: testLibrary?.id)
@@ -64,6 +66,7 @@ final class KavitaLiveIntegrationTests: XCTestCase {
         if let volumeSeries = volumeSearch.content.first(where: {
             $0.title.caseInsensitiveCompare("We Never Learn") == .orderedSame
         }) {
+            XCTAssertEqual(volumeSeries.libraryContentType, .manga)
             let volumeBooks = try await client.books(seriesID: volumeSeries.key.remoteID).content
             XCTAssertEqual(volumeBooks.first?.displayTitle, "Volume 1")
             XCTAssertEqual(volumeBooks.first?.number, "1")
@@ -80,6 +83,7 @@ final class KavitaLiveIntegrationTests: XCTestCase {
             XCTFail("The live whole-volume naming fixture was unavailable.")
         }
         if let comicLibrary = libraries.first(where: { $0.name.localizedCaseInsensitiveContains("comics") }) {
+            XCTAssertEqual(comicLibrary.contentType, .other)
             let comicSeries = try await client.series(page: 0, pageSize: 10, libraryID: comicLibrary.id).content
             var comicBook: Book?
             for candidate in comicSeries where comicBook == nil {

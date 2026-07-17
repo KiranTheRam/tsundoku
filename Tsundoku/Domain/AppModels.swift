@@ -52,10 +52,28 @@ struct ServerProfile: Hashable, Codable, Sendable, Identifiable {
     }
 }
 
+enum LibraryContentType: String, Codable, Hashable, Sendable {
+    case manga
+    case other
+}
+
 struct Library: Hashable, Codable, Sendable, Identifiable {
     let id: String
     let name: String
     let unavailable: Bool
+    let contentType: LibraryContentType?
+
+    init(
+        id: String,
+        name: String,
+        unavailable: Bool,
+        contentType: LibraryContentType? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.unavailable = unavailable
+        self.contentType = contentType
+    }
 }
 
 struct CatalogCollection: Hashable, Codable, Sendable, Identifiable {
@@ -126,10 +144,41 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
     let booksReadCount: Int
     let booksInProgressCount: Int
     let lastModified: Date?
+    let libraryContentType: LibraryContentType?
 
     var id: String { key.id }
     var unreadCount: Int { max(0, booksCount - booksReadCount) }
     var progress: Double { booksCount == 0 ? 0 : Double(booksReadCount) / Double(booksCount) }
+
+    init(
+        key: SeriesKey,
+        libraryID: String,
+        title: String,
+        summary: String,
+        status: String,
+        readingDirection: String,
+        genres: [String],
+        tags: [String],
+        booksCount: Int,
+        booksReadCount: Int,
+        booksInProgressCount: Int,
+        lastModified: Date?,
+        libraryContentType: LibraryContentType? = nil
+    ) {
+        self.key = key
+        self.libraryID = libraryID
+        self.title = title
+        self.summary = summary
+        self.status = status
+        self.readingDirection = readingDirection
+        self.genres = genres
+        self.tags = tags
+        self.booksCount = booksCount
+        self.booksReadCount = booksReadCount
+        self.booksInProgressCount = booksInProgressCount
+        self.lastModified = lastModified
+        self.libraryContentType = libraryContentType
+    }
 }
 
 struct Book: Hashable, Codable, Sendable, Identifiable {

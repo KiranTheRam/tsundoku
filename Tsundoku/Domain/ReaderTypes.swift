@@ -136,6 +136,82 @@ struct TrackerProgressUpdate: Equatable, Sendable {
     let completed: Bool
 }
 
+enum TrackerMatchPolicy {
+    static func confidentMatch(
+        for seriesTitle: String,
+        in candidates: [TrackerMedia]
+    ) -> TrackerMedia? {
+        let query = normalized(seriesTitle)
+        guard !query.isEmpty else { return nil }
+
+        let scored = candidates.map { candidate in
+            let titles = [candidate.title, candidate.alternateTitle].compactMap { $0 }
+            let values = titles.map { similarity(query, normalized($0)) }
+            return (candidate, values.max() ?? 0)
+        }
+        .sorted {
+            if $0.1 == $1.1 { return $0.0.id < $1.0.id }
+            return $0.1 > $1.1
+        }
+
+        guard let best = scored.first else { return nil }
+        let runnerUp = scored.dropFirst().first?.1 ?? 0
+        if best.1 == 1 { return runnerUp < 1 ? best.0 : nil }
+        guard best.1 >= 0.82, best.1 - runnerUp >= 0.15 else { return nil }
+        return best.0
+    }
+
+    private static func normalized(_ title: String) -> String {
+        let folded = title
+            .replacingOccurrences(of: "&", with: " and ")
+            .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
+        let scalars = folded.unicodeScalars.map { scalar -> Character in
+            CharacterSet.alphanumerics.contains(scalar) ? Character(String(scalar)) : " "
+        }
+        return String(scalars)
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+    }
+
+    private static func similarity(_ lhs: String, _ rhs: String) -> Double {
+        guard !lhs.isEmpty, !rhs.isEmpty else { return 0 }
+        if lhs == rhs { return 1 }
+        let left = Set(lhs.split(separator: " ").map(String.init))
+        let right = Set(rhs.split(separator: " ").map(String.init))
+        guard !left.isEmpty, !right.isEmpty else { return 0 }
+        let overlap = left.intersection(right).count
+        return (2 * Double(overlap)) / Double(left.count + right.count)
+    }
+}
+
+struct TrackerPromptDecision: Codable, Equatable, Hashable, Sendable {
+    let seriesID: String
+    let handledAt: Date
+}
+
+struct TrackerPromptState: Codable, Equatable, Sendable {
+    let decisions: [TrackerPromptDecision]
+    let resetAt: Date?
+
+    static let empty = TrackerPromptState(decisions: [], resetAt: nil)
+}
+
+enum TrackerPromptSyncPolicy {
+    static func merge(_ lhs: TrackerPromptState, _ rhs: TrackerPromptState) -> TrackerPromptState {
+        let resetAt = [lhs.resetAt, rhs.resetAt].compactMap { $0 }.max()
+        var newest: [String: TrackerPromptDecision] = [:]
+        for decision in lhs.decisions + rhs.decisions
+            where decision.handledAt > (resetAt ?? .distantPast)
+            && (newest[decision.seriesID]?.handledAt ?? .distantPast) < decision.handledAt {
+            newest[decision.seriesID] = decision
+        }
+        return TrackerPromptState(
+            decisions: newest.values.sorted { $0.seriesID < $1.seriesID },
+            resetAt: resetAt
+        )
+    }
+}
+
 enum TrackerProgressCalculator {
     static func update(
         rule: TrackerProgressRule,

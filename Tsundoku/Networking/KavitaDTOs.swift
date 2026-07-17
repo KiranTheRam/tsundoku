@@ -16,7 +16,12 @@ struct KavitaLibraryDTO: Decodable, Sendable {
     let type: Int
 
     var domain: Library {
-        Library(id: String(id), name: name ?? "Library \(id)", unavailable: false)
+        Library(
+            id: String(id),
+            name: name ?? "Library \(id)",
+            unavailable: false,
+            contentType: type == KavitaLibraryType.manga.rawValue ? .manga : .other
+        )
     }
 }
 
@@ -52,7 +57,8 @@ struct KavitaSeriesDTO: Decodable, Sendable {
             booksCount: totalCount,
             booksReadCount: readCount,
             booksInProgressCount: inProgress,
-            lastModified: lastChapterAddedUtc
+            lastModified: lastChapterAddedUtc,
+            libraryContentType: libraryType == KavitaLibraryType.manga.rawValue ? .manga : .other
         )
     }
 }
