@@ -1,0 +1,253 @@
+import SwiftData
+import SwiftUI
+
+struct SettingsView: View {
+    private static let allLibraries = "__all_libraries__"
+
+    @Environment(AppState.self) private var appState
+    @Query private var pending: [PendingProgressRecord]
+    @State private var showsConnection = false
+    @State private var removeCandidate: KomgaServerProfile?
+    @State private var libraries: [Library] = []
+    @State private var defaultLibrarySelection = Self.allLibraries
+    @State private var libraryLoadError: String?
+    @State private var isRefreshingArtwork = false
+    @AppStorage("downloadsWiFiOnly") private var downloadsWiFiOnly = false
+    @AppStorage("iPadNavigationPlacement") private var iPadNavigationPlacement = AppNavigationPlacement.bottom.rawValue
+
+    var body: some View {
+        Form {
+            Section("Komga servers") {
+                ForEach(appState.profiles) { profile in
+                    Button { Task { await appState.activate(profile) } } label: {
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(profile.name).foregroundStyle(.primary)
+                                Text(profile.baseURL.absoluteString).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if profile.id == appState.activeProfile?.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint) }
+                        }
+                    }
+                    .swipeActions {
+                        Button("Remove", systemImage: "trash", role: .destructive) { removeCandidate = profile }
+                    }
+                }
+                Button("Add Komga server", systemImage: "plus") { showsConnection = true }
+            }
+
+            Section("Library") {
+                Picker("Default library", selection: $defaultLibrarySelection) {
+                    Text("All Libraries").tag(Self.allLibraries)
+                    ForEach(libraries.filter { !$0.unavailable }) { library in
+                        Text(library.name).tag(library.id)
+                    }
+                }
+                .disabled(appState.activeProfile == nil)
+                .accessibilityIdentifier("settings.defaultLibrary")
+
+                Text("Home and Library open with this selection. You can still switch libraries from the Library screen.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+
+                if let libraryLoadError, libraries.isEmpty {
+                    Label(libraryLoadError, systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                }
+            }
+
+            Section("Synchronization") {
+                LabeledContent("Komga progress", value: "Source of truth")
+                LabeledContent("iCloud metadata") {
+                    Label(cloudStatusTitle, systemImage: cloudStatusSymbol)
+                        .foregroundStyle(cloudStatusColor)
+                }
+                NavigationLink { SyncProblemsView() } label: {
+                    LabeledContent("Sync problems", value: "\(pending.filter { $0.lastError != nil }.count)")
+                }
+                NavigationLink { TrackerSettingsView() } label: {
+                    Label("AniList & MyAnimeList", systemImage: "arrow.triangle.2.circlepath")
+                }
+            }
+
+            Section("iPad Navigation") {
+                Picker("Navigation bar position", selection: $iPadNavigationPlacement) {
+                    ForEach(AppNavigationPlacement.allCases) { placement in
+                        Text(placement.title).tag(placement.rawValue)
+                    }
+                }
+                NavigationLink {
+                    AppNavigationOrderView()
+                } label: {
+                    Label("Customize button order", systemImage: "arrow.up.arrow.down")
+                }
+                Text("The same Reader Dock is used at the top or bottom. Library catalog options join the dock while Library is selected, and Search remains a separate action.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Storage") {
+                Toggle("Downloads on Wi-Fi only", isOn: $downloadsWiFiOnly)
+                LabeledContent("Catalog cache", value: "On")
+                LabeledContent("Downloads", value: "Device only")
+                Button {
+                    Task { await refreshCoverArtwork() }
+                } label: {
+                    if isRefreshingArtwork {
+                        Label("Refreshing cover artwork…", systemImage: "arrow.clockwise")
+                    } else {
+                        Label("Refresh cover artwork", systemImage: "arrow.clockwise")
+                    }
+                }
+                .disabled(isRefreshingArtwork || appState.activeClient == nil)
+                .accessibilityIdentifier("settings.refreshCoverArtwork")
+                Text("Clears cached covers and fetches the current artwork from Komga. Downloads and reading data are not removed.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Text("Downloaded pages use complete file protection, are excluded from backup, and remain on this device.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+
+            Section("About") {
+                LabeledContent("Requires", value: "iOS 26 · Komga 1.25+")
+                Text("HTTP is allowed only for local addresses. Local HTTP exposes credentials and reading activity to the LAN; use HTTPS when possible.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("Settings")
+        .task(id: libraryTaskID) {
+            async let librariesTask: Void = loadLibraries()
+            async let cloudTask: Void = appState.refreshCloudSyncStatus()
+            _ = await (librariesTask, cloudTask)
+        }
+        .onChange(of: defaultLibrarySelection) { _, selection in
+            guard let serverID = appState.activeProfile?.id else { return }
+            appState.setDefaultLibraryID(selection == Self.allLibraries ? nil : selection, for: serverID)
+        }
+        .sheet(isPresented: $showsConnection) { NavigationStack { ConnectionView() } }
+        .confirmationDialog("Remove this server?", isPresented: Binding(get: { removeCandidate != nil }, set: { if !$0 { removeCandidate = nil } }), titleVisibility: .visible) {
+            Button("Remove", role: .destructive) {
+                guard let profile = removeCandidate else { return }
+                Task { try? await appState.remove(profile); removeCandidate = nil }
+            }
+            Button("Cancel", role: .cancel) { removeCandidate = nil }
+        }
+    }
+
+    private var libraryTaskID: String {
+        "\(appState.activeProfile?.id.description ?? "none"):\(appState.activeClient == nil ? "pending" : "ready")"
+    }
+
+    private var cloudStatusTitle: String {
+        switch appState.cloudSyncStatus {
+        case .checking: "Checking…"
+        case .available: "Available"
+        case .noAccount: "Sign in to iCloud"
+        case .restricted: "Restricted"
+        case .temporarilyUnavailable: "Temporarily unavailable"
+        case .failed: "Unavailable"
+        }
+    }
+
+    private var cloudStatusSymbol: String {
+        switch appState.cloudSyncStatus {
+        case .checking: "arrow.triangle.2.circlepath.icloud"
+        case .available: "checkmark.icloud.fill"
+        case .noAccount, .restricted, .temporarilyUnavailable, .failed: "exclamationmark.icloud"
+        }
+    }
+
+    private var cloudStatusColor: Color {
+        appState.cloudSyncStatus == .available ? .green : .secondary
+    }
+
+    private func refreshCoverArtwork() async {
+        guard !isRefreshingArtwork else { return }
+        isRefreshingArtwork = true
+        await appState.refreshPosterArtwork()
+        isRefreshingArtwork = false
+    }
+
+    private func loadLibraries() async {
+        guard let profile = appState.activeProfile else {
+            libraries = []
+            defaultLibrarySelection = Self.allLibraries
+            return
+        }
+
+        libraries = appState.cachedLibraries(for: profile.id)
+        defaultLibrarySelection = appState.defaultLibraryID(for: profile.id) ?? Self.allLibraries
+        libraryLoadError = nil
+
+        guard let client = appState.activeClient else { return }
+        do {
+            let refreshed = try await client.libraries()
+            libraries = refreshed
+            appState.cacheLibraries(refreshed, for: profile.id)
+            if defaultLibrarySelection != Self.allLibraries,
+               !refreshed.contains(where: { $0.id == defaultLibrarySelection && !$0.unavailable }) {
+                defaultLibrarySelection = Self.allLibraries
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            libraryLoadError = error.localizedDescription
+        }
+    }
+}
+
+private struct AppNavigationOrderView: View {
+    @AppStorage("iPadNavigationOrder") private var storedOrder = AppNavigationPreferences.encodeOrder(AppNavigationPreferences.defaultOrder)
+    @State private var order: [AppDestination] = AppNavigationPreferences.defaultOrder
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(order) { destination in
+                    Label(destination.title, systemImage: destination.symbol)
+                }
+                .onMove { indices, destination in
+                    order.move(fromOffsets: indices, toOffset: destination)
+                    storedOrder = AppNavigationPreferences.encodeOrder(order)
+                }
+            } footer: {
+                Text("Drag destinations into your preferred order. Search is always kept separate at the end of the bar.")
+            }
+        }
+        .navigationTitle("Button Order")
+        .toolbar { EditButton() }
+        .onAppear { order = AppNavigationPreferences.decodeOrder(storedOrder) }
+    }
+}
+
+struct SyncProblemsView: View {
+    @Environment(AppState.self) private var appState
+    @Query(sort: \PendingProgressRecord.nextAttemptAt) private var pending: [PendingProgressRecord]
+
+    var body: some View {
+        List {
+            if pending.isEmpty {
+                ContentUnavailableView("Everything is synced", systemImage: "checkmark.icloud")
+            } else {
+                ForEach(pending) { item in
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Book \(item.bookID)").font(.headline)
+                        Text(item.lastError ?? "Waiting to sync")
+                            .foregroundStyle(item.lastError == nil ? Color.secondary : Color.red)
+                        Text("Attempt \(item.attempts + 1) · next \(item.nextAttemptAt.formatted(.relative(presentation: .named)))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Sync Problems")
+        .toolbar {
+            Button("Retry All") {
+                guard let client = appState.activeClient else { return }
+                Task { await appState.progress.retryAll(client: client) }
+            }
+            .disabled(pending.isEmpty)
+        }
+    }
+}

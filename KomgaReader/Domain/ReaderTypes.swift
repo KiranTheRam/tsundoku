@@ -1,0 +1,159 @@
+import Foundation
+
+enum PagedDirection: String, Codable, CaseIterable, Sendable, Identifiable {
+    case leftToRight
+    case rightToLeft
+
+    var id: String { rawValue }
+    var title: String { self == .leftToRight ? "Left to right" : "Right to left" }
+}
+
+enum ReaderMode: String, Codable, CaseIterable, Sendable, Identifiable {
+    case pagedLeftToRight
+    case pagedRightToLeft
+    case verticalContinuous
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .pagedLeftToRight: "Paged · Left to right"
+        case .pagedRightToLeft: "Paged · Right to left"
+        case .verticalContinuous: "Vertical continuous"
+        }
+    }
+
+    var direction: PagedDirection? {
+        switch self {
+        case .pagedLeftToRight: .leftToRight
+        case .pagedRightToLeft: .rightToLeft
+        case .verticalContinuous: nil
+        }
+    }
+}
+
+enum SpreadMode: String, Codable, CaseIterable, Sendable, Identifiable {
+    case automatic
+    case single
+    case double
+    var id: String { rawValue }
+}
+
+enum WidePagePolicy: String, Codable, CaseIterable, Sendable, Identifiable {
+    case fit
+    case split
+    var id: String { rawValue }
+}
+
+enum CropPolicy: String, Codable, CaseIterable, Sendable, Identifiable {
+    case none
+    case automatic
+    var id: String { rawValue }
+}
+
+struct ReaderPreferences: Codable, Hashable, Sendable {
+    var mode: ReaderMode
+    var spreadMode: SpreadMode
+    var widePagePolicy: WidePagePolicy
+    var cropPolicy: CropPolicy
+    var pageGap: Double
+    var showsStatusBar: Bool
+    var keepsCoverSingle: Bool
+    var brightness: Double
+
+    init(
+        mode: ReaderMode = .pagedRightToLeft,
+        spreadMode: SpreadMode = .automatic,
+        widePagePolicy: WidePagePolicy = .split,
+        cropPolicy: CropPolicy = .none,
+        pageGap: Double = 8,
+        showsStatusBar: Bool = false,
+        keepsCoverSingle: Bool = true,
+        brightness: Double = 1
+    ) {
+        self.mode = mode
+        self.spreadMode = spreadMode
+        self.widePagePolicy = widePagePolicy
+        self.cropPolicy = cropPolicy
+        self.pageGap = pageGap
+        self.showsStatusBar = showsStatusBar
+        self.keepsCoverSingle = keepsCoverSingle
+        self.brightness = brightness
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        mode = try values.decodeIfPresent(ReaderMode.self, forKey: .mode) ?? .pagedRightToLeft
+        spreadMode = try values.decodeIfPresent(SpreadMode.self, forKey: .spreadMode) ?? .automatic
+        widePagePolicy = try values.decodeIfPresent(WidePagePolicy.self, forKey: .widePagePolicy) ?? .split
+        cropPolicy = try values.decodeIfPresent(CropPolicy.self, forKey: .cropPolicy) ?? .none
+        pageGap = try values.decodeIfPresent(Double.self, forKey: .pageGap) ?? 8
+        showsStatusBar = try values.decodeIfPresent(Bool.self, forKey: .showsStatusBar) ?? false
+        keepsCoverSingle = try values.decodeIfPresent(Bool.self, forKey: .keepsCoverSingle) ?? true
+        brightness = try values.decodeIfPresent(Double.self, forKey: .brightness) ?? 1
+    }
+}
+
+enum TrackerProgressRule: Hashable, Codable, Sendable {
+    case bookNumber(offset: Int)
+    case completedBookCount(offset: Int)
+    case manualPerBook([String: Int])
+
+    func progress(completedBooks: [TrackerBookProgress]) -> Int {
+        switch self {
+        case .bookNumber(let offset):
+            let number = completedBooks.filter(\.completed).map(\.numberSort).max() ?? 0
+            return max(0, Int(floor(number)) + offset)
+        case .completedBookCount(let offset):
+            return max(0, completedBooks.filter(\.completed).count + offset)
+        case .manualPerBook(let mapping):
+            return completedBooks.filter(\.completed).compactMap { mapping[$0.bookID] }.max() ?? 0
+        }
+    }
+}
+
+struct TrackerBookProgress: Hashable, Codable, Sendable {
+    let bookID: String
+    let numberSort: Double
+    let completed: Bool
+}
+
+struct ReadingCheckpoint: Hashable, Codable, Sendable {
+    let book: BookKey
+    var page: Int
+    var pageCount: Int
+    var completed: Bool
+    var observedAt: Date
+    var intentionalRegression: Bool
+
+    init(book: BookKey, zeroBasedPage: Int, pageCount: Int, completed: Bool = false, observedAt: Date = .now, intentionalRegression: Bool = false) {
+        self.book = book
+        page = max(0, zeroBasedPage) + 1
+        self.pageCount = pageCount
+        self.completed = completed || page >= pageCount
+        self.observedAt = observedAt
+        self.intentionalRegression = intentionalRegression
+    }
+}
+
+enum ProgressConflictResolution: Equatable, Sendable {
+    case keepRemote
+    case pushLocal
+    case pushCompletion
+    case pushRegression
+}
+
+struct ProgressMergePolicy: Sendable {
+    func resolve(
+        local: ReadingCheckpoint,
+        remotePage: Int?,
+        remoteCompleted: Bool,
+        remoteObservedAt: Date?
+    ) -> ProgressConflictResolution {
+        if local.intentionalRegression { return .pushRegression }
+        if let remoteObservedAt, remoteObservedAt > local.observedAt { return .keepRemote }
+        if local.completed { return .pushCompletion }
+        guard let remotePage else { return .pushLocal }
+        if remoteCompleted || local.page < remotePage { return .pushRegression }
+        return local.page == remotePage ? .keepRemote : .pushLocal
+    }
+}

@@ -1,0 +1,99 @@
+name: KomgaReader
+options:
+  bundleIdPrefix: com.ram
+  deploymentTarget:
+    iOS: "26.0"
+  xcodeVersion: "27.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "19"
+    GENERATE_INFOPLIST_FILE: YES
+    DEVELOPMENT_TEAM: "$(PERSONAL_DEVELOPMENT_TEAM)"
+    ANILIST_CLIENT_ID: "$(PERSONAL_ANILIST_CLIENT_ID)"
+    MAL_CLIENT_ID: "$(PERSONAL_MAL_CLIENT_ID)"
+    SWIFT_EMIT_LOC_STRINGS: YES
+    ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: YES
+configs:
+  Debug: debug
+  Release: release
+targets:
+  KomgaReader:
+    type: application
+    platform: iOS
+    sources:
+      - path: KomgaReader
+    configFiles:
+      Debug: Config/Debug.xcconfig
+      Release: Config/Release.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(APP_BUNDLE_IDENTIFIER)"
+    info:
+      path: KomgaReader/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Komga Reader
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSLocalNetworkUsageDescription: Komga Reader connects directly to your Komga server to browse and read your library.
+        AniListClientID: "$(ANILIST_CLIENT_ID)"
+        MALClientID: "$(MAL_CLIENT_ID)"
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        CFBundleURLTypes:
+          - CFBundleURLName: tracker-oauth
+            CFBundleURLSchemes:
+              - komgareader
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.ram.KomgaReader.download.processing
+        UIBackgroundModes:
+          - fetch
+          - processing
+          - remote-notification
+    entitlements:
+      path: KomgaReader/Resources/KomgaReader.entitlements
+      properties:
+        com.apple.developer.icloud-container-identifiers:
+          - iCloud.$(PRODUCT_BUNDLE_IDENTIFIER)
+        com.apple.developer.icloud-services:
+          - CloudKit
+        aps-environment: development
+  KomgaReaderTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: KomgaReaderTests
+    dependencies:
+      - target: KomgaReader
+    configFiles:
+      Debug: Config/Debug.xcconfig
+      Release: Config/Release.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(APP_BUNDLE_IDENTIFIER).Tests"
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/KomgaReader.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/KomgaReader"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+schemes:
+  KomgaReader:
+    build:
+      targets:
+        KomgaReader: all
+        KomgaReaderTests: [test]
+    test:
+      targets:
+        - KomgaReaderTests

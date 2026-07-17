@@ -1,0 +1,36 @@
+import SwiftData
+import SwiftUI
+
+@main
+struct KomgaReaderApp: App {
+    private let container: ModelContainer
+    @State private var appState: AppState
+    @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        do {
+            let container = try AppModelContainer.make()
+            self.container = container
+            _appState = State(initialValue: AppState(modelContainer: container))
+        } catch {
+            fatalError("Unable to initialize the data store: \(error)")
+        }
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environment(appState)
+                .environment(appState.progress)
+                .environment(appState.downloads)
+                .modelContainer(container)
+                .onChange(of: scenePhase) { _, phase in
+                    guard phase == .background, let client = appState.activeClient else { return }
+                    appState.progress.beginBackgroundFlush(client: client)
+                }
+        }
+        .backgroundTask(.urlSession(BackgroundDownloadCoordinator.sessionIdentifier)) {
+            await BackgroundDownloadCoordinator.shared.handleBackgroundEvents()
+        }
+    }
+}
