@@ -76,37 +76,49 @@ actor AniListClient: TrackerClient {
 }
 
 actor MyAnimeListClient: TrackerClient {
-    private let token: String
-    init(token: String) { self.token = token }
+    private var token: String
+    private let refreshAccessToken: (@Sendable () async throws -> String)?
+
+    init(token: String, refreshAccessToken: (@Sendable () async throws -> String)? = nil) {
+        self.token = token
+        self.refreshAccessToken = refreshAccessToken
+    }
 
     func search(title: String) async throws -> [TrackerMedia] {
         var components = URLComponents(string: "https://api.myanimelist.net/v2/manga")!
         components.queryItems = [.init(name: "q", value: title), .init(name: "limit", value: "15"), .init(name: "fields", value: "alternative_titles,num_chapters")]
-        let request = authenticated(URLRequest(url: components.url!))
-        let (data, response) = try await URLSession.shared.data(for: request)
-        try validateTrackerResponse(response)
+        let (data, _) = try await perform(URLRequest(url: components.url!))
         let result = try JSONDecoder().decode(MALSearchResponse.self, from: data)
         return result.data.map { TrackerMedia(id: $0.node.id, title: $0.node.title, alternateTitle: $0.node.alternativeTitles?.en ?? $0.node.alternativeTitles?.ja, total: $0.node.numChapters) }
     }
 
     func update(mediaID: Int, progress: Int, status: String) async throws {
-        var request = authenticated(URLRequest(url: URL(string: "https://api.myanimelist.net/v2/manga/\(mediaID)/my_list_status")!))
+        var request = URLRequest(url: URL(string: "https://api.myanimelist.net/v2/manga/\(mediaID)/my_list_status")!)
         request.httpMethod = "PATCH"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         let malStatus = status == "COMPLETED" ? "completed" : "reading"
         request.httpBody = "status=\(malStatus)&num_chapters_read=\(progress)".data(using: .utf8)
-        let (_, response) = try await URLSession.shared.data(for: request)
-        try validateTrackerResponse(response)
+        _ = try await perform(request)
     }
 
     func identity() async throws -> TrackerIdentity {
         var components = URLComponents(string: "https://api.myanimelist.net/v2/users/@me")!
         components.queryItems = [.init(name: "fields", value: "id,name")]
-        let request = authenticated(URLRequest(url: components.url!))
-        let (data, response) = try await URLSession.shared.data(for: request)
-        try validateTrackerResponse(response)
+        let (data, _) = try await perform(URLRequest(url: components.url!))
         let user = try JSONDecoder().decode(MALUserResponse.self, from: data)
         return TrackerIdentity(id: user.id, name: user.name)
+    }
+
+    private func perform(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        var authenticatedRequest = authenticated(request)
+        var result = try await URLSession.shared.data(for: authenticatedRequest)
+        if (result.1 as? HTTPURLResponse)?.statusCode == 401, let refreshAccessToken {
+            token = try await refreshAccessToken()
+            authenticatedRequest = authenticated(request)
+            result = try await URLSession.shared.data(for: authenticatedRequest)
+        }
+        try validateTrackerResponse(result.1)
+        return result
     }
 
     private func authenticated(_ request: URLRequest) -> URLRequest {

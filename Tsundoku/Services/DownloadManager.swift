@@ -126,6 +126,10 @@ final class BackgroundDownloadCoordinator: NSObject, URLSessionDownloadDelegate,
         }
     }
 
+    func cancelAll() async {
+        for task in await session.allTasks { task.cancel() }
+    }
+
     func handleBackgroundEvents() async {
         await withCheckedContinuation { continuation in
             lock.withLock {
@@ -220,6 +224,12 @@ final class DownloadManager {
     func register(_ client: ServerClient) {
         clients[client.profile.id.description] = client
         Task { await resumePendingEPUB(client: client) }
+    }
+
+    func prepareForDeviceReset() async {
+        await coordinator.cancelAll()
+        clients.removeAll()
+        activeCount = 0
     }
 
     func start(book: Book, pages: [BookPage], seriesTitle: String, client: ServerClient) async throws {
@@ -375,6 +385,10 @@ final class DownloadManager {
     private func handle(_ event: BackgroundDownloadEvent) {
         switch event {
         case .finished(let descriptor, let temporaryURL):
+            guard downloadRecordExists(for: descriptor) else {
+                try? FileManager.default.removeItem(at: temporaryURL)
+                return
+            }
             switch descriptor.kind {
             case .imagePage:
                 finishImagePage(descriptor: descriptor, temporaryURL: temporaryURL)
@@ -386,6 +400,12 @@ final class DownloadManager {
         case .failed(let descriptor, let message):
             updateRecord(descriptor: descriptor, error: message)
         }
+    }
+
+    private func downloadRecordExists(for descriptor: DownloadTaskDescriptor) -> Bool {
+        let id = BookKey(serverID: descriptor.serverID, remoteID: descriptor.bookID).id
+        let descriptor = FetchDescriptor<DownloadRecord>(predicate: #Predicate { $0.id == id })
+        return (try? container.mainContext.fetchCount(descriptor)) ?? 0 > 0
     }
 
     private func finishImagePage(descriptor: DownloadTaskDescriptor, temporaryURL: URL) {

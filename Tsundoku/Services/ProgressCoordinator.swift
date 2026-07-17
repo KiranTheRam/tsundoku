@@ -164,6 +164,19 @@ final class ProgressCoordinator {
         await retryAll(client: client)
     }
 
+    func prepareForDeviceReset() {
+        debounceTasks.values.forEach { $0.cancel() }
+        retryTasks.values.forEach { $0.cancel() }
+        debounceTasks.removeAll()
+        retryTasks.removeAll()
+        noticeDismissTask?.cancel()
+        noticeDismissTask = nil
+        noticeCheckpoints.removeAll()
+        syncNotice = nil
+        finishBackgroundFlush(cancel: true)
+        syncProblemCount = 0
+    }
+
     private func persist(_ checkpoint: ReadingCheckpoint) {
         let context = container.mainContext
         let id = checkpoint.book.id

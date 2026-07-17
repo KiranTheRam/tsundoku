@@ -15,6 +15,18 @@ final class AppState {
         case failed(String)
     }
 
+    enum SetupSyncStatus: Equatable {
+        case checking
+        case waitingForCredentials
+        case ready
+    }
+
+    private enum ActivationResult: Equatable {
+        case connected
+        case missingCredential
+        case failed
+    }
+
     let modelContainer: ModelContainer
     let credentials: CredentialStore
     let progress: ProgressCoordinator
@@ -24,12 +36,14 @@ final class AppState {
 
     private let defaults: UserDefaults
     @ObservationIgnored private var activationRequestID = UUID()
+    @ObservationIgnored private var setupReconciliationTask: Task<Void, Never>?
 
     private(set) var profiles: [ServerProfile] = []
     private(set) var activeProfile: ServerProfile?
     private(set) var activeClient: ServerClient?
     private(set) var posterCacheRevision = 0
     private(set) var cloudSyncStatus: CloudSyncStatus = .checking
+    private(set) var setupSyncStatus: SetupSyncStatus = .checking
     private(set) var pinnedSeriesKeys: [SeriesKey] = []
     var startupError: String?
     var isPresentingConnection = false
@@ -50,9 +64,9 @@ final class AppState {
             Task { await trackers?.serverDidAcknowledge(checkpoint) }
         }
         refreshPinnedSeries()
-        loadProfiles()
+        loadProfiles(activateClient: false)
         if !Self.isRunningUnitTests {
-            Task { await refreshCloudSyncStatus() }
+            beginSetupReconciliation()
         }
     }
 
@@ -83,16 +97,17 @@ final class AppState {
             Bundle.allBundles.contains { $0.bundlePath.hasSuffix(".xctest") }
     }
 
-    func loadProfiles() {
+    func loadProfiles(activateClient: Bool = true) {
         do {
             let records = try modelContainer.mainContext.fetch(FetchDescriptor<ServerProfileRecord>(sortBy: [SortDescriptor(\.modifiedAt, order: .reverse)]))
             profiles = records.compactMap(\.value)
             activeProfile = profiles.first(where: \.isActive) ?? profiles.first
             if let activeProfile {
-                if activeClient?.profile.id != activeProfile.id {
+                if activateClient, activeClient?.profile != activeProfile {
                     Task { await activate(activeProfile) }
                 }
             } else {
+                activationRequestID = UUID()
                 activeClient = nil
             }
         } catch {
@@ -190,13 +205,24 @@ final class AppState {
     }
 
     func activate(_ profile: ServerProfile) async {
+        if await activate(profile, missingCredentialIsTransient: false) == .connected {
+            setupSyncStatus = .ready
+        }
+    }
+
+    private func activate(_ profile: ServerProfile, missingCredentialIsTransient: Bool) async -> ActivationResult {
         let requestID = UUID()
         activationRequestID = requestID
         activeClient = nil
         do {
             guard let key = try await credentials.value(kind: credentialKind(for: profile.kind), account: profile.id.description) else {
-                startupError = "The credential for \(profile.name) is missing. Reconnect the server on this device."
-                return
+                if missingCredentialIsTransient {
+                    setupSyncStatus = .waitingForCredentials
+                    startupError = nil
+                } else {
+                    startupError = "The credential for \(profile.name) is missing. iCloud Keychain may still be syncing; try again shortly."
+                }
+                return .missingCredential
             }
             let client: ServerClient
             switch profile.kind {
@@ -214,7 +240,7 @@ final class AppState {
                 _ = try await kavita.validateConnection()
                 client = ServerClient(kavita: kavita, profile: profile)
             }
-            guard activationRequestID == requestID else { return }
+            guard activationRequestID == requestID else { return .failed }
             activeClient = client
             activeProfile = profile
             downloads.register(client)
@@ -229,10 +255,74 @@ final class AppState {
             }
             startupError = nil
             await progress.retryPending(client: client)
+            return .connected
         } catch {
             if activationRequestID == requestID {
                 startupError = error.localizedDescription
             }
+            return .failed
+        }
+    }
+
+    /// Refetches CloudKit-backed setup and retries iCloud Keychain credentials.
+    /// CloudKit and Keychain are independent services and can finish importing
+    /// in either order on a newly installed device.
+    func beginSetupReconciliation() {
+        guard !Self.isRunningUnitTests else { return }
+        setupReconciliationTask?.cancel()
+        setupReconciliationTask = Task { [weak self] in
+            await self?.reconcileSyncedSetup()
+        }
+    }
+
+    func pauseSetupReconciliation() {
+        setupReconciliationTask?.cancel()
+        setupReconciliationTask = nil
+    }
+
+    private func reconcileSyncedSetup() async {
+        setupSyncStatus = .checking
+        await refreshCloudSyncStatus()
+        let delays: [Duration] = [.zero, .seconds(2), .seconds(5), .seconds(10), .seconds(20), .seconds(30)]
+        var attempt = 0
+        var missingCredentialAttempts = 0
+        while !Task.isCancelled {
+            let delay = delays[min(attempt, delays.count - 1)]
+            if delay != .zero { try? await Task.sleep(for: delay) }
+            guard !Task.isCancelled else { return }
+
+            loadProfiles(activateClient: false)
+            refreshPinnedSeries()
+            trackers.refreshConfiguration()
+            await trackers.refreshConnections()
+
+            guard let profile = activeProfile else {
+                // Keep checking briefly because an empty local store can precede
+                // the first CloudKit import on a newly installed device.
+                if attempt >= 2 { setupSyncStatus = .ready }
+                attempt += 1
+                continue
+            }
+            if activeClient?.profile == profile {
+                setupSyncStatus = .ready
+                missingCredentialAttempts = 0
+            } else {
+                switch await activate(profile, missingCredentialIsTransient: true) {
+                case .connected:
+                    setupSyncStatus = .ready
+                    missingCredentialAttempts = 0
+                case .missingCredential:
+                    missingCredentialAttempts += 1
+                    if missingCredentialAttempts >= delays.count {
+                        startupError = "Your server setup arrived from iCloud, but its credential has not arrived from iCloud Keychain yet. Keep Tsundoku open and try again shortly."
+                    }
+                case .failed:
+                    // The setup itself is present. Keep the connection error and
+                    // retry without misreporting it as a Keychain sync problem.
+                    setupSyncStatus = .ready
+                }
+            }
+            attempt += 1
         }
     }
 
@@ -253,6 +343,58 @@ final class AppState {
         let remainingPins = pinnedSeriesKeys.filter { $0.serverID != profile.id }
         if remainingPins != pinnedSeriesKeys { persistPinnedSeries(remainingPins) }
         loadProfiles()
+    }
+
+    /// Clears device-only data while retaining CloudKit setup and synchronizable
+    /// Keychain credentials so the configuration can restore automatically.
+    func resetThisDevice() async throws {
+        pauseSetupReconciliation()
+        activationRequestID = UUID()
+        activeClient = nil
+        progress.prepareForDeviceReset()
+        await downloads.prepareForDeviceReset()
+
+        let context = modelContainer.mainContext
+        try DeviceResetPolicy.deleteLocalRecords(in: context)
+        try context.save()
+
+        let storedDefaults = Bundle.main.bundleIdentifier
+            .flatMap { defaults.persistentDomain(forName: $0) }
+            ?? defaults.dictionaryRepresentation()
+        for key in storedDefaults.keys { defaults.removeObject(forKey: key) }
+        try DownloadPaths.removeAll()
+        let pageCache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appending(path: "PageCache", directoryHint: .isDirectory)
+        if FileManager.default.fileExists(atPath: pageCache.path) {
+            try FileManager.default.removeItem(at: pageCache)
+        }
+        URLCache.shared.removeAllCachedResponses()
+        await posters.removeAll()
+        posterCacheRevision &+= 1
+        pinnedSeriesKeys = []
+        startupError = nil
+        setupSyncStatus = .checking
+        loadProfiles(activateClient: false)
+        beginSetupReconciliation()
+    }
+
+    /// Removes shared server/tracker setup from CloudKit and synchronizable
+    /// Keychain, then performs the same device-local reset.
+    func eraseSyncedSetupEverywhere() async throws {
+        pauseSetupReconciliation()
+        let context = modelContainer.mainContext
+        let serverRecords = try context.fetch(FetchDescriptor<ServerProfileRecord>())
+        let serverProfiles = serverRecords.compactMap(\.value)
+        serverRecords.forEach(context.delete)
+        try context.fetch(FetchDescriptor<TrackerLinkRecord>()).forEach(context.delete)
+        try trackers.eraseSyncedConfiguration()
+        try context.save()
+
+        for profile in serverProfiles {
+            try? await credentials.delete(kind: credentialKind(for: profile.kind), account: profile.id.description)
+        }
+        for service in TrackerService.allCases { await trackers.disconnect(service) }
+        try await resetThisDevice()
     }
 
     func defaultLibraryID(for serverID: ServerID) -> String? {
@@ -448,6 +590,17 @@ final class AppState {
         guard let encoded = try? JSONEncoder().encode(preferences) else { return }
         defaults.set(encoded, forKey: pinnedSeriesDataKey)
         defaults.set(modifiedAt, forKey: pinnedSeriesModifiedAtKey)
+    }
+}
+
+enum DeviceResetPolicy {
+    @MainActor
+    static func deleteLocalRecords(in context: ModelContext) throws {
+        try context.fetch(FetchDescriptor<CachedSeriesRecord>()).forEach(context.delete)
+        try context.fetch(FetchDescriptor<CachedBookRecord>()).forEach(context.delete)
+        try context.fetch(FetchDescriptor<PendingProgressRecord>()).forEach(context.delete)
+        try context.fetch(FetchDescriptor<DownloadRecord>()).forEach(context.delete)
+        try context.fetch(FetchDescriptor<TrackerMutationRecord>()).forEach(context.delete)
     }
 }
 

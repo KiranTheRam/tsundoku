@@ -2,6 +2,40 @@ import SwiftData
 import SwiftUI
 
 struct SettingsView: View {
+    private enum ResetScope {
+        case device
+        case synchronizedSetup
+
+        var title: String {
+            switch self {
+            case .device: "Reset this device?"
+            case .synchronizedSetup: "Erase synchronized setup everywhere?"
+            }
+        }
+
+        var actionTitle: String {
+            switch self {
+            case .device: "Reset This Device"
+            case .synchronizedSetup: "Erase Everywhere"
+            }
+        }
+
+        var message: String {
+            switch self {
+            case .device:
+                "Downloads, caches, pending work, and device preferences will be erased. Servers and tracker accounts stored in iCloud will restore automatically."
+            case .synchronizedSetup:
+                "Servers, tracker connections, OAuth configuration, and series links will be removed from iCloud and iCloud Keychain for every device. Reading history and bookmarks are not removed."
+            }
+        }
+    }
+
+    private struct ResetNotice: Identifiable {
+        let id = UUID()
+        let title: String
+        let message: String
+    }
+
     private static let allLibraries = "__all_libraries__"
 
     @Environment(AppState.self) private var appState
@@ -12,6 +46,9 @@ struct SettingsView: View {
     @State private var defaultLibrarySelection = Self.allLibraries
     @State private var libraryLoadError: String?
     @State private var isRefreshingArtwork = false
+    @State private var resetCandidate: ResetScope?
+    @State private var resetNotice: ResetNotice?
+    @State private var isResetting = false
     @AppStorage("downloadsWiFiOnly") private var downloadsWiFiOnly = false
     @AppStorage("iPadNavigationPlacement") private var iPadNavigationPlacement = AppNavigationPlacement.bottom.rawValue
 
@@ -59,6 +96,10 @@ struct SettingsView: View {
 
             Section("Synchronization") {
                 LabeledContent("\(appState.activeProfile?.kind.title ?? "Server") progress", value: "Source of truth")
+                LabeledContent("Setup") {
+                    Label(setupSyncTitle, systemImage: setupSyncSymbol)
+                        .foregroundStyle(appState.setupSyncStatus == .ready ? .green : .secondary)
+                }
                 LabeledContent("iCloud metadata") {
                     Label(cloudStatusTitle, systemImage: cloudStatusSymbol)
                         .foregroundStyle(cloudStatusColor)
@@ -109,6 +150,31 @@ struct SettingsView: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
 
+            Section("Reset") {
+                Button("Reset This Device", systemImage: "iphone.slash", role: .destructive) {
+                    resetCandidate = .device
+                }
+                .disabled(isResetting)
+                .accessibilityIdentifier("settings.resetDevice")
+
+                Button("Erase Synced Setup Everywhere", systemImage: "icloud.slash", role: .destructive) {
+                    resetCandidate = .synchronizedSetup
+                }
+                .disabled(isResetting)
+                .accessibilityIdentifier("settings.eraseSyncedSetup")
+
+                if isResetting {
+                    HStack {
+                        ProgressView()
+                        Text("Resetting Tsundoku…")
+                    }
+                }
+
+                Text("Use Reset This Device for normal troubleshooting. To test first-time setup syncing, erase synchronized setup once, reset the second device, then configure one device.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
             Section("About") {
                 LabeledContent("App", value: "Tsundoku")
                 LabeledContent("Requires", value: "iOS 26 · Komga 1.25+ · Kavita 0.9.0.2+")
@@ -134,6 +200,30 @@ struct SettingsView: View {
             }
             Button("Cancel", role: .cancel) { removeCandidate = nil }
         }
+        .confirmationDialog(
+            resetCandidate?.title ?? "Reset Tsundoku?",
+            isPresented: Binding(
+                get: { resetCandidate != nil },
+                set: { if !$0 { resetCandidate = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let resetCandidate {
+                Button(resetCandidate.actionTitle, role: .destructive) {
+                    performReset(resetCandidate)
+                }
+            }
+            Button("Cancel", role: .cancel) { resetCandidate = nil }
+        } message: {
+            Text(resetCandidate?.message ?? "")
+        }
+        .alert(item: $resetNotice) { notice in
+            Alert(
+                title: Text(notice.title),
+                message: Text(notice.message),
+                dismissButton: .default(Text("OK"))
+            )
+        }
     }
 
     private var libraryTaskID: String {
@@ -148,6 +238,22 @@ struct SettingsView: View {
         case .restricted: "Restricted"
         case .temporarilyUnavailable: "Temporarily unavailable"
         case .failed: "Unavailable"
+        }
+    }
+
+    private var setupSyncTitle: String {
+        switch appState.setupSyncStatus {
+        case .checking: "Checking iCloud…"
+        case .waitingForCredentials: "Waiting for Keychain…"
+        case .ready: "Up to date"
+        }
+    }
+
+    private var setupSyncSymbol: String {
+        switch appState.setupSyncStatus {
+        case .checking: "arrow.triangle.2.circlepath.icloud"
+        case .waitingForCredentials: "key.icloud"
+        case .ready: "checkmark.icloud.fill"
         }
     }
 
@@ -168,6 +274,32 @@ struct SettingsView: View {
         isRefreshingArtwork = true
         await appState.refreshPosterArtwork()
         isRefreshingArtwork = false
+    }
+
+    private func performReset(_ scope: ResetScope) {
+        resetCandidate = nil
+        isResetting = true
+        Task {
+            defer { isResetting = false }
+            do {
+                switch scope {
+                case .device:
+                    try await appState.resetThisDevice()
+                    resetNotice = ResetNotice(
+                        title: "Device Reset Complete",
+                        message: "Device-only data was erased. Tsundoku is now checking iCloud for your synchronized setup."
+                    )
+                case .synchronizedSetup:
+                    try await appState.eraseSyncedSetupEverywhere()
+                    resetNotice = ResetNotice(
+                        title: "Synchronized Setup Erased",
+                        message: "Server and tracker setup was removed from iCloud and this device was reset. Other devices will update when they next synchronize."
+                    )
+                }
+            } catch {
+                resetNotice = ResetNotice(title: "Reset Failed", message: error.localizedDescription)
+            }
+        }
     }
 
     private func loadLibraries() async {

@@ -40,17 +40,18 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-07-17.
 - Marketing version: `1.0`.
-- Current build number: `28` in both `project.yml` and the checked-in Xcode
+- Current build number: `29` in both `project.yml` and the checked-in Xcode
   project.
-- Build 28 fixes Kavita whole-volume naming and adds CloudKit-backed pinned
-  series plus unified Home poster rails. It was successfully archived and
-  uploaded to App Store Connect on 2026-07-17; Apple reported that the uploaded
-  package was processing.
+- Build 29 adds configure-once server/tracker setup through CloudKit and iCloud
+  Keychain reconciliation, CloudKit-backed tracker Client IDs, automatic MAL
+  token refresh, and device/everywhere reset controls. It was successfully
+  archived and uploaded to App Store Connect on 2026-07-17; Apple reported that
+  the uploaded package was processing.
 - App Store Connect Apple ID: `6791371915`.
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
-- Latest unit result: 83 passed, 0 failed, and one credential-gated live test
+- Latest unit result: 85 passed, 0 failed, and one credential-gated live test
   skipped, on the iOS 26.5 iPhone 17 Pro simulator. The live Kavita suite also
   passed separately against Kavita 0.9.0.2 with its original read state restored.
 - This directory is a Git worktree whose private Forgejo origin is
@@ -240,6 +241,11 @@ Reader layout invariants:
   share the system background URLSession and request relaunch events.
 - AniList implicit OAuth and MAL PKCE scaffolding, matching/link UI, and queued
   outbound tracker updates.
+- Configure-once setup: CloudKit synchronizes server profiles, tracker Client
+  IDs, and tracker links while iCloud Keychain synchronizes server credentials
+  and OAuth tokens. Foreground reconciliation tolerates either store arriving
+  first, and MAL refresh tokens renew expired access tokens. Settings can reset
+  only device-local data or explicitly erase synchronized setup everywhere.
 
 ## Build, test, and simulator workflow
 

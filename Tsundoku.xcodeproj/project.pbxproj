@@ -56,6 +56,7 @@
 		898AD4066178E245A6CAC60E /* DefaultLibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8B0D9414AFB7B48509A1636 /* DefaultLibraryTests.swift */; };
 		90D84F5AC2F86C7F17834D85 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 123B44EDB4AB7BB2F89BE15B /* Assets.xcassets */; };
 		97C1376F2DD54D309B155373 /* SeriesGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4328BFF5A5ED7FC797F010DE /* SeriesGrid.swift */; };
+		99B2C2B0CFFA6C04094553F5 /* DeviceResetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 030411BE5B2BAE9542799818 /* DeviceResetTests.swift */; };
 		9C45A172D6BFC0DB7D56D574 /* ReaderPreferencesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 241E1E829529FE4D2F499971 /* ReaderPreferencesTests.swift */; };
 		9FAE86C5045895888A9D16D1 /* TrackerSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBD1CE5C91260D95EA80DD59 /* TrackerSettingsView.swift */; };
 		A20644EF01DB8CABB35D5ECE /* DTOTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8439C3C113FA509165708A40 /* DTOTests.swift */; };
@@ -87,6 +88,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		030411BE5B2BAE9542799818 /* DeviceResetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceResetTests.swift; sourceTree = "<group>"; };
 		072D22FBF03707DD2EEAA388 /* DownloadsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadsView.swift; sourceTree = "<group>"; };
 		075D4820EB60A14A9140C1BD /* ImageProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageProcessor.swift; sourceTree = "<group>"; };
 		08D4A3445349166EEC52E67B /* ProgressSyncToast.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressSyncToast.swift; sourceTree = "<group>"; };
@@ -234,6 +236,7 @@
 				C41A4A1CA60A1974B501EE1B /* AppDockLayoutTests.swift */,
 				FD4BC4A3151536877DF8899F /* AppNavigationPreferencesTests.swift */,
 				C8B0D9414AFB7B48509A1636 /* DefaultLibraryTests.swift */,
+				030411BE5B2BAE9542799818 /* DeviceResetTests.swift */,
 				B84AB368927C1DEAA9DF1588 /* DownloadManagerTests.swift */,
 				8439C3C113FA509165708A40 /* DTOTests.swift */,
 				1B96E7DF90944F8E802BB8AC /* EPUBTests.swift */,
@@ -458,6 +461,7 @@
 				2276A47AA951F0E907863EE9 /* AppNavigationPreferencesTests.swift in Sources */,
 				A20644EF01DB8CABB35D5ECE /* DTOTests.swift in Sources */,
 				898AD4066178E245A6CAC60E /* DefaultLibraryTests.swift in Sources */,
+				99B2C2B0CFFA6C04094553F5 /* DeviceResetTests.swift in Sources */,
 				B00DD3CB33E2AC9F159B3137 /* DownloadManagerTests.swift in Sources */,
 				0CCD2B8E64B0AC89379FAF8E /* EPUBTests.swift in Sources */,
 				295219C83AE1AFE9BB5850E7 /* KavitaLiveIntegrationTests.swift in Sources */,
@@ -578,7 +582,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 28;
+				CURRENT_PROJECT_VERSION = 29;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = "$(PERSONAL_DEVELOPMENT_TEAM)";
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -651,7 +655,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 28;
+				CURRENT_PROJECT_VERSION = 29;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = "$(PERSONAL_DEVELOPMENT_TEAM)";
 				ENABLE_NS_ASSERTIONS = NO;

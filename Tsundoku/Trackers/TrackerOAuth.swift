@@ -53,6 +53,29 @@ final class TrackerOAuth: NSObject, ASWebAuthenticationPresentationContextProvid
         return (token.accessToken, token.refreshToken)
     }
 
+    nonisolated static func refreshMAL(clientID: String, refreshToken: String) async throws -> (access: String, refresh: String?) {
+        guard !clientID.isEmpty else { throw TrackerClientError.notConfigured("MyAnimeList") }
+        let request = malRefreshRequest(clientID: clientID, refreshToken: refreshToken)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        try validateOAuthResponse(response, data: data)
+        let token = try JSONDecoder().decode(MALTokenResponse.self, from: data)
+        return (token.accessToken, token.refreshToken)
+    }
+
+    nonisolated static func malRefreshRequest(clientID: String, refreshToken: String) -> URLRequest {
+        var request = URLRequest(url: URL(string: "https://myanimelist.net/v1/oauth2/token")!)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        var form = URLComponents()
+        form.queryItems = [
+            .init(name: "client_id", value: clientID),
+            .init(name: "grant_type", value: "refresh_token"),
+            .init(name: "refresh_token", value: refreshToken)
+        ]
+        request.httpBody = form.percentEncodedQuery?.data(using: .utf8)
+        return request
+    }
+
     private func authenticate(url: URL) async throws -> URL {
         try await withCheckedThrowingContinuation { continuation in
             let session = ASWebAuthenticationSession(url: url, callback: .customScheme("komgareader")) { [weak self] url, error in

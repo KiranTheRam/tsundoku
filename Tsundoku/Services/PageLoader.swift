@@ -171,8 +171,13 @@ private extension NSLock {
 }
 
 enum DownloadPaths {
+    private static var baseRoot: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appending(path: "Downloads", directoryHint: .isDirectory)
+    }
+
     static var root: URL {
-        var url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "Downloads", directoryHint: .isDirectory)
+        var url = baseRoot
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -187,4 +192,11 @@ enum DownloadPaths {
     }
 
     static func page(_ key: PageKey) -> URL { book(key.book).appending(path: String(format: "%06d.page", key.index)) }
+
+    static func removeAll() throws {
+        let fileManager = FileManager.default
+        if fileManager.fileExists(atPath: baseRoot.path) {
+            try fileManager.removeItem(at: baseRoot)
+        }
+    }
 }

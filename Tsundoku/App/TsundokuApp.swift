@@ -28,8 +28,19 @@ struct TsundokuApp: App {
                 .environment(appState.downloads)
                 .modelContainer(container)
                 .onChange(of: scenePhase) { _, phase in
-                    guard phase == .background, let client = appState.activeClient else { return }
-                    appState.progress.beginBackgroundFlush(client: client)
+                    switch phase {
+                    case .active:
+                        appState.beginSetupReconciliation()
+                    case .background:
+                        appState.pauseSetupReconciliation()
+                        if let client = appState.activeClient {
+                            appState.progress.beginBackgroundFlush(client: client)
+                        }
+                    case .inactive:
+                        break
+                    @unknown default:
+                        break
+                    }
                 }
         }
         .backgroundTask(.urlSession(BackgroundDownloadCoordinator.sessionIdentifier)) {
