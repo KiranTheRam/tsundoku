@@ -30,6 +30,7 @@ final class AppState {
     private(set) var activeClient: ServerClient?
     private(set) var posterCacheRevision = 0
     private(set) var cloudSyncStatus: CloudSyncStatus = .checking
+    private(set) var pinnedSeriesKeys: [SeriesKey] = []
     var startupError: String?
     var isPresentingConnection = false
 
@@ -48,6 +49,7 @@ final class AppState {
         progress.onAcknowledged = { [weak trackers] checkpoint in
             Task { await trackers?.serverDidAcknowledge(checkpoint) }
         }
+        refreshPinnedSeries()
         loadProfiles()
         if !Self.isRunningUnitTests {
             Task { await refreshCloudSyncStatus() }
@@ -248,6 +250,8 @@ final class AppState {
             activeClient = nil
             activeProfile = nil
         }
+        let remainingPins = pinnedSeriesKeys.filter { $0.serverID != profile.id }
+        if remainingPins != pinnedSeriesKeys { persistPinnedSeries(remainingPins) }
         loadProfiles()
     }
 
@@ -308,7 +312,10 @@ final class AppState {
 
         let context = modelContainer.mainContext
         let recordID = "global"
-        let descriptor = FetchDescriptor<PreferenceRecord>(predicate: #Predicate { $0.id == recordID })
+        let descriptor = FetchDescriptor<PreferenceRecord>(
+            predicate: #Predicate { $0.id == recordID },
+            sortBy: [SortDescriptor(\.modifiedAt, order: .reverse)]
+        )
         if let record = try? context.fetch(descriptor).first {
             record.encodedPreferences = encoded
             record.modifiedAt = modifiedAt
@@ -331,6 +338,47 @@ final class AppState {
         defaults.set(data, forKey: epubReaderPreferencesKey)
     }
 
+    func isPinned(_ series: Series) -> Bool {
+        pinnedSeriesKeys.contains(series.key)
+    }
+
+    func setPinned(_ pinned: Bool, series: Series) {
+        refreshPinnedSeries()
+        let values: [SeriesKey]
+        if pinned {
+            guard !pinnedSeriesKeys.contains(series.key) else { return }
+            values = pinnedSeriesKeys + [series.key]
+        } else {
+            guard pinnedSeriesKeys.contains(series.key) else { return }
+            values = pinnedSeriesKeys.filter { $0 != series.key }
+        }
+        persistPinnedSeries(values)
+    }
+
+    /// Reconciles the fast local mirror with the CloudKit-backed preference
+    /// record. The most recently modified copy wins, matching reader settings.
+    func refreshPinnedSeries() {
+        let localValue = defaults.data(forKey: pinnedSeriesDataKey)
+            .flatMap { try? JSONDecoder().decode(PinnedSeriesPreferences.self, from: $0) }
+        let localModifiedAt = defaults.object(forKey: pinnedSeriesModifiedAtKey) as? Date ?? .distantPast
+        let recordID = pinnedSeriesRecordID
+        let descriptor = FetchDescriptor<PreferenceRecord>(
+            predicate: #Predicate { $0.id == recordID },
+            sortBy: [SortDescriptor(\.modifiedAt, order: .reverse)]
+        )
+        let cloudRecord = try? modelContainer.mainContext.fetch(descriptor).first
+        let cloudValue = cloudRecord.flatMap {
+            try? JSONDecoder().decode(PinnedSeriesPreferences.self, from: $0.encodedPreferences)
+        }
+
+        if let cloudRecord, let cloudValue, cloudRecord.modifiedAt > localModifiedAt {
+            pinnedSeriesKeys = cloudValue.keys
+            mirrorPinnedSeriesLocally(cloudValue, modifiedAt: cloudRecord.modifiedAt)
+        } else {
+            pinnedSeriesKeys = localValue?.keys ?? cloudValue?.keys ?? []
+        }
+    }
+
     private func defaultLibraryKey(serverID: String) -> String {
         "defaultLibrary.\(serverID)"
     }
@@ -342,6 +390,9 @@ final class AppState {
     private var readerPreferencesDataKey: String { "readerPreferences.global.data" }
     private var readerPreferencesModifiedAtKey: String { "readerPreferences.global.modifiedAt" }
     private var epubReaderPreferencesKey: String { "epubReaderPreferences.global.data" }
+    private var pinnedSeriesRecordID: String { "pinnedSeries.global.v1" }
+    private var pinnedSeriesDataKey: String { "pinnedSeries.global.data" }
+    private var pinnedSeriesModifiedAtKey: String { "pinnedSeries.global.modifiedAt" }
 
     private var installationDeviceID: String {
         let key = "tsundoku.installationDeviceID"
@@ -365,4 +416,41 @@ final class AppState {
         defaults.set(data, forKey: readerPreferencesDataKey)
         defaults.set(modifiedAt, forKey: readerPreferencesModifiedAtKey)
     }
+
+    private func persistPinnedSeries(_ keys: [SeriesKey]) {
+        let uniqueKeys = keys.reduce(into: [SeriesKey]()) { result, key in
+            if !result.contains(key) { result.append(key) }
+        }
+        let preferences = PinnedSeriesPreferences(keys: uniqueKeys)
+        guard let encoded = try? JSONEncoder().encode(preferences) else { return }
+        let modifiedAt = Date.now
+        pinnedSeriesKeys = uniqueKeys
+        mirrorPinnedSeriesLocally(preferences, modifiedAt: modifiedAt)
+
+        let context = modelContainer.mainContext
+        let recordID = pinnedSeriesRecordID
+        let descriptor = FetchDescriptor<PreferenceRecord>(
+            predicate: #Predicate { $0.id == recordID },
+            sortBy: [SortDescriptor(\.modifiedAt, order: .reverse)]
+        )
+        if let record = try? context.fetch(descriptor).first {
+            record.encodedPreferences = encoded
+            record.modifiedAt = modifiedAt
+        } else {
+            let record = PreferenceRecord(id: recordID, encodedValue: encoded)
+            record.modifiedAt = modifiedAt
+            context.insert(record)
+        }
+        try? context.save()
+    }
+
+    private func mirrorPinnedSeriesLocally(_ preferences: PinnedSeriesPreferences, modifiedAt: Date) {
+        guard let encoded = try? JSONEncoder().encode(preferences) else { return }
+        defaults.set(encoded, forKey: pinnedSeriesDataKey)
+        defaults.set(modifiedAt, forKey: pinnedSeriesModifiedAtKey)
+    }
+}
+
+private struct PinnedSeriesPreferences: Codable {
+    let keys: [SeriesKey]
 }

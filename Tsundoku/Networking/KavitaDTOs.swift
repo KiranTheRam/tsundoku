@@ -73,25 +73,39 @@ struct KavitaSeriesDetailDTO: Decodable, Sendable {
     let unreadCount: Int
     let totalCount: Int
 
-    var allChapters: [KavitaChapterDTO] {
-        let candidates = (volumes ?? []).flatMap { $0.chapters ?? [] }
-            + (chapters ?? [])
-            + (storylineChapters ?? [])
-            + (specials ?? [])
+    struct ChapterEntry: Sendable {
+        let chapter: KavitaChapterDTO
+        let volumeTitle: String?
+        let volumeNumber: Double?
+    }
+
+    var allChapterEntries: [ChapterEntry] {
+        let volumeCandidates = (volumes ?? []).flatMap { volume in
+            (volume.chapters ?? []).map {
+                ChapterEntry(chapter: $0, volumeTitle: volume.name, volumeNumber: volume.number)
+            }
+        }
+        let unscopedCandidates = ((chapters ?? []) + (storylineChapters ?? []) + (specials ?? []))
+            .map { ChapterEntry(chapter: $0, volumeTitle: nil, volumeNumber: nil) }
         var seen = Set<Int>()
-        return candidates
-            .filter { seen.insert($0.id).inserted }
+        return (volumeCandidates + unscopedCandidates)
+            .filter { seen.insert($0.chapter.id).inserted }
             .sorted { lhs, rhs in
-                if lhs.sortOrder == rhs.sortOrder { return lhs.id < rhs.id }
-                return lhs.sortOrder < rhs.sortOrder
+                let leftOrder = lhs.chapter.effectiveSortOrder(parentVolumeNumber: lhs.volumeNumber)
+                let rightOrder = rhs.chapter.effectiveSortOrder(parentVolumeNumber: rhs.volumeNumber)
+                if leftOrder == rightOrder { return lhs.chapter.id < rhs.chapter.id }
+                return leftOrder < rightOrder
             }
     }
+
+    var allChapters: [KavitaChapterDTO] { allChapterEntries.map(\.chapter) }
 }
 
 struct KavitaVolumeDTO: Decodable, Sendable {
     let id: Int
     let seriesId: Int
     let name: String?
+    let number: Double?
     let chapters: [KavitaChapterDTO]?
 }
 
@@ -126,7 +140,9 @@ struct KavitaChapterDTO: Decodable, Sendable {
         seriesID: Int,
         libraryID: Int,
         libraryType: Int? = nil,
-        sequence: ReaderSequence? = nil
+        sequence: ReaderSequence? = nil,
+        parentVolumeTitle: String? = nil,
+        parentVolumeNumber: Double? = nil
     ) -> Book {
         let file = files?.first
         let resolvedFormat = file?.format ?? format
@@ -139,12 +155,23 @@ struct KavitaChapterDTO: Decodable, Sendable {
         let revision = file?.koreaderHash?.nilIfEmpty
             ?? lastModifiedUtc?.ISO8601Format()
             ?? "kavita-\(id)-\(pageCount)"
+        let label = KavitaBookNaming.resolve(
+            chapterTitle: title,
+            titleName: titleName,
+            chapterNumber: range,
+            minNumber: minNumber,
+            sortOrder: sortOrder,
+            volumeTitle: volumeTitle?.nilIfEmpty ?? parentVolumeTitle?.nilIfEmpty,
+            volumeNumber: parentVolumeNumber.map(KavitaBookNaming.displayNumber),
+            fileName: nil,
+            fallbackID: String(id)
+        )
         return Book(
             key: BookKey(serverID: serverID, remoteID: String(id)),
             seriesKey: SeriesKey(serverID: serverID, remoteID: String(seriesID)),
-            title: [titleName, title, range].compactMap { $0?.nilIfEmpty }.first ?? "Chapter \(range ?? String(id))",
-            number: range?.nilIfEmpty ?? String(minNumber),
-            numberSort: sortOrder,
+            title: label.title,
+            number: label.number,
+            numberSort: label.sortOrder,
             sizeBytes: file?.bytes ?? 0,
             fileHash: revision,
             mediaType: resolvedFormat.mediaType,
@@ -165,6 +192,65 @@ struct KavitaChapterDTO: Decodable, Sendable {
             contentRevision: revision
         )
     }
+
+    func effectiveSortOrder(parentVolumeNumber: Double?) -> Double {
+        KavitaBookNaming.isVolumeArchive(chapterNumber: range, minNumber: minNumber)
+            ? parentVolumeNumber ?? sortOrder
+            : sortOrder
+    }
+}
+
+struct KavitaBookLabel: Equatable, Sendable {
+    let title: String
+    let number: String
+    let sortOrder: Double
+}
+
+enum KavitaBookNaming {
+    private static let volumeArchiveSentinel = -100_000.0
+
+    static func isVolumeArchive(chapterNumber: String?, minNumber: Double?) -> Bool {
+        if let minNumber, minNumber == volumeArchiveSentinel { return true }
+        return chapterNumber.flatMap(Double.init) == volumeArchiveSentinel
+    }
+
+    static func resolve(
+        chapterTitle: String?,
+        titleName: String?,
+        chapterNumber: String?,
+        minNumber: Double?,
+        sortOrder: Double,
+        volumeTitle: String?,
+        volumeNumber: String?,
+        fileName: String?,
+        fallbackID: String
+    ) -> KavitaBookLabel {
+        let isVolume = isVolumeArchive(chapterNumber: chapterNumber, minNumber: minNumber)
+        if isVolume {
+            let normalizedVolumeNumber = volumeNumber?.nilIfEmpty
+            let title = volumeTitle?.nilIfEmpty
+                ?? normalizedVolumeNumber.map { "Volume \($0)" }
+                ?? fileName?.nilIfEmpty
+                ?? "Volume"
+            let number = normalizedVolumeNumber ?? volumeTitle?.nilIfEmpty ?? fallbackID
+            return KavitaBookLabel(
+                title: title,
+                number: number,
+                sortOrder: normalizedVolumeNumber.flatMap(Double.init) ?? sortOrder
+            )
+        }
+
+        let number = chapterNumber?.nilIfEmpty ?? minNumber.map(displayNumber) ?? fallbackID
+        let title = [titleName, chapterTitle, fileName, chapterNumber]
+            .compactMap { $0?.nilIfEmpty }
+            .first ?? "Chapter \(number)"
+        return KavitaBookLabel(title: title, number: number, sortOrder: sortOrder)
+    }
+
+    static func displayNumber(_ value: Double) -> String {
+        value.rounded() == value ? String(Int(value)) : String(value)
+    }
+
 }
 
 struct KavitaChapterInfoDTO: Decodable, Sendable {
@@ -283,6 +369,8 @@ struct KavitaReadingListItemDTO: Decodable, Sendable {
     struct Volume: Decodable, Sendable {
         let id: Int
         let seriesId: Int
+        let name: String?
+        let number: Double?
     }
 
     let order: Int
@@ -304,12 +392,23 @@ struct KavitaReadingListItemDTO: Decodable, Sendable {
         let progressDate = lastReadingProgressUtc?.meaningfulKavitaProgressDate
         let hasProgress = progressDate != nil || pagesRead > 0
         let contentKind: BookContentKind = seriesFormat == KavitaMangaFormat.epub.rawValue ? .epub : .images
+        let label = KavitaBookNaming.resolve(
+            chapterTitle: title,
+            titleName: chapter?.titleName,
+            chapterNumber: chapter?.range,
+            minNumber: chapter?.minNumber,
+            sortOrder: chapter?.sortOrder ?? Double(order),
+            volumeTitle: volume?.name,
+            volumeNumber: volume?.number.map(KavitaBookNaming.displayNumber),
+            fileName: nil,
+            fallbackID: chapter == nil ? String(order + 1) : String(chapterId)
+        )
         return Book(
             key: BookKey(serverID: serverID, remoteID: String(chapterId)),
             seriesKey: SeriesKey(serverID: serverID, remoteID: String(seriesId)),
-            title: [title, chapter?.titleName, chapter?.range].compactMap { $0?.nilIfEmpty }.first ?? "Chapter \(chapterId)",
-            number: chapter?.range ?? String(order + 1),
-            numberSort: chapter?.sortOrder ?? Double(order),
+            title: label.title,
+            number: label.number,
+            numberSort: label.sortOrder,
             sizeBytes: 0,
             fileHash: "kavita-\(chapterId)-\(pageCount)",
             mediaType: seriesFormat.mediaType,

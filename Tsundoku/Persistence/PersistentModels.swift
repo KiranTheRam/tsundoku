@@ -50,6 +50,11 @@ import SwiftData
         self.seriesID = seriesID
         encodedPreferences = (try? JSONEncoder().encode(preferences)) ?? Data()
     }
+
+    init(id: String, encodedValue: Data) {
+        self.id = id
+        encodedPreferences = encodedValue
+    }
 }
 
 @Model final class BookmarkRecord {

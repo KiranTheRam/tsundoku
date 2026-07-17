@@ -40,17 +40,17 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-07-17.
 - Marketing version: `1.0`.
-- Current build number: `27` in both `project.yml` and the checked-in Xcode
+- Current build number: `28` in both `project.yml` and the checked-in Xcode
   project.
-- Build 27 completes the product/project/module/source rename to Tsundoku and
-  includes the code-audit fixes documented in the repository history. It was
-  successfully archived and uploaded to App Store Connect on 2026-07-17; Apple
-  reported that the uploaded package was processing.
+- Build 28 fixes Kavita whole-volume naming and adds CloudKit-backed pinned
+  series plus unified Home poster rails. It was successfully archived and
+  uploaded to App Store Connect on 2026-07-17; Apple reported that the uploaded
+  package was processing.
 - App Store Connect Apple ID: `6791371915`.
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
-- Latest unit result: 80 passed, 0 failed, and one credential-gated live test
+- Latest unit result: 83 passed, 0 failed, and one credential-gated live test
   skipped, on the iOS 26.5 iPhone 17 Pro simulator. The live Kavita suite also
   passed separately against Kavita 0.9.0.2 with its original read state restored.
 - This directory is a Git worktree whose private Forgejo origin is
@@ -220,6 +220,8 @@ Reader layout invariants:
   credentials and backward migration of existing profiles to Komga.
 - Trusted HTTPS, with narrowly restricted LAN-only HTTP support.
 - Home with Continue Reading, recently updated, history, and downloads.
+- Cloud-synced pinned series at the top of Home; Pinned, Continue Reading, and
+  Recently Updated use the same poster/title rail presentation.
 - Library selection including All Libraries and a per-server default library.
 - Series, collections, readlists, search, cached catalog fallback, and manual
   cover refresh. Series content uses deterministic numeric/natural ordering.

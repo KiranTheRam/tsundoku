@@ -196,6 +196,48 @@ final class KavitaTests: XCTestCase {
         XCTAssertEqual(detail.allChapters.map(\.id), [2, 1])
     }
 
+    func testWholeVolumeArchivesUseParentVolumeNamesNumbersAndOrdering() throws {
+        let volumeTwoChapter = #"{"id":20,"range":"-100000","minNumber":-100000,"sortOrder":-100000,"pages":180,"isSpecial":false,"title":"Chapter -100000","titleName":"","pagesRead":0,"volumeId":2,"volumeTitle":"Volume 2","format":3}"#
+        let volumeOneChapter = #"{"id":10,"range":"-100000","minNumber":-100000,"sortOrder":-100000,"pages":170,"isSpecial":false,"title":"Chapter -100000","titleName":"","pagesRead":0,"volumeId":1,"volumeTitle":"Volume 1","format":3}"#
+        let json = "{\"specials\":[],\"chapters\":[],\"volumes\":["
+            + "{\"id\":2,\"seriesId\":9,\"name\":\"Volume 2\",\"number\":2,\"chapters\":[\(volumeTwoChapter)]},"
+            + "{\"id\":1,\"seriesId\":9,\"name\":\"Volume 1\",\"number\":1,\"chapters\":[\(volumeOneChapter)]}"
+            + "],\"storylineChapters\":[],\"unreadCount\":2,\"totalCount\":2}"
+        let data = Data(json.utf8)
+        let detail = try JSONDecoder.kavita.decode(KavitaSeriesDetailDTO.self, from: data)
+        let serverID = ServerID()
+        let books = detail.allChapterEntries.map { entry in
+            entry.chapter.domain(
+                serverID: serverID,
+                seriesID: 9,
+                libraryID: 3,
+                libraryType: KavitaLibraryType.manga.rawValue,
+                parentVolumeTitle: entry.volumeTitle,
+                parentVolumeNumber: entry.volumeNumber
+            )
+        }
+
+        XCTAssertEqual(books.map(\.displayTitle), ["Volume 1", "Volume 2"])
+        XCTAssertEqual(books.map(\.number), ["1", "2"])
+        XCTAssertEqual(books.map(\.numberSort), [1, 2])
+    }
+
+    func testVolumeArchiveFallbackNeverExposesKavitaSentinel() {
+        let label = KavitaBookNaming.resolve(
+            chapterTitle: "",
+            titleName: nil,
+            chapterNumber: "-100000.0",
+            minNumber: -100_000,
+            sortOrder: -100_000,
+            volumeTitle: nil,
+            volumeNumber: "7",
+            fileName: "Example v07.cbz",
+            fallbackID: "42"
+        )
+
+        XCTAssertEqual(label, KavitaBookLabel(title: "Volume 7", number: "7", sortOrder: 7))
+    }
+
     func testSeriesBooksUseNumericThenNaturalOrdering() {
         let serverID = ServerID()
         let seriesKey = SeriesKey(serverID: serverID, remoteID: "series")

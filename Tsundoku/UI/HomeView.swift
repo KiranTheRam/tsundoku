@@ -4,6 +4,7 @@ import SwiftUI
 struct HomeView: View {
     @Environment(AppState.self) private var appState
     @Query(sort: \HistoryRecord.readAt, order: .reverse) private var history: [HistoryRecord]
+    @State private var pinnedSeries: [Series] = []
     @State private var recentlyUpdated: [Series] = []
     @State private var continueReading: [Series] = []
     @State private var isLoadingUpdates = false
@@ -12,32 +13,18 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 28) {
+                if !pinnedSeries.isEmpty {
+                    HomeSeriesRail(title: "Pinned", symbol: "pin.fill", series: pinnedSeries) { item in
+                        appState.setPinned(false, series: item)
+                    }
+                }
+
                 if !continueReading.isEmpty {
-                    sectionHeader("Continue Reading", symbol: "play.circle.fill")
-                    ScrollView(.horizontal) {
-                        LazyHStack(spacing: 14) {
-                            ForEach(continueReading) { item in
-                                NavigationLink(value: item) {
-                                    ContinueReadingCard(series: item)
-                                }
-                                .buttonStyle(PressableCardButtonStyle())
-                            }
-                        }.padding(.horizontal)
-                    }.scrollIndicators(.hidden)
+                    HomeSeriesRail(title: "Continue Reading", symbol: "play.circle.fill", series: continueReading)
                 }
 
                 if !recentlyUpdated.isEmpty {
-                    sectionHeader("Recently Updated", symbol: "sparkles")
-                    ScrollView(.horizontal) {
-                        LazyHStack(alignment: .top, spacing: 14) {
-                            ForEach(recentlyUpdated) { item in
-                                NavigationLink(value: item) {
-                                    SeriesCard(series: item).frame(width: 142)
-                                }
-                                .buttonStyle(PressableCardButtonStyle())
-                            }
-                        }.padding(.horizontal)
-                    }.scrollIndicators(.hidden)
+                    HomeSeriesRail(title: "Recently Updated", symbol: "sparkles", series: recentlyUpdated)
                 } else if isLoadingUpdates {
                     sectionHeader("Recently Updated", symbol: "sparkles")
                     SeriesRailSkeleton()
@@ -70,7 +57,8 @@ struct HomeView: View {
                     .padding(.horizontal)
                 }
 
-                if recentlyUpdated.isEmpty && history.isEmpty && !isLoadingUpdates && updateError == nil {
+                if pinnedSeries.isEmpty && continueReading.isEmpty && recentlyUpdated.isEmpty
+                    && history.isEmpty && !isLoadingUpdates && updateError == nil {
                     ContentUnavailableView("Your reading home", systemImage: "books.vertical", description: Text("Connect a content server and start reading to fill this page."))
                         .frame(maxWidth: .infinity, minHeight: 400)
                 }
@@ -79,6 +67,7 @@ struct HomeView: View {
         .navigationTitle("Home")
         .navigationDestination(for: Series.self) { SeriesDetailView(series: $0) }
         .refreshable { await refreshFromServer() }
+        .task(id: pinnedSeriesTaskID) { await loadPinnedSeries() }
         .task(id: homeLoadTaskID) { await loadRecentlyUpdated() }
         .task(id: continueReadingTaskID) { await loadContinueReading() }
     }
@@ -92,6 +81,13 @@ struct HomeView: View {
         let connection = appState.activeClient == nil ? "pending" : "ready"
         let seriesIDs = history.prefix(30).map(\.seriesID).joined(separator: ",")
         return "\(profile):\(connection):\(seriesIDs)"
+    }
+
+    private var pinnedSeriesTaskID: String {
+        let profile = appState.activeProfile?.id.description ?? "none"
+        let connection = appState.activeClient == nil ? "pending" : "ready"
+        let pins = appState.pinnedSeriesKeys.map(\.id).joined(separator: ",")
+        return "\(profile):\(connection):\(pins)"
     }
 
     private var homeLoadTaskID: String {
@@ -123,8 +119,46 @@ struct HomeView: View {
 
     private func refreshFromServer() async {
         await appState.refreshPosterArtwork()
+        await loadPinnedSeries()
         await loadRecentlyUpdated()
         await loadContinueReading()
+    }
+
+    private func loadPinnedSeries() async {
+        appState.refreshPinnedSeries()
+        guard let activeServer = appState.activeProfile?.id else {
+            pinnedSeries = []
+            return
+        }
+        let keys = appState.pinnedSeriesKeys.filter { $0.serverID == activeServer }
+        guard !keys.isEmpty else {
+            pinnedSeries = []
+            return
+        }
+
+        var resolved = Dictionary(
+            cachedSeries(libraryID: nil).map { ($0.key, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        pinnedSeries = keys.compactMap { resolved[$0] }
+        guard let client = appState.activeClient else { return }
+        let fetched = await withTaskGroup(of: (Int, Series?).self, returning: [(Int, Series)].self) { group in
+            for (index, key) in keys.enumerated() {
+                group.addTask {
+                    guard !Task.isCancelled else { return (index, nil) }
+                    return (index, try? await client.series(id: key.remoteID))
+                }
+            }
+            var values: [(Int, Series)] = []
+            for await (index, series) in group {
+                if let series { values.append((index, series)) }
+            }
+            return values.sorted { $0.0 < $1.0 }
+        }
+        guard !Task.isCancelled else { return }
+        for (_, series) in fetched { resolved[series.key] = series }
+        pinnedSeries = keys.compactMap { resolved[$0] }
+        cache(fetched.map(\.1))
     }
 
     private func loadContinueReading() async {
@@ -192,46 +226,38 @@ struct HomeView: View {
     }
 }
 
-private struct ContinueReadingCard: View {
-    let series: Series
+private struct HomeSeriesRail: View {
+    let title: String
+    let symbol: String
+    let series: [Series]
+    let onUnpin: ((Series) -> Void)?
 
-    var body: some View {
-        HStack(spacing: 12) {
-            RemotePosterView(series: series)
-                .frame(width: 72, height: 108)
-                .clipShape(.rect(cornerRadius: 10))
-            VStack(alignment: .leading, spacing: 8) {
-                Text(series.title)
-                    .font(.headline)
-                    .lineLimit(3)
-                Text(continueReadingDetail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                HStack(spacing: 8) {
-                    ProgressView(value: series.progress)
-                        .tint(.accentColor)
-                    Text(series.progress.formatted(.percent.precision(.fractionLength(0))))
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                Label("Open series", systemImage: "chevron.right")
-                    .font(.caption.bold())
-                    .foregroundStyle(.tint)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(10)
-        .frame(width: 260, alignment: .leading)
-        .cardSurface()
-        .contentShape(.rect(cornerRadius: DesignTokens.panelCornerRadius))
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Continue reading \(series.title)")
+    init(title: String, symbol: String, series: [Series], onUnpin: ((Series) -> Void)? = nil) {
+        self.title = title
+        self.symbol = symbol
+        self.series = series
+        self.onUnpin = onUnpin
     }
 
-    private var continueReadingDetail: String {
-        if series.booksInProgressCount > 0 {
-            return "\(series.booksInProgressCount) \(series.booksInProgressCount == 1 ? "book" : "books") in progress"
+    var body: some View {
+        Label(title, systemImage: symbol).displayHeader().padding(.horizontal)
+        ScrollView(.horizontal) {
+            LazyHStack(alignment: .top, spacing: 14) {
+                ForEach(series) { item in
+                    NavigationLink(value: item) {
+                        SeriesCard(series: item).frame(width: 142)
+                    }
+                    .buttonStyle(PressableCardButtonStyle())
+                    .contextMenu {
+                        if let onUnpin {
+                            Button("Unpin", systemImage: "pin.slash") { onUnpin(item) }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal)
         }
-        return "\(series.booksReadCount) of \(series.booksCount) books read"
+        .scrollIndicators(.hidden)
+        .accessibilityIdentifier("home.\(title.lowercased().replacingOccurrences(of: " ", with: "-"))")
     }
 }

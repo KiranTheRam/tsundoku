@@ -59,6 +59,18 @@ final class KavitaLiveIntegrationTests: XCTestCase {
         let search = try await client.series(search: hydratedSeries.title)
         XCTAssertFalse(poster.isEmpty)
         XCTAssertFalse(search.content.isEmpty)
+        let volumeSearch = try await client.series(search: "We Never Learn")
+        if let volumeSeries = volumeSearch.content.first(where: {
+            $0.title.caseInsensitiveCompare("We Never Learn") == .orderedSame
+        }) {
+            let volumeBooks = try await client.books(seriesID: volumeSeries.key.remoteID).content
+            XCTAssertEqual(volumeBooks.first?.displayTitle, "Volume 1")
+            XCTAssertEqual(volumeBooks.first?.number, "1")
+            XCTAssertEqual(volumeBooks.last?.displayTitle, "Volume 21")
+            XCTAssertFalse(volumeBooks.contains { $0.displayTitle.contains("100000") || $0.number.contains("100000") })
+        } else {
+            XCTFail("The live whole-volume naming fixture was unavailable.")
+        }
         _ = try await client.updatedSeries(pageSize: 5, libraryID: libraries.first?.id)
         let collections = try await client.collections()
         if let collection = collections.content.first {

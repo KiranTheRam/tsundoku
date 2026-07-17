@@ -10,6 +10,7 @@ The app is personal/internal TestFlight software. Komga and Kavita are first-cla
 - Provider-neutral libraries, series, collections, reading lists, search, recent updates, covers, chapter adjacency, downloads, and progress synchronization.
 - HTTPS enforcement with a narrow exception for private, link-local, loopback, `.local`, and unqualified LAN HTTP hosts.
 - Offline catalog fallback that remains visible while a server refresh is in progress or unavailable.
+- Cloud-synced series pins shown first on Home, with consistent poster/title rails for pinned, in-progress, and recently updated series.
 - Archive/image and server-rendered PDF reading through the existing UIKit collection reader:
   - right-to-left and left-to-right paging;
   - vertical continuous reading;
@@ -42,6 +43,7 @@ The app is personal/internal TestFlight software. Komga and Kavita are first-cla
 - Create an Auth Key in Kavita user settings and enter it with the server base URL.
 - A full Kavita OPDS URL may be pasted as a convenience; Tsundoku extracts the base URL and Auth Key, then uses Kavita's richer REST API rather than OPDS.
 - EPUB locator progress interoperates with Kavita through `bookScrollId`.
+- Whole-volume archives use Kavita's enclosing volume name, number, and order instead of its synthetic `-100000` chapter marker.
 
 Secrets are held in Keychain and are never stored in SwiftData, download manifests, cached HTML, or logs. Public servers must use trusted HTTPS. Local HTTP is accepted, but exposes credentials and reading activity to the LAN.
 

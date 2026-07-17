@@ -209,12 +209,14 @@ actor KavitaClient {
         let series = try decoder.decode(KavitaSeriesDTO.self, from: seriesResponse.data)
         let detail = try decoder.decode(KavitaSeriesDetailDTO.self, from: detailResponse.data)
         try await ensureLibraryTypes()
-        let values = detail.allChapters.map {
-            $0.domain(
+        let values = detail.allChapterEntries.map { entry in
+            entry.chapter.domain(
                 serverID: profile.id,
                 seriesID: series.id,
                 libraryID: series.libraryId,
-                libraryType: libraryTypes[series.libraryId]
+                libraryType: libraryTypes[series.libraryId],
+                parentVolumeTitle: entry.volumeTitle,
+                parentVolumeNumber: entry.volumeNumber
             )
         }
         let start = min(values.count, page * pageSize)
@@ -233,13 +235,23 @@ actor KavitaClient {
         let hasProgress = modifiedAt != nil || progress.pageNum > 0
         let normalized = hasProgress ? KavitaProgressPolicy.normalizedPosition(rawPage: progress.pageNum, pageCount: pageCount) : nil
         let contentKind: BookContentKind = info.seriesFormat == KavitaMangaFormat.epub.rawValue ? .epub : .images
-        let title = info.chapterTitle?.nilIfEmpty ?? info.fileName?.nilIfEmpty ?? "Chapter \(info.chapterNumber ?? id)"
+        let label = KavitaBookNaming.resolve(
+            chapterTitle: info.chapterTitle,
+            titleName: nil,
+            chapterNumber: info.chapterNumber,
+            minNumber: info.chapterNumber.flatMap(Double.init),
+            sortOrder: Double(info.chapterNumber ?? "") ?? 0,
+            volumeTitle: nil,
+            volumeNumber: info.volumeNumber,
+            fileName: info.fileName,
+            fallbackID: id
+        )
         return Book(
             key: BookKey(serverID: profile.id, remoteID: id),
             seriesKey: SeriesKey(serverID: profile.id, remoteID: String(info.seriesId)),
-            title: title,
-            number: info.chapterNumber ?? id,
-            numberSort: Double(info.chapterNumber ?? "") ?? 0,
+            title: label.title,
+            number: label.number,
+            numberSort: label.sortOrder,
             sizeBytes: 0,
             fileHash: "kavita-\(id)-\(info.fileName ?? "")-\(pageCount)",
             mediaType: info.seriesFormat.mediaType,

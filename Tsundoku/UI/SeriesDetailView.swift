@@ -83,7 +83,15 @@ struct SeriesDetailView: View {
         .navigationTitle(series.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    appState.setPinned(!appState.isPinned(series), series: series)
+                } label: {
+                    Image(systemName: appState.isPinned(series) ? "pin.fill" : "pin")
+                }
+                .accessibilityLabel(appState.isPinned(series) ? "Unpin series" : "Pin series")
+                .accessibilityIdentifier("series.togglePin")
+
                 Menu {
                     Button("Link tracker", systemImage: "link") { showsTrackerLink = true }
                     Button("Download unread books", systemImage: "arrow.down.circle") {
