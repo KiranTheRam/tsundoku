@@ -115,6 +115,78 @@ final class AppState {
         }
     }
 
+    private func reconcileServerSetupMirror() async {
+        do {
+            let localRecords = try modelContainer.mainContext.fetch(
+                FetchDescriptor<ServerProfileRecord>(sortBy: [SortDescriptor(\.modifiedAt, order: .reverse)])
+            )
+            let localProfiles = ServerSetupMirror.profiles(from: localRecords)
+            guard let encoded = try await credentials.value(kind: .serverSetup, account: "default") else {
+                // Absence means this installation predates the mirror. Only a
+                // device that actually has setup may seed it; an empty device
+                // must wait instead of overwriting another device with [].
+                guard !localProfiles.isEmpty else { return }
+                try await saveServerSetupMirror(localProfiles, force: true)
+                return
+            }
+            guard let data = encoded.data(using: .utf8),
+                  var snapshot = try? JSONDecoder().decode(ServerSetupSnapshot.self, from: data) else {
+                return
+            }
+
+            // During the build-29 migration window, a newer CloudKit record may
+            // have been created by an older app that cannot update this mirror.
+            // Merge only records newer than the snapshot; otherwise the mirror
+            // is authoritative, including an explicit empty deletion snapshot.
+            let newerLocalRecords = localRecords.filter { $0.modifiedAt > snapshot.modifiedAt }
+            if !newerLocalRecords.isEmpty {
+                var merged: [ServerID: ServerProfile] = [:]
+                for profile in snapshot.profiles { merged[profile.id] = profile }
+                for record in newerLocalRecords {
+                    if let profile = record.value { merged[profile.id] = profile }
+                }
+                snapshot = ServerSetupSnapshot(
+                    profiles: Array(merged.values),
+                    modifiedAt: newerLocalRecords.map(\.modifiedAt).max() ?? .now
+                )
+                try await saveServerSetupMirror(snapshot.profiles, force: true, modifiedAt: snapshot.modifiedAt)
+            }
+
+            if try ServerSetupMirror.apply(snapshot, to: modelContainer.mainContext) {
+                try modelContainer.mainContext.save()
+            }
+        } catch {
+            // CloudKit remains the fallback. A transient Keychain failure must
+            // never prevent an already configured local server from opening.
+        }
+    }
+
+    private func saveServerSetupMirror(
+        _ profiles: [ServerProfile]? = nil,
+        force: Bool = false,
+        modifiedAt: Date = .now
+    ) async throws {
+        let values: [ServerProfile]
+        if let profiles {
+            values = profiles
+        } else {
+            values = ServerSetupMirror.profiles(
+                from: try modelContainer.mainContext.fetch(FetchDescriptor<ServerProfileRecord>())
+            )
+        }
+        if !force,
+           let existing = try await credentials.value(kind: .serverSetup, account: "default"),
+           let data = existing.data(using: .utf8),
+           let snapshot = try? JSONDecoder().decode(ServerSetupSnapshot.self, from: data),
+           ServerSetupMirror.normalized(snapshot.profiles) == ServerSetupMirror.normalized(values) {
+            return
+        }
+        let snapshot = ServerSetupSnapshot(profiles: values, modifiedAt: modifiedAt)
+        let data = try JSONEncoder().encode(snapshot)
+        guard let value = String(data: data, encoding: .utf8) else { return }
+        try await credentials.save(value, kind: .serverSetup, account: "default")
+    }
+
     func addServer(
         kind: ServerKind = .komga,
         name: String,
@@ -196,6 +268,11 @@ final class AppState {
             try? await credentials.delete(kind: credentialKind(for: profile.kind), account: profile.id.description)
             throw error
         }
+        do {
+            try await saveServerSetupMirror()
+        } catch {
+            startupError = "The server was added on this device, but its cross-device setup copy could not be saved yet. Tsundoku will retry automatically."
+        }
         // Refresh the observable profile list, then perform exactly one
         // connection validation through the awaited activation below.
         let records = try context.fetch(FetchDescriptor<ServerProfileRecord>(sortBy: [SortDescriptor(\.modifiedAt, order: .reverse)]))
@@ -246,8 +323,15 @@ final class AppState {
             downloads.register(client)
             let context = modelContainer.mainContext
             let records = try context.fetch(FetchDescriptor<ServerProfileRecord>())
-            records.forEach { $0.isActive = $0.id == profile.id.description }
+            records.forEach {
+                let shouldBeActive = $0.id == profile.id.description
+                if $0.isActive != shouldBeActive {
+                    $0.isActive = shouldBeActive
+                    $0.modifiedAt = .now
+                }
+            }
             try context.save()
+            try? await saveServerSetupMirror()
             profiles = profiles.map { value in
                 var copy = value
                 copy.isActive = value.id == profile.id
@@ -291,15 +375,16 @@ final class AppState {
             if delay != .zero { try? await Task.sleep(for: delay) }
             guard !Task.isCancelled else { return }
 
+            await reconcileServerSetupMirror()
             loadProfiles(activateClient: false)
             refreshPinnedSeries()
             trackers.refreshConfiguration()
+            await trackers.reconcileKeychainConfiguration()
             await trackers.refreshConnections()
 
             guard let profile = activeProfile else {
-                // Keep checking briefly because an empty local store can precede
-                // the first CloudKit import on a newly installed device.
-                if attempt >= 2 { setupSyncStatus = .ready }
+                // Keep checking because an empty local store can precede the
+                // first CloudKit or Keychain import on a newly installed device.
                 attempt += 1
                 continue
             }
@@ -330,6 +415,10 @@ final class AppState {
         let context = modelContainer.mainContext
         let id = profile.id.description
         let descriptor = FetchDescriptor<ServerProfileRecord>(predicate: #Predicate { $0.id == id })
+        let remainingProfiles = ServerSetupMirror.profiles(
+            from: try context.fetch(FetchDescriptor<ServerProfileRecord>()).filter { $0.id != id }
+        )
+        try await saveServerSetupMirror(remainingProfiles, force: true)
         try context.fetch(descriptor).forEach(context.delete)
         try context.save()
         try await credentials.delete(kind: credentialKind(for: profile.kind), account: id)
@@ -385,9 +474,10 @@ final class AppState {
         let context = modelContainer.mainContext
         let serverRecords = try context.fetch(FetchDescriptor<ServerProfileRecord>())
         let serverProfiles = serverRecords.compactMap(\.value)
+        try await saveServerSetupMirror([], force: true)
         serverRecords.forEach(context.delete)
         try context.fetch(FetchDescriptor<TrackerLinkRecord>()).forEach(context.delete)
-        try trackers.eraseSyncedConfiguration()
+        try await trackers.eraseSyncedConfiguration()
         try context.save()
 
         for profile in serverProfiles {
@@ -601,6 +691,62 @@ enum DeviceResetPolicy {
         try context.fetch(FetchDescriptor<PendingProgressRecord>()).forEach(context.delete)
         try context.fetch(FetchDescriptor<DownloadRecord>()).forEach(context.delete)
         try context.fetch(FetchDescriptor<TrackerMutationRecord>()).forEach(context.delete)
+    }
+}
+
+struct ServerSetupSnapshot: Codable, Equatable {
+    var version = 1
+    let profiles: [ServerProfile]
+    let modifiedAt: Date
+}
+
+enum ServerSetupMirror {
+    static func normalized(_ profiles: [ServerProfile]) -> [ServerProfile] {
+        var newestByID: [ServerID: ServerProfile] = [:]
+        for profile in profiles { newestByID[profile.id] = profile }
+        return newestByID.values.sorted { $0.id.description < $1.id.description }
+    }
+
+    @MainActor
+    static func profiles(from records: [ServerProfileRecord]) -> [ServerProfile] {
+        var newestByID: [String: ServerProfileRecord] = [:]
+        for record in records where (newestByID[record.id]?.modifiedAt ?? .distantPast) < record.modifiedAt {
+            newestByID[record.id] = record
+        }
+        return normalized(newestByID.values.compactMap(\.value))
+    }
+
+    @MainActor
+    @discardableResult
+    static func apply(_ snapshot: ServerSetupSnapshot, to context: ModelContext) throws -> Bool {
+        let desired = normalized(snapshot.profiles)
+        let records = try context.fetch(FetchDescriptor<ServerProfileRecord>())
+        if profiles(from: records) == desired, records.count == desired.count { return false }
+
+        var recordsByID = Dictionary(grouping: records, by: \.id)
+        let desiredIDs = Set(desired.map { $0.id.description })
+        for record in records where !desiredIDs.contains(record.id) { context.delete(record) }
+
+        for profile in desired {
+            let id = profile.id.description
+            let matches = (recordsByID[id] ?? []).sorted { $0.modifiedAt > $1.modifiedAt }
+            if let record = matches.first {
+                record.name = profile.name
+                record.baseURL = profile.baseURL.absoluteString
+                record.userID = profile.userID
+                record.username = profile.username
+                record.isActive = profile.isActive
+                record.providerRaw = profile.kind.rawValue
+                record.modifiedAt = snapshot.modifiedAt
+                matches.dropFirst().forEach(context.delete)
+            } else {
+                let record = ServerProfileRecord(profile: profile)
+                record.modifiedAt = snapshot.modifiedAt
+                context.insert(record)
+            }
+            recordsByID[id] = nil
+        }
+        return true
     }
 }
 

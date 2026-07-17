@@ -21,6 +21,19 @@ struct ConnectionView: View {
 
     var body: some View {
         Form {
+            Section("Existing setup") {
+                HStack(spacing: 12) {
+                    ProgressView()
+                    Text(existingSetupMessage)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Button("Check Again", systemImage: "arrow.clockwise.icloud") {
+                    appState.beginSetupReconciliation()
+                }
+                .accessibilityIdentifier("connection.checkSyncedSetup")
+            }
+
             Section {
                 Picker("Provider", selection: $provider) {
                     ForEach(ServerKind.allCases) { Text($0.title).tag($0) }
@@ -104,5 +117,16 @@ struct ConnectionView: View {
             return !apiKey.isEmpty || (try? KavitaURLParser.parse(url).pastedAuthKey) != nil
         }
         return authentication == .apiKey ? !apiKey.isEmpty : !email.isEmpty && !password.isEmpty
+    }
+
+    private var existingSetupMessage: String {
+        switch appState.cloudSyncStatus {
+        case .noAccount:
+            "Sign in to iCloud and enable iCloud Keychain to restore setup from another device."
+        case .restricted, .temporarilyUnavailable, .failed:
+            "iCloud setup is temporarily unavailable. You can retry or add a server manually."
+        case .checking, .available:
+            "Checking iCloud and iCloud Keychain for setup from another device. You can also add a server manually."
+        }
     }
 }

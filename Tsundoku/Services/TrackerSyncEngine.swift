@@ -17,6 +17,12 @@ final class TrackerSyncEngine {
         }
     }
 
+    private struct ClientIDSnapshot: Codable {
+        var version = 1
+        let clientIDs: ClientIDs
+        let modifiedAt: Date
+    }
+
     private let container: ModelContainer
     private let credentials: CredentialStore
     private let defaults: UserDefaults
@@ -28,7 +34,10 @@ final class TrackerSyncEngine {
         self.credentials = credentials
         self.defaults = defaults
         refreshConfiguration()
-        Task { await refreshConnections() }
+        Task {
+            await reconcileKeychainConfiguration()
+            await refreshConnections()
+        }
     }
 
     func refreshConnections() async {
@@ -53,8 +62,10 @@ final class TrackerSyncEngine {
         let normalized = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
         var configuration = localClientIDs()
         configuration[service] = normalized.isEmpty ? nil : normalized
-        persist(configuration)
+        let modifiedAt = Date.now
+        persist(configuration, modifiedAt: modifiedAt)
         defaults.removeObject(forKey: clientIDKey(for: service))
+        Task { try? await saveKeychainConfiguration(configuration, modifiedAt: modifiedAt) }
     }
 
     /// Reconciles user-entered OAuth configuration after SwiftData imports a
@@ -88,7 +99,29 @@ final class TrackerSyncEngine {
         }
     }
 
-    func eraseSyncedConfiguration() throws {
+    func reconcileKeychainConfiguration() async {
+        let local = localClientIDs()
+        let localModifiedAt = defaults.object(forKey: clientIDsModifiedAtKey) as? Date ?? .distantPast
+        do {
+            guard let value = try await credentials.value(kind: .trackerSetup, account: "default") else {
+                guard local != ClientIDs() else { return }
+                try await saveKeychainConfiguration(local, modifiedAt: localModifiedAt)
+                return
+            }
+            guard let data = value.data(using: .utf8),
+                  let snapshot = try? JSONDecoder().decode(ClientIDSnapshot.self, from: data) else { return }
+            if localModifiedAt > snapshot.modifiedAt {
+                try await saveKeychainConfiguration(local, modifiedAt: localModifiedAt)
+            } else if local != snapshot.clientIDs || localModifiedAt != snapshot.modifiedAt {
+                persist(snapshot.clientIDs, modifiedAt: snapshot.modifiedAt)
+            }
+        } catch {
+            // CloudKit and the bundled IDs remain available as fallbacks.
+        }
+    }
+
+    func eraseSyncedConfiguration() async throws {
+        try await saveKeychainConfiguration(ClientIDs(), modifiedAt: .now)
         let recordID = clientIDsRecordID
         let descriptor = FetchDescriptor<PreferenceRecord>(predicate: #Predicate { $0.id == recordID })
         try container.mainContext.fetch(descriptor).forEach(container.mainContext.delete)
@@ -262,6 +295,13 @@ final class TrackerSyncEngine {
         guard let encoded = try? JSONEncoder().encode(configuration) else { return }
         defaults.set(encoded, forKey: clientIDsDataKey)
         defaults.set(modifiedAt, forKey: clientIDsModifiedAtKey)
+    }
+
+    private func saveKeychainConfiguration(_ configuration: ClientIDs, modifiedAt: Date) async throws {
+        let snapshot = ClientIDSnapshot(clientIDs: configuration, modifiedAt: modifiedAt)
+        let data = try JSONEncoder().encode(snapshot)
+        guard let value = String(data: data, encoding: .utf8) else { return }
+        try await credentials.save(value, kind: .trackerSetup, account: "default")
     }
 
     private func clientIDKey(for service: TrackerService) -> String {

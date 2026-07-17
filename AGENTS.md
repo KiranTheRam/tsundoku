@@ -40,18 +40,19 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-07-17.
 - Marketing version: `1.0`.
-- Current build number: `29` in both `project.yml` and the checked-in Xcode
+- Current build number: `30` in both `project.yml` and the checked-in Xcode
   project.
-- Build 29 adds configure-once server/tracker setup through CloudKit and iCloud
-  Keychain reconciliation, CloudKit-backed tracker Client IDs, automatic MAL
-  token refresh, and device/everywhere reset controls. It was successfully
-  archived and uploaded to App Store Connect on 2026-07-17; Apple reported that
-  the uploaded package was processing.
+- Build 30 adds an iCloud Keychain setup mirror for server profiles and tracker
+  Client IDs, fixing newly reset devices that could remain on Add Server when a
+  CloudKit profile import did not arrive. Empty devices keep reconciling and can
+  retry from Add Server without overwriting an existing device's setup. It was
+  successfully archived and uploaded to App Store Connect on 2026-07-17; Apple
+  reported that the uploaded package was processing.
 - App Store Connect Apple ID: `6791371915`.
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
-- Latest unit result: 85 passed, 0 failed, and one credential-gated live test
+- Latest unit result: 87 passed, 0 failed, and one credential-gated live test
   skipped, on the iOS 26.5 iPhone 17 Pro simulator. The live Kavita suite also
   passed separately against Kavita 0.9.0.2 with its original read state restored.
 - This directory is a Git worktree whose private Forgejo origin is
@@ -140,6 +141,12 @@ Do not reintroduce the removed local-only fallback for the CloudKit store. The
 app now exposes iCloud availability in Settings instead of silently disabling
 CloudKit. The archive must retain the iCloud container and remote-notification
 entitlements.
+
+Server profiles and user-entered tracker Client IDs also have small, versioned,
+synchronizable Keychain mirrors. These mirrors bridge cases where CloudKit and
+Keychain import on different schedules after reinstall/reset. A device with no
+local setup must never seed an empty mirror; only explicit Erase Everywhere may
+write an empty deletion snapshot.
 
 Content-server progress rules:
 
@@ -242,10 +249,11 @@ Reader layout invariants:
 - AniList implicit OAuth and MAL PKCE scaffolding, matching/link UI, and queued
   outbound tracker updates.
 - Configure-once setup: CloudKit synchronizes server profiles, tracker Client
-  IDs, and tracker links while iCloud Keychain synchronizes server credentials
-  and OAuth tokens. Foreground reconciliation tolerates either store arriving
-  first, and MAL refresh tokens renew expired access tokens. Settings can reset
-  only device-local data or explicitly erase synchronized setup everywhere.
+  IDs, and tracker links while iCloud Keychain synchronizes server credentials,
+  OAuth tokens, and versioned mirrors of the small server/tracker setup records.
+  Foreground reconciliation tolerates either store arriving first, and MAL
+  refresh tokens renew expired access tokens. Settings can reset only
+  device-local data or explicitly erase synchronized setup everywhere.
 
 ## Build, test, and simulator workflow
 
