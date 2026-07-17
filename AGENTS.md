@@ -40,21 +40,22 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-07-17.
 - Marketing version: `1.0`.
-- Current build number: `30` in both `project.yml` and the checked-in Xcode
+- Current build number: `31` in both `project.yml` and the checked-in Xcode
   project.
-- Build 30 adds an iCloud Keychain setup mirror for server profiles and tracker
-  Client IDs, fixing newly reset devices that could remain on Add Server when a
-  CloudKit profile import did not arrive. Empty devices keep reconciling and can
-  retry from Add Server without overwriting an existing device's setup. It was
-  successfully archived and uploaded to App Store Connect on 2026-07-17; Apple
-  reported that the uploaded package was processing.
+- Build 31 fixes Kavita image/PDF page requests by including the plug-in key in
+  the Reader image endpoint's required query field. It also distinguishes
+  standalone books from Kavita's whole-volume `-100000` sentinel, filters
+  synthetic labels, and falls back to the source file name. It was successfully
+  archived and uploaded to App Store Connect on 2026-07-17; Apple reported that
+  the uploaded package was processing.
 - App Store Connect Apple ID: `6791371915`.
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
-- Latest unit result: 87 passed, 0 failed, and one credential-gated live test
+- Latest unit result: 89 passed, 0 failed, and one credential-gated live test
   skipped, on the iOS 26.5 iPhone 17 Pro simulator. The live Kavita suite also
-  passed separately against Kavita 0.9.0.2 with its original read state restored.
+  passed separately against Kavita 0.9.0.2, including decoded Manga and Comics
+  pages, standalone-book and volume naming, and restored original read state.
 - This directory is a Git worktree whose private Forgejo origin is
   `https://forgejo.ram-home.org/kiran/tsundoku.git` on branch `main`.
 - `project.yml` is the project source of truth; the generated
@@ -80,9 +81,9 @@ Important UX preferences established through testing:
   `Config/Personal.xcconfig.example` when documenting setup.
 - Live Komga testing is authorized, but avoid bulk/destructive changes. If a
   test changes read state, restore it and report what was changed.
-- Live Kavita testing is authorized under the same constraints. The server had
-  EPUB content but no image/archive or PDF series on 2026-07-16, so those two
-  content paths retain deterministic unit coverage rather than live coverage.
+- Live Kavita testing is authorized under the same constraints. The server now
+  has EPUB, image/archive Manga, and Comics for live coverage; it still has no
+  representative PDF content, so PDF retains deterministic unit coverage.
 - AniList and MyAnimeList can be configured in the app, but live tracker syncing
   has intentionally been deferred by the user. Do not assume it is validated.
 
@@ -354,9 +355,10 @@ session was expired when last checked; command-line upload does not depend on it
 - CloudKit entitlements and local configuration are verified, but the production
   schema was not recently audited in CloudKit Console because the web session
   expired. Content-server progress does not depend on CloudKit.
-- The live Kavita account supplied for build 24 contained EPUBs only. Archive
-  image and PDF request construction is tested, but needs a live-format pass when
-  representative content becomes available.
+- The live Kavita account now contains EPUB, image/archive Manga, and Comics;
+  these paths passed live validation for build 31. PDF request construction and
+  extraction remain deterministic-unit-tested until representative PDF content
+  is available.
 - Physical-device background transfer relaunch, force-quit behavior, and long
   offline sessions still need more testing.
 - Continue profiling 500-page books for memory growth and stale image requests.

@@ -336,7 +336,12 @@ actor KavitaClient {
             queryItems: [
                 .init(name: "chapterId", value: book.remoteContext.chapterID),
                 .init(name: "page", value: String(zeroBasedPage)),
-                .init(name: "extractPdf", value: String(book.mediaType == "application/pdf"))
+                .init(name: "extractPdf", value: String(book.mediaType == "application/pdf")),
+                // Kavita's image action requires its plug-in key as an
+                // explicit bound query field even when x-api-key is present.
+                // The URL is used only by the immediate/background transfer
+                // and is never persisted in Tsundoku's catalog or descriptors.
+                .init(name: "apiKey", value: authKey)
             ],
             accept: "image/*"
         )

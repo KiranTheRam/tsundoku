@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import XCTest
 @testable import Tsundoku
 
@@ -68,8 +69,42 @@ final class KavitaLiveIntegrationTests: XCTestCase {
             XCTAssertEqual(volumeBooks.first?.number, "1")
             XCTAssertEqual(volumeBooks.last?.displayTitle, "Volume 21")
             XCTAssertFalse(volumeBooks.contains { $0.displayTitle.contains("100000") || $0.number.contains("100000") })
+            let firstVolume = try XCTUnwrap(volumeBooks.first)
+            let imagePages = try await client.pages(book: firstVolume)
+            XCTAssertEqual(imagePages.first?.number, 1)
+            let firstPageRequest = try await client.pageRequest(book: firstVolume, zeroBasedPage: 0)
+            let firstPageData = try await client.data(for: firstPageRequest)
+            XCTAssertNotNil(UIImage(data: firstPageData))
         } else {
             XCTFail("The live whole-volume naming fixture was unavailable.")
+        }
+        if let comicLibrary = libraries.first(where: { $0.name.localizedCaseInsensitiveContains("comics") }) {
+            let comicSeries = try await client.series(page: 0, pageSize: 10, libraryID: comicLibrary.id).content
+            var comicBook: Book?
+            for candidate in comicSeries where comicBook == nil {
+                comicBook = try await client.books(seriesID: candidate.key.remoteID).content
+                    .first(where: { $0.contentKind == .images })
+            }
+            let firstComic = try XCTUnwrap(comicBook)
+            let comicPageRequest = try await client.pageRequest(book: firstComic, zeroBasedPage: 0)
+            let comicPageData = try await client.data(for: comicPageRequest)
+            XCTAssertNotNil(UIImage(data: comicPageData))
+        } else {
+            XCTFail("The live comics fixture was unavailable.")
+        }
+        let standaloneSearch = try await client.series(search: "Angels' Blood")
+        if let standaloneSeries = standaloneSearch.content.first(where: {
+            $0.title.caseInsensitiveCompare("Angels' Blood") == .orderedSame
+        }) {
+            let standaloneBooks = try await client.books(seriesID: standaloneSeries.key.remoteID).content
+            let standaloneBook = try XCTUnwrap(standaloneBooks.first)
+            XCTAssertEqual(standaloneBook.displayTitle, "Angels' Blood")
+            XCTAssertFalse(standaloneBook.displayTitle.contains("100000"))
+            let hydratedBook = try await client.book(id: standaloneBook.key.remoteID)
+            XCTAssertEqual(hydratedBook.displayTitle, "Angels' Blood")
+            XCTAssertFalse(hydratedBook.displayTitle.contains("100000"))
+        } else {
+            XCTFail("The live standalone-book naming fixture was unavailable.")
         }
         _ = try await client.updatedSeries(pageSize: 5, libraryID: libraries.first?.id)
         let collections = try await client.collections()

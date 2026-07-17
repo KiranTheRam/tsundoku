@@ -114,8 +114,14 @@ struct KavitaMangaFileDTO: Decodable, Sendable {
     let pages: Int
     let bytes: Int64
     let format: Int
+    let filePath: String?
     let `extension`: String?
     let koreaderHash: String?
+
+    var displayName: String? {
+        guard let filePath = filePath?.nilIfEmpty else { return nil }
+        return URL(fileURLWithPath: filePath).lastPathComponent.nilIfEmpty
+    }
 }
 
 struct KavitaChapterDTO: Decodable, Sendable {
@@ -163,7 +169,7 @@ struct KavitaChapterDTO: Decodable, Sendable {
             sortOrder: sortOrder,
             volumeTitle: volumeTitle?.nilIfEmpty ?? parentVolumeTitle?.nilIfEmpty,
             volumeNumber: parentVolumeNumber.map(KavitaBookNaming.displayNumber),
-            fileName: nil,
+            fileName: file?.displayName,
             fallbackID: String(id)
         )
         return Book(
@@ -210,8 +216,10 @@ enum KavitaBookNaming {
     private static let volumeArchiveSentinel = -100_000.0
 
     static func isVolumeArchive(chapterNumber: String?, minNumber: Double?) -> Bool {
-        if let minNumber, minNumber == volumeArchiveSentinel { return true }
-        return chapterNumber.flatMap(Double.init) == volumeArchiveSentinel
+        if let chapterNumber = chapterNumber?.nilIfEmpty {
+            return Double(chapterNumber) == volumeArchiveSentinel
+        }
+        return minNumber == volumeArchiveSentinel
     }
 
     static func resolve(
@@ -225,14 +233,20 @@ enum KavitaBookNaming {
         fileName: String?,
         fallbackID: String
     ) -> KavitaBookLabel {
+        let normalizedVolumeNumber = meaningfulValue(volumeNumber)
+        let normalizedVolumeTitle = meaningfulValue(volumeTitle)
+        // Kavita also uses -100000 for standalone books. Those entries have no
+        // real volume metadata, so they must retain their book/file title.
         let isVolume = isVolumeArchive(chapterNumber: chapterNumber, minNumber: minNumber)
+            && (normalizedVolumeNumber != nil || normalizedVolumeTitle != nil)
         if isVolume {
-            let normalizedVolumeNumber = volumeNumber?.nilIfEmpty
-            let title = volumeTitle?.nilIfEmpty
+            let title = normalizedVolumeTitle
                 ?? normalizedVolumeNumber.map { "Volume \($0)" }
-                ?? fileName?.nilIfEmpty
+                ?? fileTitle(fileName)
+                ?? meaningfulValue(titleName)
+                ?? meaningfulValue(chapterTitle)
                 ?? "Volume"
-            let number = normalizedVolumeNumber ?? volumeTitle?.nilIfEmpty ?? fallbackID
+            let number = normalizedVolumeNumber ?? normalizedVolumeTitle ?? fallbackID
             return KavitaBookLabel(
                 title: title,
                 number: number,
@@ -240,15 +254,40 @@ enum KavitaBookNaming {
             )
         }
 
-        let number = chapterNumber?.nilIfEmpty ?? minNumber.map(displayNumber) ?? fallbackID
-        let title = [titleName, chapterTitle, fileName, chapterNumber]
-            .compactMap { $0?.nilIfEmpty }
-            .first ?? "Chapter \(number)"
+        let chapterLabel = meaningfulValue(chapterNumber)
+        let minimumLabel = minNumber.flatMap { $0 == volumeArchiveSentinel ? nil : displayNumber($0) }
+        let title = [
+            meaningfulValue(titleName),
+            meaningfulValue(chapterTitle),
+            fileTitle(fileName),
+            chapterLabel
+        ].compactMap { $0 }.first ?? "Book \(fallbackID)"
+        let hasSentinel = isVolumeArchive(chapterNumber: chapterNumber, minNumber: minNumber)
+            || minNumber == volumeArchiveSentinel
+        let number = chapterLabel ?? minimumLabel ?? (hasSentinel ? title : fallbackID)
         return KavitaBookLabel(title: title, number: number, sortOrder: sortOrder)
     }
 
     static func displayNumber(_ value: Double) -> String {
         value.rounded() == value ? String(Int(value)) : String(value)
+    }
+
+    private static func meaningfulValue(_ value: String?) -> String? {
+        guard let value = value?.nilIfEmpty else { return nil }
+        if Double(value) == volumeArchiveSentinel { return nil }
+        let compact = value.lowercased().filter { !$0.isWhitespace }
+        let synthetic = [
+            "chapter-100000", "chapter-100000.0",
+            "book-100000", "book-100000.0",
+            "volume-100000", "volume-100000.0"
+        ]
+        return synthetic.contains(compact) ? nil : value
+    }
+
+    private static func fileTitle(_ value: String?) -> String? {
+        guard let value = value?.nilIfEmpty else { return nil }
+        let name = URL(fileURLWithPath: value).lastPathComponent
+        return URL(fileURLWithPath: name).deletingPathExtension().lastPathComponent.nilIfEmpty
     }
 
 }

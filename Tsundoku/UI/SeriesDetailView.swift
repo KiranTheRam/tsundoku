@@ -242,7 +242,9 @@ private struct BookRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(book.displayTitle).foregroundStyle(.primary)
                 HStack {
-                    Text("#\(book.number)")
+                    if book.number.caseInsensitiveCompare(book.displayTitle) != .orderedSame {
+                        Text("#\(book.number)")
+                    }
                     Text("\(book.pageCount) \(book.contentKind == .epub ? "spines" : "pages")")
                     Text(ByteCountFormatter.string(fromByteCount: book.sizeBytes, countStyle: .file))
                 }

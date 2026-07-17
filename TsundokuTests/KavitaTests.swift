@@ -154,6 +154,7 @@ final class KavitaTests: XCTestCase {
         XCTAssertEqual(chapterInfo.url?.queryValue(named: "includeDimensions"), "true")
         XCTAssertEqual(imageRequest.url?.queryValue(named: "extractPdf"), "true")
         XCTAssertEqual(imageRequest.url?.queryValue(named: "page"), "1")
+        XCTAssertEqual(imageRequest.url?.queryValue(named: "apiKey"), "secret")
     }
 
     func testCollectionsAndReadingListsMapCounts() async throws {
@@ -236,6 +237,45 @@ final class KavitaTests: XCTestCase {
         )
 
         XCTAssertEqual(label, KavitaBookLabel(title: "Volume 7", number: "7", sortOrder: 7))
+    }
+
+    func testStandaloneBookSentinelUsesBookTitleInsteadOfVolumePlaceholder() {
+        let catalogLabel = KavitaBookNaming.resolve(
+            chapterTitle: "Angels' Blood",
+            titleName: "Angels' Blood",
+            chapterNumber: "Angels' Blood",
+            minNumber: -100_000,
+            sortOrder: -100_000,
+            volumeTitle: "",
+            volumeNumber: nil,
+            fileName: "(1) Angels' Blood.epub",
+            fallbackID: "234"
+        )
+        let hydratedLabel = KavitaBookNaming.resolve(
+            chapterTitle: "Angels' Blood",
+            titleName: nil,
+            chapterNumber: "-100000.0",
+            minNumber: -100_000,
+            sortOrder: -100_000,
+            volumeTitle: nil,
+            volumeNumber: "-100000",
+            fileName: "(1) Angels' Blood.epub",
+            fallbackID: "234"
+        )
+
+        XCTAssertEqual(catalogLabel.title, "Angels' Blood")
+        XCTAssertEqual(catalogLabel.number, "Angels' Blood")
+        XCTAssertEqual(hydratedLabel.title, "Angels' Blood")
+        XCTAssertEqual(hydratedLabel.number, "Angels' Blood")
+    }
+
+    func testKavitaFilePathProvidesAReadableFallbackName() throws {
+        let json = #"{"id":234,"range":"-100000","minNumber":-100000,"sortOrder":-100000,"pages":55,"isSpecial":true,"title":"Chapter -100000","titleName":"","files":[{"id":1,"filePath":"/books/The Example Book.epub","pages":55,"bytes":1024,"format":3,"extension":".epub"}],"pagesRead":0,"volumeId":234,"volumeTitle":"","format":3}"#
+        let chapter = try JSONDecoder.kavita.decode(KavitaChapterDTO.self, from: Data(json.utf8))
+        let book = chapter.domain(serverID: ServerID(), seriesID: 81, libraryID: 2)
+
+        XCTAssertEqual(book.displayTitle, "The Example Book")
+        XCTAssertFalse(book.displayTitle.contains("100000"))
     }
 
     func testSeriesBooksUseNumericThenNaturalOrdering() {
