@@ -23,6 +23,8 @@ struct EPUBReaderScreen: View {
     @State private var currentSpine = 0
     @State private var currentLocator: String?
     @State private var currentPercentage = 0.0
+    @State private var currentRenderedPage = 1
+    @State private var renderedPageCount = 1
     @State private var preparedHTML = ""
     @State private var resourceMap: [String: String] = [:]
     @State private var offlineManifest: EPUBPackageManifest?
@@ -86,7 +88,7 @@ struct EPUBReaderScreen: View {
         .sheet(item: $presentedSheet) { sheet in
             switch sheet {
             case .tableOfContents:
-                EPUBTableOfContentsSheet(items: tableOfContents) { item in
+                EPUBTableOfContentsSheet(items: sectionItems, currentSpine: currentSpine) { item in
                     currentSpine = min(max(0, item.page), max(0, spineCount - 1))
                     currentLocator = item.part?.nilIfEmpty
                     Task { await loadSpine(locator: currentLocator) }
@@ -122,14 +124,18 @@ struct EPUBReaderScreen: View {
                     Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark").frame(width: 44, height: 44)
                 }
                 .accessibilityLabel(isBookmarked ? "Remove bookmark" : "Add bookmark")
-                Button { presentedSheet = .tableOfContents } label: {
-                    Image(systemName: "list.bullet.indent").frame(width: 44, height: 44)
+                Menu {
+                    Button("Sections", systemImage: "list.bullet.indent") {
+                        presentedSheet = .tableOfContents
+                    }
+                    Button("Reader settings", systemImage: "textformat.size") {
+                        presentedSheet = .settings
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
                 }
-                .accessibilityLabel("Table of contents")
-                Button { presentedSheet = .settings } label: {
-                    Image(systemName: "textformat.size").frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("EPUB settings")
+                .accessibilityLabel("Reader options")
+                .accessibilityIdentifier("epub.readerOptions")
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 8)
@@ -141,19 +147,6 @@ struct EPUBReaderScreen: View {
             Spacer()
 
             VStack(spacing: 10) {
-                if spineCount > 1 {
-                    Slider(
-                        value: Binding(
-                            get: { Double(currentSpine) },
-                            set: { currentSpine = Int($0) }
-                        ),
-                        in: 0...Double(spineCount - 1),
-                        step: 1,
-                        onEditingChanged: { editing in
-                            if !editing { Task { await loadSpine(locator: nil) } }
-                        }
-                    )
-                }
                 HStack {
                     Button { requestPageTurn(next: false) } label: {
                         Image(systemName: "chevron.backward").frame(width: 44, height: 44)
@@ -162,7 +155,7 @@ struct EPUBReaderScreen: View {
                     .accessibilityIdentifier("epub.previousPage")
                     Spacer()
                     VStack(spacing: 2) {
-                        Text("Section \(currentSpine + 1) of \(max(1, spineCount))")
+                        Text("Page \(currentRenderedPage) of \(renderedPageCount)")
                         Menu {
                             Picker("Reader layout", selection: $preferences.mode) {
                                 ForEach(EPUBReaderMode.allCases) { mode in
@@ -270,6 +263,8 @@ struct EPUBReaderScreen: View {
             )
             currentLocator = locator
             currentPercentage = 0
+            currentRenderedPage = 1
+            renderedPageCount = 1
             loadSpineAtEnd = atEnd
             resourceMap = prepared.resources
             preparedHTML = prepared.html
@@ -279,13 +274,15 @@ struct EPUBReaderScreen: View {
         }
     }
 
-    private func locationChanged(locator: String?, percentage: Double) {
+    private func locationChanged(locator: String?, percentage: Double, page: Int, pageCount: Int) {
         currentLocator = locator
         currentPercentage = percentage
+        currentRenderedPage = max(1, min(page, pageCount))
+        renderedPageCount = max(1, pageCount)
     }
 
-    private func locationSettled(locator: String?, percentage: Double) {
-        locationChanged(locator: locator, percentage: percentage)
+    private func locationSettled(locator: String?, percentage: Double, page: Int, pageCount: Int) {
+        locationChanged(locator: locator, percentage: percentage, page: page, pageCount: pageCount)
         guard let client = appState.activeClient else { return }
         let completed = currentSpine == spineCount - 1 && percentage >= 0.98
         let checkpoint = ReadingCheckpoint(
@@ -368,6 +365,13 @@ struct EPUBReaderScreen: View {
         return try? modelContext.fetch(descriptor).first
     }
 
+    private var sectionItems: [EPUBTableOfContentsItem] {
+        guard tableOfContents.isEmpty else { return tableOfContents }
+        return (0..<max(1, spineCount)).map {
+            EPUBTableOfContentsItem(title: "Section \($0 + 1)", part: nil, page: $0)
+        }
+    }
+
     private func recordHistory(page: Int) {
         let bookID = book.key.remoteID
         let serverID = book.key.serverID.description
@@ -434,8 +438,8 @@ private struct EPUBWebView: UIViewRepresentable {
     let initialLocator: String?
     let initialAtEnd: Bool
     let navigationRequest: EPUBPageNavigationRequest?
-    let onLocationChanged: (String?, Double) -> Void
-    let onLocationSettled: (String?, Double) -> Void
+    let onLocationChanged: (String?, Double, Int, Int) -> Void
+    let onLocationSettled: (String?, Double, Int, Int) -> Void
     let onPageBoundary: (Bool) -> Void
     let onToggleChrome: () -> Void
 
@@ -511,8 +515,8 @@ private struct EPUBWebView: UIViewRepresentable {
         private let documentID: Int
         private let initialLocator: String?
         private let initialAtEnd: Bool
-        private let onLocationChanged: (String?, Double) -> Void
-        private let onLocationSettled: (String?, Double) -> Void
+        private let onLocationChanged: (String?, Double, Int, Int) -> Void
+        private let onLocationSettled: (String?, Double, Int, Int) -> Void
         private let onPageBoundary: (Bool) -> Void
         private let onToggleChrome: () -> Void
         private var didRestoreInitialLocation = false
@@ -524,8 +528,8 @@ private struct EPUBWebView: UIViewRepresentable {
             documentID: Int,
             initialLocator: String?,
             initialAtEnd: Bool,
-            onLocationChanged: @escaping (String?, Double) -> Void,
-            onLocationSettled: @escaping (String?, Double) -> Void,
+            onLocationChanged: @escaping (String?, Double, Int, Int) -> Void,
+            onLocationSettled: @escaping (String?, Double, Int, Int) -> Void,
             onPageBoundary: @escaping (Bool) -> Void,
             onToggleChrome: @escaping () -> Void
         ) {
@@ -548,6 +552,7 @@ private struct EPUBWebView: UIViewRepresentable {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                     guard let self else { return }
                     self.didRestoreInitialLocation = true
+                    self.webView?.evaluateJavaScript("window.tsundokuReport(false)")
                     if let pending = self.pendingNavigationRequest {
                         self.pendingNavigationRequest = nil
                         self.handle(pending)
@@ -560,9 +565,11 @@ private struct EPUBWebView: UIViewRepresentable {
             guard didRestoreInitialLocation, let body = message.body as? [String: Any] else { return }
             let locator = body["locator"] as? String
             let percentage = min(1, max(0, body["percentage"] as? Double ?? 0))
+            let page = max(1, (body["page"] as? NSNumber)?.intValue ?? 1)
+            let pageCount = max(page, (body["pageCount"] as? NSNumber)?.intValue ?? 1)
             let settled = body["settled"] as? Bool ?? false
-            onLocationChanged(locator, percentage)
-            if settled { onLocationSettled(locator, percentage) }
+            onLocationChanged(locator, percentage, page, pageCount)
+            if settled { onLocationSettled(locator, percentage, page, pageCount) }
         }
 
         @objc func tapped(_ gesture: UITapGestureRecognizer) {
@@ -678,7 +685,12 @@ private struct EPUBWebView: UIViewRepresentable {
                 const horizontal = root.scrollWidth > root.clientWidth + 2;
                 const max = horizontal ? root.scrollWidth - root.clientWidth : root.scrollHeight - root.clientHeight;
                 const offset = horizontal ? root.scrollLeft : root.scrollTop;
-                window.webkit.messageHandlers.readerEvent.postMessage({locator:xpath(target), percentage:max > 0 ? offset/max : 0, settled:!!settled});
+                const viewport = Math.max(1, horizontal ? root.clientWidth : root.clientHeight);
+                const extent = Math.max(viewport, horizontal ? root.scrollWidth : root.scrollHeight);
+                const pageCount = Math.max(1, Math.ceil(extent / viewport));
+                const pageIndex = horizontal ? Math.round(offset / viewport) : Math.floor(offset / viewport);
+                const page = Math.max(1, Math.min(pageCount, pageIndex + 1));
+                window.webkit.messageHandlers.readerEvent.postMessage({locator:xpath(target), percentage:max > 0 ? offset/max : 0, page, pageCount, settled:!!settled});
               };
               window.tsundokuTurnPage = direction => {
                 if (turnInProgress) return true;
@@ -714,6 +726,9 @@ private struct EPUBWebView: UIViewRepresentable {
                   turnInProgress = false;
                 }, 350);
               }, {passive:true});
+              window.tsundokuResizeObserver = new ResizeObserver(() => window.tsundokuReport(false));
+              const content = document.querySelector('.book-content');
+              if (content) window.tsundokuResizeObserver.observe(content);
               const initial = \(locatorJSON);
               if (initial) {
                 try { const node = document.evaluate(initial, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue; if (node) node.scrollIntoView({block:'start',inline:'start'}); } catch (_) {}
@@ -788,6 +803,7 @@ private struct EPUBTableOfContentsSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     let items: [EPUBTableOfContentsItem]
+    let currentSpine: Int
     let select: (EPUBTableOfContentsItem) -> Void
 
     var body: some View {
@@ -797,10 +813,18 @@ private struct EPUBTableOfContentsSheet: View {
                     select(entry.item)
                     dismiss()
                 } label: {
-                    Text(entry.item.title).padding(.leading, CGFloat(entry.level) * 14)
+                    HStack {
+                        Text(entry.item.title)
+                            .padding(.leading, CGFloat(entry.level) * 14)
+                        Spacer()
+                        if entry.item.page == currentSpine {
+                            Image(systemName: "checkmark")
+                                .foregroundStyle(.tint)
+                        }
+                    }
                 }
             }
-                .navigationTitle("Table of Contents")
+                .navigationTitle("Sections")
                 .toolbar { Button("Done") { dismiss() } }
         }
     }

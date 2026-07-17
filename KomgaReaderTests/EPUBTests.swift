@@ -77,6 +77,18 @@ final class EPUBTests: XCTestCase {
         XCTAssertGreaterThan(scrollWidth, viewportWidth)
         XCTAssertEqual(metrics[2].doubleValue, 24, accuracy: 1)
         XCTAssertEqual(metrics[3].doubleValue - metrics[2].doubleValue, viewportWidth, accuracy: 1)
+        XCTAssertGreaterThan(Int(ceil(scrollWidth / viewportWidth)), 1)
+
+        let secondPage = try await webView.evaluateJavaScript(
+            """
+            (() => {
+              const root = document.scrollingElement;
+              root.scrollTo({left:root.clientWidth,behavior:'auto'});
+              return Math.round(root.scrollLeft / root.clientWidth) + 1;
+            })()
+            """
+        )
+        XCTAssertEqual((secondPage as? NSNumber)?.intValue, 2)
     }
 
     func testEPUBReaderModeUsesUserFacingLayoutNames() {
@@ -135,6 +147,29 @@ final class EPUBTests: XCTestCase {
         XCTAssertEqual(descriptor.kind, .imagePage)
         XCTAssertEqual(descriptor.page, 4)
         XCTAssertNil(descriptor.resourceURL)
+    }
+
+    func testEPUBDownloadDescriptorsRoundTripAsBackgroundTaskKinds() throws {
+        let serverID = ServerID()
+        let spine = DownloadTaskDescriptor(serverID: serverID, bookID: "book", spine: 7)
+        let resource = DownloadTaskDescriptor(
+            serverID: serverID,
+            bookID: "book",
+            resourceURL: "https://kavita.example.com/api/book/1/book-resources?file=cover.jpg"
+        )
+        let decodedSpine = try JSONDecoder().decode(
+            DownloadTaskDescriptor.self,
+            from: JSONEncoder().encode(spine)
+        )
+        let decodedResource = try JSONDecoder().decode(
+            DownloadTaskDescriptor.self,
+            from: JSONEncoder().encode(resource)
+        )
+        XCTAssertEqual(decodedSpine.kind, .epubSpine)
+        XCTAssertEqual(decodedSpine.page, 7)
+        XCTAssertEqual(decodedResource.kind, .epubResource)
+        XCTAssertNotNil(decodedResource.resourceURL)
+        XCTAssertFalse(BackgroundDownloadCoordinator.sessionIdentifier.isEmpty)
     }
 
     func testOfflineManifestRequiresAllSpinesAndResources() {
