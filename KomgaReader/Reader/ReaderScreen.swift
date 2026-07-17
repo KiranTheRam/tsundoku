@@ -128,7 +128,7 @@ struct ReaderScreen: View {
             .padding(.horizontal)
             .padding(.top, 8)
             Spacer()
-            VStack(spacing: 10) {
+            VStack(spacing: ReaderChromeMetrics.bottomPanelSpacing) {
                 if let sliderRange = ReaderChromeMetrics.pageSliderRange(pageCount: pages.count) {
                     Slider(
                         value: Binding(get: { Double(currentPage) }, set: { currentPage = Int($0) }),
@@ -169,10 +169,11 @@ struct ReaderScreen: View {
                 }
                 .buttonStyle(.plain)
             }
-            .padding(14)
+            .padding(.horizontal, ReaderChromeMetrics.bottomPanelHorizontalPadding)
+            .padding(.vertical, ReaderChromeMetrics.bottomPanelVerticalPadding)
             .readerChromePanel()
             .padding(.horizontal)
-            .padding(.bottom, 8)
+            .padding(.bottom, ReaderChromeMetrics.bottomPanelOuterPadding)
         }
         .foregroundStyle(.white)
     }
@@ -302,6 +303,11 @@ extension View {
 }
 
 enum ReaderChromeMetrics {
+    static let bottomPanelSpacing: CGFloat = 6
+    static let bottomPanelHorizontalPadding: CGFloat = 12
+    static let bottomPanelVerticalPadding: CGFloat = 8
+    static let bottomPanelOuterPadding: CGFloat = 6
+
     static func pageSliderRange(pageCount: Int) -> ClosedRange<Double>? {
         guard pageCount > 1 else { return nil }
         return 0...Double(pageCount - 1)

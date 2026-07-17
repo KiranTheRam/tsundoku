@@ -25,6 +25,7 @@ struct EPUBReaderScreen: View {
     @State private var currentPercentage = 0.0
     @State private var currentRenderedPage = 1
     @State private var renderedPageCount = 1
+    @State private var currentLocationIsBookmarked = false
     @State private var preparedHTML = ""
     @State private var resourceMap: [String: String] = [:]
     @State private var offlineManifest: EPUBPackageManifest?
@@ -88,7 +89,14 @@ struct EPUBReaderScreen: View {
         .sheet(item: $presentedSheet) { sheet in
             switch sheet {
             case .tableOfContents:
-                EPUBTableOfContentsSheet(items: sectionItems, currentSpine: currentSpine) { item in
+                EPUBTableOfContentsSheet(
+                    items: sectionItems,
+                    selectedSectionID: EPUBSectionSelection.selectedID(
+                        in: sectionItems,
+                        currentSpine: currentSpine,
+                        currentLocator: currentLocator
+                    )
+                ) { item in
                     currentSpine = min(max(0, item.page), max(0, spineCount - 1))
                     currentLocator = item.part?.nilIfEmpty
                     Task { await loadSpine(locator: currentLocator) }
@@ -121,9 +129,12 @@ struct EPUBReaderScreen: View {
                 }
                 Spacer()
                 Button { toggleBookmark() } label: {
-                    Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark").frame(width: 44, height: 44)
+                    Image(systemName: currentLocationIsBookmarked ? "bookmark.fill" : "bookmark")
+                        .frame(width: 44, height: 44)
+                        .contentShape(.rect)
                 }
-                .accessibilityLabel(isBookmarked ? "Remove bookmark" : "Add bookmark")
+                .accessibilityLabel(currentLocationIsBookmarked ? "Remove bookmark" : "Add bookmark")
+                .accessibilityIdentifier("epub.bookmark")
                 Menu {
                     Button("Sections", systemImage: "list.bullet.indent") {
                         presentedSheet = .tableOfContents
@@ -146,7 +157,7 @@ struct EPUBReaderScreen: View {
 
             Spacer()
 
-            VStack(spacing: 10) {
+            VStack(spacing: ReaderChromeMetrics.bottomPanelSpacing) {
                 HStack {
                     Button { requestPageTurn(next: false) } label: {
                         Image(systemName: "chevron.backward").frame(width: 44, height: 44)
@@ -182,10 +193,11 @@ struct EPUBReaderScreen: View {
                 }
                 .buttonStyle(.plain)
             }
-            .padding(14)
+            .padding(.horizontal, ReaderChromeMetrics.bottomPanelHorizontalPadding)
+            .padding(.vertical, ReaderChromeMetrics.bottomPanelVerticalPadding)
             .readerChromePanel()
             .padding(.horizontal)
-            .padding(.bottom, 8)
+            .padding(.bottom, ReaderChromeMetrics.bottomPanelOuterPadding)
         }
         .foregroundStyle(.white)
     }
@@ -265,6 +277,7 @@ struct EPUBReaderScreen: View {
             currentPercentage = 0
             currentRenderedPage = 1
             renderedPageCount = 1
+            refreshBookmarkState(locator: locator)
             loadSpineAtEnd = atEnd
             resourceMap = prepared.resources
             preparedHTML = prepared.html
@@ -275,10 +288,14 @@ struct EPUBReaderScreen: View {
     }
 
     private func locationChanged(locator: String?, percentage: Double, page: Int, pageCount: Int) {
+        let bookmarkLocationChanged = currentLocator != locator
         currentLocator = locator
         currentPercentage = percentage
         currentRenderedPage = max(1, min(page, pageCount))
         renderedPageCount = max(1, pageCount)
+        if bookmarkLocationChanged {
+            refreshBookmarkState(locator: locator)
+        }
     }
 
     private func locationSettled(locator: String?, percentage: Double, page: Int, pageCount: Int) {
@@ -385,34 +402,70 @@ struct EPUBReaderScreen: View {
         try? modelContext.save()
     }
 
-    private var isBookmarked: Bool {
-        guard let currentLocator else { return false }
+    private func refreshBookmarkState(locator: String?) {
+        let locator = bookmarkLocator(locator)
         let bookID = book.key.remoteID
         let serverID = book.key.serverID.description
         let descriptor = FetchDescriptor<BookmarkRecord>(predicate: #Predicate {
-            $0.bookID == bookID && $0.serverID == serverID && $0.locator == currentLocator
+            $0.bookID == bookID && $0.serverID == serverID && $0.locator == locator
         })
-        return ((try? modelContext.fetchCount(descriptor)) ?? 0) > 0
+        currentLocationIsBookmarked = ((try? modelContext.fetchCount(descriptor)) ?? 0) > 0
     }
 
     private func toggleBookmark() {
-        guard let currentLocator else { return }
+        let locator = bookmarkLocator(currentLocator)
         let bookID = book.key.remoteID
         let serverID = book.key.serverID.description
         let descriptor = FetchDescriptor<BookmarkRecord>(predicate: #Predicate {
-            $0.bookID == bookID && $0.serverID == serverID && $0.locator == currentLocator
+            $0.bookID == bookID && $0.serverID == serverID && $0.locator == locator
         })
         if let existing = try? modelContext.fetch(descriptor).first {
             modelContext.delete(existing)
+            currentLocationIsBookmarked = false
         } else {
             modelContext.insert(BookmarkRecord(
                 book: book.key,
                 page: currentSpine,
-                locator: currentLocator,
+                locator: locator,
                 title: "\(seriesTitle) · \(book.displayTitle)"
             ))
+            currentLocationIsBookmarked = true
         }
-        try? modelContext.save()
+        do {
+            try modelContext.save()
+        } catch {
+            refreshBookmarkState(locator: locator)
+            errorMessage = "The bookmark could not be saved. \(error.localizedDescription)"
+        }
+    }
+
+    private func bookmarkLocator(_ locator: String?) -> String {
+        EPUBBookmarkLocation.normalized(locator)
+    }
+}
+
+enum EPUBBookmarkLocation {
+    static func normalized(_ locator: String?) -> String {
+        locator?.nilIfEmpty ?? "//body"
+    }
+}
+
+enum EPUBSectionSelection {
+    static func selectedID(
+        in items: [EPUBTableOfContentsItem],
+        currentSpine: Int,
+        currentLocator: String?
+    ) -> String? {
+        let flattened = flatten(items)
+        if let locator = currentLocator?.nilIfEmpty,
+           let exact = flattened.first(where: { $0.part?.nilIfEmpty == locator }) {
+            return exact.id
+        }
+        return flattened.first(where: { $0.page == currentSpine })?.id
+    }
+
+    private static func flatten(_ items: [EPUBTableOfContentsItem]) -> [EPUBTableOfContentsItem] {
+        items.flatMap { [$0] + flatten($0.children) }
     }
 }
 
@@ -803,7 +856,7 @@ private struct EPUBTableOfContentsSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     let items: [EPUBTableOfContentsItem]
-    let currentSpine: Int
+    let selectedSectionID: String?
     let select: (EPUBTableOfContentsItem) -> Void
 
     var body: some View {
@@ -817,7 +870,7 @@ private struct EPUBTableOfContentsSheet: View {
                         Text(entry.item.title)
                             .padding(.leading, CGFloat(entry.level) * 14)
                         Spacer()
-                        if entry.item.page == currentSpine {
+                        if entry.item.id == selectedSectionID {
                             Image(systemName: "checkmark")
                                 .foregroundStyle(.tint)
                         }

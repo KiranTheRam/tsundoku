@@ -40,15 +40,15 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-07-17.
 - Marketing version: `1.0`.
-- Current build number: `23` in both `project.yml` and the checked-in Xcode
+- Current build number: `24` in both `project.yml` and the checked-in Xcode
   project.
-- Build 23 was successfully archived and uploaded to App Store Connect on
+- Build 24 was successfully archived and uploaded to App Store Connect on
   2026-07-17. Apple reported that the uploaded package was processing.
 - App Store Connect Apple ID: `6791371915`.
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
-- Latest unit result: 69 passed, 0 failed, and one credential-gated live test
+- Latest unit result: 73 passed, 0 failed, and one credential-gated live test
   skipped, on the iOS 26.5 iPhone 17 Pro simulator. The live Kavita suite also
   passed separately against Kavita 0.9.0.2 with its original read state restored.
 - This directory is a Git worktree whose private Forgejo origin is
@@ -181,8 +181,13 @@ Reader layout invariants:
   disabled in paged mode and snap restores/turns to exact viewport boundaries.
   The user-facing term for an EPUB spine item is “Section.” The bottom bar shows
   the rendered `Page X of Y`, while Reader Options > Sections provides the TOC
-  and quick jumps with the current section checked. The bottom layout label
-  opens a Paged/Vertical scroll picker.
+  and quick jumps with exactly one current section checked, even when Kavita
+  assigns several TOC entries to the same spine. The bottom layout label opens a
+  Paged/Vertical scroll picker. EPUB bookmarks use the current XPath with a body
+  fallback before WebKit reports its first location and update the icon
+  immediately after persistence.
+- Manga and EPUB bottom chrome share compact padding/spacing constants while
+  preserving 44-point button hit targets.
 
 ## Current implemented feature set
 
@@ -299,7 +304,7 @@ session was expired when last checked; command-line upload does not depend on it
 - CloudKit entitlements and local configuration are verified, but the production
   schema was not recently audited in CloudKit Console because the web session
   expired. Content-server progress does not depend on CloudKit.
-- The live Kavita account supplied for build 23 contained EPUBs only. Archive
+- The live Kavita account supplied for build 24 contained EPUBs only. Archive
   image and PDF request construction is tested, but needs a live-format pass when
   representative content becomes available.
 - Physical-device background transfer relaunch, force-quit behavior, and long

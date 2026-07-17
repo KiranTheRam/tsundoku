@@ -36,6 +36,13 @@ final class ReaderPagePlannerTests: XCTestCase {
         XCTAssertEqual(ReaderChromeMetrics.pageSliderRange(pageCount: 500), 0...499)
     }
 
+    func testReaderBottomChromeUsesCompactPaddingWithoutShrinkingControls() {
+        XCTAssertEqual(ReaderChromeMetrics.bottomPanelSpacing, 6)
+        XCTAssertEqual(ReaderChromeMetrics.bottomPanelHorizontalPadding, 12)
+        XCTAssertEqual(ReaderChromeMetrics.bottomPanelVerticalPadding, 8)
+        XCTAssertEqual(ReaderChromeMetrics.bottomPanelOuterPadding, 6)
+    }
+
     func testRTLCollectionOrderKeepsPageIdentityExplicit() {
         let preferences = ReaderPreferences()
         let units = ReaderPagePlanner.units(pages: pages, preferences: preferences, landscape: false)

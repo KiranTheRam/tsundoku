@@ -96,6 +96,44 @@ final class EPUBTests: XCTestCase {
         XCTAssertEqual(EPUBReaderMode.scrolling.title, "Vertical scroll")
     }
 
+    func testSectionSelectionChecksOnlyOneEntryWhenSpinesAreShared() throws {
+        let first = EPUBTableOfContentsItem(title: "Chapter One", part: "//body/h1[1]", page: 0)
+        let second = EPUBTableOfContentsItem(title: "Chapter Two", part: "//body/h1[2]", page: 0)
+        let selected = EPUBSectionSelection.selectedID(
+            in: [first, second],
+            currentSpine: 0,
+            currentLocator: nil
+        )
+
+        XCTAssertEqual(selected, first.id)
+        XCTAssertNotEqual(selected, second.id)
+    }
+
+    func testSectionSelectionPrefersExactLocatorIncludingNestedEntries() throws {
+        let child = EPUBTableOfContentsItem(title: "Nested", part: "//body/h2[1]", page: 0)
+        let parent = EPUBTableOfContentsItem(
+            title: "Parent",
+            part: "//body/h1[1]",
+            page: 0,
+            children: [child]
+        )
+
+        XCTAssertEqual(
+            EPUBSectionSelection.selectedID(
+                in: [parent],
+                currentSpine: 0,
+                currentLocator: "//body/h2[1]"
+            ),
+            child.id
+        )
+    }
+
+    func testBookmarkLocationHasUsableFallbackBeforeWebViewReports() {
+        XCTAssertEqual(EPUBBookmarkLocation.normalized(nil), "//body")
+        XCTAssertEqual(EPUBBookmarkLocation.normalized(""), "//body")
+        XCTAssertEqual(EPUBBookmarkLocation.normalized("//body/p[3]"), "//body/p[3]")
+    }
+
     func testCustomResourceURLRoundTripsWithoutCredential() throws {
         let remote = URL(string: "https://kavita.example.com/api/Book/5/book-resources?file=font.woff2")!
         let custom = EPUBDocumentBuilder.customResourceURL(for: remote)
