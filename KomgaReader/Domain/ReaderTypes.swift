@@ -181,7 +181,12 @@ enum EPUBReaderMode: String, Codable, CaseIterable, Sendable, Identifiable {
     case scrolling
 
     var id: String { rawValue }
-    var title: String { rawValue.capitalized }
+    var title: String {
+        switch self {
+        case .paged: "Paged"
+        case .scrolling: "Vertical scroll"
+        }
+    }
 }
 
 enum EPUBTheme: String, Codable, CaseIterable, Sendable, Identifiable {

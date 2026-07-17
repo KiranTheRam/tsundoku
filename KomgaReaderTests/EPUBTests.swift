@@ -1,4 +1,5 @@
 import Foundation
+import WebKit
 import XCTest
 @testable import KomgaReader
 
@@ -23,6 +24,64 @@ final class EPUBTests: XCTestCase {
         XCTAssertFalse(remote.localizedCaseInsensitiveContains("apikey"))
         let components = try XCTUnwrap(URLComponents(string: remote))
         XCTAssertEqual(components.queryItems?.first(where: { $0.name == "file" })?.value, "Images/cover.jpg")
+    }
+
+    func testPagedLayoutOwnsViewportGeometryDespitePublisherCSS() throws {
+        let fragment = """
+        <style>body{width:61px;padding:33px}.book-content{width:72px;padding:19px}</style>
+        <p>Reader content</p>
+        """
+        let prepared = EPUBDocumentBuilder.prepare(
+            fragment: fragment,
+            preferences: EPUBReaderPreferences(horizontalMargin: 24),
+            baseURL: URL(string: "https://kavita.example.com")!
+        )
+        XCTAssertTrue(prepared.html.contains("width:100vw!important"))
+        XCTAssertTrue(prepared.html.contains("padding:0 24.0px!important"))
+        XCTAssertTrue(prepared.html.contains("column-width:calc(100vw - 48.0px)!important"))
+        XCTAssertTrue(prepared.html.contains("column-gap:48.0px!important"))
+    }
+
+    @MainActor
+    func testPagedColumnsUseWholeViewportOffsets() async throws {
+        let paragraphs = (0..<180)
+            .map { "<p>Paragraph \($0) contains enough words to exercise EPUB pagination consistently.</p>" }
+            .joined()
+        let prepared = EPUBDocumentBuilder.prepare(
+            fragment: paragraphs,
+            preferences: EPUBReaderPreferences(horizontalMargin: 24),
+            baseURL: URL(string: "https://kavita.example.com")!
+        )
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        let loaded = expectation(description: "EPUB HTML loaded")
+        let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
+        webView.navigationDelegate = delegate
+        webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
+        await fulfillment(of: [loaded], timeout: 3)
+
+        let result = try await webView.evaluateJavaScript(
+            """
+            (() => {
+              const viewport = document.documentElement.clientWidth;
+              const positions = Array.from(document.querySelectorAll('p'))
+                .map(node => node.getBoundingClientRect().left)
+                .sort((a, b) => a - b)
+                .filter((value, index, values) => index === 0 || Math.abs(value - values[index - 1]) > 1);
+              return [viewport, document.documentElement.scrollWidth, positions[0], positions[1]];
+            })()
+            """
+        )
+        let metrics = try XCTUnwrap(result as? [NSNumber])
+        let viewportWidth = metrics[0].doubleValue
+        let scrollWidth = metrics[1].doubleValue
+        XCTAssertGreaterThan(scrollWidth, viewportWidth)
+        XCTAssertEqual(metrics[2].doubleValue, 24, accuracy: 1)
+        XCTAssertEqual(metrics[3].doubleValue - metrics[2].doubleValue, viewportWidth, accuracy: 1)
+    }
+
+    func testEPUBReaderModeUsesUserFacingLayoutNames() {
+        XCTAssertEqual(EPUBReaderMode.paged.title, "Paged")
+        XCTAssertEqual(EPUBReaderMode.scrolling.title, "Vertical scroll")
     }
 
     func testCustomResourceURLRoundTripsWithoutCredential() throws {
@@ -116,5 +175,18 @@ final class EPUBTests: XCTestCase {
         let decoded = try JSONDecoder().decode(ReadingCheckpoint.self, from: JSONEncoder().encode(checkpoint))
         XCTAssertEqual(decoded.page, 3)
         XCTAssertEqual(decoded.epubLocator, "//body/main[1]/p[4]")
+    }
+}
+
+@MainActor
+private final class EPUBTestNavigationDelegate: NSObject, WKNavigationDelegate {
+    private let completion: () -> Void
+
+    init(completion: @escaping () -> Void) {
+        self.completion = completion
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) {
+        completion()
     }
 }

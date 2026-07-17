@@ -40,15 +40,15 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-07-17.
 - Marketing version: `1.0`.
-- Current build number: `21` in both `project.yml` and the checked-in Xcode
+- Current build number: `22` in both `project.yml` and the checked-in Xcode
   project.
-- Build 21 was successfully archived and uploaded to App Store Connect on
+- Build 22 was successfully archived and uploaded to App Store Connect on
   2026-07-17. Apple reported that the uploaded package was processing.
 - App Store Connect Apple ID: `6791371915`.
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
-- Latest unit result: 65 passed, 0 failed, and one credential-gated live test
+- Latest unit result: 68 passed, 0 failed, and one credential-gated live test
   skipped, on the iOS 26.5 iPhone 17 Pro simulator. The live Kavita suite also
   passed separately against Kavita 0.9.0.2 with its original read state restored.
 - This directory is a Git worktree whose private Forgejo origin is
@@ -177,6 +177,10 @@ Reader layout invariants:
   HTML is sanitized and may load only same-origin resources through the
   `tsundoku-resource` scheme. Preserve percent-encoded Kavita `book-resources`
   file paths and derive response MIME types from their `file` query item.
+- Paged EPUB uses app-controlled viewport offsets; keep WebKit's native pan
+  disabled in paged mode and snap restores/turns to exact viewport boundaries.
+  The user-facing term for an EPUB spine item is “Section.” The bottom layout
+  label opens a Paged/Vertical scroll picker.
 
 ## Current implemented feature set
 
@@ -292,7 +296,7 @@ session was expired when last checked; command-line upload does not depend on it
 - CloudKit entitlements and local configuration are verified, but the production
   schema was not recently audited in CloudKit Console because the web session
   expired. Content-server progress does not depend on CloudKit.
-- The live Kavita account supplied for build 20 contained EPUBs only. Archive
+- The live Kavita account supplied for build 22 contained EPUBs only. Archive
   image and PDF request construction is tested, but needs a live-format pass when
   representative content becomes available.
 - Physical-device background transfer relaunch, force-quit behavior, and long

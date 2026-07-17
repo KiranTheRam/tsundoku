@@ -162,9 +162,22 @@ struct EPUBReaderScreen: View {
                     .accessibilityIdentifier("epub.previousPage")
                     Spacer()
                     VStack(spacing: 2) {
-                        Text("Spine \(currentSpine + 1) of \(max(1, spineCount))")
-                        Text("\(Int((overallPercentage * 100).rounded()))% · \(preferences.mode.title)")
+                        Text("Section \(currentSpine + 1) of \(max(1, spineCount))")
+                        Menu {
+                            Picker("Reader layout", selection: $preferences.mode) {
+                                ForEach(EPUBReaderMode.allCases) { mode in
+                                    Text(mode.title).tag(mode)
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text("\(Int((overallPercentage * 100).rounded()))% · \(preferences.mode.title)")
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.caption2)
+                            }
                             .foregroundStyle(.secondary)
+                        }
+                        .accessibilityLabel("Reader layout, \(preferences.mode.title)")
                     }
                     .font(.caption)
                     Spacer()
@@ -460,7 +473,12 @@ private struct EPUBWebView: UIViewRepresentable {
         webView.scrollView.backgroundColor = .black
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
-        webView.scrollView.isPagingEnabled = mode == .paged
+        // Paged EPUB navigation is deliberately controlled by exact JavaScript
+        // viewport offsets. Allowing WebKit's pan recognizer to move the same
+        // document can leave the viewport between two CSS columns.
+        webView.scrollView.isPagingEnabled = false
+        webView.scrollView.isScrollEnabled = mode == .scrolling
+        webView.scrollView.bounces = mode == .scrolling
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
         tap.cancelsTouchesInView = false
         tap.delegate = context.coordinator
@@ -474,8 +492,6 @@ private struct EPUBWebView: UIViewRepresentable {
             next.delegate = context.coordinator
             tap.require(toFail: previous)
             tap.require(toFail: next)
-            webView.scrollView.panGestureRecognizer.require(toFail: previous)
-            webView.scrollView.panGestureRecognizer.require(toFail: next)
             webView.addGestureRecognizer(previous)
             webView.addGestureRecognizer(next)
         }
@@ -639,6 +655,20 @@ private struct EPUBWebView: UIViewRepresentable {
                 return '//body/' + parts.slice(parts.indexOf('body[1]') + 1).join('/');
               };
               let timer;
+              let turnInProgress = false;
+              const horizontalMetrics = () => {
+                const root = document.scrollingElement;
+                const horizontal = root.scrollWidth > root.clientWidth + 2;
+                return {root, horizontal, viewport:Math.max(1, root.clientWidth)};
+              };
+              const snapHorizontalPage = () => {
+                const {root, horizontal, viewport} = horizontalMetrics();
+                if (!horizontal) return false;
+                const target = Math.max(0, Math.min(root.scrollWidth - viewport, Math.round(root.scrollLeft / viewport) * viewport));
+                if (Math.abs(target - root.scrollLeft) < .5) return false;
+                root.scrollTo({left:target,behavior:'auto'});
+                return true;
+              };
               window.tsundokuReport = settled => {
                 const nodes = Array.from(document.querySelectorAll('.book-content p,.book-content div,.book-content li,.book-content h1,.book-content h2,.book-content h3,.book-content img'));
                 const line = Math.min(120, window.innerHeight * .15);
@@ -651,19 +681,39 @@ private struct EPUBWebView: UIViewRepresentable {
                 window.webkit.messageHandlers.readerEvent.postMessage({locator:xpath(target), percentage:max > 0 ? offset/max : 0, settled:!!settled});
               };
               window.tsundokuTurnPage = direction => {
+                if (turnInProgress) return true;
                 const root = document.scrollingElement;
                 const horizontal = root.scrollWidth > root.clientWidth + 2;
                 const viewport = horizontal ? root.clientWidth : Math.max(1, root.clientHeight * .9);
                 const offset = horizontal ? root.scrollLeft : root.scrollTop;
                 const max = horizontal ? root.scrollWidth - root.clientWidth : root.scrollHeight - root.clientHeight;
-                const target = Math.max(0, Math.min(max, offset + direction * viewport));
+                const currentPage = horizontal ? Math.round(offset / Math.max(1, viewport)) : 0;
+                const target = horizontal
+                  ? Math.max(0, Math.min(max, (currentPage + direction) * viewport))
+                  : Math.max(0, Math.min(max, offset + direction * viewport));
                 if (Math.abs(target - offset) < 2) return false;
+                turnInProgress = true;
                 root.scrollTo(horizontal ? {left:target,behavior:'smooth'} : {top:target,behavior:'smooth'});
                 clearTimeout(timer);
-                timer=setTimeout(() => window.tsundokuReport(true), 400);
+                timer=setTimeout(() => {
+                  if (horizontal) snapHorizontalPage();
+                  turnInProgress = false;
+                  window.tsundokuReport(true);
+                }, 400);
                 return true;
               };
-              addEventListener('scroll', () => { window.tsundokuReport(false); clearTimeout(timer); timer=setTimeout(() => window.tsundokuReport(true), 350); }, {passive:true});
+              addEventListener('scroll', () => {
+                window.tsundokuReport(false);
+                clearTimeout(timer);
+                timer=setTimeout(() => {
+                  if (snapHorizontalPage()) {
+                    timer=setTimeout(() => window.tsundokuReport(true), 50);
+                  } else {
+                    window.tsundokuReport(true);
+                  }
+                  turnInProgress = false;
+                }, 350);
+              }, {passive:true});
               const initial = \(locatorJSON);
               if (initial) {
                 try { const node = document.evaluate(initial, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue; if (node) node.scrollIntoView({block:'start',inline:'start'}); } catch (_) {}
@@ -671,7 +721,10 @@ private struct EPUBWebView: UIViewRepresentable {
                 const root = document.scrollingElement;
                 root.scrollTo({left:root.scrollWidth,top:root.scrollHeight});
               }
-              requestAnimationFrame(() => requestAnimationFrame(() => window.tsundokuReport(false)));
+              requestAnimationFrame(() => requestAnimationFrame(() => {
+                snapHorizontalPage();
+                window.tsundokuReport(false);
+              }));
             })();
             """
         }

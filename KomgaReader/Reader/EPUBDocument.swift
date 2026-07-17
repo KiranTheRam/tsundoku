@@ -161,7 +161,7 @@ enum EPUBDocumentBuilder {
         case .serif: "ui-serif, Georgia, serif"
         }
         let pagination = preferences.mode == .paged
-            ? "html{height:100%;overflow-x:auto;overflow-y:hidden}body{height:100%;overflow:visible}.book-content{height:100%;width:auto;column-width:calc(100vw - \(preferences.horizontalMargin * 2)px);column-gap:\(preferences.horizontalMargin * 2)px;column-fill:auto;overflow:visible}"
+            ? "html{height:100%!important;width:100%!important;overflow-x:auto!important;overflow-y:hidden!important}body{height:100%!important;width:100vw!important;margin:0!important;padding:0!important;overflow:visible!important}.book-content{height:100vh!important;width:100vw!important;margin:0!important;padding:0 \(preferences.horizontalMargin)px!important;column-width:calc(100vw - \(preferences.horizontalMargin * 2)px)!important;column-gap:\(preferences.horizontalMargin * 2)px!important;column-fill:auto!important;overflow:visible!important}html::-webkit-scrollbar{display:none}"
             : "html,body{min-height:100%;overflow-x:hidden}.book-content{max-width:760px;margin:0 auto}"
         return """
         <!doctype html>
