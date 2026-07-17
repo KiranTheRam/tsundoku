@@ -507,16 +507,7 @@ struct EPUBReaderScreen: View {
     }
 
     private func recordHistory(page: Int) {
-        let bookID = book.key.remoteID
-        let serverID = book.key.serverID.description
-        let descriptor = FetchDescriptor<HistoryRecord>(predicate: #Predicate { $0.bookID == bookID && $0.serverID == serverID })
-        if let record = try? modelContext.fetch(descriptor).first {
-            record.page = page
-            record.readAt = .now
-        } else {
-            modelContext.insert(HistoryRecord(book: book, seriesTitle: seriesTitle, page: page))
-        }
-        try? modelContext.save()
+        appState.recordHistory(book: book, seriesTitle: seriesTitle, page: page)
     }
 
     private func refreshBookmarkState(locator: String?) {

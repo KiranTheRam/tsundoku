@@ -70,6 +70,7 @@ final class KavitaLiveIntegrationTests: XCTestCase {
             XCTAssertEqual(volumeBooks.last?.displayTitle, "Volume 21")
             XCTAssertFalse(volumeBooks.contains { $0.displayTitle.contains("100000") || $0.number.contains("100000") })
             let firstVolume = try XCTUnwrap(volumeBooks.first)
+            XCTAssertEqual(firstVolume.trackerProgressUnit, .volume)
             let imagePages = try await client.pages(book: firstVolume)
             XCTAssertEqual(imagePages.first?.number, 1)
             let firstPageRequest = try await client.pageRequest(book: firstVolume, zeroBasedPage: 0)
@@ -99,6 +100,7 @@ final class KavitaLiveIntegrationTests: XCTestCase {
             let standaloneBooks = try await client.books(seriesID: standaloneSeries.key.remoteID).content
             let standaloneBook = try XCTUnwrap(standaloneBooks.first)
             XCTAssertEqual(standaloneBook.displayTitle, "Angels' Blood")
+            XCTAssertEqual(standaloneBook.trackerProgressUnit, .chapter)
             XCTAssertFalse(standaloneBook.displayTitle.contains("100000"))
             let hydratedBook = try await client.book(id: standaloneBook.key.remoteID)
             XCTAssertEqual(hydratedBook.displayTitle, "Angels' Blood")

@@ -236,7 +236,12 @@ final class KavitaTests: XCTestCase {
             fallbackID: "42"
         )
 
-        XCTAssertEqual(label, KavitaBookLabel(title: "Volume 7", number: "7", sortOrder: 7))
+        XCTAssertEqual(label, KavitaBookLabel(
+            title: "Volume 7",
+            number: "7",
+            sortOrder: 7,
+            trackerProgressUnit: .volume
+        ))
     }
 
     func testStandaloneBookSentinelUsesBookTitleInsteadOfVolumePlaceholder() {

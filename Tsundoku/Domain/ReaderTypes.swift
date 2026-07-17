@@ -115,6 +115,39 @@ struct TrackerBookProgress: Hashable, Codable, Sendable {
     let bookID: String
     let numberSort: Double
     let completed: Bool
+    let trackerProgressUnit: TrackerProgressUnit
+
+    init(
+        bookID: String,
+        numberSort: Double,
+        completed: Bool,
+        trackerProgressUnit: TrackerProgressUnit = .chapter
+    ) {
+        self.bookID = bookID
+        self.numberSort = numberSort
+        self.completed = completed
+        self.trackerProgressUnit = trackerProgressUnit
+    }
+}
+
+struct TrackerProgressUpdate: Equatable, Sendable {
+    let chapterProgress: Int
+    let volumeProgress: Int?
+    let completed: Bool
+}
+
+enum TrackerProgressCalculator {
+    static func update(
+        rule: TrackerProgressRule,
+        books: [TrackerBookProgress]
+    ) -> TrackerProgressUpdate {
+        let volumeBooks = books.filter { $0.trackerProgressUnit == .volume }
+        return TrackerProgressUpdate(
+            chapterProgress: rule.progress(completedBooks: books),
+            volumeProgress: volumeBooks.isEmpty ? nil : volumeBooks.filter(\.completed).count,
+            completed: !books.isEmpty && books.allSatisfy(\.completed)
+        )
+    }
 }
 
 struct ReadingCheckpoint: Hashable, Codable, Sendable {

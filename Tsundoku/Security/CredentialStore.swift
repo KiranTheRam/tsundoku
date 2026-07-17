@@ -17,6 +17,8 @@ actor CredentialStore {
         case myAnimeListRefreshToken
         case serverSetup
         case trackerSetup
+        case homeState
+        case trackerLinks
     }
     private let service = Bundle.main.bundleIdentifier ?? "KomgaReader"
 

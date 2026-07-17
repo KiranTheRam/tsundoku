@@ -229,15 +229,18 @@ enum DownloadState: String, Codable, CaseIterable {
     var service: String = ""
     var mediaID: Int = 0
     var progress: Int = 0
+    var volumeProgress: Int?
     var status: String = "CURRENT"
     var attempts: Int = 0
     var nextAttemptAt: Date = Date()
     var lastError: String?
+    var updatedAt: Date = Date()
 
-    init(service: String, mediaID: Int, progress: Int, status: String) {
+    init(service: String, mediaID: Int, progress: Int, volumeProgress: Int? = nil, status: String) {
         self.service = service
         self.mediaID = mediaID
         self.progress = progress
+        self.volumeProgress = volumeProgress
         self.status = status
     }
 }

@@ -11,6 +11,7 @@ struct SeriesDetailView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var loadErrorMessage: String?
+    @State private var trackerLinkReminder: String?
 
     init(series: Series) { _series = State(initialValue: series) }
 
@@ -120,6 +121,15 @@ struct SeriesDetailView: View {
         .alert("Series error", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(errorMessage ?? "Unknown error") }
+        .alert("Tracker link required", isPresented: Binding(
+            get: { trackerLinkReminder != nil },
+            set: { if !$0 { trackerLinkReminder = nil } }
+        )) {
+            Button("Link now") { showsTrackerLink = true }
+            Button("Later", role: .cancel) {}
+        } message: {
+            Text(trackerLinkReminder ?? "")
+        }
     }
 
     private func load() async {
@@ -133,6 +143,7 @@ struct SeriesDetailView: View {
             books = SeriesBookOrdering.sorted(try await page.content)
             cacheBooks()
             cacheSeries()
+            await appState.trackers.syncLinkedProgress(for: series)
             loadErrorMessage = nil
         } catch is CancellationError {
             return
@@ -154,6 +165,12 @@ struct SeriesDetailView: View {
         guard let client = appState.activeClient else { return }
         if await progress.setReadStatus(book: book, read: true, client: client) {
             await load()
+            let connected = appState.trackers.connected
+            let linked = appState.trackers.linkedServices(for: series)
+            let missing = connected.subtracting(linked).map(\.title).sorted()
+            if !missing.isEmpty {
+                trackerLinkReminder = "The volume was marked read in \(client.providerName), but \(missing.joined(separator: " and ")) still needs this series linked before Tsundoku can update it."
+            }
         }
     }
 

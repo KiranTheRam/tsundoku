@@ -37,13 +37,17 @@ struct TrackerIdentity: Equatable, Sendable {
 
 protocol TrackerClient: Sendable {
     func search(title: String) async throws -> [TrackerMedia]
-    func update(mediaID: Int, progress: Int, status: String) async throws
+    func update(mediaID: Int, progress: Int, volumeProgress: Int?, status: String) async throws
     func identity() async throws -> TrackerIdentity
 }
 
 actor AniListClient: TrackerClient {
     private let token: String
-    init(token: String) { self.token = token }
+    private let session: URLSession
+    init(token: String, session: URLSession = .shared) {
+        self.token = token
+        self.session = session
+    }
 
     func search(title: String) async throws -> [TrackerMedia] {
         let query = "query ($search: String) { Page(perPage: 15) { media(search: $search, type: MANGA) { id chapters title { userPreferred romaji english } } } }"
@@ -52,9 +56,11 @@ actor AniListClient: TrackerClient {
         return response.data.Page.media.map { TrackerMedia(id: $0.id, title: $0.title.userPreferred, alternateTitle: $0.title.english ?? $0.title.romaji, total: $0.chapters) }
     }
 
-    func update(mediaID: Int, progress: Int, status: String) async throws {
-        let query = "mutation ($mediaId: Int, $progress: Int, $status: MediaListStatus) { SaveMediaListEntry(mediaId: $mediaId, progress: $progress, status: $status) { id } }"
-        _ = try await request(query: query, variables: ["mediaId": mediaID, "progress": progress, "status": status])
+    func update(mediaID: Int, progress: Int, volumeProgress: Int?, status: String) async throws {
+        let query = "mutation ($mediaId: Int, $progress: Int, $progressVolumes: Int, $status: MediaListStatus) { SaveMediaListEntry(mediaId: $mediaId, progress: $progress, progressVolumes: $progressVolumes, status: $status) { id } }"
+        var variables: [String: Any] = ["mediaId": mediaID, "progress": progress, "status": status]
+        if let volumeProgress { variables["progressVolumes"] = volumeProgress }
+        _ = try await request(query: query, variables: variables)
     }
 
     func identity() async throws -> TrackerIdentity {
@@ -69,7 +75,7 @@ actor AniListClient: TrackerClient {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["query": query, "variables": variables])
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
         try validateTrackerResponse(response)
         return data
     }
@@ -78,10 +84,16 @@ actor AniListClient: TrackerClient {
 actor MyAnimeListClient: TrackerClient {
     private var token: String
     private let refreshAccessToken: (@Sendable () async throws -> String)?
+    private let session: URLSession
 
-    init(token: String, refreshAccessToken: (@Sendable () async throws -> String)? = nil) {
+    init(
+        token: String,
+        refreshAccessToken: (@Sendable () async throws -> String)? = nil,
+        session: URLSession = .shared
+    ) {
         self.token = token
         self.refreshAccessToken = refreshAccessToken
+        self.session = session
     }
 
     func search(title: String) async throws -> [TrackerMedia] {
@@ -92,12 +104,14 @@ actor MyAnimeListClient: TrackerClient {
         return result.data.map { TrackerMedia(id: $0.node.id, title: $0.node.title, alternateTitle: $0.node.alternativeTitles?.en ?? $0.node.alternativeTitles?.ja, total: $0.node.numChapters) }
     }
 
-    func update(mediaID: Int, progress: Int, status: String) async throws {
+    func update(mediaID: Int, progress: Int, volumeProgress: Int?, status: String) async throws {
         var request = URLRequest(url: URL(string: "https://api.myanimelist.net/v2/manga/\(mediaID)/my_list_status")!)
         request.httpMethod = "PATCH"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         let malStatus = status == "COMPLETED" ? "completed" : "reading"
-        request.httpBody = "status=\(malStatus)&num_chapters_read=\(progress)".data(using: .utf8)
+        var fields = ["status=\(malStatus)", "num_chapters_read=\(progress)"]
+        if let volumeProgress { fields.append("num_volumes_read=\(volumeProgress)") }
+        request.httpBody = fields.joined(separator: "&").data(using: .utf8)
         _ = try await perform(request)
     }
 
@@ -111,11 +125,11 @@ actor MyAnimeListClient: TrackerClient {
 
     private func perform(_ request: URLRequest) async throws -> (Data, URLResponse) {
         var authenticatedRequest = authenticated(request)
-        var result = try await URLSession.shared.data(for: authenticatedRequest)
+        var result = try await session.data(for: authenticatedRequest)
         if (result.1 as? HTTPURLResponse)?.statusCode == 401, let refreshAccessToken {
             token = try await refreshAccessToken()
             authenticatedRequest = authenticated(request)
-            result = try await URLSession.shared.data(for: authenticatedRequest)
+            result = try await session.data(for: authenticatedRequest)
         }
         try validateTrackerResponse(result.1)
         return result

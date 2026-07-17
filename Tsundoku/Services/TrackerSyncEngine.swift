@@ -23,10 +23,28 @@ final class TrackerSyncEngine {
         let modifiedAt: Date
     }
 
+    private struct LinkValue: Codable, Equatable {
+        let id: String
+        let serverID: String
+        let seriesID: String
+        let service: String
+        let mediaID: Int
+        let mediaTitle: String
+        let rule: TrackerProgressRule
+        let updatedAt: Date
+    }
+
+    private struct LinkSnapshot: Codable, Equatable {
+        var version = 1
+        let links: [LinkValue]
+        let modifiedAt: Date
+    }
+
     private let container: ModelContainer
     private let credentials: CredentialStore
     private let defaults: UserDefaults
     @ObservationIgnored private var malRefreshTask: Task<String, Error>?
+    @ObservationIgnored private var didPerformInitialLinkSync = false
     private(set) var connected: Set<TrackerService> = []
 
     init(modelContainer: ModelContainer, credentials: CredentialStore, defaults: UserDefaults = .standard) {
@@ -36,7 +54,9 @@ final class TrackerSyncEngine {
         refreshConfiguration()
         Task {
             await reconcileKeychainConfiguration()
+            await reconcileKeychainLinks()
             await refreshConnections()
+            await retryPending()
         }
     }
 
@@ -122,6 +142,7 @@ final class TrackerSyncEngine {
 
     func eraseSyncedConfiguration() async throws {
         try await saveKeychainConfiguration(ClientIDs(), modifiedAt: .now)
+        try await saveKeychainLinks([], modifiedAt: .now)
         let recordID = clientIDsRecordID
         let descriptor = FetchDescriptor<PreferenceRecord>(predicate: #Predicate { $0.id == recordID })
         try container.mainContext.fetch(descriptor).forEach(container.mainContext.delete)
@@ -140,6 +161,7 @@ final class TrackerSyncEngine {
             let identity = try await AniListClient(token: token).identity()
             try await credentials.save(token, kind: .aniListToken, account: "default")
             await refreshConnections()
+            await retryPending()
             return identity.name
         case .myAnimeList:
             let tokens = try await oauth.authenticateMAL(clientID: id)
@@ -147,6 +169,7 @@ final class TrackerSyncEngine {
             try await credentials.save(tokens.access, kind: .myAnimeListToken, account: "default")
             if let refresh = tokens.refresh { try await credentials.save(refresh, kind: .myAnimeListRefreshToken, account: "default") }
             await refreshConnections()
+            await retryPending()
             return identity.name
         }
     }
@@ -171,13 +194,88 @@ final class TrackerSyncEngine {
         return try await client.search(title: title)
     }
 
+    func linkedServices(for series: Series) -> Set<TrackerService> {
+        let serverID = series.key.serverID.description
+        let seriesID = series.key.remoteID
+        let records = (try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate {
+            $0.serverID == serverID && $0.seriesID == seriesID
+        }))) ?? []
+        return Set(records.compactMap { TrackerService(rawValue: $0.service) })
+    }
+
+    func linkedMediaTitle(for series: Series, service: TrackerService) -> String? {
+        let serverID = series.key.serverID.description
+        let seriesID = series.key.remoteID
+        let serviceRaw = service.rawValue
+        return try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate {
+            $0.serverID == serverID && $0.seriesID == seriesID && $0.service == serviceRaw
+        })).first?.mediaTitle
+    }
+
+    /// Reconciles tracker progress from the latest cached server state. This
+    /// also catches books that were marked read before tracker syncing was
+    /// configured or while a tracker was temporarily unavailable.
+    func syncLinkedProgress(for series: Series) async {
+        guard !linkedServices(for: series).isEmpty else { return }
+        await syncSeries(
+            serverID: series.key.serverID.description,
+            seriesID: series.key.remoteID
+        )
+    }
+
     func link(series: Series, service: TrackerService, media: TrackerMedia, rule: TrackerProgressRule) throws {
         let context = container.mainContext
         let id = "\(series.key.serverID):\(series.key.remoteID):\(service.rawValue)"
         let descriptor = FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate { $0.id == id })
-        if let existing = try context.fetch(descriptor).first { context.delete(existing) }
-        context.insert(TrackerLinkRecord(serverID: series.key.serverID, seriesID: series.key.remoteID, service: service.rawValue, mediaID: media.id, mediaTitle: media.title, rule: rule))
+        if let existing = try context.fetch(descriptor).first {
+            existing.service = service.rawValue
+            existing.mediaID = media.id
+            existing.mediaTitle = media.title
+            existing.encodedRule = try JSONEncoder().encode(rule)
+            existing.updatedAt = .now
+        } else {
+            context.insert(TrackerLinkRecord(serverID: series.key.serverID, seriesID: series.key.remoteID, service: service.rawValue, mediaID: media.id, mediaTitle: media.title, rule: rule))
+        }
         try context.save()
+        Task {
+            try? await saveKeychainLinks()
+            await syncSeries(serverID: series.key.serverID.description, seriesID: series.key.remoteID)
+        }
+    }
+
+    func reconcileKeychainLinks() async {
+        let local = linkValues()
+        do {
+            guard let value = try await credentials.value(kind: .trackerLinks, account: "default") else {
+                guard !local.isEmpty else { return }
+                try await saveKeychainLinks(local)
+                await syncExistingLinksOnce(local)
+                return
+            }
+            guard let data = value.data(using: .utf8),
+                  let snapshot = try? JSONDecoder().decode(LinkSnapshot.self, from: data) else { return }
+            var newest: [String: LinkValue] = [:]
+            for link in snapshot.links { newest[link.id] = link }
+            for link in local where link.updatedAt > snapshot.modifiedAt
+                && (newest[link.id]?.updatedAt ?? .distantPast) < link.updatedAt {
+                newest[link.id] = link
+            }
+            let merged = newest.values.sorted { $0.id < $1.id }
+            if applyLinkValues(merged) { try container.mainContext.save() }
+            if merged != snapshot.links { try await saveKeychainLinks(merged) }
+            await syncExistingLinksOnce(merged)
+        } catch {
+            // CloudKit-backed tracker links remain the fallback.
+        }
+    }
+
+    private func syncExistingLinksOnce(_ links: [LinkValue]) async {
+        guard !didPerformInitialLinkSync else { return }
+        didPerformInitialLinkSync = true
+        var series = Set(links.map { "\($0.serverID):\($0.seriesID)" })
+        for link in links where series.remove("\(link.serverID):\(link.seriesID)") != nil {
+            await syncSeries(serverID: link.serverID, seriesID: link.seriesID)
+        }
     }
 
     func serverDidAcknowledge(_ checkpoint: ReadingCheckpoint) async {
@@ -193,16 +291,61 @@ final class TrackerSyncEngine {
         let links = (try? context.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate { $0.serverID == serverID && $0.seriesID == seriesID }))) ?? []
         let cachedBooks = (try? context.fetch(FetchDescriptor<CachedBookRecord>(predicate: #Predicate { $0.serverID == serverID && $0.seriesID == seriesID }))) ?? []
         var progressBooks = cachedBooks.compactMap { try? JSONDecoder().decode(Book.self, from: $0.payload) }.map {
-            TrackerBookProgress(bookID: $0.key.remoteID, numberSort: $0.numberSort, completed: $0.completed || $0.key == checkpoint.book)
+            TrackerBookProgress(
+                bookID: $0.key.remoteID,
+                numberSort: $0.numberSort,
+                completed: $0.completed || $0.key == checkpoint.book,
+                trackerProgressUnit: $0.trackerProgressUnit
+            )
         }
         if !progressBooks.contains(where: { $0.bookID == checkpoint.book.remoteID }) {
-            progressBooks.append(TrackerBookProgress(bookID: checkpoint.book.remoteID, numberSort: completedBook.numberSort, completed: true))
+            progressBooks.append(TrackerBookProgress(
+                bookID: checkpoint.book.remoteID,
+                numberSort: completedBook.numberSort,
+                completed: true,
+                trackerProgressUnit: completedBook.trackerProgressUnit
+            ))
         }
+        await publish(progressBooks: progressBooks, links: links)
+    }
+
+    private func syncSeries(serverID: String, seriesID: String) async {
+        let context = container.mainContext
+        let links = (try? context.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate {
+            $0.serverID == serverID && $0.seriesID == seriesID
+        }))) ?? []
+        let cachedBooks = (try? context.fetch(FetchDescriptor<CachedBookRecord>(predicate: #Predicate {
+            $0.serverID == serverID && $0.seriesID == seriesID
+        }))) ?? []
+        let progressBooks = cachedBooks.compactMap { try? JSONDecoder().decode(Book.self, from: $0.payload) }.map {
+            TrackerBookProgress(
+                bookID: $0.key.remoteID,
+                numberSort: $0.numberSort,
+                completed: $0.completed,
+                trackerProgressUnit: $0.trackerProgressUnit
+            )
+        }
+        await publish(progressBooks: progressBooks, links: links)
+    }
+
+    private func publish(progressBooks: [TrackerBookProgress], links: [TrackerLinkRecord]) async {
+        let context = container.mainContext
         for link in links {
             guard let service = TrackerService(rawValue: link.service), let rule = try? JSONDecoder().decode(TrackerProgressRule.self, from: link.encodedRule) else { continue }
-            let progress = rule.progress(completedBooks: progressBooks)
-            let allComplete = !progressBooks.isEmpty && progressBooks.allSatisfy(\.completed)
-            let mutation = TrackerMutationRecord(service: service.rawValue, mediaID: link.mediaID, progress: progress, status: allComplete ? "COMPLETED" : "CURRENT")
+            let update = TrackerProgressCalculator.update(rule: rule, books: progressBooks)
+            let mutation = TrackerMutationRecord(
+                service: service.rawValue,
+                mediaID: link.mediaID,
+                progress: update.chapterProgress,
+                volumeProgress: update.volumeProgress,
+                status: update.completed ? "COMPLETED" : "CURRENT"
+            )
+            let serviceRaw = service.rawValue
+            let mediaID = link.mediaID
+            let stale = (try? context.fetch(FetchDescriptor<TrackerMutationRecord>(predicate: #Predicate {
+                $0.service == serviceRaw && $0.mediaID == mediaID
+            }))) ?? []
+            stale.forEach(context.delete)
             context.insert(mutation)
             try? context.save()
             await flush(mutation)
@@ -210,15 +353,28 @@ final class TrackerSyncEngine {
     }
 
     func retryPending() async {
-        let mutations = (try? container.mainContext.fetch(FetchDescriptor<TrackerMutationRecord>())) ?? []
-        for mutation in mutations where mutation.nextAttemptAt <= .now { await flush(mutation) }
+        let context = container.mainContext
+        let mutations = (try? context.fetch(FetchDescriptor<TrackerMutationRecord>())) ?? []
+        let grouped = Dictionary(grouping: mutations) { "\($0.service):\($0.mediaID)" }
+        for values in grouped.values {
+            let sorted = values.sorted { $0.updatedAt > $1.updatedAt }
+            guard let newest = sorted.first else { continue }
+            sorted.dropFirst().forEach(context.delete)
+            if newest.nextAttemptAt <= .now { await flush(newest) }
+        }
+        try? context.save()
     }
 
     private func flush(_ mutation: TrackerMutationRecord) async {
         guard let service = TrackerService(rawValue: mutation.service) else { return }
         do {
             let client = try await client(for: service)
-            try await client.update(mediaID: mutation.mediaID, progress: mutation.progress, status: mutation.status)
+            try await client.update(
+                mediaID: mutation.mediaID,
+                progress: mutation.progress,
+                volumeProgress: mutation.volumeProgress,
+                status: mutation.status
+            )
             container.mainContext.delete(mutation)
             try? container.mainContext.save()
         } catch {
@@ -302,6 +458,75 @@ final class TrackerSyncEngine {
         let data = try JSONEncoder().encode(snapshot)
         guard let value = String(data: data, encoding: .utf8) else { return }
         try await credentials.save(value, kind: .trackerSetup, account: "default")
+    }
+
+    private func linkValues() -> [LinkValue] {
+        let records = (try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? []
+        var newest: [String: LinkValue] = [:]
+        for record in records {
+            guard let rule = try? JSONDecoder().decode(TrackerProgressRule.self, from: record.encodedRule) else { continue }
+            let value = LinkValue(
+                id: record.id,
+                serverID: record.serverID,
+                seriesID: record.seriesID,
+                service: record.service,
+                mediaID: record.mediaID,
+                mediaTitle: record.mediaTitle,
+                rule: rule,
+                updatedAt: record.updatedAt
+            )
+            if (newest[value.id]?.updatedAt ?? .distantPast) < value.updatedAt { newest[value.id] = value }
+        }
+        return newest.values.sorted { $0.id < $1.id }
+    }
+
+    @discardableResult
+    private func applyLinkValues(_ values: [LinkValue]) -> Bool {
+        let context = container.mainContext
+        let records = (try? context.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? []
+        let byID = Dictionary(grouping: records, by: \.id)
+        var changed = false
+        let desiredIDs = Set(values.map(\.id))
+        for record in records where !desiredIDs.contains(record.id) {
+            context.delete(record)
+            changed = true
+        }
+        for value in values {
+            if let record = byID[value.id]?.max(by: { $0.updatedAt < $1.updatedAt }) {
+                if record.updatedAt < value.updatedAt {
+                    record.serverID = value.serverID
+                    record.seriesID = value.seriesID
+                    record.service = value.service
+                    record.mediaID = value.mediaID
+                    record.mediaTitle = value.mediaTitle
+                    record.encodedRule = (try? JSONEncoder().encode(value.rule)) ?? record.encodedRule
+                    record.updatedAt = value.updatedAt
+                    changed = true
+                }
+                byID[value.id]?.filter { $0 !== record }.forEach { context.delete($0); changed = true }
+            } else if let serverID = ServerID(string: value.serverID) {
+                let record = TrackerLinkRecord(
+                    serverID: serverID,
+                    seriesID: value.seriesID,
+                    service: value.service,
+                    mediaID: value.mediaID,
+                    mediaTitle: value.mediaTitle,
+                    rule: value.rule
+                )
+                record.updatedAt = value.updatedAt
+                context.insert(record)
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    private func saveKeychainLinks(_ values: [LinkValue]? = nil, modifiedAt: Date = .now) async throws {
+        let links = values ?? linkValues()
+        let snapshot = LinkSnapshot(links: links, modifiedAt: modifiedAt)
+        let data = try JSONEncoder().encode(snapshot)
+        guard let value = String(data: data, encoding: .utf8) else { return }
+        try await credentials.save(value, kind: .trackerLinks, account: "default")
     }
 
     private func clientIDKey(for service: TrackerService) -> String {

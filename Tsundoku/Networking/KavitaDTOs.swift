@@ -195,7 +195,8 @@ struct KavitaChapterDTO: Decodable, Sendable {
                 sequence: sequence,
                 readingDirection: libraryType == KavitaLibraryType.manga.rawValue ? "RIGHT_TO_LEFT" : "LEFT_TO_RIGHT"
             ),
-            contentRevision: revision
+            contentRevision: revision,
+            trackerProgressUnit: label.trackerProgressUnit
         )
     }
 
@@ -210,6 +211,19 @@ struct KavitaBookLabel: Equatable, Sendable {
     let title: String
     let number: String
     let sortOrder: Double
+    let trackerProgressUnit: TrackerProgressUnit
+
+    init(
+        title: String,
+        number: String,
+        sortOrder: Double,
+        trackerProgressUnit: TrackerProgressUnit = .chapter
+    ) {
+        self.title = title
+        self.number = number
+        self.sortOrder = sortOrder
+        self.trackerProgressUnit = trackerProgressUnit
+    }
 }
 
 enum KavitaBookNaming {
@@ -250,7 +264,8 @@ enum KavitaBookNaming {
             return KavitaBookLabel(
                 title: title,
                 number: number,
-                sortOrder: normalizedVolumeNumber.flatMap(Double.init) ?? sortOrder
+                sortOrder: normalizedVolumeNumber.flatMap(Double.init) ?? sortOrder,
+                trackerProgressUnit: .volume
             )
         }
 
@@ -464,7 +479,8 @@ struct KavitaReadingListItemDTO: Decodable, Sendable {
                 chapterID: String(chapterId),
                 sequence: .readingList(readingListID: readingListID),
                 readingDirection: libraryType == KavitaLibraryType.manga.rawValue ? "RIGHT_TO_LEFT" : "LEFT_TO_RIGHT"
-            )
+            ),
+            trackerProgressUnit: label.trackerProgressUnit
         )
     }
 }

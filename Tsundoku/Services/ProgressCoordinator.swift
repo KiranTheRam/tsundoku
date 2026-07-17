@@ -49,7 +49,7 @@ final class ProgressCoordinator {
     @ObservationIgnored private var backgroundFlushTask: Task<Void, Never>?
     @ObservationIgnored private var backgroundTaskIdentifier: UIBackgroundTaskIdentifier = .invalid
     @ObservationIgnored private var noticeCheckpoints: [String: ReadingCheckpoint] = [:]
-    @ObservationIgnored var onAcknowledged: ((ReadingCheckpoint) -> Void)?
+    @ObservationIgnored var onAcknowledged: ((ReadingCheckpoint) async -> Void)?
     private(set) var syncProblemCount = 0
     private(set) var syncNotice: ProgressSyncNotice?
 
@@ -124,7 +124,7 @@ final class ProgressCoordinator {
                     zeroBasedPage: max(0, book.pageCount - 1),
                     completed: true
                 )
-                onAcknowledged?(checkpoint)
+                await onAcknowledged?(checkpoint)
             } else {
                 try await client.markUnread(book: book)
             }
@@ -251,7 +251,7 @@ final class ProgressCoordinator {
             // Tracker updates are downstream of an acknowledged local write.
             // A newer server checkpoint merely resolves the queue and must not
             // publish the superseded local checkpoint to a tracker.
-            if resolution != .keepRemote { onAcknowledged?(checkpoint) }
+            if resolution != .keepRemote { await onAcknowledged?(checkpoint) }
             if consumeNoticeRequest(for: checkpoint) {
                 showNotice(.init(state: .succeeded, page: checkpoint.page, providerName: client.providerName), dismissAfter: .seconds(3.5))
             }

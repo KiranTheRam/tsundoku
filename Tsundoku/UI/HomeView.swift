@@ -80,7 +80,8 @@ struct HomeView: View {
         let profile = appState.activeProfile?.id.description ?? "none"
         let connection = appState.activeClient == nil ? "pending" : "ready"
         let seriesIDs = history.prefix(30).map(\.seriesID).joined(separator: ",")
-        return "\(profile):\(connection):\(seriesIDs)"
+        let syncedIDs = appState.continueReadingActivities.map { "\($0.id):\($0.readAt.timeIntervalSince1970)" }.joined(separator: ",")
+        return "\(profile):\(connection):\(seriesIDs):\(syncedIDs)"
     }
 
     private var pinnedSeriesTaskID: String {
@@ -166,11 +167,22 @@ struct HomeView: View {
             continueReading = []
             return
         }
-        var seen = Set<String>()
-        let ids = history
-            .filter { $0.serverID == activeServer && seen.insert($0.seriesID).inserted }
-            .prefix(12)
-            .map(\.seriesID)
+        appState.refreshContinueReadingActivities()
+        let localActivities = history
+            .filter { $0.serverID == activeServer }
+            .map {
+                HomeSeriesActivity(
+                    serverID: $0.serverID,
+                    seriesID: $0.seriesID,
+                    seriesTitle: $0.seriesTitle,
+                    readAt: $0.readAt
+                )
+            }
+        let ids = HomeSyncPolicy.mergeActivities(
+            appState.continueReadingActivities.filter { $0.serverID == activeServer },
+            localActivities,
+            limit: 12
+        ).map(\.seriesID)
 
         let cachedByRemoteID = Dictionary(
             cachedSeries(libraryID: nil).map { ($0.key.remoteID, $0) },

@@ -40,19 +40,20 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-07-17.
 - Marketing version: `1.0`.
-- Current build number: `31` in both `project.yml` and the checked-in Xcode
+- Current build number: `32` in both `project.yml` and the checked-in Xcode
   project.
-- Build 31 fixes Kavita image/PDF page requests by including the plug-in key in
-  the Reader image endpoint's required query field. It also distinguishes
-  standalone books from Kavita's whole-volume `-100000` sentinel, filters
-  synthetic labels, and falls back to the source file name. It was successfully
-  archived and uploaded to App Store Connect on 2026-07-17; Apple reported that
-  the uploaded package was processing.
+- Build 32 synchronizes pinned and Continue Reading home state through an iCloud
+  Keychain mirror, adds the same resilient mirror for per-series tracker links,
+  automatically retries/coalesces tracker mutations, and sends completed Kavita
+  volume counts to both AniList and MyAnimeList. It also reconciles existing
+  completed volumes when a linked series is opened. It was successfully archived
+  and uploaded to App Store Connect on 2026-07-17; Apple reported that the
+  uploaded package was processing.
 - App Store Connect Apple ID: `6791371915`.
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
-- Latest unit result: 89 passed, 0 failed, and one credential-gated live test
+- Latest unit result: 93 passed, 0 failed, and one credential-gated live test
   skipped, on the iOS 26.5 iPhone 17 Pro simulator. The live Kavita suite also
   passed separately against Kavita 0.9.0.2, including decoded Manga and Comics
   pages, standalone-book and volume naming, and restored original read state.
@@ -143,9 +144,10 @@ app now exposes iCloud availability in Settings instead of silently disabling
 CloudKit. The archive must retain the iCloud container and remote-notification
 entitlements.
 
-Server profiles and user-entered tracker Client IDs also have small, versioned,
-synchronizable Keychain mirrors. These mirrors bridge cases where CloudKit and
-Keychain import on different schedules after reinstall/reset. A device with no
+Server profiles, home pins/activity, per-series tracker links, and user-entered
+tracker Client IDs also have small, versioned, synchronizable Keychain mirrors.
+These mirrors bridge cases where CloudKit and Keychain import on different
+schedules after reinstall/reset. A device with no
 local setup must never seed an empty mirror; only explicit Erase Everywhere may
 write an empty deletion snapshot.
 
@@ -250,8 +252,9 @@ Reader layout invariants:
 - AniList implicit OAuth and MAL PKCE scaffolding, matching/link UI, and queued
   outbound tracker updates.
 - Configure-once setup: CloudKit synchronizes server profiles, tracker Client
-  IDs, and tracker links while iCloud Keychain synchronizes server credentials,
-  OAuth tokens, and versioned mirrors of the small server/tracker setup records.
+  IDs, tracker links, pins, and history while iCloud Keychain synchronizes server
+  credentials, OAuth tokens, and versioned mirrors of setup, home, and tracker
+  link state.
   Foreground reconciliation tolerates either store arriving first, and MAL
   refresh tokens renew expired access tokens. Settings can reset only
   device-local data or explicitly erase synchronized setup everywhere.

@@ -28,6 +28,47 @@ struct PinnedSeriesTests {
         #expect(!relaunched.isPinned(first))
     }
 
+    @MainActor
+    @Test func continueReadingActivityPersistsAndMergesByNewestSeriesVisit() throws {
+        let suiteName = "HomeActivityTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let container = try AppModelContainer.make(inMemory: true)
+        let state = AppState(modelContainer: container, defaults: defaults)
+        let serverID = ServerID()
+        let series = series(id: "series", title: "Series", serverID: serverID)
+        let book = Book(
+            key: BookKey(serverID: serverID, remoteID: "book"),
+            seriesKey: series.key,
+            title: "Volume 1",
+            number: "1",
+            numberSort: 1,
+            sizeBytes: 0,
+            fileHash: "hash",
+            mediaType: "application/zip",
+            pageCount: 10,
+            readPage: nil,
+            completed: false,
+            readProgressModifiedAt: nil,
+            lastModified: nil
+        )
+
+        state.recordHistory(book: book, seriesTitle: series.title, page: 3)
+        #expect(state.continueReadingActivities.map(\.seriesID) == ["series"])
+
+        let relaunched = AppState(modelContainer: container, defaults: defaults)
+        #expect(relaunched.continueReadingActivities.map(\.seriesID) == ["series"])
+
+        let older = HomeSeriesActivity(
+            serverID: serverID.description,
+            seriesID: "series",
+            seriesTitle: "Old title",
+            readAt: .distantPast
+        )
+        let merged = HomeSyncPolicy.mergeActivities(relaunched.continueReadingActivities, [older])
+        #expect(merged.first?.seriesTitle == "Series")
+    }
+
     private func series(id: String, title: String, serverID: ServerID) -> Series {
         Series(
             key: SeriesKey(serverID: serverID, remoteID: id),

@@ -13,4 +13,17 @@ final class TrackerProgressRuleTests: XCTestCase {
         XCTAssertEqual(TrackerProgressRule.completedBookCount(offset: -1).progress(completedBooks: books), 1)
         XCTAssertEqual(TrackerProgressRule.manualPerBook(["a": 7, "b": 14]).progress(completedBooks: books), 14)
     }
+
+    func testVolumeArchivesProduceTrackerVolumeProgress() {
+        let volumes = [
+            TrackerBookProgress(bookID: "v1", numberSort: 1, completed: true, trackerProgressUnit: .volume),
+            TrackerBookProgress(bookID: "v2", numberSort: 2, completed: true, trackerProgressUnit: .volume),
+            TrackerBookProgress(bookID: "v3", numberSort: 3, completed: false, trackerProgressUnit: .volume)
+        ]
+        let update = TrackerProgressCalculator.update(rule: .bookNumber(offset: 0), books: volumes)
+
+        XCTAssertEqual(update.chapterProgress, 2)
+        XCTAssertEqual(update.volumeProgress, 2)
+        XCTAssertFalse(update.completed)
+    }
 }

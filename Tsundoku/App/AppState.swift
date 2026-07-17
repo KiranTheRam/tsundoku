@@ -45,6 +45,7 @@ final class AppState {
     private(set) var cloudSyncStatus: CloudSyncStatus = .checking
     private(set) var setupSyncStatus: SetupSyncStatus = .checking
     private(set) var pinnedSeriesKeys: [SeriesKey] = []
+    private(set) var continueReadingActivities: [HomeSeriesActivity] = []
     var startupError: String?
     var isPresentingConnection = false
 
@@ -61,9 +62,10 @@ final class AppState {
         progress = ProgressCoordinator(modelContainer: modelContainer)
         downloads = DownloadManager(modelContainer: modelContainer)
         progress.onAcknowledged = { [weak trackers] checkpoint in
-            Task { await trackers?.serverDidAcknowledge(checkpoint) }
+            await trackers?.serverDidAcknowledge(checkpoint)
         }
         refreshPinnedSeries()
+        refreshContinueReadingActivities()
         loadProfiles(activateClient: false)
         if !Self.isRunningUnitTests {
             beginSetupReconciliation()
@@ -376,11 +378,14 @@ final class AppState {
             guard !Task.isCancelled else { return }
 
             await reconcileServerSetupMirror()
+            await reconcileHomeStateMirror()
             loadProfiles(activateClient: false)
             refreshPinnedSeries()
             trackers.refreshConfiguration()
             await trackers.reconcileKeychainConfiguration()
+            await trackers.reconcileKeychainLinks()
             await trackers.refreshConnections()
+            await trackers.retryPending()
 
             guard let profile = activeProfile else {
                 // Keep checking because an empty local store can precede the
@@ -587,6 +592,38 @@ final class AppState {
         persistPinnedSeries(values)
     }
 
+    func recordHistory(book: Book, seriesTitle: String, page: Int) {
+        let context = modelContainer.mainContext
+        let bookID = book.key.remoteID
+        let serverID = book.key.serverID.description
+        let descriptor = FetchDescriptor<HistoryRecord>(predicate: #Predicate {
+            $0.bookID == bookID && $0.serverID == serverID
+        })
+        let readAt = Date.now
+        if let record = try? context.fetch(descriptor).first {
+            record.page = page
+            record.readAt = readAt
+        } else {
+            let record = HistoryRecord(book: book, seriesTitle: seriesTitle, page: page)
+            record.readAt = readAt
+            context.insert(record)
+        }
+        try? context.save()
+
+        let activity = HomeSeriesActivity(
+            serverID: serverID,
+            seriesID: book.seriesKey.remoteID,
+            seriesTitle: seriesTitle,
+            readAt: readAt
+        )
+        continueReadingActivities = HomeSyncPolicy.mergeActivities(
+            continueReadingActivities,
+            [activity]
+        )
+        mirrorContinueReadingLocally(continueReadingActivities)
+        scheduleHomeStateMirror()
+    }
+
     /// Reconciles the fast local mirror with the CloudKit-backed preference
     /// record. The most recently modified copy wins, matching reader settings.
     func refreshPinnedSeries() {
@@ -611,6 +648,17 @@ final class AppState {
         }
     }
 
+    func refreshContinueReadingActivities() {
+        let mirrored = defaults.data(forKey: homeActivitiesDataKey)
+            .flatMap { try? JSONDecoder().decode([HomeSeriesActivity].self, from: $0) }
+            ?? []
+        continueReadingActivities = HomeSyncPolicy.mergeActivities(
+            mirrored,
+            historyActivities()
+        )
+        mirrorContinueReadingLocally(continueReadingActivities)
+    }
+
     private func defaultLibraryKey(serverID: String) -> String {
         "defaultLibrary.\(serverID)"
     }
@@ -625,6 +673,7 @@ final class AppState {
     private var pinnedSeriesRecordID: String { "pinnedSeries.global.v1" }
     private var pinnedSeriesDataKey: String { "pinnedSeries.global.data" }
     private var pinnedSeriesModifiedAtKey: String { "pinnedSeries.global.modifiedAt" }
+    private var homeActivitiesDataKey: String { "homeActivities.global.data" }
 
     private var installationDeviceID: String {
         let key = "tsundoku.installationDeviceID"
@@ -653,10 +702,15 @@ final class AppState {
         let uniqueKeys = keys.reduce(into: [SeriesKey]()) { result, key in
             if !result.contains(key) { result.append(key) }
         }
-        let preferences = PinnedSeriesPreferences(keys: uniqueKeys)
-        guard let encoded = try? JSONEncoder().encode(preferences) else { return }
         let modifiedAt = Date.now
-        pinnedSeriesKeys = uniqueKeys
+        applyPinnedSeries(uniqueKeys, modifiedAt: modifiedAt)
+        scheduleHomeStateMirror()
+    }
+
+    private func applyPinnedSeries(_ keys: [SeriesKey], modifiedAt: Date) {
+        let preferences = PinnedSeriesPreferences(keys: keys)
+        guard let encoded = try? JSONEncoder().encode(preferences) else { return }
+        pinnedSeriesKeys = keys
         mirrorPinnedSeriesLocally(preferences, modifiedAt: modifiedAt)
 
         let context = modelContainer.mainContext
@@ -674,6 +728,103 @@ final class AppState {
             context.insert(record)
         }
         try? context.save()
+    }
+
+    private func reconcileHomeStateMirror() async {
+        refreshPinnedSeries()
+        refreshContinueReadingActivities()
+        let localPinsModifiedAt = defaults.object(forKey: pinnedSeriesModifiedAtKey) as? Date ?? .distantPast
+        do {
+            guard let encoded = try await credentials.value(kind: .homeState, account: "default") else {
+                guard !pinnedSeriesKeys.isEmpty || !continueReadingActivities.isEmpty else { return }
+                await saveHomeStateMirror()
+                return
+            }
+            guard let data = encoded.data(using: .utf8),
+                  let remote = try? JSONDecoder().decode(HomeSyncSnapshot.self, from: data) else { return }
+
+            var selectedPins = pinnedSeriesKeys
+            var selectedPinsModifiedAt = localPinsModifiedAt
+            if remote.pinsModifiedAt > localPinsModifiedAt {
+                selectedPins = remote.pinnedSeriesKeys
+                selectedPinsModifiedAt = remote.pinsModifiedAt
+                applyPinnedSeries(selectedPins, modifiedAt: selectedPinsModifiedAt)
+            }
+            let mergedActivities = HomeSyncPolicy.mergeActivities(
+                continueReadingActivities,
+                remote.continueReading
+            )
+            if mergedActivities != continueReadingActivities {
+                continueReadingActivities = mergedActivities
+                mirrorContinueReadingLocally(mergedActivities)
+            }
+            let merged = HomeSyncSnapshot(
+                pinnedSeriesKeys: selectedPins,
+                pinsModifiedAt: selectedPinsModifiedAt,
+                continueReading: mergedActivities,
+                modifiedAt: max(remote.modifiedAt, mergedActivities.first?.readAt ?? .distantPast)
+            )
+            if merged != remote {
+                try await saveHomeStateSnapshot(merged)
+            }
+        } catch {
+            // CloudKit-backed preferences/history remain the fallback.
+        }
+    }
+
+    private func saveHomeStateMirror() async {
+        refreshPinnedSeries()
+        refreshContinueReadingActivities()
+        let pinsModifiedAt = defaults.object(forKey: pinnedSeriesModifiedAtKey) as? Date ?? .distantPast
+        do {
+            let remote: HomeSyncSnapshot? = try await credentials.value(kind: .homeState, account: "default")
+                .flatMap { $0.data(using: .utf8) }
+                .flatMap { try? JSONDecoder().decode(HomeSyncSnapshot.self, from: $0) }
+            let useRemotePins = (remote?.pinsModifiedAt ?? .distantPast) > pinsModifiedAt
+            let activities = HomeSyncPolicy.mergeActivities(
+                remote?.continueReading ?? [],
+                continueReadingActivities
+            )
+            let snapshot = HomeSyncSnapshot(
+                pinnedSeriesKeys: useRemotePins ? remote?.pinnedSeriesKeys ?? [] : pinnedSeriesKeys,
+                pinsModifiedAt: useRemotePins ? remote?.pinsModifiedAt ?? pinsModifiedAt : pinsModifiedAt,
+                continueReading: activities,
+                modifiedAt: .now
+            )
+            if snapshot != remote { try await saveHomeStateSnapshot(snapshot) }
+        } catch {
+            // Best effort; the next foreground reconciliation retries it.
+        }
+    }
+
+    private func scheduleHomeStateMirror() {
+        guard !Self.isRunningUnitTests else { return }
+        Task { await saveHomeStateMirror() }
+    }
+
+    private func saveHomeStateSnapshot(_ snapshot: HomeSyncSnapshot) async throws {
+        let data = try JSONEncoder().encode(snapshot)
+        guard let value = String(data: data, encoding: .utf8) else { return }
+        try await credentials.save(value, kind: .homeState, account: "default")
+    }
+
+    private func historyActivities() -> [HomeSeriesActivity] {
+        let records = (try? modelContainer.mainContext.fetch(
+            FetchDescriptor<HistoryRecord>(sortBy: [SortDescriptor(\.readAt, order: .reverse)])
+        )) ?? []
+        return HomeSyncPolicy.mergeActivities([], records.map {
+            HomeSeriesActivity(
+                serverID: $0.serverID,
+                seriesID: $0.seriesID,
+                seriesTitle: $0.seriesTitle,
+                readAt: $0.readAt
+            )
+        })
+    }
+
+    private func mirrorContinueReadingLocally(_ activities: [HomeSeriesActivity]) {
+        guard let data = try? JSONEncoder().encode(activities) else { return }
+        defaults.set(data, forKey: homeActivitiesDataKey)
     }
 
     private func mirrorPinnedSeriesLocally(_ preferences: PinnedSeriesPreferences, modifiedAt: Date) {
@@ -752,4 +903,35 @@ enum ServerSetupMirror {
 
 private struct PinnedSeriesPreferences: Codable {
     let keys: [SeriesKey]
+}
+
+struct HomeSeriesActivity: Codable, Hashable, Sendable, Identifiable {
+    let serverID: String
+    let seriesID: String
+    let seriesTitle: String
+    let readAt: Date
+
+    var id: String { "\(serverID):\(seriesID)" }
+}
+
+struct HomeSyncSnapshot: Codable, Equatable, Sendable {
+    var version = 1
+    let pinnedSeriesKeys: [SeriesKey]
+    let pinsModifiedAt: Date
+    let continueReading: [HomeSeriesActivity]
+    let modifiedAt: Date
+}
+
+enum HomeSyncPolicy {
+    static func mergeActivities(
+        _ lhs: [HomeSeriesActivity],
+        _ rhs: [HomeSeriesActivity],
+        limit: Int = 20
+    ) -> [HomeSeriesActivity] {
+        var newest: [String: HomeSeriesActivity] = [:]
+        for activity in lhs + rhs where (newest[activity.id]?.readAt ?? .distantPast) < activity.readAt {
+            newest[activity.id] = activity
+        }
+        return Array(newest.values.sorted { $0.readAt > $1.readAt }.prefix(limit))
+    }
 }

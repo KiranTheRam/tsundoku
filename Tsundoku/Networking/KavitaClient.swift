@@ -267,7 +267,8 @@ actor KavitaClient {
                 libraryID: String(info.libraryId),
                 chapterID: id,
                 readingDirection: info.libraryType == KavitaLibraryType.manga.rawValue ? "RIGHT_TO_LEFT" : "LEFT_TO_RIGHT"
-            )
+            ),
+            trackerProgressUnit: label.trackerProgressUnit
         )
     }
 
