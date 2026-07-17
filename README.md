@@ -51,20 +51,20 @@ Secrets are held in Keychain and are never stored in SwiftData, download manifes
 2. Copy `Config/Personal.xcconfig.example` to `Config/Personal.xcconfig`.
 3. Fill in the Apple development team, unique bundle identifier, and optional tracker client IDs.
 4. Configure tracker callbacks as `komgareader://oauth/anilist` and `komgareader://oauth/mal`. The legacy callback scheme is intentionally retained for installed-app compatibility.
-5. Run `xcodegen generate` and open `KomgaReader.xcodeproj`.
+5. Run `xcodegen generate` and open `Tsundoku.xcodeproj`.
 6. Select a personal team. Xcode should create the private CloudKit container `iCloud.<your bundle identifier>`.
 
-The internal target/module name, bundle ID, CloudKit container, Keychain service, background-session identifiers, and OAuth callback scheme intentionally remain `KomgaReader`-based to preserve upgrades and stored data.
+The project, product, scheme, module, and source tree use the Tsundoku name. The existing App Store bundle ID, CloudKit container, Keychain namespace, background-session identifiers, BG task identifier, and OAuth callback scheme intentionally retain their legacy `KomgaReader` values so upgrades preserve identity, credentials, cloud data, downloads, and callbacks.
 
 ## Build and verification
 
 ```sh
 xcodegen generate
 xcodebuild test -quiet \
-  -project KomgaReader.xcodeproj \
-  -scheme KomgaReader \
+  -project Tsundoku.xcodeproj \
+  -scheme Tsundoku \
   -destination 'platform=iOS Simulator,id=4D297291-A112-4C59-9E2D-C79108A540D4' \
-  -only-testing:KomgaReaderTests \
+  -only-testing:TsundokuTests \
   CODE_SIGNING_ALLOWED=NO
 ```
 
@@ -79,4 +79,4 @@ Coverage includes legacy-provider migration, Komga DTOs and progress behavior, K
 - Live AniList/MAL token expiry and end-to-end tracker synchronization remain deferred.
 - Continue profiling very large image books for memory growth and stale image requests.
 
-`project.yml` is the source of truth; the generated `KomgaReader.xcodeproj` is checked in for convenience.
+`project.yml` is the source of truth; the generated `Tsundoku.xcodeproj` is checked in for convenience.

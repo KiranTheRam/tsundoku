@@ -40,21 +40,25 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-07-17.
 - Marketing version: `1.0`.
-- Current build number: `24` in both `project.yml` and the checked-in Xcode
+- Current build number: `27` in both `project.yml` and the checked-in Xcode
   project.
-- Build 24 was successfully archived and uploaded to App Store Connect on
-  2026-07-17. Apple reported that the uploaded package was processing.
+- Build 27 completes the product/project/module/source rename to Tsundoku and
+  includes the code-audit fixes documented in the repository history. It was
+  successfully archived and uploaded to App Store Connect on 2026-07-17; Apple
+  reported that the uploaded package was processing.
 - App Store Connect Apple ID: `6791371915`.
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
-- Latest unit result: 73 passed, 0 failed, and one credential-gated live test
+- Latest unit result: 80 passed, 0 failed, and one credential-gated live test
   skipped, on the iOS 26.5 iPhone 17 Pro simulator. The live Kavita suite also
   passed separately against Kavita 0.9.0.2 with its original read state restored.
 - This directory is a Git worktree whose private Forgejo origin is
   `https://forgejo.ram-home.org/kiran/tsundoku.git` on branch `main`.
 - `project.yml` is the project source of truth; the generated
-  `KomgaReader.xcodeproj` is also checked in for convenience.
+  `Tsundoku.xcodeproj` is also checked in for convenience. Legacy bundle,
+  CloudKit, Keychain, background-session/task, and OAuth identifiers retain
+  their KomgaReader-era values so upgrades preserve identity and user data.
 
 ## Security and live services
 
@@ -84,38 +88,38 @@ Important UX preferences established through testing:
 
 Start with these files:
 
-- `KomgaReader/App/KomgaReaderApp.swift`: app entry, dependency injection,
+- `Tsundoku/App/TsundokuApp.swift`: app entry, dependency injection,
   scene-phase background progress flush, background URLSession callback.
-- `KomgaReader/App/AppState.swift`: active server/profile, shared services,
+- `Tsundoku/App/AppState.swift`: active server/profile, shared services,
   preferences, CloudKit account status, cache refresh helpers.
-- `KomgaReader/UI/RootView.swift`: iPhone/iPad shells and custom navigation bar.
-- `KomgaReader/Networking/KomgaClient.swift`: REST transport and Komga endpoints.
-- `KomgaReader/Networking/KomgaDTOs.swift`: DTO-to-domain mapping, including
+- `Tsundoku/UI/RootView.swift`: iPhone/iPad shells and custom navigation bar.
+- `Tsundoku/Networking/KomgaClient.swift`: REST transport and Komga endpoints.
+- `Tsundoku/Networking/KomgaDTOs.swift`: DTO-to-domain mapping, including
   Komga read-progress modification timestamps.
-- `KomgaReader/Networking/KavitaClient.swift`: Kavita REST transport, catalog,
+- `Tsundoku/Networking/KavitaClient.swift`: Kavita REST transport, catalog,
   prepared EPUB, covers, lists, adjacency, and progress endpoints.
-- `KomgaReader/Networking/KavitaDTOs.swift`: Kavita wire models, domain mapping,
+- `Tsundoku/Networking/KavitaDTOs.swift`: Kavita wire models, domain mapping,
   date parsing, format mapping, and zero/one-based progress policy.
-- `KomgaReader/Networking/ServerClient.swift`: provider-neutral client facade and
+- `Tsundoku/Networking/ServerClient.swift`: provider-neutral client facade and
   capability flags used outside networking.
-- `KomgaReader/Reader/ReaderScreen.swift`: reader SwiftUI state, live Komga
+- `Tsundoku/Reader/ReaderScreen.swift`: reader SwiftUI state, live Komga
   resume fetch, reader preferences, exit checkpoint.
-- `KomgaReader/Reader/ReaderCollectionController.swift`: UIKit collection reader,
+- `Tsundoku/Reader/ReaderCollectionController.swift`: UIKit collection reader,
   layout, paging/scrolling, taps, realtime visible-page reporting, preloading.
-- `KomgaReader/Reader/EPUBReaderScreen.swift`: controlled WKWebView EPUB reader,
+- `Tsundoku/Reader/EPUBReaderScreen.swift`: controlled WKWebView EPUB reader,
   TOC/settings/bookmarks, XPath resume, and authenticated/offline resources.
-- `KomgaReader/Reader/EPUBDocument.swift`: EPUB sanitization, CSP wrapping,
+- `Tsundoku/Reader/EPUBDocument.swift`: EPUB sanitization, CSP wrapping,
   resource rewriting, and offline package manifest.
-- `KomgaReader/Services/ProgressCoordinator.swift`: durable progress queue,
+- `Tsundoku/Services/ProgressCoordinator.swift`: durable progress queue,
   conflict resolution, background flush, toasts, manual read/unread operations.
-- `KomgaReader/Services/PageLoader.swift`: page transfers and decoded/data caches.
-- `KomgaReader/Services/DownloadManager.swift`: background downloads and packages.
-- `KomgaReader/Persistence/AppModelContainer.swift`: split SwiftData stores.
-- `KomgaReader/Persistence/PersistentModels.swift`: CloudKit and local models.
-- `KomgaReader/UI/SeriesDetailView.swift`: volume/chapter rows, downloads, visible
+- `Tsundoku/Services/PageLoader.swift`: page transfers and decoded/data caches.
+- `Tsundoku/Services/DownloadManager.swift`: background downloads and packages.
+- `Tsundoku/Persistence/AppModelContainer.swift`: split SwiftData stores.
+- `Tsundoku/Persistence/PersistentModels.swift`: CloudKit and local models.
+- `Tsundoku/UI/SeriesDetailView.swift`: volume/chapter rows, downloads, visible
   action menus, manual Mark Read/Mark Unread.
-- `KomgaReader/UI/Shared/ProgressSyncToast.swift`: progress/manual-status toast UI.
-- `KomgaReader/Trackers/`: AniList/MAL OAuth and clients.
+- `Tsundoku/UI/Shared/ProgressSyncToast.swift`: progress/manual-status toast UI.
+- `Tsundoku/Trackers/`: AniList/MAL OAuth and clients.
 
 Shared services are `@MainActor @Observable` objects injected through the SwiftUI
 environment. The reader deliberately uses a UIKit `UICollectionViewController`
@@ -188,6 +192,27 @@ Reader layout invariants:
   immediately after persistence.
 - Manga and EPUB bottom chrome share compact padding/spacing constants while
   preserving 44-point button hit targets.
+- `Tsundoku/UI/Shared/DesignSystem.swift` holds the shared visual tokens
+  (radii, hairlines, shadows), `displayHeader()` rounded headers, and the
+  `cardSurface`/`floatingSurface` material language. Reader panels stay opaque
+  near-black by decision (materials would sample bright pages). Liquid Glass
+  adoption was explicitly declined by the user.
+- iOS 26.5 ignores `NSAccentColorName` at runtime, so the app accent (with its
+  dark-mode variant) is applied via `.tint(Color(.accent))` at the app root in
+  `TsundokuApp.swift`; do not remove it assuming the asset alone suffices.
+- Haptics use `.sensoryFeedback` only for manual mark read/unread outcomes
+  (`ManualSyncFeedback` predicate, unit tested), bookmark toggles, scrubbing,
+  book boundaries, and download completion. The mark-feedback trigger lives
+  only in `RootView` because it stays installed beneath the reader covers;
+  duplicating it in the readers would double-fire.
+- EPUB within-book section turns keep the outgoing page visible with a delayed
+  "Loading section…" pill instead of clearing to the full-screen spinner; the
+  spinner remains for book opens and cross-book moves. Late reports and taps
+  from the outgoing webview are gated while `isLoadingSpine`.
+- Catalog load failures render inline `LoadFailureView` with Retry (no modal
+  alerts on load paths); first loads with an empty cache show skeleton
+  placeholders, never bare spinners. Cached content still renders during
+  refreshes.
 
 ## Current implemented feature set
 
@@ -222,6 +247,15 @@ Host state at handoff:
 - Useful iOS 26.5 simulator IDs:
   - iPhone 17 Pro: `4D297291-A112-4C59-9E2D-C79108A540D4`
   - iPad mini (A17 Pro): `0EFC1F35-18D3-4471-8B9D-9576A2DB26BC`
+- On 2026-07-17 the simulator device set briefly lived on the Samsung 2TB
+  external drive via a `~/Library/Developer/CoreSimulator` symlink; the
+  simulator service cannot use that volume (macOS denies it removable-volume
+  access), so the two devices above were copied back to the local disk and the
+  symlink removed. The external copy remains at
+  `/Volumes/Samsung 2TB/Xcode-External/CoreSimulator` and is stale.
+- Simulator builds must not pass `CODE_SIGNING_ALLOWED=NO` when the app will be
+  launched: without entitlements the CloudKit container is nil and the app
+  crashes at startup. Plain test runs are fine with it.
 - There are duplicate iOS 27 simulators with the same device names. Prefer exact
   IDs/destinations; name-based automation has selected the wrong runtime before.
 - Disk space is often critically low. Check `df -h /` before builds. It is safe
@@ -238,10 +272,10 @@ Run unit tests on the known iOS 26.5 simulator:
 
 ```sh
 xcodebuild test -quiet \
-  -project KomgaReader.xcodeproj \
-  -scheme KomgaReader \
+  -project Tsundoku.xcodeproj \
+  -scheme Tsundoku \
   -destination 'platform=iOS Simulator,id=4D297291-A112-4C59-9E2D-C79108A540D4' \
-  -only-testing:KomgaReaderTests \
+  -only-testing:TsundokuTests \
   CODE_SIGNING_ALLOWED=NO
 ```
 
@@ -263,18 +297,18 @@ For a TestFlight release:
 
 1. Increment `CURRENT_PROJECT_VERSION` in `project.yml`. If you do not regenerate
    the project, also update both build configurations in
-   `KomgaReader.xcodeproj/project.pbxproj`.
+   `Tsundoku.xcodeproj/project.pbxproj`.
 2. Run the tests and proportionate simulator/live checks.
 3. Archive with automatic signing:
 
 ```sh
-rm -rf .archive-derived-data "Build/KomgaReader-<BUILD>.xcarchive"
+rm -rf .archive-derived-data "Build/Tsundoku-<BUILD>.xcarchive"
 xcodebuild archive -quiet \
-  -project KomgaReader.xcodeproj \
-  -scheme KomgaReader \
+  -project Tsundoku.xcodeproj \
+  -scheme Tsundoku \
   -configuration Release \
   -destination 'generic/platform=iOS' \
-  -archivePath "Build/KomgaReader-<BUILD>.xcarchive" \
+  -archivePath "Build/Tsundoku-<BUILD>.xcarchive" \
   -derivedDataPath .archive-derived-data \
   DEVELOPMENT_TEAM=Y6MB8N45Y8 \
   CODE_SIGN_STYLE=Automatic \
@@ -286,10 +320,10 @@ xcodebuild archive -quiet \
 5. Upload using the checked-in `Build/ExportOptions.plist`:
 
 ```sh
-rm -rf "Build/KomgaReader-<BUILD>-export"
+rm -rf "Build/Tsundoku-<BUILD>-export"
 xcodebuild -exportArchive \
-  -archivePath "Build/KomgaReader-<BUILD>.xcarchive" \
-  -exportPath "Build/KomgaReader-<BUILD>-export" \
+  -archivePath "Build/Tsundoku-<BUILD>.xcarchive" \
+  -exportPath "Build/Tsundoku-<BUILD>-export" \
   -exportOptionsPlist Build/ExportOptions.plist \
   -allowProvisioningUpdates
 ```

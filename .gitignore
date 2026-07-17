@@ -7,7 +7,7 @@ Build/
 *.xcuserstate
 xcuserdata/
 Config/Personal.xcconfig
-KomgaReader.xcodeproj/project.xcworkspace/xcuserdata/
+Tsundoku.xcodeproj/project.xcworkspace/xcuserdata/
 kavita_creds.txt
 *_creds.txt
 *.xcarchive/
