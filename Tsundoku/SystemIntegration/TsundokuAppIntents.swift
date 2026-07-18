@@ -54,7 +54,7 @@ struct SeriesAppEntityQuery: EntityStringQuery {
     func suggestedEntities() async throws -> [SeriesAppEntity] {
         let snapshot = TsundokuSharedStore.loadSnapshot()
         let recentSeries = snapshot.recentItems.map(\.seriesEntityID)
-        let rank = Dictionary(uniqueKeysWithValues: recentSeries.enumerated().map { ($0.element, $0.offset) })
+        let rank = Self.suggestionRanks(for: recentSeries)
         return snapshot.series
             .sorted { lhs, rhs in
                 let lhsRank = rank[lhs.id] ?? Int.max
@@ -64,6 +64,14 @@ struct SeriesAppEntityQuery: EntityStringQuery {
             }
             .prefix(50)
             .map(SeriesAppEntity.init)
+    }
+
+    static func suggestionRanks(for seriesIDs: [String]) -> [String: Int] {
+        var ranks: [String: Int] = [:]
+        for (offset, seriesID) in seriesIDs.enumerated() where ranks[seriesID] == nil {
+            ranks[seriesID] = offset
+        }
+        return ranks
     }
 }
 

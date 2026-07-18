@@ -118,4 +118,16 @@ struct SystemIntegrationTests {
         #expect(merged.count == 1)
         #expect(merged.first?.page == 37)
     }
+
+    @Test("Series suggestions tolerate several recent volumes from one series")
+    func duplicateRecentSeriesSuggestions() {
+        let ranks = SeriesAppEntityQuery.suggestionRanks(for: [
+            "server:series:we-never-learn",
+            "server:series:akira",
+            "server:series:we-never-learn"
+        ])
+        #expect(ranks.count == 2)
+        #expect(ranks["server:series:we-never-learn"] == 0)
+        #expect(ranks["server:series:akira"] == 1)
+    }
 }

@@ -40,11 +40,14 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-07-17.
 - Marketing version: `1.0`.
-- Current build number: `36` in both `project.yml` and the checked-in Xcode
+- Current build number: `37` in both `project.yml` and the checked-in Xcode
   project.
-- Build 36 adds indexed Series App Entities, Read/Open Series and Search Library
-  App Intents for Shortcuts, Siri, and Spotlight, plus Continue Reading and
-  Reading Statistics widgets. Resume links open the exact live server
+- Build 37 fixes a system-entry crash caused by duplicate recent volumes from
+  one series producing duplicate keys while App Intents requested suggested
+  entities. It otherwise carries forward indexed Series App Entities, Read/Open
+  Series and Search Library App Intents for Shortcuts, Siri, and Spotlight,
+  plus Continue Reading and Reading Statistics widgets. Resume links open the
+  exact live server
   checkpoint and tolerate a server profile receiving a different UUID after a
   device reset. Settled forward page counts are aggregated across devices via
   CloudKit-backed per-device daily buckets and a synchronizable Keychain mirror,
@@ -55,7 +58,7 @@ Important UX preferences established through testing:
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
-- Latest unit result: 104 passed, 0 failed, and one credential-gated live test
+- Latest unit result: 105 passed, 0 failed, and one credential-gated live test
   skipped, on the iOS 26.5 iPhone 17 Pro simulator. The live Kavita suite also
   passed separately against Kavita 0.9.0.2, including decoded Manga and Comics
   pages, standalone-book and volume naming, and restored original read state.
