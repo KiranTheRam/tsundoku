@@ -80,9 +80,9 @@ Important UX preferences established through testing:
   CloudKit-backed per-device daily buckets and a synchronizable Keychain mirror,
   and appear in Settings and the statistics widget. Build 41 was successfully
   archived and uploaded to App Store Connect on 2026-07-17. Build 43 is locally
-  complete, validated, signed, and archived. Upload is currently blocked because
-  Xcode's Apple Accounts settings has no signed-in account with App Store Connect
-  access for team `Y6MB8N45Y8`.
+  complete, validated, signed, archived, and uploaded to App Store Connect on
+  2026-07-18. Apple is processing the TestFlight package; it is not ready to
+  install until that processing completes.
 - App Store Connect Apple ID: `6791371915`.
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
