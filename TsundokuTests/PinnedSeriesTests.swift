@@ -55,9 +55,12 @@ struct PinnedSeriesTests {
 
         state.recordHistory(book: book, seriesTitle: series.title, page: 3)
         #expect(state.continueReadingActivities.map(\.seriesID) == ["series"])
+        #expect(state.recentBookActivities.first?.bookID == "book")
+        #expect(state.recentBookActivities.first?.page == 3)
 
         let relaunched = AppState(modelContainer: container, defaults: defaults)
         #expect(relaunched.continueReadingActivities.map(\.seriesID) == ["series"])
+        #expect(relaunched.recentBookActivities.first?.page == 3)
 
         let older = HomeSeriesActivity(
             serverID: serverID.description,

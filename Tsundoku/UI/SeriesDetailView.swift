@@ -12,8 +12,15 @@ struct SeriesDetailView: View {
     @State private var errorMessage: String?
     @State private var loadErrorMessage: String?
     @State private var trackerLinkReminder: String?
+    @State private var didAttemptAutomaticResume = false
+    private let preferredBookID: String?
+    private let resumesReading: Bool
 
-    init(series: Series) { _series = State(initialValue: series) }
+    init(series: Series, preferredBookID: String? = nil, resumesReading: Bool = false) {
+        _series = State(initialValue: series)
+        self.preferredBookID = preferredBookID
+        self.resumesReading = resumesReading
+    }
 
     var body: some View {
         List {
@@ -145,6 +152,7 @@ struct SeriesDetailView: View {
             books = SeriesBookOrdering.sorted(try await page.content)
             cacheBooks()
             cacheSeries()
+            resumeIfRequested()
             if books.contains(where: { $0.completed || $0.readPage != nil }) {
                 switch await appState.trackers.prepareAutomaticTracking(for: series) {
                 case .noAction:
@@ -162,6 +170,21 @@ struct SeriesDetailView: View {
             if books.isEmpty { loadErrorMessage = error.localizedDescription }
         }
         isLoading = false
+    }
+
+    private func resumeIfRequested() {
+        guard resumesReading, !didAttemptAutomaticResume else { return }
+        didAttemptAutomaticResume = true
+        if let preferredBookID,
+           let preferred = books.first(where: { $0.key.remoteID == preferredBookID }) {
+            selectedBook = preferred
+            return
+        }
+        selectedBook = books
+            .filter { !$0.completed && $0.readPage != nil }
+            .max {
+                ($0.readProgressModifiedAt ?? .distantPast) < ($1.readProgressModifiedAt ?? .distantPast)
+            }
     }
 
     private func download(_ book: Book) async {
@@ -217,18 +240,7 @@ struct SeriesDetailView: View {
     }
 
     private func cacheSeries() {
-        let context = appState.modelContainer.mainContext
-        let id = series.id
-        let descriptor = FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate { $0.id == id })
-        if let record = try? context.fetch(descriptor).first {
-            record.payload = (try? JSONEncoder().encode(series)) ?? record.payload
-            record.libraryID = series.libraryID
-            record.title = series.title
-            record.cachedAt = .now
-        } else {
-            context.insert(CachedSeriesRecord(series: series))
-        }
-        try? context.save()
+        appState.cacheSeriesForSystemIntegration([series])
     }
 
     private func loadCachedBooks() {

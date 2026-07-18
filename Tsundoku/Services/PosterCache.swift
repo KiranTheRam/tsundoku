@@ -1,4 +1,5 @@
 import Foundation
+import WidgetKit
 
 actor PosterCache {
     private let memory = NSCache<NSString, NSData>()
@@ -7,8 +8,11 @@ actor PosterCache {
     private var generation = 0
 
     init(directory: URL? = nil) {
-        let base = directory ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        self.directory = base.appending(path: "PosterCache", directoryHint: .isDirectory)
+        if let directory {
+            self.directory = directory.appending(path: "PosterCache", directoryHint: .isDirectory)
+        } else {
+            self.directory = TsundokuSharedStore.coverDirectory
+        }
         try? FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -44,6 +48,7 @@ actor PosterCache {
             guard requestGeneration == generation else { throw CancellationError() }
             memory.setObject(data as NSData, forKey: key as NSString, cost: data.count)
             try? data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            WidgetCenter.shared.reloadTimelines(ofKind: "com.kramji12.KomgaReader.continue-reading")
             return data
         } catch {
             inFlight[key] = nil

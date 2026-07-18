@@ -26,10 +26,17 @@ struct TsundokuApp: App {
                 .environment(appState)
                 .environment(appState.progress)
                 .environment(appState.downloads)
+                .environment(SystemNavigationRouter.shared)
                 .modelContainer(container)
+                .onOpenURL { url in
+                    guard let request = SystemNavigationRequest(url: url) else { return }
+                    TsundokuSharedStore.savePendingRoute(request)
+                    SystemNavigationRouter.shared.submit(request)
+                }
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {
                     case .active:
+                        SystemNavigationRouter.shared.consumeStoredRequest()
                         appState.beginSetupReconciliation()
                     case .background:
                         appState.pauseSetupReconciliation()

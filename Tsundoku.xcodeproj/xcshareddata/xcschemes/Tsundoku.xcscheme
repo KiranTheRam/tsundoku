@@ -35,6 +35,20 @@
                ReferencedContainer = "container:Tsundoku.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "930BBB6F6A87FFA45B9840F9"
+               BuildableName = "TsundokuWidgets.appex"
+               BlueprintName = "TsundokuWidgets"
+               ReferencedContainer = "container:Tsundoku.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction

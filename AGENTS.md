@@ -40,22 +40,22 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-07-17.
 - Marketing version: `1.0`.
-- Current build number: `34` in both `project.yml` and the checked-in Xcode
+- Current build number: `36` in both `project.yml` and the checked-in Xcode
   project.
-- Build 34 removes the series-grid progress strips, gives every catalog card a
-  fixed 2:3 poster and two-line title footprint, suppresses transient startup
-  connection alerts unless three consecutive retries fail, and hardens reader
-  page transfers against an immediate-cancellation race that could leave a
-  resumed page stuck at zero percent. Reader pages now coalesce duplicate
-  requests, prioritize and retry the visible page, bound prefetch concurrency,
-  and cache full-resolution decoded images without recompression or quality
-  loss. It was successfully archived and uploaded to App Store Connect on
+- Build 36 adds indexed Series App Entities, Read/Open Series and Search Library
+  App Intents for Shortcuts, Siri, and Spotlight, plus Continue Reading and
+  Reading Statistics widgets. Resume links open the exact live server
+  checkpoint and tolerate a server profile receiving a different UUID after a
+  device reset. Settled forward page counts are aggregated across devices via
+  CloudKit-backed per-device daily buckets and a synchronizable Keychain mirror,
+  and appear in Settings and the statistics widget. It was successfully archived
+  and uploaded to App Store Connect on
   2026-07-17; Apple reported that the uploaded package was processing.
 - App Store Connect Apple ID: `6791371915`.
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
-- Latest unit result: 100 passed, 0 failed, and one credential-gated live test
+- Latest unit result: 104 passed, 0 failed, and one credential-gated live test
   skipped, on the iOS 26.5 iPhone 17 Pro simulator. The live Kavita suite also
   passed separately against Kavita 0.9.0.2, including decoded Manga and Comics
   pages, standalone-book and volume naming, and restored original read state.
@@ -147,8 +147,8 @@ CloudKit. The archive must retain the iCloud container and remote-notification
 entitlements.
 
 Server profiles, home pins/activity, per-series tracker links, one-time tracker
-prompt decisions, and user-entered tracker Client IDs also have small, versioned,
-synchronizable Keychain mirrors.
+prompt decisions, user-entered tracker Client IDs, and daily reading-statistics
+buckets also have small, versioned, synchronizable Keychain mirrors.
 These mirrors bridge cases where CloudKit and Keychain import on different
 schedules after reinstall/reset. A device with no
 local setup must never seed an empty mirror; only explicit Erase Everywhere may
@@ -234,6 +234,12 @@ Reader layout invariants:
   credentials and backward migration of existing profiles to Komga.
 - Trusted HTTPS, with narrowly restricted LAN-only HTTP support.
 - Home with Continue Reading, recently updated, history, and downloads.
+- App Intents expose library search and indexed series entities to Shortcuts,
+  Siri, and Spotlight. Read/Open Series resumes the preferred incomplete book or
+  opens the series page when no reading has started.
+- Continue Reading widgets show shared cover artwork and exact resume links in
+  small, medium, and large sizes. Reading Statistics widgets and Settings show
+  pages read today and this week across devices.
 - Cloud-synced pinned series at the top of Home; Pinned, Continue Reading, and
   Recently Updated use the same poster/title rail presentation.
 - Library selection including All Libraries and a per-server default library.
@@ -256,9 +262,9 @@ Reader layout invariants:
   confidence-gated automatic matching, manual link overrides, one-time ambiguous
   match prompting, and queued outbound tracker updates.
 - Configure-once setup: CloudKit synchronizes server profiles, tracker Client
-  IDs, tracker links, pins, and history while iCloud Keychain synchronizes server
-  credentials, OAuth tokens, and versioned mirrors of setup, home, and tracker
-  link state.
+  IDs, tracker links, pins, history, and reading-statistics buckets while iCloud
+  Keychain synchronizes server credentials, OAuth tokens, and versioned mirrors
+  of setup, home, tracker-link, and statistics state.
   Foreground reconciliation tolerates either store arriving first, and MAL
   refresh tokens renew expired access tokens. Settings can reset only
   device-local data or explicitly erase synchronized setup everywhere.
@@ -368,6 +374,10 @@ session was expired when last checked; command-line upload does not depend on it
   is available.
 - Physical-device background transfer relaunch, force-quit behavior, and long
   offline sessions still need more testing.
+- Siri phrase recognition, widget interaction, and statistics reconciliation
+  passed simulator/runtime and deterministic coverage; final cross-device timing
+  should still be exercised on the user's physical iPhone and iPad through
+  TestFlight because CloudKit and iCloud Keychain delivery are asynchronous.
 - Continue profiling 500-page books for memory growth and stale image requests.
 - Manual force-quit can terminate iOS background execution; pending progress
   must remain durable and retry next launch.

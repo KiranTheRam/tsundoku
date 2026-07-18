@@ -213,20 +213,7 @@ struct HomeView: View {
     }
 
     private func cache(_ seriesValues: [Series]) {
-        let context = appState.modelContainer.mainContext
-        for series in seriesValues {
-            let id = series.id
-            let descriptor = FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate { $0.id == id })
-            if let record = try? context.fetch(descriptor).first {
-                record.payload = (try? JSONEncoder().encode(series)) ?? record.payload
-                record.libraryID = series.libraryID
-                record.title = series.title
-                record.cachedAt = .now
-            } else {
-                context.insert(CachedSeriesRecord(series: series))
-            }
-        }
-        try? context.save()
+        appState.cacheSeriesForSystemIntegration(seriesValues)
     }
 
     private func cachedSeries(libraryID: String?) -> [Series] {

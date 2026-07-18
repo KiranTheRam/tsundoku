@@ -18,6 +18,7 @@ actor CredentialStore {
         case serverSetup
         case trackerSetup
         case homeState
+        case readingStatistics
         case trackerLinks
         case trackerPromptState
     }

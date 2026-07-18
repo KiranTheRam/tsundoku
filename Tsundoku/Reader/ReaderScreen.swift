@@ -26,6 +26,7 @@ struct ReaderScreen: View {
     @State private var isScrubbing = false
     @State private var bookmarkFeedbackTrigger = 0
     @State private var adjacentBookFeedbackTrigger = 0
+    @State private var lastStatisticsPosition: Int?
 
     init(book: Book, seriesTitle: String, seriesReadingDirection: String, seriesTags: [String]) {
         _book = State(initialValue: book)
@@ -156,7 +157,10 @@ struct ReaderScreen: View {
                         step: 1,
                         onEditingChanged: { isEditing in
                             isScrubbing = isEditing
-                            if !isEditing { navigationRequestID &+= 1 }
+                            if !isEditing {
+                                lastStatisticsPosition = currentPage + 1
+                                navigationRequestID &+= 1
+                            }
                         }
                     )
                 } else if pages.isEmpty {
@@ -217,6 +221,7 @@ struct ReaderScreen: View {
                 historyOneBasedPage: localHistory?.page,
                 pageCount: pages.count
             )
+            lastStatisticsPosition = currentPage + 1
         } catch { errorMessage = error.localizedDescription }
     }
 
@@ -262,6 +267,16 @@ struct ReaderScreen: View {
     private func pageSettled(_ page: Int) {
         currentPage = page
         guard let client = appState.activeClient else { return }
+        let position = page + 1
+        if let previous = lastStatisticsPosition {
+            appState.recordReadingAdvance(
+                book: book,
+                seriesTitle: seriesTitle,
+                from: previous,
+                to: position
+            )
+        }
+        lastStatisticsPosition = position
         let checkpoint = ReadingCheckpoint(book: book, zeroBasedPage: page, pageCount: pages.count, completed: page == pages.count - 1)
         progress.record(checkpoint, client: client, immediate: checkpoint.completed, noticePolicy: .silent)
         recordHistory(page: page + 1)

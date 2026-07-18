@@ -32,6 +32,7 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>komgareader</string>
+				<string>tsundoku</string>
 			</array>
 		</dict>
 	</array>

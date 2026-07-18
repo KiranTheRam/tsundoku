@@ -3,6 +3,7 @@ import SwiftUI
 struct SearchView: View {
     @Environment(AppState.self) private var appState
     let activationID: Int
+    let requestedQuery: String?
     @State private var query = ""
     @State private var results: [Series] = []
     @State private var isSearching = false
@@ -10,8 +11,9 @@ struct SearchView: View {
     @State private var errorMessage: String?
     @FocusState private var isSearchFocused: Bool
 
-    init(activationID: Int = 0) {
+    init(activationID: Int = 0, requestedQuery: String? = nil) {
         self.activationID = activationID
+        self.requestedQuery = requestedQuery
     }
 
     var body: some View {
@@ -41,6 +43,7 @@ struct SearchView: View {
         )
         .searchFocused($isSearchFocused)
         .task(id: activationID) {
+            if let requestedQuery { query = requestedQuery }
             await Task.yield()
             isSearchPresented = true
             isSearchFocused = true
@@ -57,7 +60,10 @@ struct SearchView: View {
         guard let client = appState.activeClient else { return }
         isSearching = true
         errorMessage = nil
-        do { results = try await client.series(pageSize: 100, search: query).content }
+        do {
+            results = try await client.series(pageSize: 100, search: query).content
+            appState.cacheSeriesForSystemIntegration(results)
+        }
         catch is CancellationError { return }
         catch { errorMessage = error.localizedDescription }
         isSearching = false

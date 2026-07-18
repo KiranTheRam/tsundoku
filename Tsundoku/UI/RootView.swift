@@ -45,6 +45,7 @@ enum AppNavigationPreferences {
 
 struct RootView: View {
     @Environment(AppState.self) private var appState
+    @Environment(SystemNavigationRouter.self) private var systemNavigation
 
     var body: some View {
         Group {
@@ -61,6 +62,14 @@ struct RootView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(appState.startupError ?? "Unknown error")
+        }
+        .alert("Couldn't open item", isPresented: Binding(
+            get: { systemNavigation.errorMessage != nil },
+            set: { if !$0 { systemNavigation.errorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(systemNavigation.errorMessage ?? "Unknown error")
         }
         .overlay(alignment: .top) {
             if let notice = appState.progress.syncNotice {
@@ -94,6 +103,8 @@ private struct AdaptiveAppShell: View {
 }
 
 private struct TabShell: View {
+    @Environment(AppState.self) private var appState
+    @Environment(SystemNavigationRouter.self) private var systemNavigation
     @State private var selection: AppDestination = .home
     @State private var libraryScope: LibraryCatalogScope = .series
     @State private var homePath = NavigationPath()
@@ -101,16 +112,37 @@ private struct TabShell: View {
     @State private var searchPath = NavigationPath()
     @State private var downloadsPath = NavigationPath()
     @State private var settingsPath = NavigationPath()
+    @State private var searchActivationID = 0
+    @State private var requestedSearchQuery: String?
 
     var body: some View {
         TabView(selection: directSelection) {
-            Tab("Home", systemImage: "house", value: .home) { NavigationStack(path: $homePath) { HomeView() } }
+            Tab("Home", systemImage: "house", value: .home) {
+                NavigationStack(path: $homePath) {
+                    HomeView()
+                        .navigationDestination(for: SeriesLaunchRequest.self) { launch in
+                            SeriesDetailView(
+                                series: launch.series,
+                                preferredBookID: launch.preferredBookID,
+                                resumesReading: launch.resumesReading
+                            )
+                            .id(launch.id)
+                        }
+                }
+            }
             Tab("Library", systemImage: "books.vertical", value: .library) { NavigationStack(path: $libraryPath) { LibraryView(scope: $libraryScope) } }
-            Tab("Search", systemImage: "magnifyingglass", value: .search, role: .search) { NavigationStack(path: $searchPath) { SearchView() } }
+            Tab("Search", systemImage: "magnifyingglass", value: .search, role: .search) {
+                NavigationStack(path: $searchPath) {
+                    SearchView(activationID: searchActivationID, requestedQuery: requestedSearchQuery)
+                }
+            }
             Tab("Downloads", systemImage: "arrow.down.circle", value: .downloads) { NavigationStack(path: $downloadsPath) { DownloadsView() } }
             Tab("Settings", systemImage: "gearshape", value: .settings) { NavigationStack(path: $settingsPath) { SettingsView() } }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
+        .task(id: systemNavigation.pendingRequest?.id) {
+            await handleSystemNavigation()
+        }
     }
 
     private var directSelection: Binding<AppDestination> {
@@ -130,6 +162,29 @@ private struct TabShell: View {
         case .search: searchPath = NavigationPath()
         case .downloads: downloadsPath = NavigationPath()
         case .settings: settingsPath = NavigationPath()
+        }
+    }
+
+    @MainActor
+    private func handleSystemNavigation() async {
+        guard let request = systemNavigation.pendingRequest else { return }
+        do {
+            switch request.kind {
+            case .search:
+                searchPath = NavigationPath()
+                requestedSearchQuery = request.query ?? ""
+                searchActivationID &+= 1
+                selection = .search
+            case .series:
+                let launch = try await appState.resolveSeriesLaunch(request)
+                homePath = NavigationPath()
+                homePath.append(launch)
+                selection = .home
+            }
+            systemNavigation.complete(request)
+        } catch {
+            systemNavigation.errorMessage = error.localizedDescription
+            systemNavigation.complete(request)
         }
     }
 }
@@ -157,12 +212,15 @@ private struct iPadBarShell: View {
 }
 
 private struct iPadCustomBarShell: View {
+    @Environment(AppState.self) private var appState
+    @Environment(SystemNavigationRouter.self) private var systemNavigation
     @Binding var selection: AppDestination
     @Binding var libraryScope: LibraryCatalogScope
     @Binding var searchActivationID: Int
     let destinations: [AppDestination]
     let edge: VerticalEdge
     @State private var path = NavigationPath()
+    @State private var requestedSearchQuery: String?
 
     var body: some View {
         GeometryReader { geometry in
@@ -170,13 +228,25 @@ private struct iPadCustomBarShell: View {
                 iPadDestinationContent(
                     destination: selection,
                     libraryScope: $libraryScope,
-                    searchActivationID: searchActivationID
+                    searchActivationID: searchActivationID,
+                    requestedSearchQuery: requestedSearchQuery
                 )
                     .id(selection)
+                    .navigationDestination(for: SeriesLaunchRequest.self) { launch in
+                        SeriesDetailView(
+                            series: launch.series,
+                            preferredBookID: launch.preferredBookID,
+                            resumesReading: launch.resumesReading
+                        )
+                        .id(launch.id)
+                    }
             }
             .safeAreaBar(edge: edge, spacing: 0) {
                 appDock(usesCompactLibraryLayout: AppDockLayout.usesCompactLibraryLayout(selection: selection, size: geometry.size))
             }
+        }
+        .task(id: systemNavigation.pendingRequest?.id) {
+            await handleSystemNavigation()
         }
     }
 
@@ -307,6 +377,29 @@ private struct iPadCustomBarShell: View {
         }
     }
 
+    @MainActor
+    private func handleSystemNavigation() async {
+        guard let request = systemNavigation.pendingRequest else { return }
+        do {
+            switch request.kind {
+            case .search:
+                path = NavigationPath()
+                requestedSearchQuery = request.query ?? ""
+                searchActivationID &+= 1
+                selection = .search
+            case .series:
+                let launch = try await appState.resolveSeriesLaunch(request)
+                path = NavigationPath()
+                selection = .home
+                path.append(launch)
+            }
+            systemNavigation.complete(request)
+        } catch {
+            systemNavigation.errorMessage = error.localizedDescription
+            systemNavigation.complete(request)
+        }
+    }
+
 }
 
 enum AppDockLayout {
@@ -335,12 +428,13 @@ private struct iPadDestinationContent: View {
     let destination: AppDestination
     @Binding var libraryScope: LibraryCatalogScope
     let searchActivationID: Int
+    let requestedSearchQuery: String?
 
     @ViewBuilder var body: some View {
         switch destination {
         case .home: HomeView()
         case .library: LibraryView(scope: $libraryScope, showsCatalogPicker: false)
-        case .search: SearchView(activationID: searchActivationID)
+        case .search: SearchView(activationID: searchActivationID, requestedQuery: requestedSearchQuery)
         case .downloads: DownloadsView()
         case .settings: SettingsView()
         }

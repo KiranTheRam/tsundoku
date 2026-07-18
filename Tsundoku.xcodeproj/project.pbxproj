@@ -10,6 +10,7 @@
 		00DBFA23A50A2600FE49652B /* TrackerClients.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2579231C411D2CF06B07E69 /* TrackerClients.swift */; };
 		04869DF3CA928E5741E53ABF /* PageLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24BCAD650B0B75CEF7248CF9 /* PageLoader.swift */; };
 		06B022D829965D4DEAC8F244 /* PosterCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F674A495BA6D7F7131B92B4A /* PosterCacheTests.swift */; };
+		0B8DBCA326B6F855771CCC8B /* TsundokuWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 051F9480B9FD3C52C612F7E5 /* TsundokuWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		0CC0DC9577A86E507B898CDD /* ProgressMergeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99F000865D5C2653CE44FE12 /* ProgressMergeTests.swift */; };
 		0CCD2B8E64B0AC89379FAF8E /* EPUBTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B96E7DF90944F8E802BB8AC /* EPUBTests.swift */; };
 		0EEDE4B84604A6486675B72F /* ImageProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 075D4820EB60A14A9140C1BD /* ImageProcessor.swift */; };
@@ -17,6 +18,7 @@
 		1E7F983C647E0BCF1B17A6E5 /* ReaderPagePlannerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C57B730514D1B727EF9633DB /* ReaderPagePlannerTests.swift */; };
 		20220B66EB62F3189361B2F5 /* Identifiers.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9837AA9A202B3E44DB7F0CA /* Identifiers.swift */; };
 		207CD2953991B0B4F614AFF5 /* KavitaDTOs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3448CB40FA9338B04E39668A /* KavitaDTOs.swift */; };
+		215ED85F37B8F92FC1D828DA /* ReadingStatisticsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1012BB31315BF7E249A84741 /* ReadingStatisticsService.swift */; };
 		2276A47AA951F0E907863EE9 /* AppNavigationPreferencesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD4BC4A3151536877DF8899F /* AppNavigationPreferencesTests.swift */; };
 		24AD045C4A4144F4561A21F0 /* ProviderMigrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D892F410A7529809B02E07E1 /* ProviderMigrationTests.swift */; };
 		24DD1C08F6A380593257B057 /* TrackerOAuth.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBC12151E00F04AAAA949A0B /* TrackerOAuth.swift */; };
@@ -55,6 +57,7 @@
 		88B9EA9DA08E69DB97EE198A /* TrackerOAuthTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4B8535F76F1ED323ADF910B /* TrackerOAuthTests.swift */; };
 		898AD4066178E245A6CAC60E /* DefaultLibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8B0D9414AFB7B48509A1636 /* DefaultLibraryTests.swift */; };
 		90D84F5AC2F86C7F17834D85 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 123B44EDB4AB7BB2F89BE15B /* Assets.xcassets */; };
+		96D97B8BE7FB893E86FF386A /* TsundokuWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5786EFA5A25F1591FF45DEA /* TsundokuWidgets.swift */; };
 		97C1376F2DD54D309B155373 /* SeriesGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4328BFF5A5ED7FC797F010DE /* SeriesGrid.swift */; };
 		99B2C2B0CFFA6C04094553F5 /* DeviceResetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 030411BE5B2BAE9542799818 /* DeviceResetTests.swift */; };
 		9C45A172D6BFC0DB7D56D574 /* ReaderPreferencesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 241E1E829529FE4D2F499971 /* ReaderPreferencesTests.swift */; };
@@ -67,6 +70,8 @@
 		B00DD3CB33E2AC9F159B3137 /* DownloadManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B84AB368927C1DEAA9DF1588 /* DownloadManagerTests.swift */; };
 		B051B886FEE5A72C3320ECC1 /* ReaderPagePlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0C036E5FDB9ACA28BDD9DE5 /* ReaderPagePlanner.swift */; };
 		B2CEA99E0105D0B3077284F6 /* LoadingStates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 844B8634AC03568225ED2173 /* LoadingStates.swift */; };
+		B92862442223B5262B24C8B3 /* SystemIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 412B95F7B3574B55DE8DD66D /* SystemIntegrationTests.swift */; };
+		BA9D75CEEB8AE1D135B9BA95 /* TsundokuAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E648D27FAB2FA744234E8C /* TsundokuAppIntents.swift */; };
 		BB70D1C7A5CBFC333C85D7F4 /* KavitaTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8059E2FAAA42F20888269A5C /* KavitaTests.swift */; };
 		C16F368B54E10D8BA8D75D2E /* TrackerClientPayloadTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C76A03230B425850DF0A1DEA /* TrackerClientPayloadTests.swift */; };
 		C9855F4D1638040CFD5BC6B1 /* KomgaClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAE2FDFE0870DAABADDB5712 /* KomgaClient.swift */; };
@@ -74,8 +79,11 @@
 		CE64718FC153557220C81DA8 /* TsundokuApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4450D2847CF6D06838C6CFA2 /* TsundokuApp.swift */; };
 		D3D807686780513E1AA9C925 /* ReaderTapNavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A034F2947E009B50A4E511D7 /* ReaderTapNavigationTests.swift */; };
 		D5AA2CC2280590C367C914AD /* ReaderResumePositionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8523A40F33DA85E537584F1E /* ReaderResumePositionTests.swift */; };
+		DA098E148B34AF37D4E27FA9 /* SystemNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B5AD92CCEC0FB08D5D852F5 /* SystemNavigation.swift */; };
 		E3FF8A6168835617444FF851 /* ReaderScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66907EA7DE41E4E61AAF95B4 /* ReaderScreen.swift */; };
+		EBF6756C76AC5F757E9233A2 /* SystemSharedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84F6CBEF3DCD5CF51859F6A6 /* SystemSharedStore.swift */; };
 		F1EDD9524608482DB0A3257B /* TrackerProgressRuleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D9A0C0AE74C44126455B224 /* TrackerProgressRuleTests.swift */; };
+		F6D22A1A09CEE567BC7C104B /* SystemSharedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84F6CBEF3DCD5CF51859F6A6 /* SystemSharedStore.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -86,18 +94,42 @@
 			remoteGlobalIDString = 9511E8AFFB69501B0BD5E81C;
 			remoteInfo = Tsundoku;
 		};
+		D4B89F9B6EA04E02E921542A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A4C760AFA77F8AC76BADA1AE /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 930BBB6F6A87FFA45B9840F9;
+			remoteInfo = TsundokuWidgets;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		09E80F7EF33D221D6F2EB1E2 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				0B8DBCA326B6F855771CCC8B /* TsundokuWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		030411BE5B2BAE9542799818 /* DeviceResetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceResetTests.swift; sourceTree = "<group>"; };
+		051F9480B9FD3C52C612F7E5 /* TsundokuWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = TsundokuWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		072D22FBF03707DD2EEAA388 /* DownloadsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadsView.swift; sourceTree = "<group>"; };
 		075D4820EB60A14A9140C1BD /* ImageProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageProcessor.swift; sourceTree = "<group>"; };
 		08D4A3445349166EEC52E67B /* ProgressSyncToast.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressSyncToast.swift; sourceTree = "<group>"; };
 		0EA4174FBB26036DA61E179C /* Tsundoku.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Tsundoku.entitlements; sourceTree = "<group>"; };
+		1012BB31315BF7E249A84741 /* ReadingStatisticsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingStatisticsService.swift; sourceTree = "<group>"; };
 		105E7032EDBDC0090D2ADA36 /* DownloadManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadManager.swift; sourceTree = "<group>"; };
 		123B44EDB4AB7BB2F89BE15B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		1883D095A1A0A2FE8D225D21 /* PinnedSeriesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinnedSeriesTests.swift; sourceTree = "<group>"; };
 		19F54F2D5BAD637D7A2843F9 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
+		1B5AD92CCEC0FB08D5D852F5 /* SystemNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemNavigation.swift; sourceTree = "<group>"; };
 		1B96E7DF90944F8E802BB8AC /* EPUBTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EPUBTests.swift; sourceTree = "<group>"; };
 		1D9A0C0AE74C44126455B224 /* TrackerProgressRuleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackerProgressRuleTests.swift; sourceTree = "<group>"; };
 		2092532B824ECC9F8E0ED410 /* AppModelContainer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModelContainer.swift; sourceTree = "<group>"; };
@@ -108,6 +140,7 @@
 		3150239D3BE7B68F97649A4F /* PersistentModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersistentModels.swift; sourceTree = "<group>"; };
 		3448CB40FA9338B04E39668A /* KavitaDTOs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KavitaDTOs.swift; sourceTree = "<group>"; };
 		3C56D671A523D47D9882112F /* EPUBDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EPUBDocument.swift; sourceTree = "<group>"; };
+		412B95F7B3574B55DE8DD66D /* SystemIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemIntegrationTests.swift; sourceTree = "<group>"; };
 		4328BFF5A5ED7FC797F010DE /* SeriesGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeriesGrid.swift; sourceTree = "<group>"; };
 		4341B1474508DD859035FE1A /* PosterCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PosterCache.swift; sourceTree = "<group>"; };
 		4450D2847CF6D06838C6CFA2 /* TsundokuApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TsundokuApp.swift; sourceTree = "<group>"; };
@@ -121,8 +154,10 @@
 		8059E2FAAA42F20888269A5C /* KavitaTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KavitaTests.swift; sourceTree = "<group>"; };
 		8439C3C113FA509165708A40 /* DTOTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DTOTests.swift; sourceTree = "<group>"; };
 		844B8634AC03568225ED2173 /* LoadingStates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoadingStates.swift; sourceTree = "<group>"; };
+		84F6CBEF3DCD5CF51859F6A6 /* SystemSharedStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemSharedStore.swift; sourceTree = "<group>"; };
 		8523A40F33DA85E537584F1E /* ReaderResumePositionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderResumePositionTests.swift; sourceTree = "<group>"; };
 		85AEB3FB976719ABE8A15A29 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		89C520DE7FD1AC331DC909C2 /* TsundokuWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TsundokuWidgets.entitlements; sourceTree = "<group>"; };
 		8CB2C8D67399CB138FB9CCA2 /* KomgaDTOs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KomgaDTOs.swift; sourceTree = "<group>"; };
 		8E3F39FE5E3D00EB380FBFE1 /* TrackerLinkView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackerLinkView.swift; sourceTree = "<group>"; };
 		8F31481C32B0138C9A006FD0 /* CredentialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialStore.swift; sourceTree = "<group>"; };
@@ -138,6 +173,7 @@
 		AFAF9ED78F6B76B248FF7F71 /* ServerClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerClient.swift; sourceTree = "<group>"; };
 		B406026ED0097124E0567F9B /* KomgaURLValidatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KomgaURLValidatorTests.swift; sourceTree = "<group>"; };
 		B79B175B7AE29545CD245182 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		B7E648D27FAB2FA744234E8C /* TsundokuAppIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TsundokuAppIntents.swift; sourceTree = "<group>"; };
 		B806544AA9BB26ED3E998E59 /* ReaderTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderTypes.swift; sourceTree = "<group>"; };
 		B84AB368927C1DEAA9DF1588 /* DownloadManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadManagerTests.swift; sourceTree = "<group>"; };
 		BC348CDCFC9317D78DC55656 /* ReaderHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderHost.swift; sourceTree = "<group>"; };
@@ -159,8 +195,10 @@
 		E9DBB1DF3D1BF54E4EF145C9 /* ReaderPageReportingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderPageReportingTests.swift; sourceTree = "<group>"; };
 		F366C3A4B121FE4887AFD7C9 /* AppModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModels.swift; sourceTree = "<group>"; };
 		F453D7DE8BB07CB4FF30BDBF /* EPUBReaderScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EPUBReaderScreen.swift; sourceTree = "<group>"; };
+		F5786EFA5A25F1591FF45DEA /* TsundokuWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TsundokuWidgets.swift; sourceTree = "<group>"; };
 		F674A495BA6D7F7131B92B4A /* PosterCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PosterCacheTests.swift; sourceTree = "<group>"; };
 		F9DF4D17474131593B06415B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		FBA0A2771EEF2FA31BC75262 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		FBD1CE5C91260D95EA80DD59 /* TrackerSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackerSettingsView.swift; sourceTree = "<group>"; };
 		FD4BC4A3151536877DF8899F /* AppNavigationPreferencesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppNavigationPreferencesTests.swift; sourceTree = "<group>"; };
 		FDB8D97828384D8B8A0B442E /* DesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystem.swift; sourceTree = "<group>"; };
@@ -182,6 +220,7 @@
 				EF6260296E8F1778A9234FDE /* Config */,
 				E30EB3048B223E35FB37E4E5 /* Tsundoku */,
 				8EE84DEA5F28857CD4C5AF8B /* TsundokuTests */,
+				A582F5B152DC10C849BCCC62 /* TsundokuWidgets */,
 				7E4FC1F8FF45B323CB014D9F /* Products */,
 			);
 			sourceTree = "<group>";
@@ -200,11 +239,23 @@
 			path = Reader;
 			sourceTree = "<group>";
 		};
+		5C6FC0E64C9D8D1E69B493E2 /* SystemIntegration */ = {
+			isa = PBXGroup;
+			children = (
+				1012BB31315BF7E249A84741 /* ReadingStatisticsService.swift */,
+				1B5AD92CCEC0FB08D5D852F5 /* SystemNavigation.swift */,
+				84F6CBEF3DCD5CF51859F6A6 /* SystemSharedStore.swift */,
+				B7E648D27FAB2FA744234E8C /* TsundokuAppIntents.swift */,
+			);
+			path = SystemIntegration;
+			sourceTree = "<group>";
+		};
 		7E4FC1F8FF45B323CB014D9F /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				7EB9FB91F8A89FE61A66E561 /* Tsundoku.app */,
 				619C0C6984D594B86D9F641B /* TsundokuTests.xctest */,
+				051F9480B9FD3C52C612F7E5 /* TsundokuWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -256,6 +307,7 @@
 				A3B8C68E0573704ABC64B7C8 /* ReaderPreloadTests.swift */,
 				8523A40F33DA85E537584F1E /* ReaderResumePositionTests.swift */,
 				A034F2947E009B50A4E511D7 /* ReaderTapNavigationTests.swift */,
+				412B95F7B3574B55DE8DD66D /* SystemIntegrationTests.swift */,
 				C76A03230B425850DF0A1DEA /* TrackerClientPayloadTests.swift */,
 				E4B8535F76F1ED323ADF910B /* TrackerOAuthTests.swift */,
 				1D9A0C0AE74C44126455B224 /* TrackerProgressRuleTests.swift */,
@@ -269,6 +321,16 @@
 				8F31481C32B0138C9A006FD0 /* CredentialStore.swift */,
 			);
 			path = Security;
+			sourceTree = "<group>";
+		};
+		A582F5B152DC10C849BCCC62 /* TsundokuWidgets */ = {
+			isa = PBXGroup;
+			children = (
+				FBA0A2771EEF2FA31BC75262 /* Info.plist */,
+				89C520DE7FD1AC331DC909C2 /* TsundokuWidgets.entitlements */,
+				F5786EFA5A25F1591FF45DEA /* TsundokuWidgets.swift */,
+			);
+			path = TsundokuWidgets;
 			sourceTree = "<group>";
 		};
 		C5BB5BBC4A56739A52A458B3 /* Shared */ = {
@@ -322,6 +384,7 @@
 				EC76839E3D3F37DD2E921EB3 /* Resources */,
 				9A6454F64190A5593D5E0B0F /* Security */,
 				F78981B363A3FD7ED26DB033 /* Services */,
+				5C6FC0E64C9D8D1E69B493E2 /* SystemIntegration */,
 				3ED7DE93CB801E2941FF6F88 /* Trackers */,
 				C927080F4425C61830C68ACF /* UI */,
 			);
@@ -389,16 +452,35 @@
 			productReference = 619C0C6984D594B86D9F641B /* TsundokuTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		930BBB6F6A87FFA45B9840F9 /* TsundokuWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BDC1AE617DBD0F215B35DC1B /* Build configuration list for PBXNativeTarget "TsundokuWidgets" */;
+			buildPhases = (
+				054F77169CF6128D1CE471F5 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = TsundokuWidgets;
+			packageProductDependencies = (
+			);
+			productName = TsundokuWidgets;
+			productReference = 051F9480B9FD3C52C612F7E5 /* TsundokuWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		9511E8AFFB69501B0BD5E81C /* Tsundoku */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 1CFA667CA430369730B718FF /* Build configuration list for PBXNativeTarget "Tsundoku" */;
 			buildPhases = (
 				39D29FC2FB70549C4EAADC57 /* Sources */,
 				21DD11A712DE96F848D1A533 /* Resources */,
+				09E80F7EF33D221D6F2EB1E2 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				D230103DC08200E33A307380 /* PBXTargetDependency */,
 			);
 			name = Tsundoku;
 			packageProductDependencies = (
@@ -417,6 +499,9 @@
 				LastUpgradeCheck = 2700;
 				TargetAttributes = {
 					613679927106E392C71956AA = {
+						DevelopmentTeam = "$(PERSONAL_DEVELOPMENT_TEAM)";
+					};
+					930BBB6F6A87FFA45B9840F9 = {
 						DevelopmentTeam = "$(PERSONAL_DEVELOPMENT_TEAM)";
 					};
 					9511E8AFFB69501B0BD5E81C = {
@@ -440,6 +525,7 @@
 			targets = (
 				9511E8AFFB69501B0BD5E81C /* Tsundoku */,
 				613679927106E392C71956AA /* TsundokuTests */,
+				930BBB6F6A87FFA45B9840F9 /* TsundokuWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -456,6 +542,15 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		054F77169CF6128D1CE471F5 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EBF6756C76AC5F757E9233A2 /* SystemSharedStore.swift in Sources */,
+				96D97B8BE7FB893E86FF386A /* TsundokuWidgets.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		2660CE17753B700FB7ABAB96 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -481,6 +576,7 @@
 				6882A4691BBB8BD2E03CD60B /* ReaderPreloadTests.swift in Sources */,
 				D5AA2CC2280590C367C914AD /* ReaderResumePositionTests.swift in Sources */,
 				D3D807686780513E1AA9C925 /* ReaderTapNavigationTests.swift in Sources */,
+				B92862442223B5262B24C8B3 /* SystemIntegrationTests.swift in Sources */,
 				C16F368B54E10D8BA8D75D2E /* TrackerClientPayloadTests.swift in Sources */,
 				88B9EA9DA08E69DB97EE198A /* TrackerOAuthTests.swift in Sources */,
 				F1EDD9524608482DB0A3257B /* TrackerProgressRuleTests.swift in Sources */,
@@ -522,6 +618,7 @@
 				B051B886FEE5A72C3320ECC1 /* ReaderPagePlanner.swift in Sources */,
 				E3FF8A6168835617444FF851 /* ReaderScreen.swift in Sources */,
 				453AB36A5C854B132B5AFBDA /* ReaderTypes.swift in Sources */,
+				215ED85F37B8F92FC1D828DA /* ReadingStatisticsService.swift in Sources */,
 				429C11B16F89F6AC056635B6 /* RemoteImageView.swift in Sources */,
 				3939476A35729C10E33E342C /* RootView.swift in Sources */,
 				7DC6FAB3610081C0D193D28D /* SearchView.swift in Sources */,
@@ -529,12 +626,15 @@
 				97C1376F2DD54D309B155373 /* SeriesGrid.swift in Sources */,
 				78E8FAB75862FC2F281D4C96 /* ServerClient.swift in Sources */,
 				6F45AF06BD2A315813AAD057 /* SettingsView.swift in Sources */,
+				DA098E148B34AF37D4E27FA9 /* SystemNavigation.swift in Sources */,
+				F6D22A1A09CEE567BC7C104B /* SystemSharedStore.swift in Sources */,
 				00DBFA23A50A2600FE49652B /* TrackerClients.swift in Sources */,
 				63EB07021F850515108D1F00 /* TrackerLinkView.swift in Sources */,
 				24DD1C08F6A380593257B057 /* TrackerOAuth.swift in Sources */,
 				9FAE86C5045895888A9D16D1 /* TrackerSettingsView.swift in Sources */,
 				6E4036602413F9711892B291 /* TrackerSyncEngine.swift in Sources */,
 				CE64718FC153557220C81DA8 /* TsundokuApp.swift in Sources */,
+				BA9D75CEEB8AE1D135B9BA95 /* TsundokuAppIntents.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -545,6 +645,11 @@
 			isa = PBXTargetDependency;
 			target = 9511E8AFFB69501B0BD5E81C /* Tsundoku */;
 			targetProxy = 8268CD97CCC6EC390243F29B /* PBXContainerItemProxy */;
+		};
+		D230103DC08200E33A307380 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 930BBB6F6A87FFA45B9840F9 /* TsundokuWidgets */;
+			targetProxy = D4B89F9B6EA04E02E921542A /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -586,7 +691,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 34;
+				CURRENT_PROJECT_VERSION = 36;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = "$(PERSONAL_DEVELOPMENT_TEAM)";
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -621,6 +726,25 @@
 				SWIFT_VERSION = 6.0;
 			};
 			name = Debug;
+		};
+		103FBE165D6DF6786E21E00F /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A953945F990E5747F714C812 /* Release.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = TsundokuWidgets/TsundokuWidgets.entitlements;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = TsundokuWidgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_IDENTIFIER).Widgets";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
 		};
 		1FAA48E13CC64CA41DF0C5F3 /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -659,7 +783,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 34;
+				CURRENT_PROJECT_VERSION = 36;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = "$(PERSONAL_DEVELOPMENT_TEAM)";
 				ENABLE_NS_ASSERTIONS = NO;
@@ -687,6 +811,25 @@
 				SWIFT_VERSION = 6.0;
 			};
 			name = Release;
+		};
+		7BB1424FB40A3B6F39C097FD /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 613F7B9CDA6059CDC85C5EDB /* Debug.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = TsundokuWidgets/TsundokuWidgets.entitlements;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = TsundokuWidgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_IDENTIFIER).Widgets";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
 		};
 		9C57D29B741626E673F8D073 /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -777,6 +920,15 @@
 			buildConfigurations = (
 				03CDB22A1B4955C80B2D0F79 /* Debug */,
 				1FAA48E13CC64CA41DF0C5F3 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		BDC1AE617DBD0F215B35DC1B /* Build configuration list for PBXNativeTarget "TsundokuWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7BB1424FB40A3B6F39C097FD /* Debug */,
+				103FBE165D6DF6786E21E00F /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

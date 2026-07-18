@@ -112,6 +112,14 @@ struct SettingsView: View {
                 }
             }
 
+            Section("Reading Statistics") {
+                LabeledContent("Pages today", value: appState.readingStatistics().pagesToday.formatted())
+                LabeledContent("Pages this week", value: appState.readingStatistics().pagesThisWeek.formatted())
+                Text("Counts settled forward reading across your devices. Restores, scrubbing, and moving backward do not add pages; EPUBs use normalized sections because rendered pages vary by device and typography.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
             Section("iPad Navigation") {
                 Picker("Navigation bar position", selection: $iPadNavigationPlacement) {
                     ForEach(AppNavigationPlacement.allCases) { placement in

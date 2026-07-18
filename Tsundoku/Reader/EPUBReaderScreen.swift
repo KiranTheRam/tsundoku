@@ -43,6 +43,7 @@ struct EPUBReaderScreen: View {
     @State private var showsSpineLoadingPill = false
     @State private var bookmarkFeedbackTrigger = 0
     @State private var adjacentBookFeedbackTrigger = 0
+    @State private var lastStatisticsPosition: Int?
     @State private var spineLoadSequence = 0
     @State private var preferenceReloadTask: Task<Void, Never>?
 
@@ -298,6 +299,7 @@ struct EPUBReaderScreen: View {
         scrubSpine = nil
         guard target != currentSpine else { return }
         currentSpine = target
+        lastStatisticsPosition = target + 1
         currentLocator = nil
         Task { await loadSpine(locator: nil) }
     }
@@ -337,6 +339,7 @@ struct EPUBReaderScreen: View {
                 historyOneBasedPage: localHistory?.page,
                 pageCount: spineCount
             )
+            lastStatisticsPosition = currentSpine + 1
             let pendingIsNewer = pending.map { checkpoint in
                 guard let modified = remote?.modifiedAt else { return true }
                 return checkpoint.observedAt > modified
@@ -414,6 +417,16 @@ struct EPUBReaderScreen: View {
         guard !isLoadingSpine else { return }
         locationChanged(locator: locator, percentage: percentage, page: page, pageCount: pageCount)
         guard let client = appState.activeClient else { return }
+        let position = currentSpine + 1
+        if let previous = lastStatisticsPosition {
+            appState.recordReadingAdvance(
+                book: book,
+                seriesTitle: seriesTitle,
+                from: previous,
+                to: position
+            )
+        }
+        lastStatisticsPosition = position
         let completed = currentSpine == spineCount - 1 && percentage >= 0.98
         let checkpoint = ReadingCheckpoint(
             book: book,
