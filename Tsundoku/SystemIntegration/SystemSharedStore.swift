@@ -1,5 +1,23 @@
+import ActivityKit
 import Foundation
 import Observation
+
+struct DownloadLiveActivityAttributes: ActivityAttributes {
+    struct ContentState: Codable, Hashable {
+        let completedUnitCount: Int
+        let totalUnitCount: Int
+        let status: String
+
+        var progress: Double {
+            guard totalUnitCount > 0 else { return 0 }
+            return min(1, max(0, Double(completedUnitCount) / Double(totalUnitCount)))
+        }
+    }
+
+    let downloadID: String
+    let seriesTitle: String
+    let bookTitle: String
+}
 
 enum TsundokuSharedStore {
     static let appGroupIdentifier = "group.com.kramji12.KomgaReader"
@@ -102,9 +120,38 @@ struct SystemResumeItem: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+struct DailyReadingStatistics: Codable, Equatable, Sendable, Identifiable {
+    let date: Date
+    let pages: Int
+
+    var id: Date { date }
+}
+
 struct ReadingStatistics: Codable, Equatable, Sendable {
     let pagesToday: Int
     let pagesThisWeek: Int
+    let currentWeek: [DailyReadingStatistics]
+
+    init(
+        pagesToday: Int,
+        pagesThisWeek: Int,
+        currentWeek: [DailyReadingStatistics] = []
+    ) {
+        self.pagesToday = pagesToday
+        self.pagesThisWeek = pagesThisWeek
+        self.currentWeek = currentWeek
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case pagesToday, pagesThisWeek, currentWeek
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        pagesToday = try values.decode(Int.self, forKey: .pagesToday)
+        pagesThisWeek = try values.decode(Int.self, forKey: .pagesThisWeek)
+        currentWeek = try values.decodeIfPresent([DailyReadingStatistics].self, forKey: .currentWeek) ?? []
+    }
 
     static let zero = ReadingStatistics(pagesToday: 0, pagesThisWeek: 0)
 }

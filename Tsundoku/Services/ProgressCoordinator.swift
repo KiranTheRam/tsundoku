@@ -78,6 +78,16 @@ final class ProgressCoordinator {
         }
     }
 
+    /// Persists a checkpoint while its content server is unavailable. The
+    /// normal activation path retries this durable mutation after reconnecting.
+    func recordOffline(_ checkpoint: ReadingCheckpoint) {
+        persist(checkpoint)
+        retryTasks[checkpoint.book.id]?.cancel()
+        retryTasks[checkpoint.book.id] = nil
+        debounceTasks[checkpoint.book.id]?.cancel()
+        debounceTasks[checkpoint.book.id] = nil
+    }
+
     func retryAll(client: ServerClient) async {
         let records = (try? container.mainContext.fetch(FetchDescriptor<PendingProgressRecord>())) ?? []
         for record in records {

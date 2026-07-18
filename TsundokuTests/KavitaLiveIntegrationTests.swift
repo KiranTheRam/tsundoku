@@ -169,7 +169,7 @@ final class KavitaLiveIntegrationTests: XCTestCase {
 
             try await client.markProgress(book: book, position: 1, completed: false, locator: "//body/main[1]")
             let backward = try await client.remoteProgress(for: book)
-            XCTAssertEqual(backward.position, 1)
+            XCTAssertNil(backward.position)
 
             try await client.markRead(book: book)
             let markedRead = try await client.remoteProgress(for: book)
@@ -177,6 +177,7 @@ final class KavitaLiveIntegrationTests: XCTestCase {
             try await client.markUnread(book: book)
             let markedUnread = try await client.remoteProgress(for: book)
             XCTAssertFalse(markedUnread.completed)
+            XCTAssertNil(markedUnread.position)
         } catch {
             try? await restore()
             throw error
@@ -184,7 +185,7 @@ final class KavitaLiveIntegrationTests: XCTestCase {
         try await restore()
         let restored = try await client.remoteProgress(for: book)
         XCTAssertEqual(restored.completed, original.completed)
-        XCTAssertEqual(restored.position, original.position ?? 1)
+        XCTAssertEqual(restored.position, original.position)
         XCTAssertEqual(restored.epubLocator, original.epubLocator)
     }
 

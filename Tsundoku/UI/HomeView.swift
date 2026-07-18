@@ -190,7 +190,7 @@ struct HomeView: View {
         )
         continueReading = ids
             .compactMap { cachedByRemoteID[$0] }
-            .filter { $0.booksReadCount < $0.booksCount }
+            .filter { $0.booksInProgressCount > 0 }
 
         guard let client = appState.activeClient else { return }
         let fetched = await withTaskGroup(of: (Int, Series?).self, returning: [Series].self) { group in
@@ -207,7 +207,8 @@ struct HomeView: View {
             return values.sorted { $0.0 < $1.0 }.map(\.1)
         }
         guard !Task.isCancelled else { return }
-        let inProgress = fetched.filter { $0.booksReadCount < $0.booksCount }
+        appState.reconcileFinishedResumeActivities(with: fetched)
+        let inProgress = fetched.filter { $0.booksInProgressCount > 0 }
         if !inProgress.isEmpty || continueReading.isEmpty { continueReading = inProgress }
         cache(fetched)
     }

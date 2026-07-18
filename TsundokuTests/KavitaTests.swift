@@ -24,6 +24,8 @@ final class KavitaTests: XCTestCase {
     }
 
     func testProgressConversionIncludesFirstPageAndCompletionSentinel() {
+        XCTAssertFalse(KavitaProgressPolicy.hasProgress(rawPage: 0))
+        XCTAssertTrue(KavitaProgressPolicy.hasProgress(rawPage: 1))
         XCTAssertEqual(KavitaProgressPolicy.normalizedPosition(rawPage: 0, pageCount: 10), 1)
         XCTAssertEqual(KavitaProgressPolicy.normalizedPosition(rawPage: 4, pageCount: 10), 5)
         XCTAssertEqual(KavitaProgressPolicy.normalizedPosition(rawPage: 10, pageCount: 10), 10)
@@ -141,6 +143,22 @@ final class KavitaTests: XCTestCase {
         XCTAssertEqual(forward.pageNum, 4)
         XCTAssertEqual(forward.bookScrollId, "//body/main[1]/p[2]")
         XCTAssertEqual(backward.pageNum, 0)
+    }
+
+    func testMarkUnreadRemovesExactChapterProgress() async throws {
+        KavitaMockURLProtocol.handler = { request in
+            KavitaMockURLProtocol.response(request, body: "{}")
+        }
+
+        try await makeClient().markUnread(book: makeBook(mediaType: "application/zip"))
+
+        let body = try XCTUnwrap(
+            KavitaMockURLProtocol.requestBodyLists["/api/Reader/mark-multiple-unread"]?.first
+        )
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(json["seriesId"] as? Int, 3)
+        XCTAssertEqual(json["chapterIds"] as? [Int], [5])
+        XCTAssertEqual(json["volumeIds"] as? [Int], [])
     }
 
     func testPDFManifestAndPageRequestsEnableExtraction() async throws {

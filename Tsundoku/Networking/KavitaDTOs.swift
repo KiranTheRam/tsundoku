@@ -160,7 +160,7 @@ struct KavitaChapterDTO: Decodable, Sendable {
         let resolvedFormat = file?.format ?? format
         let pageCount = max(1, max(pages, file?.pages ?? 0))
         let progressDate = lastReadingProgressUtc?.meaningfulKavitaProgressDate
-        let hasProgress = progressDate != nil || pagesRead > 0
+        let hasProgress = KavitaProgressPolicy.hasProgress(rawPage: pagesRead)
         let normalizedPage = hasProgress ? KavitaProgressPolicy.normalizedPosition(rawPage: pagesRead, pageCount: pageCount) : nil
         let completed = KavitaProgressPolicy.isComplete(rawPage: pagesRead, pageCount: pageCount)
         let contentKind: BookContentKind = resolvedFormat == KavitaMangaFormat.epub.rawValue ? .epub : .images
@@ -190,7 +190,7 @@ struct KavitaChapterDTO: Decodable, Sendable {
             pageCount: pageCount,
             readPage: normalizedPage,
             completed: completed,
-            readProgressModifiedAt: progressDate,
+            readProgressModifiedAt: hasProgress ? progressDate : nil,
             lastModified: lastModifiedUtc,
             contentKind: contentKind,
             remoteContext: RemoteBookContext(
@@ -450,7 +450,7 @@ struct KavitaReadingListItemDTO: Decodable, Sendable {
         let chapter = chapter
         let pageCount = max(1, chapter?.pages ?? 1)
         let progressDate = lastReadingProgressUtc?.meaningfulKavitaProgressDate
-        let hasProgress = progressDate != nil || pagesRead > 0
+        let hasProgress = KavitaProgressPolicy.hasProgress(rawPage: pagesRead)
         let contentKind: BookContentKind = seriesFormat == KavitaMangaFormat.epub.rawValue ? .epub : .images
         let label = KavitaBookNaming.resolve(
             chapterTitle: title,
@@ -475,7 +475,7 @@ struct KavitaReadingListItemDTO: Decodable, Sendable {
             pageCount: pageCount,
             readPage: hasProgress ? KavitaProgressPolicy.normalizedPosition(rawPage: pagesRead, pageCount: pageCount) : nil,
             completed: KavitaProgressPolicy.isComplete(rawPage: pagesRead, pageCount: pageCount),
-            readProgressModifiedAt: progressDate,
+            readProgressModifiedAt: hasProgress ? progressDate : nil,
             lastModified: nil,
             contentKind: contentKind,
             remoteContext: RemoteBookContext(
@@ -511,6 +511,13 @@ enum KavitaLibraryType: Int, Sendable { case manga = 0 }
 enum KavitaMangaFormat: Int, Sendable { case image = 0, archive = 1, unknown = 2, epub = 3, pdf = 4 }
 
 enum KavitaProgressPolicy {
+    /// Kavita keeps an AppUserProgress row when Mark Unread sets PagesRead to
+    /// zero. Its modification timestamp therefore cannot distinguish unread
+    /// from started; only a positive raw page represents resumable progress.
+    static func hasProgress(rawPage: Int) -> Bool {
+        rawPage > 0
+    }
+
     static func normalizedPosition(rawPage: Int, pageCount: Int) -> Int {
         guard pageCount > 0 else { return 1 }
         return min(pageCount, max(0, rawPage) + 1)

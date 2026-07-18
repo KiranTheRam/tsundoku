@@ -4,6 +4,7 @@ import SwiftUI
 struct SeriesDetailView: View {
     @Environment(AppState.self) private var appState
     @Environment(ProgressCoordinator.self) private var progress
+    @Query private var downloadRecords: [DownloadRecord]
     @State private var series: Series
     @State private var books: [Book] = []
     @State private var selectedBook: Book?
@@ -54,7 +55,7 @@ struct SeriesDetailView: View {
                 ForEach(books) { book in
                     HStack(spacing: 4) {
                         Button { selectedBook = book } label: {
-                            BookRow(book: book)
+                            BookRow(book: book, downloadState: downloadState(for: book))
                         }
                         .buttonStyle(.plain)
 
@@ -191,13 +192,25 @@ struct SeriesDetailView: View {
         guard let client = appState.activeClient else { return }
         do {
             let pages = book.contentKind == .epub ? [] : try await client.pages(book: book)
-            try await appState.downloads.start(book: book, pages: pages, seriesTitle: series.title, client: client)
+            try await appState.downloads.start(
+                book: book,
+                pages: pages,
+                seriesTitle: series.title,
+                seriesReadingDirection: series.readingDirection,
+                seriesTags: series.tags,
+                client: client
+            )
         } catch { errorMessage = error.localizedDescription }
+    }
+
+    private func downloadState(for book: Book) -> DownloadState? {
+        downloadRecords.first { $0.id == book.id }?.state
     }
 
     private func markRead(_ book: Book) async {
         guard let client = appState.activeClient else { return }
         if await progress.setReadStatus(book: book, read: true, client: client) {
+            appState.clearReadingProgress(for: book)
             await load()
         }
     }
@@ -205,7 +218,7 @@ struct SeriesDetailView: View {
     private func markUnread(_ book: Book) async {
         guard let client = appState.activeClient else { return }
         if await progress.setReadStatus(book: book, read: false, client: client) {
-            clearLocalHistory(for: book)
+            appState.clearReadingProgress(for: book)
             await load()
         }
     }
@@ -215,15 +228,6 @@ struct SeriesDetailView: View {
         Button("Mark unread", systemImage: "circle") { Task { await markUnread(book) } }
         Divider()
         Button("Download", systemImage: "arrow.down.circle") { Task { await download(book) } }
-    }
-
-    private func clearLocalHistory(for book: Book) {
-        let context = appState.modelContainer.mainContext
-        let bookID = book.key.remoteID
-        let serverID = book.key.serverID.description
-        let descriptor = FetchDescriptor<HistoryRecord>(predicate: #Predicate { $0.bookID == bookID && $0.serverID == serverID })
-        try? context.fetch(descriptor).forEach(context.delete)
-        try? context.save()
     }
 
     private func cacheBooks() {
@@ -268,6 +272,7 @@ enum SeriesBookOrdering {
 
 private struct BookRow: View {
     let book: Book
+    let downloadState: DownloadState?
 
     var body: some View {
         HStack(spacing: 12) {
@@ -288,8 +293,36 @@ private struct BookRow: View {
                 }
             }
             Spacer()
+            BookDownloadIndicator(state: downloadState)
         }
         .contentShape(.rect)
         .padding(.vertical, 3)
+    }
+}
+
+private struct BookDownloadIndicator: View {
+    let state: DownloadState?
+
+    @ViewBuilder var body: some View {
+        switch state {
+        case .complete:
+            Image(systemName: "arrow.down.circle.fill")
+                .foregroundStyle(.tint)
+                .accessibilityLabel("Downloaded")
+        case .queued, .downloading:
+            ProgressView()
+                .controlSize(.small)
+                .accessibilityLabel("Downloading")
+        case .paused:
+            Image(systemName: "pause.circle.fill")
+                .foregroundStyle(.orange)
+                .accessibilityLabel("Download paused")
+        case .failed:
+            Image(systemName: "exclamationmark.circle.fill")
+                .foregroundStyle(.red)
+                .accessibilityLabel("Download failed")
+        case nil:
+            EmptyView()
+        }
     }
 }

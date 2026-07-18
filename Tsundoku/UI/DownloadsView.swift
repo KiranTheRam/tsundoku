@@ -3,8 +3,10 @@ import SwiftUI
 
 struct DownloadsView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.modelContext) private var modelContext
     @Query(sort: \DownloadRecord.updatedAt, order: .reverse) private var records: [DownloadRecord]
     @State private var errorMessage: String?
+    @State private var readerSelection: DownloadedReaderSelection?
 
     var body: some View {
         List {
@@ -13,7 +15,17 @@ struct DownloadsView: View {
             } else {
                 Section {
                     ForEach(records) { record in
-                        DownloadRow(record: record)
+                        Group {
+                            if record.state == .complete {
+                                Button { open(record) } label: {
+                                    DownloadRow(record: record, showsDisclosure: true)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityHint("Opens the downloaded book")
+                            } else {
+                                DownloadRow(record: record, showsDisclosure: false)
+                            }
+                        }
                             .contextMenu {
                                 if record.state == .paused {
                                     Button("Resume", systemImage: "play") { appState.downloads.resume(record) }
@@ -47,6 +59,19 @@ struct DownloadsView: View {
             Button("OK", role: .cancel) {}
         } message: { Text(errorMessage ?? "") }
         .task { appState.downloads.reconnect() }
+        .fullScreenCover(item: $readerSelection) { selection in
+            if selection.book.contentKind == .epub {
+                EPUBReaderScreen(book: selection.book, seriesTitle: selection.seriesTitle)
+            } else {
+                ReaderScreen(
+                    book: selection.book,
+                    seriesTitle: selection.seriesTitle,
+                    seriesReadingDirection: selection.seriesReadingDirection,
+                    seriesTags: selection.seriesTags,
+                    opensDownloadedPackage: true
+                )
+            }
+        }
     }
 
     private var storageText: String {
@@ -57,10 +82,37 @@ struct DownloadsView: View {
         do { try appState.downloads.remove(record) }
         catch { errorMessage = error.localizedDescription }
     }
+
+    private func open(_ record: DownloadRecord) {
+        let book: Book?
+        if let stored = record.book {
+            book = stored
+        } else {
+            let id = record.id
+            let descriptor = FetchDescriptor<CachedBookRecord>(predicate: #Predicate { $0.id == id })
+            book = (try? modelContext.fetch(descriptor).first)
+                .flatMap { try? JSONDecoder().decode(Book.self, from: $0.payload) }
+            if let book {
+                record.bookPayload = (try? JSONEncoder().encode(book)) ?? Data()
+                try? modelContext.save()
+            }
+        }
+        guard let book else {
+            errorMessage = "This older download is missing its book metadata. Remove it and download it again while connected."
+            return
+        }
+        readerSelection = DownloadedReaderSelection(
+            book: book,
+            seriesTitle: record.seriesTitle,
+            seriesReadingDirection: record.seriesReadingDirection,
+            seriesTags: record.seriesTags
+        )
+    }
 }
 
 private struct DownloadRow: View {
     let record: DownloadRecord
+    let showsDisclosure: Bool
 
     var body: some View {
         HStack(spacing: 12) {
@@ -76,6 +128,11 @@ private struct DownloadRow: View {
                 }.font(.caption).foregroundStyle(.secondary)
                 if let error = record.lastError { Text(error).font(.caption).foregroundStyle(.red).lineLimit(2) }
             }
+            if showsDisclosure {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
         }
         .padding(.vertical, 3)
     }
@@ -90,4 +147,13 @@ private struct DownloadRow: View {
         }
     }
     private var color: Color { record.state == .failed ? .red : record.state == .complete ? .green : .blue }
+}
+
+private struct DownloadedReaderSelection: Identifiable {
+    let book: Book
+    let seriesTitle: String
+    let seriesReadingDirection: String
+    let seriesTags: [String]
+
+    var id: String { book.id }
 }

@@ -54,7 +54,7 @@ actor PageLoader {
     func data(
         for book: Book,
         zeroBasedPage: Int,
-        client: ServerClient,
+        client: ServerClient?,
         priority: PageLoadPriority = .visible,
         progress: @escaping ProgressHandler = { _ in }
     ) async throws -> Data {
@@ -78,6 +78,9 @@ actor PageLoader {
             memory.setObject(data as NSData, forKey: cacheKey, cost: data.count)
             progress(1)
             return data
+        }
+        guard let client else {
+            throw ServerClientError.unsupported("This page is not available in the downloaded package.")
         }
         let waiterID = UUID()
         if var flight = inFlight[resourceID] {
@@ -110,7 +113,7 @@ actor PageLoader {
         for book: Book,
         segment: PageSegment,
         cropPolicy: CropPolicy,
-        client: ServerClient,
+        client: ServerClient?,
         priority: PageLoadPriority = .visible,
         progress: @escaping ProgressHandler = { _ in }
     ) async throws -> UIImage? {
@@ -392,6 +395,30 @@ enum DownloadPaths {
     }
 
     static func page(_ key: PageKey) -> URL { book(key.book).appending(path: String(format: "%06d.page", key.index)) }
+
+    static func imageManifest(for key: BookKey) -> [BookPage]? {
+        let url = book(key).appending(path: "manifest.json")
+        guard let data = try? Data(contentsOf: url),
+              let pages = try? JSONDecoder().decode([BookPage].self, from: data),
+              !pages.isEmpty else { return nil }
+        return pages
+    }
+
+    static func packageSize(for key: BookKey) -> Int64 {
+        let properties: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
+        guard let enumerator = FileManager.default.enumerator(
+            at: book(key),
+            includingPropertiesForKeys: properties,
+            options: [.skipsHiddenFiles]
+        ) else { return 0 }
+        var total: Int64 = 0
+        for case let url as URL in enumerator {
+            guard let values = try? url.resourceValues(forKeys: Set(properties)),
+                  values.isRegularFile == true else { continue }
+            total += Int64(values.fileSize ?? 0)
+        }
+        return total
+    }
 
     static func removeAll() throws {
         let fileManager = FileManager.default

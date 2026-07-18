@@ -232,7 +232,7 @@ actor KavitaClient {
         let (info, progress) = try await (infoTask, progressTask)
         let pageCount = max(1, info.pages)
         let modifiedAt = progress.lastModifiedUtc?.meaningfulKavitaProgressDate
-        let hasProgress = modifiedAt != nil || progress.pageNum > 0
+        let hasProgress = KavitaProgressPolicy.hasProgress(rawPage: progress.pageNum)
         let normalized = hasProgress ? KavitaProgressPolicy.normalizedPosition(rawPage: progress.pageNum, pageCount: pageCount) : nil
         let contentKind: BookContentKind = info.seriesFormat == KavitaMangaFormat.epub.rawValue ? .epub : .images
         let label = KavitaBookNaming.resolve(
@@ -258,7 +258,7 @@ actor KavitaClient {
             pageCount: pageCount,
             readPage: normalized,
             completed: KavitaProgressPolicy.isComplete(rawPage: progress.pageNum, pageCount: pageCount),
-            readProgressModifiedAt: modifiedAt,
+            readProgressModifiedAt: hasProgress ? modifiedAt : nil,
             lastModified: nil,
             contentKind: contentKind,
             remoteContext: RemoteBookContext(
@@ -351,12 +351,12 @@ actor KavitaClient {
     func remoteProgress(for book: Book) async throws -> RemoteProgress {
         let value = try await progress(chapterID: book.remoteContext.chapterID)
         let modifiedAt = value.lastModifiedUtc?.meaningfulKavitaProgressDate
-        let hasProgress = modifiedAt != nil || value.pageNum > 0
+        let hasProgress = KavitaProgressPolicy.hasProgress(rawPage: value.pageNum)
         return RemoteProgress(
             position: hasProgress ? KavitaProgressPolicy.normalizedPosition(rawPage: value.pageNum, pageCount: book.pageCount) : nil,
             completed: KavitaProgressPolicy.isComplete(rawPage: value.pageNum, pageCount: book.pageCount),
-            modifiedAt: modifiedAt,
-            epubLocator: value.bookScrollId
+            modifiedAt: hasProgress ? modifiedAt : nil,
+            epubLocator: hasProgress ? value.bookScrollId : nil
         )
     }
 
@@ -385,7 +385,19 @@ actor KavitaClient {
     }
 
     func markUnread(book: Book) async throws {
-        try await markProgress(book: book, position: 1, completed: false, locator: nil)
+        guard let seriesID = Int(book.remoteContext.seriesID),
+              let chapterID = Int(book.remoteContext.chapterID) else {
+            throw KavitaClientError.missingRemoteContext
+        }
+        _ = try await request(
+            path: "api/Reader/mark-multiple-unread",
+            method: "POST",
+            jsonObject: [
+                "seriesId": seriesID,
+                "volumeIds": [Int](),
+                "chapterIds": [chapterID]
+            ]
+        )
     }
 
     func collections(page: Int = 0, pageSize: Int = 100) async throws -> PageResult<CatalogCollection> {

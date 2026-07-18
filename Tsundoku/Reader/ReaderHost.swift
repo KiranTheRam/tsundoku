@@ -4,7 +4,7 @@ struct ReaderHost: UIViewControllerRepresentable {
     let units: [ReaderDisplayUnit]
     let pages: [BookPage]
     let book: Book
-    let client: ServerClient
+    let client: ServerClient?
     let loader: PageLoader
     let preferences: ReaderPreferences
     let initialPage: Int

@@ -60,6 +60,18 @@ struct SystemIntegrationTests {
         #expect(merged.first(where: { $0.id == firstID })?.pages == 5)
         #expect(statistics.pagesToday == 8)
         #expect(statistics.pagesThisWeek == 12)
+        #expect(statistics.currentWeek.count == 7)
+        #expect(statistics.currentWeek.reduce(0) { $0 + $1.pages } == 12)
+        #expect(statistics.currentWeek.first(where: { calendar.isDate($0.date, inSameDayAs: earlier) })?.pages == 4)
+    }
+
+    @Test("Older widget snapshots decode without daily statistics")
+    func legacyStatisticsDecode() throws {
+        let data = try #require(#"{"pagesToday":3,"pagesThisWeek":9}"#.data(using: .utf8))
+        let statistics = try JSONDecoder().decode(ReadingStatistics.self, from: data)
+        #expect(statistics.pagesToday == 3)
+        #expect(statistics.pagesThisWeek == 9)
+        #expect(statistics.currentWeek.isEmpty)
     }
 
     @MainActor

@@ -673,6 +673,87 @@ final class AppState {
         refreshSystemIntegrationSnapshot()
     }
 
+    /// Removes every local resume signal for a server-acknowledged Mark Unread.
+    /// A page-one activity is still meaningful when it came from actual reading,
+    /// so removal is keyed by the exact book rather than by page number.
+    func clearReadingProgress(for book: Book) {
+        let context = modelContainer.mainContext
+        let bookID = book.key.remoteID
+        let serverID = book.key.serverID.description
+        let seriesID = book.seriesKey.remoteID
+        let descriptor = FetchDescriptor<HistoryRecord>(predicate: #Predicate {
+            $0.bookID == bookID && $0.serverID == serverID
+        })
+        if let records = try? context.fetch(descriptor) {
+            records.forEach(context.delete)
+        }
+        try? context.save()
+
+        recentBookActivities.removeAll {
+            $0.serverID == serverID && $0.bookID == bookID
+        }
+        let seriesStillHasProgress = recentBookActivities.contains {
+            $0.serverID == serverID && $0.seriesID == seriesID
+        } || historyBookActivities().contains {
+            $0.serverID == serverID && $0.seriesID == seriesID
+        }
+        if !seriesStillHasProgress {
+            continueReadingActivities.removeAll {
+                $0.serverID == serverID && $0.seriesID == seriesID
+            }
+        }
+        mirrorContinueReadingLocally(continueReadingActivities)
+        mirrorRecentBooksLocally(recentBookActivities)
+        refreshSystemIntegrationSnapshot()
+        scheduleHomeStateMirror(replacingActivities: true)
+    }
+
+    /// Cleans resume artifacts left by older builds after a manual Read/Unread
+    /// operation. Server series state is authoritative, while a durable local
+    /// checkpoint protects reading that has not reached the server yet.
+    func reconcileFinishedResumeActivities(with seriesValues: [Series]) {
+        let serversAndSeriesWithoutProgress = Set(seriesValues.compactMap { series -> String? in
+            guard series.booksInProgressCount == 0 else { return nil }
+            return series.key.id
+        })
+        let stale = recentBookActivities.filter { activity in
+            guard serversAndSeriesWithoutProgress.contains("\(activity.serverID):series:\(activity.seriesID)"),
+                  let uuid = UUID(uuidString: activity.serverID) else { return false }
+            return progress.pendingCheckpoint(
+                for: BookKey(serverID: ServerID(uuid), remoteID: activity.bookID)
+            ) == nil
+        }
+        guard !stale.isEmpty else { return }
+
+        let context = modelContainer.mainContext
+        for activity in stale {
+            let serverID = activity.serverID
+            let bookID = activity.bookID
+            let descriptor = FetchDescriptor<HistoryRecord>(predicate: #Predicate {
+                $0.serverID == serverID && $0.bookID == bookID
+            })
+            if let records = try? context.fetch(descriptor) {
+                records.forEach(context.delete)
+            }
+        }
+        try? context.save()
+
+        let staleIDs = Set(stale.map(\.id))
+        recentBookActivities.removeAll { staleIDs.contains($0.id) }
+        let activeSeriesIDs = Set(recentBookActivities.map { "\($0.serverID):\($0.seriesID)" })
+        continueReadingActivities.removeAll { activity in
+            !activeSeriesIDs.contains(activity.id)
+                && stale.contains { staleActivity in
+                    staleActivity.serverID == activity.serverID
+                        && staleActivity.seriesID == activity.seriesID
+                }
+        }
+        mirrorContinueReadingLocally(continueReadingActivities)
+        mirrorRecentBooksLocally(recentBookActivities)
+        refreshSystemIntegrationSnapshot()
+        scheduleHomeStateMirror(replacingActivities: true)
+    }
+
     /// Reconciles the fast local mirror with the CloudKit-backed preference
     /// record. The most recently modified copy wins, matching reader settings.
     func refreshPinnedSeries() {
@@ -875,9 +956,30 @@ final class AppState {
         }
     }
 
-    private func scheduleHomeStateMirror() {
+    private func scheduleHomeStateMirror(replacingActivities: Bool = false) {
         guard !Self.isRunningUnitTests else { return }
-        Task { await saveHomeStateMirror() }
+        Task {
+            if replacingActivities {
+                await replaceHomeStateActivities()
+            } else {
+                await saveHomeStateMirror()
+            }
+        }
+    }
+
+    /// Mark Unread is an explicit deletion, so an older append-only Keychain
+    /// mirror must not immediately restore the activity that was just removed.
+    private func replaceHomeStateActivities() async {
+        refreshPinnedSeries()
+        let pinsModifiedAt = defaults.object(forKey: pinnedSeriesModifiedAtKey) as? Date ?? .distantPast
+        let snapshot = HomeSyncSnapshot(
+            pinnedSeriesKeys: pinnedSeriesKeys,
+            pinsModifiedAt: pinsModifiedAt,
+            continueReading: continueReadingActivities,
+            recentBooks: recentBookActivities,
+            modifiedAt: .now
+        )
+        try? await saveHomeStateSnapshot(snapshot)
     }
 
     private func saveHomeStateSnapshot(_ snapshot: HomeSyncSnapshot) async throws {

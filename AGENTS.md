@@ -38,30 +38,60 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-07-17.
+- Snapshot date: 2026-07-18.
 - Marketing version: `1.0`.
-- Current build number: `37` in both `project.yml` and the checked-in Xcode
+- Current build number: `43` in both `project.yml` and the checked-in Xcode
   project.
-- Build 37 fixes a system-entry crash caused by duplicate recent volumes from
-  one series producing duplicate keys while App Intents requested suggested
-  entities. It otherwise carries forward indexed Series App Entities, Read/Open
-  Series and Search Library App Intents for Shortcuts, Siri, and Spotlight,
+- Build 43 enlarges Continue Reading widget play controls and gives the small
+  widget a cover-left, title-and-control-right layout. Reading Statistics now
+  carries seven daily totals into small, medium, and new large weekly bar-chart
+  widgets. Series book rows show downloaded, downloading, paused, and failed
+  states, while both the native iPhone tab and custom iPad dock show the number
+  of active book downloads. Image-package completion now uses constant-time
+  incremental page/byte accounting instead of rescanning every page and
+  recursively measuring the package after each transfer, and ActivityKit
+  updates are coalesced to one current snapshot per second. Original page bytes
+  remain untouched. It carries forward build 42's increase in background
+  download concurrency from four to six transfers
+  per content-server host. A live Komga simulator run completed the remaining
+  120 pages of a 133-page package in about 31 seconds with no errors; eight
+  transfers was rejected as too aggressive after Komga returned malformed
+  responses. Downloaded page bytes remain untouched, so the speed increase does
+  not change image quality. It carries forward build 41's offline library:
+  completed image and EPUB
+  packages own the metadata needed to open directly from the Downloads tab,
+  image pages and manifests load without an active content-server client, and
+  offline reading checkpoints remain durable for sync after reconnecting.
+  Download storage totals now reflect the package bytes actually stored on the
+  device. It carries forward build 40's removal of local history/widget resume
+  activity after acknowledged
+  manual Mark Read as well as Mark Unread, and migrates older partial-page
+  artifacts when the content server reports no in-progress books. Active and
+  paused background downloads now publish ActivityKit Live Activities with
+  progress on the Lock Screen and Dynamic Island, restore after app relaunch,
+  and end on completion, failure, or deletion. It carries forward build 39's
+  Kavita zero-page unread mapping fix, the build 37 duplicate recent-volume
+  App Entity fix, indexed Series App Entities, Read/Open Series and Search
+  Library App Intents for Shortcuts, Siri, and Spotlight,
   plus Continue Reading and Reading Statistics widgets. Resume links open the
   exact live server
   checkpoint and tolerate a server profile receiving a different UUID after a
   device reset. Settled forward page counts are aggregated across devices via
   CloudKit-backed per-device daily buckets and a synchronizable Keychain mirror,
-  and appear in Settings and the statistics widget. It was successfully archived
-  and uploaded to App Store Connect on
-  2026-07-17; Apple reported that the uploaded package was processing.
+  and appear in Settings and the statistics widget. Build 41 was successfully
+  archived and uploaded to App Store Connect on 2026-07-17. Build 43 is locally
+  complete, validated, signed, and archived. Upload is currently blocked because
+  Xcode's Apple Accounts settings has no signed-in account with App Store Connect
+  access for team `Y6MB8N45Y8`.
 - App Store Connect Apple ID: `6791371915`.
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
-- Latest unit result: 105 passed, 0 failed, and one credential-gated live test
+- Latest unit result: 115 passed, 0 failed, and one credential-gated live test
   skipped, on the iOS 26.5 iPhone 17 Pro simulator. The live Kavita suite also
   passed separately against Kavita 0.9.0.2, including decoded Manga and Comics
-  pages, standalone-book and volume naming, and restored original read state.
+  pages, standalone-book and volume naming, exact unread progress removal, and
+  restored original read state.
 - This directory is a Git worktree whose private Forgejo origin is
   `https://forgejo.ram-home.org/kiran/tsundoku.git` on branch `main`.
 - `project.yml` is the project source of truth; the generated
@@ -260,7 +290,8 @@ Reader layout invariants:
   manual read/unread acknowledgement, exit/background flush, and sync-problem UI.
 - Background image/PDF page and prepared EPUB spine/resource packages with
   storage controls and resumable task descriptors. Komga and Kavita transfers
-  share the system background URLSession and request relaunch events.
+  share the system background URLSession and request relaunch events. Active
+  downloads expose progress through Lock Screen/Dynamic Island Live Activities.
 - AniList implicit OAuth and MAL PKCE scaffolding, Manga-only Kavita tracking,
   confidence-gated automatic matching, manual link overrides, one-time ambiguous
   match prompting, and queued outbound tracker updates.

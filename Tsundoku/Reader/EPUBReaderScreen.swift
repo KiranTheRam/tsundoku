@@ -60,7 +60,7 @@ struct EPUBReaderScreen: View {
                     html: preparedHTML,
                     resourceMap: resourceMap,
                     book: book,
-                    client: appState.activeClient,
+                    client: matchingClient,
                     offlineManifest: offlineManifest,
                     mode: preferences.mode,
                     documentID: loadID,
@@ -318,11 +318,11 @@ struct EPUBReaderScreen: View {
             // A completed local package must remain readable during a server
             // outage. Live progress improves resume selection when available,
             // but is not a prerequisite for opening downloaded content.
-            let remote = try? await appState.activeClient?.remoteProgress(for: book)
+            let remote = try? await matchingClient?.remoteProgress(for: book)
             if let offlineManifest {
                 spineCount = offlineManifest.spineCount
                 tableOfContents = offlineManifest.tableOfContents
-            } else if let client = appState.activeClient {
+            } else if let client = matchingClient {
                 async let infoTask = client.epubInfo(book: book)
                 async let tocTask = client.epubTableOfContents(book: book)
                 let (info, toc) = try await (infoTask, tocTask)
@@ -371,7 +371,7 @@ struct EPUBReaderScreen: View {
                     contentsOf: EPUBOfflinePackage.spineURL(for: targetBook.key, index: targetSpine),
                     encoding: .utf8
                 )
-            } else if let client = appState.activeClient {
+            } else if let client = matchingClient {
                 fragment = try await client.epubPage(book: targetBook, index: targetSpine)
             } else {
                 throw ServerClientError.unsupported("This EPUB package is incomplete and the server is unavailable.")
@@ -379,7 +379,7 @@ struct EPUBReaderScreen: View {
             guard spineLoadSequence == requestID,
                   book.id == targetBook.id,
                   currentSpine == targetSpine else { return }
-            let baseURL = appState.activeProfile?.baseURL ?? URL(string: "https://offline.invalid")!
+            let baseURL = matchingClient?.profile.baseURL ?? URL(string: "https://offline.invalid")!
             let prepared = EPUBDocumentBuilder.prepare(
                 fragment: fragment,
                 preferences: targetPreferences,
@@ -416,7 +416,6 @@ struct EPUBReaderScreen: View {
     private func locationSettled(locator: String?, percentage: Double, page: Int, pageCount: Int) {
         guard !isLoadingSpine else { return }
         locationChanged(locator: locator, percentage: percentage, page: page, pageCount: pageCount)
-        guard let client = appState.activeClient else { return }
         let position = currentSpine + 1
         if let previous = lastStatisticsPosition {
             appState.recordReadingAdvance(
@@ -435,7 +434,11 @@ struct EPUBReaderScreen: View {
             completed: completed,
             epubLocator: locator
         )
-        progress.record(checkpoint, client: client, immediate: completed, noticePolicy: .silent)
+        if let client = matchingClient {
+            progress.record(checkpoint, client: client, immediate: completed, noticePolicy: .silent)
+        } else {
+            progress.recordOffline(checkpoint)
+        }
         recordHistory(page: currentSpine + 1)
     }
 
@@ -443,7 +446,7 @@ struct EPUBReaderScreen: View {
         noticePolicy: ProgressNoticePolicy = .afterReaderExit,
         beginBackgroundExecution: Bool = true
     ) {
-        guard let client = appState.activeClient, spineCount > 0 else { return }
+        guard spineCount > 0 else { return }
         let checkpoint = ReadingCheckpoint(
             book: book,
             zeroBasedPage: currentSpine,
@@ -451,9 +454,13 @@ struct EPUBReaderScreen: View {
             completed: currentSpine == spineCount - 1 && currentPercentage >= 0.98,
             epubLocator: currentLocator
         )
-        progress.record(checkpoint, client: client, immediate: true, noticePolicy: noticePolicy)
+        if let client = matchingClient {
+            progress.record(checkpoint, client: client, immediate: true, noticePolicy: noticePolicy)
+            if beginBackgroundExecution { progress.beginBackgroundFlush(client: client) }
+        } else {
+            progress.recordOffline(checkpoint)
+        }
         recordHistory(page: currentSpine + 1)
-        if beginBackgroundExecution { progress.beginBackgroundFlush(client: client) }
     }
 
     private func requestPageTurn(next: Bool) {
@@ -484,7 +491,7 @@ struct EPUBReaderScreen: View {
     }
 
     private func moveToAdjacent(next: Bool) async {
-        guard let client = appState.activeClient else { return }
+        guard let client = matchingClient else { return }
         flushCurrentLocation(noticePolicy: .silent, beginBackgroundExecution: false)
         do {
             let adjacent = try await client.adjacentBook(from: book, next: next)
@@ -521,6 +528,11 @@ struct EPUBReaderScreen: View {
 
     private func recordHistory(page: Int) {
         appState.recordHistory(book: book, seriesTitle: seriesTitle, page: page)
+    }
+
+    private var matchingClient: ServerClient? {
+        guard appState.activeClient?.profile.id == book.key.serverID else { return nil }
+        return appState.activeClient
     }
 
     private func refreshBookmarkState(locator: String?) {

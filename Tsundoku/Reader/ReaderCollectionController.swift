@@ -5,7 +5,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     private let units: [ReaderDisplayUnit]
     private let pages: [BookPage]
     private let book: Book
-    private let client: ServerClient
+    private let client: ServerClient?
     private let loader: PageLoader
     private let preferences: ReaderPreferences
     private let initialPage: Int
@@ -22,7 +22,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
         units: [ReaderDisplayUnit],
         pages: [BookPage],
         book: Book,
-        client: ServerClient,
+        client: ServerClient?,
         loader: PageLoader,
         preferences: ReaderPreferences,
         initialPage: Int,
@@ -413,7 +413,7 @@ private final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
         scrollView.zoomScale = 1
     }
 
-    func configure(unit: ReaderDisplayUnit, book: Book, client: ServerClient, loader: PageLoader, preferences: ReaderPreferences) {
+    func configure(unit: ReaderDisplayUnit, book: Book, client: ServerClient?, loader: PageLoader, preferences: ReaderPreferences) {
         loadTasks.forEach { $0.cancel() }
         loadTasks.removeAll()
         let configurationID = UUID()

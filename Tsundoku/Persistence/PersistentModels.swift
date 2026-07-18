@@ -168,6 +168,9 @@ enum DownloadState: String, Codable, CaseIterable {
     var bookID: String = ""
     var seriesTitle: String = ""
     var bookTitle: String = ""
+    var bookPayload: Data = Data()
+    var seriesReadingDirection: String = "RIGHT_TO_LEFT"
+    var seriesTagsPayload: Data = Data()
     var fileHash: String = ""
     var contentKindRaw: String = BookContentKind.images.rawValue
     var pageCount: Int = 0
@@ -177,12 +180,20 @@ enum DownloadState: String, Codable, CaseIterable {
     var lastError: String?
     var updatedAt: Date = Date()
 
-    init(book: Book, seriesTitle: String) {
+    init(
+        book: Book,
+        seriesTitle: String,
+        seriesReadingDirection: String = "RIGHT_TO_LEFT",
+        seriesTags: [String] = []
+    ) {
         id = book.id
         serverID = book.key.serverID.description
         bookID = book.key.remoteID
         self.seriesTitle = seriesTitle
         bookTitle = book.displayTitle
+        bookPayload = (try? JSONEncoder().encode(book)) ?? Data()
+        self.seriesReadingDirection = seriesReadingDirection
+        seriesTagsPayload = (try? JSONEncoder().encode(seriesTags)) ?? Data()
         // Download packages are invalidated by the provider's content revision,
         // which may be more precise than its underlying file hash.
         fileHash = book.contentRevision
@@ -200,6 +211,9 @@ enum DownloadState: String, Codable, CaseIterable {
         get { BookContentKind(rawValue: contentKindRaw) ?? .images }
         set { contentKindRaw = newValue.rawValue }
     }
+
+    var book: Book? { try? JSONDecoder().decode(Book.self, from: bookPayload) }
+    var seriesTags: [String] { (try? JSONDecoder().decode([String].self, from: seriesTagsPayload)) ?? [] }
 }
 
 @Model final class TrackerLinkRecord {

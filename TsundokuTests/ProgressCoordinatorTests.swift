@@ -49,6 +49,20 @@ struct ProgressCoordinatorTests {
         #expect(coordinator.pendingCheckpoint(for: book)?.page == 4)
     }
 
+    @Test("Offline reading checkpoints remain pending for the next connection")
+    func offlineCheckpointIsDurable() throws {
+        let container = try AppModelContainer.make(inMemory: true)
+        let coordinator = ProgressCoordinator(modelContainer: container)
+        let serverID = ServerID(UUID(uuidString: "44444444-4444-4444-4444-444444444444")!)
+        let book = BookKey(serverID: serverID, remoteID: "downloaded-book")
+
+        coordinator.recordOffline(
+            ReadingCheckpoint(book: book, zeroBasedPage: 24, pageCount: 100)
+        )
+
+        #expect(coordinator.pendingCheckpoint(for: book)?.page == 25)
+    }
+
     @Test("Progress retries use bounded exponential backoff")
     func retryBackoffIsBounded() {
         #expect(ProgressRetryPolicy.delay(attempts: 0) == 5)

@@ -1,3 +1,4 @@
+import ActivityKit
 import SwiftUI
 import UIKit
 import WidgetKit
@@ -68,28 +69,34 @@ private struct SmallResumeView: View {
     let item: SystemResumeItem
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
+        HStack(spacing: 10) {
             WidgetCover(item: item)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            LinearGradient(
-                colors: [.clear, .black.opacity(0.9)],
-                startPoint: .center,
-                endPoint: .bottom
-            )
-            VStack(alignment: .leading, spacing: 4) {
+                .frame(width: 62)
+                .frame(maxHeight: .infinity)
+                .clipShape(.rect(cornerRadius: 8))
+
+            VStack(alignment: .leading, spacing: 5) {
                 Text(item.seriesTitle)
-                    .font(.headline)
-                    .lineLimit(2)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(3)
+                    .truncationMode(.tail)
                 Text(progressLabel(item))
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.8))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 ProgressView(value: item.progress)
-                    .tint(.white)
+                    .tint(.accentColor)
+                Spacer(minLength: 0)
+                Image(systemName: "play.fill")
+                    .font(.body.weight(.bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(Color.accentColor, in: Circle())
+                    .accessibilityHidden(true)
             }
-            .foregroundStyle(.white)
-            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .clipped()
+        .padding(10)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Resume \(item.seriesTitle), \(progressLabel(item))")
     }
@@ -121,10 +128,10 @@ private struct ResumeListView: View {
                         }
                         Spacer(minLength: 4)
                         Image(systemName: "play.fill")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.tint)
-                            .frame(width: 28, height: 28)
-                            .background(.tint.opacity(0.12), in: Circle())
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 40, height: 40)
+                            .background(Color.accentColor, in: Circle())
                     }
                     .contentShape(.rect)
                 }
@@ -165,7 +172,80 @@ struct ReadingStatisticsWidget: Widget {
         }
         .configurationDisplayName("Reading Statistics")
         .description("See pages read today and this week across your devices.")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+    }
+}
+
+struct DownloadLiveActivity: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: DownloadLiveActivityAttributes.self) { context in
+            HStack(spacing: 12) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.title2)
+                    .foregroundStyle(.tint)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(context.attributes.seriesTitle)
+                        .font(.headline)
+                        .lineLimit(1)
+                    Text(context.attributes.bookTitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    ProgressView(value: context.state.progress)
+                        .tint(Color.accentColor)
+                }
+                Text(progressPercent(context.state))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .padding()
+            .activityBackgroundTint(.black.opacity(0.92))
+            .activitySystemActionForegroundColor(.white)
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .foregroundStyle(.tint)
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    Text(progressPercent(context.state))
+                        .font(.caption.monospacedDigit())
+                }
+                DynamicIslandExpandedRegion(.center) {
+                    VStack(spacing: 2) {
+                        Text(context.attributes.seriesTitle)
+                            .font(.headline)
+                            .lineLimit(1)
+                        Text(context.attributes.bookTitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    HStack(spacing: 8) {
+                        ProgressView(value: context.state.progress)
+                            .tint(Color.accentColor)
+                        Text(context.state.status)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } compactLeading: {
+                Image(systemName: "arrow.down")
+                    .foregroundStyle(.tint)
+            } compactTrailing: {
+                Text(progressPercent(context.state))
+                    .font(.caption2.monospacedDigit())
+            } minimal: {
+                Image(systemName: "arrow.down")
+                    .foregroundStyle(.tint)
+            }
+        }
+    }
+
+    private func progressPercent(_ state: DownloadLiveActivityAttributes.ContentState) -> String {
+        state.status == "Paused" ? "Paused" : "\(Int((state.progress * 100).rounded()))%"
     }
 }
 
@@ -174,41 +254,76 @@ private struct ReadingStatisticsWidgetView: View {
     let statistics: ReadingStatistics
 
     var body: some View {
-        VStack(alignment: .leading, spacing: family == .systemSmall ? 10 : 14) {
-            Label("Reading", systemImage: "chart.bar.fill")
-                .font(.headline)
-            if family == .systemSmall {
-                StatisticValue(value: statistics.pagesToday, label: "pages today")
-                Divider()
-                StatisticValue(value: statistics.pagesThisWeek, label: "this week")
-            } else {
-                HStack(spacing: 24) {
-                    StatisticValue(value: statistics.pagesToday, label: "Pages today")
-                    Divider()
-                    StatisticValue(value: statistics.pagesThisWeek, label: "Pages this week")
+        VStack(alignment: .leading, spacing: family == .systemSmall ? 6 : 10) {
+            HStack(alignment: .top, spacing: 8) {
+                Label(family == .systemSmall ? "This Week" : "Reading This Week", systemImage: "chart.bar.fill")
+                    .font(family == .systemSmall ? .caption.weight(.semibold) : .headline)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text(statistics.pagesThisWeek.formatted())
+                        .font(.system(family == .systemSmall ? .headline : .title2, design: .rounded, weight: .bold))
+                        .foregroundStyle(.tint)
+                    Text("pages")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(statistics.pagesThisWeek) pages this week")
+            }
+            WeeklyBarGraph(days: displayedWeek, compact: family == .systemSmall)
+        }
+        .padding(family == .systemSmall ? 10 : 14)
+    }
+
+    private var displayedWeek: [DailyReadingStatistics] {
+        guard statistics.currentWeek.count == 7 else {
+            let calendar = Calendar.autoupdatingCurrent
+            let start = calendar.dateInterval(of: .weekOfYear, for: entryDate)?.start
+                ?? calendar.startOfDay(for: entryDate)
+            return (0..<7).compactMap { offset in
+                calendar.date(byAdding: .day, value: offset, to: start).map {
+                    DailyReadingStatistics(date: $0, pages: 0)
                 }
             }
-            Spacer(minLength: 0)
         }
-        .padding(14)
-        .accessibilityElement(children: .combine)
+        return statistics.currentWeek.sorted { $0.date < $1.date }
     }
+
+    private var entryDate: Date { .now }
 }
 
-private struct StatisticValue: View {
-    let value: Int
-    let label: String
+private struct WeeklyBarGraph: View {
+    let days: [DailyReadingStatistics]
+    let compact: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(value.formatted())
-                .font(.system(.title, design: .rounded, weight: .bold))
-                .foregroundStyle(.tint)
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        GeometryReader { geometry in
+            let maximum = max(1, days.map(\.pages).max() ?? 0)
+            let availableBarHeight = max(12, geometry.size.height - (compact ? 30 : 38))
+            HStack(alignment: .bottom, spacing: compact ? 3 : 8) {
+                ForEach(days) { day in
+                    VStack(spacing: compact ? 2 : 4) {
+                        Text(day.pages.formatted())
+                            .font(.system(size: compact ? 8 : 11, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                        RoundedRectangle(cornerRadius: compact ? 3 : 5, style: .continuous)
+                            .fill(Color.accentColor.gradient)
+                            .frame(height: max(4, availableBarHeight * CGFloat(day.pages) / CGFloat(maximum)))
+                        Text(day.date.formatted(.dateTime.weekday(compact ? .narrow : .abbreviated)))
+                            .font(.system(size: compact ? 8 : 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(day.date.formatted(.dateTime.weekday(.wide)))
+                    .accessibilityValue("\(day.pages) pages")
+                }
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -231,7 +346,15 @@ private extension TsundokuSystemSnapshot {
         return Self(
             series: [SystemSeriesSummary(serverID: "preview", seriesID: "series", title: "We Never Learn")],
             recentItems: [item],
-            statistics: ReadingStatistics(pagesToday: 42, pagesThisWeek: 186),
+            statistics: ReadingStatistics(
+                pagesToday: 42,
+                pagesThisWeek: 186,
+                currentWeek: zip(0..<7, [18, 31, 22, 42, 37, 24, 12]).compactMap { offset, pages in
+                    Calendar.current.date(byAdding: .day, value: offset - 6, to: .now).map {
+                        DailyReadingStatistics(date: $0, pages: pages)
+                    }
+                }
+            ),
             generatedAt: .now
         )
     }()
@@ -242,5 +365,6 @@ struct TsundokuWidgetBundle: WidgetBundle {
     var body: some Widget {
         ContinueReadingWidget()
         ReadingStatisticsWidget()
+        DownloadLiveActivity()
     }
 }

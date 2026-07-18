@@ -1,3 +1,4 @@
+import ActivityKit
 import Foundation
 import Observation
 import SwiftData
@@ -66,6 +67,91 @@ enum DownloadPackagePolicy {
     }
 }
 
+enum DownloadThroughputPolicy {
+    /// Six concurrent transfers keeps Komga/Kavita downloads moving without
+    /// overwhelming the server or allowing one book to monopolize the device.
+    static let maximumConnectionsPerHost = 6
+
+    /// Image downloads account for the file that just arrived instead of
+    /// rescanning every page and recursively walking the package after each
+    /// completion. This keeps completion work constant as books get larger.
+    static func completedPageCount(current: Int, pageCount: Int) -> Int {
+        min(max(0, pageCount), max(0, current) + 1)
+    }
+
+    static func packageSize(current: Int64, addingFileBytes bytes: Int64) -> Int64 {
+        max(0, current) + max(0, bytes)
+    }
+}
+
+enum DownloadLiveActivityPolicy {
+    static func isVisible(for state: DownloadState) -> Bool {
+        state == .queued || state == .downloading || state == .paused
+    }
+}
+
+private struct DownloadActivitySnapshot: Sendable {
+    let id: String
+    let seriesTitle: String
+    let bookTitle: String
+    let completedPages: Int
+    let pageCount: Int
+    let state: DownloadState
+
+    init(_ record: DownloadRecord) {
+        id = record.id
+        seriesTitle = record.seriesTitle
+        bookTitle = record.bookTitle
+        completedPages = record.completedPages
+        pageCount = record.pageCount
+        state = record.state
+    }
+
+    var contentState: DownloadLiveActivityAttributes.ContentState {
+        DownloadLiveActivityAttributes.ContentState(
+            completedUnitCount: completedPages,
+            totalUnitCount: pageCount,
+            status: state == .paused ? "Paused" : "Downloading"
+        )
+    }
+}
+
+private actor DownloadLiveActivityCoordinator {
+    static let shared = DownloadLiveActivityCoordinator()
+
+    func sync(_ snapshots: [DownloadActivitySnapshot]) async {
+        let visible = snapshots.filter { DownloadLiveActivityPolicy.isVisible(for: $0.state) }
+        let visibleIDs = Set(visible.map(\.id))
+
+        for activity in Activity<DownloadLiveActivityAttributes>.activities
+            where !visibleIDs.contains(activity.attributes.downloadID) {
+            await activity.end(nil, dismissalPolicy: .immediate)
+        }
+
+        for snapshot in visible {
+            let content = ActivityContent(state: snapshot.contentState, staleDate: nil)
+            if let activity = Activity<DownloadLiveActivityAttributes>.activities.first(where: {
+                $0.attributes.downloadID == snapshot.id
+            }) {
+                await activity.update(content)
+            } else if ActivityAuthorizationInfo().areActivitiesEnabled {
+                let attributes = DownloadLiveActivityAttributes(
+                    downloadID: snapshot.id,
+                    seriesTitle: snapshot.seriesTitle,
+                    bookTitle: snapshot.bookTitle
+                )
+                _ = try? Activity.request(attributes: attributes, content: content)
+            }
+        }
+    }
+
+    func endAll() async {
+        for activity in Activity<DownloadLiveActivityAttributes>.activities {
+            await activity.end(nil, dismissalPolicy: .immediate)
+        }
+    }
+}
+
 enum BackgroundDownloadEvent: Sendable {
     case finished(DownloadTaskDescriptor, URL)
     case failed(DownloadTaskDescriptor, String)
@@ -86,7 +172,7 @@ final class BackgroundDownloadCoordinator: NSObject, URLSessionDownloadDelegate,
         configuration.sessionSendsLaunchEvents = true
         configuration.isDiscretionary = false
         configuration.waitsForConnectivity = true
-        configuration.httpMaximumConnectionsPerHost = 4
+        configuration.httpMaximumConnectionsPerHost = DownloadThroughputPolicy.maximumConnectionsPerHost
         configuration.allowsCellularAccess = !UserDefaults.standard.bool(forKey: "downloadsWiFiOnly")
         return URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
     }()
@@ -202,6 +288,8 @@ final class DownloadManager {
     private let container: ModelContainer
     private let coordinator: BackgroundDownloadCoordinator
     @ObservationIgnored private var clients: [String: ServerClient] = [:]
+    @ObservationIgnored private var pendingActivitySnapshots: [DownloadActivitySnapshot]?
+    @ObservationIgnored private var liveActivityUpdateTask: Task<Void, Never>?
     private(set) var activeCount = 0
     /// Bumped only when a record transitions into `.complete`; drives
     /// completion feedback in the UI without exposing record internals.
@@ -228,19 +316,50 @@ final class DownloadManager {
 
     func prepareForDeviceReset() async {
         await coordinator.cancelAll()
+        liveActivityUpdateTask?.cancel()
+        liveActivityUpdateTask = nil
+        pendingActivitySnapshots = nil
+        await DownloadLiveActivityCoordinator.shared.endAll()
         clients.removeAll()
         activeCount = 0
     }
 
-    func start(book: Book, pages: [BookPage], seriesTitle: String, client: ServerClient) async throws {
+    func start(
+        book: Book,
+        pages: [BookPage],
+        seriesTitle: String,
+        seriesReadingDirection: String = "RIGHT_TO_LEFT",
+        seriesTags: [String] = [],
+        client: ServerClient
+    ) async throws {
         if book.contentKind == .epub {
-            try await startEPUB(book: book, seriesTitle: seriesTitle, client: client)
+            try await startEPUB(
+                book: book,
+                seriesTitle: seriesTitle,
+                seriesReadingDirection: seriesReadingDirection,
+                seriesTags: seriesTags,
+                client: client
+            )
             return
         }
-        try await startImagePackage(book: book, pages: pages, seriesTitle: seriesTitle, client: client)
+        try await startImagePackage(
+            book: book,
+            pages: pages,
+            seriesTitle: seriesTitle,
+            seriesReadingDirection: seriesReadingDirection,
+            seriesTags: seriesTags,
+            client: client
+        )
     }
 
-    private func startImagePackage(book: Book, pages: [BookPage], seriesTitle: String, client: ServerClient) async throws {
+    private func startImagePackage(
+        book: Book,
+        pages: [BookPage],
+        seriesTitle: String,
+        seriesReadingDirection: String,
+        seriesTags: [String],
+        client: ServerClient
+    ) async throws {
         let context = container.mainContext
         let id = book.id
         let descriptor = FetchDescriptor<DownloadRecord>(predicate: #Predicate { $0.id == id })
@@ -258,8 +377,20 @@ final class DownloadManager {
             record.contentKind = book.contentKind
             record.pageCount = pages.count
             record.lastError = nil
+            updateMetadata(
+                record,
+                book: book,
+                seriesTitle: seriesTitle,
+                seriesReadingDirection: seriesReadingDirection,
+                seriesTags: seriesTags
+            )
         } else {
-            record = DownloadRecord(book: book, seriesTitle: seriesTitle)
+            record = DownloadRecord(
+                book: book,
+                seriesTitle: seriesTitle,
+                seriesReadingDirection: seriesReadingDirection,
+                seriesTags: seriesTags
+            )
             record.pageCount = pages.count
             replacesExistingPackage = false
             context.insert(record)
@@ -275,6 +406,7 @@ final class DownloadManager {
             FileManager.default.fileExists(atPath: DownloadPaths.page(PageKey(book: book.key, index: index)).path)
         }.count
         record.completedPages = completedPages
+        record.sizeBytes = DownloadPaths.packageSize(for: book.key)
         record.state = !pages.isEmpty && completedPages == pages.count ? .complete : .downloading
         try context.save()
 
@@ -287,7 +419,13 @@ final class DownloadManager {
         refreshCount()
     }
 
-    private func startEPUB(book: Book, seriesTitle: String, client: ServerClient) async throws {
+    private func startEPUB(
+        book: Book,
+        seriesTitle: String,
+        seriesReadingDirection: String,
+        seriesTags: [String],
+        client: ServerClient
+    ) async throws {
         clients[client.profile.id.description] = client
         async let infoTask = client.epubInfo(book: book)
         async let tocTask = client.epubTableOfContents(book: book)
@@ -304,8 +442,20 @@ final class DownloadManager {
             record.pageCount = spineCount
             record.state = .downloading
             record.lastError = nil
+            updateMetadata(
+                record,
+                book: book,
+                seriesTitle: seriesTitle,
+                seriesReadingDirection: seriesReadingDirection,
+                seriesTags: seriesTags
+            )
         } else {
-            record = DownloadRecord(book: book, seriesTitle: seriesTitle)
+            record = DownloadRecord(
+                book: book,
+                seriesTitle: seriesTitle,
+                seriesReadingDirection: seriesReadingDirection,
+                seriesTags: seriesTags
+            )
             record.fileHash = book.contentRevision
             record.contentKind = .epub
             record.pageCount = spineCount
@@ -335,6 +485,20 @@ final class DownloadManager {
         try context.save()
         await enqueueMissingEPUBTasks(book: book, manifest: manifest, client: client)
         refreshCount()
+    }
+
+    private func updateMetadata(
+        _ record: DownloadRecord,
+        book: Book,
+        seriesTitle: String,
+        seriesReadingDirection: String,
+        seriesTags: [String]
+    ) {
+        record.seriesTitle = seriesTitle
+        record.bookTitle = book.displayTitle
+        record.bookPayload = (try? JSONEncoder().encode(book)) ?? record.bookPayload
+        record.seriesReadingDirection = seriesReadingDirection
+        record.seriesTagsPayload = (try? JSONEncoder().encode(seriesTags)) ?? record.seriesTagsPayload
     }
 
     func remove(_ record: DownloadRecord) throws {
@@ -412,11 +576,19 @@ final class DownloadManager {
         defer { try? FileManager.default.removeItem(at: temporaryURL) }
         let key = BookKey(serverID: descriptor.serverID, remoteID: descriptor.bookID)
         var destination = DownloadPaths.page(PageKey(book: key, index: descriptor.page))
-        try? FileManager.default.removeItem(at: destination)
+        // A duplicate background callback must not double-count or replace a
+        // page that is already safely stored in the current package.
+        guard !FileManager.default.fileExists(atPath: destination.path) else {
+            // Rare duplicate callbacks also provide a recovery point if the
+            // process exited after moving a page but before saving its count.
+            updateRecord(descriptor: descriptor, error: nil)
+            return
+        }
         do {
             try FileManager.default.moveItem(at: temporaryURL, to: destination)
             try destination.setResourceValues({ var value = URLResourceValues(); value.isExcludedFromBackup = true; return value }())
-            updateRecord(descriptor: descriptor, error: nil)
+            let bytes = Int64((try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            updateImageRecord(descriptor: descriptor, addedFileBytes: bytes)
         } catch {
             updateRecord(descriptor: descriptor, error: error.localizedDescription)
         }
@@ -545,6 +717,7 @@ final class DownloadManager {
         guard let record = try? container.mainContext.fetch(fetch).first else { return }
         record.pageCount = manifest.spineCount + manifest.resourceFiles.count
         record.completedPages = manifest.completedSpineIndexes.count + manifest.completedResourceURLs.count
+        record.sizeBytes = DownloadPaths.packageSize(for: key)
         let wasComplete = record.state == .complete
         if let error {
             record.lastError = error
@@ -574,6 +747,7 @@ final class DownloadManager {
             let key = BookKey(serverID: descriptor.serverID, remoteID: descriptor.bookID)
             let completed = (0..<record.pageCount).filter { FileManager.default.fileExists(atPath: DownloadPaths.page(PageKey(book: key, index: $0)).path) }.count
             record.completedPages = completed
+            record.sizeBytes = DownloadPaths.packageSize(for: key)
             let wasComplete = record.state == .complete
             if completed == record.pageCount {
                 record.state = .complete
@@ -590,9 +764,65 @@ final class DownloadManager {
         refreshCount()
     }
 
+    private func updateImageRecord(descriptor: DownloadTaskDescriptor, addedFileBytes: Int64) {
+        let id = BookKey(serverID: descriptor.serverID, remoteID: descriptor.bookID).id
+        let fetch = FetchDescriptor<DownloadRecord>(predicate: #Predicate { $0.id == id })
+        guard let record = try? container.mainContext.fetch(fetch).first else { return }
+        let wasComplete = record.state == .complete
+        record.completedPages = DownloadThroughputPolicy.completedPageCount(
+            current: record.completedPages,
+            pageCount: record.pageCount
+        )
+        record.sizeBytes = DownloadThroughputPolicy.packageSize(
+            current: record.sizeBytes,
+            addingFileBytes: addedFileBytes
+        )
+        if record.completedPages >= max(0, record.pageCount - 1) {
+            // Reconcile only at the package boundary. This preserves crash
+            // recovery without bringing back a full scan after every page.
+            let key = BookKey(serverID: descriptor.serverID, remoteID: descriptor.bookID)
+            record.completedPages = (0..<record.pageCount).filter {
+                FileManager.default.fileExists(
+                    atPath: DownloadPaths.page(PageKey(book: key, index: $0)).path
+                )
+            }.count
+            record.sizeBytes = DownloadPaths.packageSize(for: key)
+        }
+        if record.completedPages == record.pageCount {
+            record.state = .complete
+            record.lastError = nil
+        } else if record.lastError != nil {
+            record.state = .failed
+        } else {
+            record.state = .downloading
+        }
+        if !wasComplete && record.state == .complete { completedDownloadEventCount &+= 1 }
+        record.updatedAt = .now
+        try? container.mainContext.save()
+        refreshCount()
+    }
+
     private func refreshCount() {
         let records = (try? container.mainContext.fetch(FetchDescriptor<DownloadRecord>())) ?? []
         activeCount = records.filter { $0.state == .queued || $0.state == .downloading }.count
+        pendingActivitySnapshots = records.map(DownloadActivitySnapshot.init)
+        guard liveActivityUpdateTask == nil else { return }
+        liveActivityUpdateTask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled, let snapshots = pendingActivitySnapshots {
+                pendingActivitySnapshots = nil
+                await DownloadLiveActivityCoordinator.shared.sync(snapshots)
+                do {
+                    // ActivityKit does not need a separate update for every
+                    // page. Coalescing to one current snapshot per second
+                    // avoids competing with file moves and SwiftData saves.
+                    try await Task.sleep(for: .seconds(1))
+                } catch {
+                    break
+                }
+            }
+            liveActivityUpdateTask = nil
+        }
     }
 }
 

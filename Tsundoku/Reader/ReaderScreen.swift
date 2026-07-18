@@ -10,6 +10,7 @@ struct ReaderScreen: View {
     let seriesTitle: String
     let seriesReadingDirection: String
     let seriesTags: [String]
+    let opensDownloadedPackage: Bool
 
     @State private var book: Book
     @State private var pages: [BookPage] = []
@@ -28,11 +29,18 @@ struct ReaderScreen: View {
     @State private var adjacentBookFeedbackTrigger = 0
     @State private var lastStatisticsPosition: Int?
 
-    init(book: Book, seriesTitle: String, seriesReadingDirection: String, seriesTags: [String]) {
+    init(
+        book: Book,
+        seriesTitle: String,
+        seriesReadingDirection: String,
+        seriesTags: [String],
+        opensDownloadedPackage: Bool = false
+    ) {
         _book = State(initialValue: book)
         self.seriesTitle = seriesTitle
         self.seriesReadingDirection = seriesReadingDirection
         self.seriesTags = seriesTags
+        self.opensDownloadedPackage = opensDownloadedPackage
     }
 
     var body: some View {
@@ -40,12 +48,12 @@ struct ReaderScreen: View {
             let landscape = geometry.size.width > geometry.size.height
             ZStack {
                 Color.black.ignoresSafeArea()
-                if let client = appState.activeClient, !pages.isEmpty {
+                if !pages.isEmpty {
                     ReaderHost(
                         units: displayUnits,
                         pages: pages,
                         book: book,
-                        client: client,
+                        client: matchingClient,
                         loader: loader,
                         preferences: preferences,
                         initialPage: currentPage,
@@ -175,6 +183,7 @@ struct ReaderScreen: View {
                             .contentShape(.rect)
                     }
                     .accessibilityIdentifier("reader.previousBook")
+                    .disabled(opensDownloadedPackage || matchingClient == nil)
 
                     Spacer()
                     VStack(spacing: 2) {
@@ -191,6 +200,7 @@ struct ReaderScreen: View {
                             .contentShape(.rect)
                     }
                     .accessibilityIdentifier("reader.nextBook")
+                    .disabled(opensDownloadedPackage || matchingClient == nil)
                 }
                 .buttonStyle(.plain)
             }
@@ -204,7 +214,21 @@ struct ReaderScreen: View {
     }
 
     private func load() async {
-        guard let client = appState.activeClient else { return }
+        if let downloadedPages = DownloadPaths.imageManifest(for: book.key) {
+            pages = downloadedPages
+            rebuildDisplayUnits()
+            restorePosition(for: book)
+        }
+        if opensDownloadedPackage {
+            if pages.isEmpty {
+                errorMessage = "The downloaded package is incomplete or unavailable."
+            }
+            return
+        }
+        guard let client = matchingClient else {
+            if pages.isEmpty { errorMessage = "This book is not available offline." }
+            return
+        }
         do {
             async let loadedPages = client.pages(book: book)
             async let refreshedBook = client.book(id: book.key.remoteID)
@@ -212,17 +236,23 @@ struct ReaderScreen: View {
             pages = remotePages
             book = remoteBook
             rebuildDisplayUnits()
-            let pending = progress.pendingCheckpoint(for: remoteBook.key)
-            currentPage = ReaderResumePosition.zeroBasedPage(
-                remoteOneBasedPage: remoteBook.readPage,
-                remoteModifiedAt: remoteBook.readProgressModifiedAt,
-                pendingOneBasedPage: pending?.page,
-                pendingObservedAt: pending?.observedAt,
-                historyOneBasedPage: localHistory?.page,
-                pageCount: pages.count
-            )
-            lastStatisticsPosition = currentPage + 1
-        } catch { errorMessage = error.localizedDescription }
+            restorePosition(for: remoteBook)
+        } catch {
+            if pages.isEmpty { errorMessage = error.localizedDescription }
+        }
+    }
+
+    private func restorePosition(for sourceBook: Book) {
+        let pending = progress.pendingCheckpoint(for: sourceBook.key)
+        currentPage = ReaderResumePosition.zeroBasedPage(
+            remoteOneBasedPage: sourceBook.readPage,
+            remoteModifiedAt: sourceBook.readProgressModifiedAt,
+            pendingOneBasedPage: pending?.page,
+            pendingObservedAt: pending?.observedAt,
+            historyOneBasedPage: localHistory?.page,
+            pageCount: pages.count
+        )
+        lastStatisticsPosition = currentPage + 1
     }
 
     private func restorePreferences() {
@@ -237,7 +267,7 @@ struct ReaderScreen: View {
     }
 
     private func moveToAdjacent(next: Bool) async {
-        guard let client = appState.activeClient else { return }
+        guard !opensDownloadedPackage, let client = matchingClient else { return }
         flushCurrentPage(noticePolicy: .silent, beginBackgroundExecution: false)
         do {
             book = try await client.adjacentBook(from: book, next: next)
@@ -266,7 +296,6 @@ struct ReaderScreen: View {
 
     private func pageSettled(_ page: Int) {
         currentPage = page
-        guard let client = appState.activeClient else { return }
         let position = page + 1
         if let previous = lastStatisticsPosition {
             appState.recordReadingAdvance(
@@ -278,7 +307,11 @@ struct ReaderScreen: View {
         }
         lastStatisticsPosition = position
         let checkpoint = ReadingCheckpoint(book: book, zeroBasedPage: page, pageCount: pages.count, completed: page == pages.count - 1)
-        progress.record(checkpoint, client: client, immediate: checkpoint.completed, noticePolicy: .silent)
+        if let client = matchingClient {
+            progress.record(checkpoint, client: client, immediate: checkpoint.completed, noticePolicy: .silent)
+        } else {
+            progress.recordOffline(checkpoint)
+        }
         recordHistory(page: page + 1)
     }
 
@@ -286,11 +319,15 @@ struct ReaderScreen: View {
         noticePolicy: ProgressNoticePolicy = .afterReaderExit,
         beginBackgroundExecution: Bool = true
     ) {
-        guard let client = appState.activeClient, !pages.isEmpty else { return }
+        guard !pages.isEmpty else { return }
         let checkpoint = ReadingCheckpoint(book: book, zeroBasedPage: currentPage, pageCount: pages.count)
-        progress.record(checkpoint, client: client, immediate: true, noticePolicy: noticePolicy)
+        if let client = matchingClient {
+            progress.record(checkpoint, client: client, immediate: true, noticePolicy: noticePolicy)
+            if beginBackgroundExecution { progress.beginBackgroundFlush(client: client) }
+        } else {
+            progress.recordOffline(checkpoint)
+        }
         recordHistory(page: checkpoint.page)
-        if beginBackgroundExecution { progress.beginBackgroundFlush(client: client) }
     }
 
     private func updateLayout(for size: CGSize) {
@@ -320,6 +357,11 @@ struct ReaderScreen: View {
 
     private func recordHistory(page: Int) {
         appState.recordHistory(book: book, seriesTitle: seriesTitle, page: page)
+    }
+
+    private var matchingClient: ServerClient? {
+        guard appState.activeClient?.profile.id == book.key.serverID else { return nil }
+        return appState.activeClient
     }
 
     private var isCurrentPageBookmarked: Bool {

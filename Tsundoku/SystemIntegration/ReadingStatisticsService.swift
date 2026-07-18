@@ -58,9 +58,17 @@ enum ReadingStatisticsPolicy {
     ) -> ReadingStatistics {
         let today = calendar.startOfDay(for: now)
         let week = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? today
+        let pagesByDay = Dictionary(grouping: buckets, by: { calendar.startOfDay(for: $0.day) })
+            .mapValues { values in values.reduce(0) { $0 + $1.pages } }
+        let currentWeek = (0..<7).compactMap { offset -> DailyReadingStatistics? in
+            guard let day = calendar.date(byAdding: .day, value: offset, to: week) else { return nil }
+            let normalizedDay = calendar.startOfDay(for: day)
+            return DailyReadingStatistics(date: normalizedDay, pages: pagesByDay[normalizedDay] ?? 0)
+        }
         return ReadingStatistics(
             pagesToday: buckets.lazy.filter { $0.day >= today }.reduce(0) { $0 + $1.pages },
-            pagesThisWeek: buckets.lazy.filter { $0.day >= week }.reduce(0) { $0 + $1.pages }
+            pagesThisWeek: currentWeek.reduce(0) { $0 + $1.pages },
+            currentWeek: currentWeek
         )
     }
 }

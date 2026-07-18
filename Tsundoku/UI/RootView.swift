@@ -136,7 +136,10 @@ private struct TabShell: View {
                     SearchView(activationID: searchActivationID, requestedQuery: requestedSearchQuery)
                 }
             }
-            Tab("Downloads", systemImage: "arrow.down.circle", value: .downloads) { NavigationStack(path: $downloadsPath) { DownloadsView() } }
+            Tab("Downloads", systemImage: "arrow.down.circle", value: .downloads) {
+                NavigationStack(path: $downloadsPath) { DownloadsView() }
+            }
+            .badge(appState.downloads.activeCount)
             Tab("Settings", systemImage: "gearshape", value: .settings) { NavigationStack(path: $settingsPath) { SettingsView() } }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
@@ -302,9 +305,15 @@ private struct iPadCustomBarShell: View {
             navigate(to: destination)
         } label: {
             HStack(spacing: iconOnly ? 0 : 6) {
-                Image(systemName: destination.symbol)
-                    .font((iconOnly ? Font.title3 : .caption).weight(selection == destination ? .bold : .semibold))
-                    .frame(width: iconOnly ? 48 : nil, height: 40)
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: destination.symbol)
+                        .font((iconOnly ? Font.title3 : .caption).weight(selection == destination ? .bold : .semibold))
+                        .frame(width: iconOnly ? 48 : 26, height: 40)
+                    if destination == .downloads, appState.downloads.activeCount > 0 {
+                        ActiveDownloadBadge(count: appState.downloads.activeCount)
+                            .offset(x: iconOnly ? 0 : 4, y: 1)
+                    }
+                }
 
                 Text(destination.title)
                     .font(.caption.weight(selection == destination ? .semibold : .medium))
@@ -400,6 +409,22 @@ private struct iPadCustomBarShell: View {
         }
     }
 
+}
+
+private struct ActiveDownloadBadge: View {
+    let count: Int
+
+    var body: some View {
+        Text(count.formatted())
+            .font(.system(size: 10, weight: .bold, design: .rounded))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, 4)
+            .frame(minWidth: 17, minHeight: 17)
+            .background(.red, in: Capsule())
+            .accessibilityHidden(true)
+    }
 }
 
 enum AppDockLayout {
