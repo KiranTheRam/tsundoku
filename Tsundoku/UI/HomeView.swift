@@ -188,9 +188,13 @@ struct HomeView: View {
             cachedSeries(libraryID: nil).map { ($0.key.remoteID, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        continueReading = ids
-            .compactMap { cachedByRemoteID[$0] }
-            .filter { $0.booksInProgressCount > 0 }
+        // A locally recorded or cross-device activity is the immediate source
+        // for this rail. Provider aggregate counters can lag a just-accepted
+        // checkpoint, so they must not hide the series the user just opened.
+        continueReading = HomeSyncPolicy.resolveSeries(
+            ids: ids,
+            from: Array(cachedByRemoteID.values)
+        )
 
         guard let client = appState.activeClient else { return }
         let fetched = await withTaskGroup(of: (Int, Series?).self, returning: [Series].self) { group in
@@ -207,9 +211,8 @@ struct HomeView: View {
             return values.sorted { $0.0 < $1.0 }.map(\.1)
         }
         guard !Task.isCancelled else { return }
-        appState.reconcileFinishedResumeActivities(with: fetched)
-        let inProgress = fetched.filter { $0.booksInProgressCount > 0 }
-        if !inProgress.isEmpty || continueReading.isEmpty { continueReading = inProgress }
+        let resolved = HomeSyncPolicy.resolveSeries(ids: ids, from: fetched)
+        if !resolved.isEmpty || continueReading.isEmpty { continueReading = resolved }
         cache(fetched)
     }
 

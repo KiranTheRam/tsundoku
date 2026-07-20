@@ -25,16 +25,31 @@ actor CredentialStore {
     private let service = Bundle.main.bundleIdentifier ?? "KomgaReader"
 
     func save(_ value: String, kind: Kind, account: String, synchronizable: Bool = true) throws {
-        try delete(kind: kind, account: account)
-        let query: [String: Any] = [
+        let identity: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "\(service).\(kind.rawValue)",
             kSecAttrAccount as String: account,
-            kSecAttrSynchronizable as String: synchronizable,
+            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny
+        ]
+        let updated: [String: Any] = [
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
             kSecValueData as String: Data(value.utf8)
         ]
-        let status = SecItemAdd(query as CFDictionary, nil)
+
+        // Updating the synchronized item in place avoids propagating a delete
+        // tombstone immediately before its replacement to the user's other
+        // devices. That race can otherwise make a fresh home-state snapshot
+        // temporarily disappear on the receiving device.
+        let updateStatus = SecItemUpdate(identity as CFDictionary, updated as CFDictionary)
+        if updateStatus == errSecSuccess { return }
+        guard updateStatus == errSecItemNotFound else {
+            throw CredentialStoreError.keychain(updateStatus)
+        }
+
+        var addition = identity
+        addition[kSecAttrSynchronizable as String] = synchronizable
+        addition.merge(updated) { _, new in new }
+        let status = SecItemAdd(addition as CFDictionary, nil)
         guard status == errSecSuccess else { throw CredentialStoreError.keychain(status) }
     }
 

@@ -4,6 +4,12 @@ Tsundoku is a native Swift 6/SwiftUI reader for iPhone and iPad. It targets iOS/
 
 The app is personal/internal TestFlight software. Komga and Kavita are first-class content providers; no third-party source extensions are used.
 
+## Privacy
+
+Tsundoku collects no data from the app. See the [Privacy Policy](PRIVACY.md) for
+details about direct connections to your configured content servers and optional
+iCloud synchronization.
+
 ## Current implementation
 
 - Multiple mixed Komga and Kavita profiles with server-scoped identifiers and synchronizable Keychain credentials.

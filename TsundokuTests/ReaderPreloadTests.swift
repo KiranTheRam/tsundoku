@@ -43,7 +43,8 @@ struct ReaderPreloadTests {
     @Test("Visible page loads retry transient transport failures")
     func visiblePageRetryPolicy() {
         #expect(PageLoadRetryPolicy.shouldRetry(URLError(.timedOut), attempt: 1, priority: .visible))
-        #expect(!PageLoadRetryPolicy.shouldRetry(URLError(.timedOut), attempt: 2, priority: .visible))
+        #expect(PageLoadRetryPolicy.shouldRetry(URLError(.timedOut), attempt: 2, priority: .visible))
+        #expect(!PageLoadRetryPolicy.shouldRetry(URLError(.timedOut), attempt: 3, priority: .visible))
         #expect(!PageLoadRetryPolicy.shouldRetry(URLError(.timedOut), attempt: 1, priority: .prefetch))
         #expect(!PageLoadRetryPolicy.shouldRetry(URLError(.cancelled), attempt: 1, priority: .visible))
     }

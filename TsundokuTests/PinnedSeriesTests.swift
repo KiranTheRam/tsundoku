@@ -73,6 +73,41 @@ struct PinnedSeriesTests {
         #expect(merged.first?.seriesTitle == "Series")
     }
 
+    @Test func continueReadingDoesNotWaitForProviderAggregateCounters() {
+        let serverID = ServerID()
+        let value = series(id: "series", title: "Series", serverID: serverID)
+
+        let resolved = HomeSyncPolicy.resolveSeries(ids: ["series"], from: [value])
+
+        #expect(resolved.map(\.key.remoteID) == ["series"])
+        #expect(resolved.first?.booksInProgressCount == 0)
+    }
+
+    @MainActor
+    @Test func acknowledgedCompletionClearsExactResumeActivity() async throws {
+        let suiteName = "CompletedResumeActivityTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let container = try AppModelContainer.make(inMemory: true)
+        let state = AppState(modelContainer: container, defaults: defaults)
+        let serverID = ServerID()
+        let series = series(id: "series", title: "Series", serverID: serverID)
+        let book = book(id: "volume-1", series: series, serverID: serverID)
+        state.recordHistory(book: book, seriesTitle: series.title, page: 10)
+
+        let completion = ReadingCheckpoint(
+            book: book,
+            zeroBasedPage: 9,
+            pageCount: 10,
+            completed: true
+        )
+        await state.progress.onAcknowledged?(completion)
+
+        #expect(state.recentBookActivities.isEmpty)
+        #expect(state.continueReadingActivities.isEmpty)
+        #expect(try container.mainContext.fetch(FetchDescriptor<HistoryRecord>()).isEmpty)
+    }
+
     @MainActor
     @Test func markUnreadRemovesExactResumeActivity() throws {
         let suiteName = "ClearReadingProgressTests.\(UUID().uuidString)"

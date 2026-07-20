@@ -40,9 +40,18 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-07-18.
 - Marketing version: `1.0`.
-- Current build number: `43` in both `project.yml` and the checked-in Xcode
+- Current build number: `45` in both `project.yml` and the checked-in Xcode
   project.
-- Build 43 enlarges Continue Reading widget play controls and gives the small
+- Build 45 makes locally recorded and cross-device home activity authoritative
+  for Continue Reading presentation instead of hiding it while a provider's
+  aggregate in-progress counter lags. Provider-acknowledged completion now
+  removes the exact resume activity directly. Synchronizable Keychain snapshots
+  are updated in place instead of delete-and-recreate, avoiding a deletion
+  tombstone race between devices. Visible page requests now have a bounded
+  30-second attempt watchdog and three transient-failure attempts so a hung
+  restored-page transfer cannot remain on Loading indefinitely while neighboring
+  pages succeed. It carries forward build 43, which enlarges Continue Reading
+  widget play controls and gives the small
   widget a cover-left, title-and-control-right layout. Reading Statistics now
   carries seven daily totals into small, medium, and new large weekly bar-chart
   widgets. Series book rows show downloaded, downloading, paused, and failed
@@ -79,15 +88,16 @@ Important UX preferences established through testing:
   device reset. Settled forward page counts are aggregated across devices via
   CloudKit-backed per-device daily buckets and a synchronizable Keychain mirror,
   and appear in Settings and the statistics widget. Build 41 was successfully
-  archived and uploaded to App Store Connect on 2026-07-17. Build 43 is locally
+  archived and uploaded to App Store Connect on 2026-07-17. Build 45 is locally
   complete, validated, signed, archived, and uploaded to App Store Connect on
   2026-07-18. Apple is processing the TestFlight package; it is not ready to
-  install until that processing completes.
+  install until that processing completes. Build 44 was uploaded earlier the
+  same day and superseded by build 45 before tester use.
 - App Store Connect Apple ID: `6791371915`.
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
-- Latest unit result: 115 passed, 0 failed, and one credential-gated live test
+- Latest unit result: 117 passed, 0 failed, and one credential-gated live test
   skipped, on the iOS 26.5 iPhone 17 Pro simulator. The live Kavita suite also
   passed separately against Kavita 0.9.0.2, including decoded Manga and Comics
   pages, standalone-book and volume naming, exact unread progress removal, and

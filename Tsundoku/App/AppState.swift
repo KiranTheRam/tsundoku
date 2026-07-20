@@ -46,6 +46,7 @@ final class AppState {
     private let defaults: UserDefaults
     @ObservationIgnored private var activationRequestID = UUID()
     @ObservationIgnored private var setupReconciliationTask: Task<Void, Never>?
+    @ObservationIgnored private var homeStateMirrorTask: Task<Void, Never>?
 
     private(set) var profiles: [ServerProfile] = []
     private(set) var activeProfile: ServerProfile?
@@ -72,8 +73,11 @@ final class AppState {
         trackers = TrackerSyncEngine(modelContainer: modelContainer, credentials: credentials, defaults: defaults)
         progress = ProgressCoordinator(modelContainer: modelContainer)
         downloads = DownloadManager(modelContainer: modelContainer)
-        progress.onAcknowledged = { [weak trackers] checkpoint in
+        progress.onAcknowledged = { [weak self, weak trackers] checkpoint in
             await trackers?.serverDidAcknowledge(checkpoint)
+            if checkpoint.completed {
+                self?.clearCompletedReadingProgress(for: checkpoint.book)
+            }
         }
         refreshPinnedSeries()
         refreshContinueReadingActivities()
@@ -708,6 +712,45 @@ final class AppState {
         scheduleHomeStateMirror(replacingActivities: true)
     }
 
+    /// Completion acknowledged by the active provider is authoritative. Clear
+    /// the exact book's resume activity without depending on a series aggregate
+    /// counter that may be stale immediately after the write.
+    private func clearCompletedReadingProgress(for book: BookKey) {
+        let context = modelContainer.mainContext
+        let serverID = book.serverID.description
+        let bookID = book.remoteID
+        let descriptor = FetchDescriptor<HistoryRecord>(predicate: #Predicate {
+            $0.bookID == bookID && $0.serverID == serverID
+        })
+        if let records = try? context.fetch(descriptor) {
+            records.forEach(context.delete)
+        }
+        try? context.save()
+
+        let completedSeriesIDs = Set(recentBookActivities.compactMap { activity in
+            activity.serverID == serverID && activity.bookID == bookID ? activity.seriesID : nil
+        })
+        recentBookActivities.removeAll {
+            $0.serverID == serverID && $0.bookID == bookID
+        }
+        for seriesID in completedSeriesIDs {
+            let stillReadingSeries = recentBookActivities.contains {
+                $0.serverID == serverID && $0.seriesID == seriesID
+            } || historyBookActivities().contains {
+                $0.serverID == serverID && $0.seriesID == seriesID
+            }
+            if !stillReadingSeries {
+                continueReadingActivities.removeAll {
+                    $0.serverID == serverID && $0.seriesID == seriesID
+                }
+            }
+        }
+        mirrorContinueReadingLocally(continueReadingActivities)
+        mirrorRecentBooksLocally(recentBookActivities)
+        refreshSystemIntegrationSnapshot()
+        scheduleHomeStateMirror(replacingActivities: true)
+    }
+
     /// Cleans resume artifacts left by older builds after a manual Read/Unread
     /// operation. Server series state is authoritative, while a durable local
     /// checkpoint protects reading that has not reached the server yet.
@@ -934,6 +977,7 @@ final class AppState {
             let remote: HomeSyncSnapshot? = try await credentials.value(kind: .homeState, account: "default")
                 .flatMap { $0.data(using: .utf8) }
                 .flatMap { try? JSONDecoder().decode(HomeSyncSnapshot.self, from: $0) }
+            guard !Task.isCancelled else { return }
             let useRemotePins = (remote?.pinsModifiedAt ?? .distantPast) > pinsModifiedAt
             let activities = HomeSyncPolicy.mergeActivities(
                 remote?.continueReading ?? [],
@@ -958,7 +1002,9 @@ final class AppState {
 
     private func scheduleHomeStateMirror(replacingActivities: Bool = false) {
         guard !Self.isRunningUnitTests else { return }
-        Task {
+        homeStateMirrorTask?.cancel()
+        homeStateMirrorTask = Task { [weak self] in
+            guard let self else { return }
             if replacingActivities {
                 await replaceHomeStateActivities()
             } else {
@@ -971,6 +1017,7 @@ final class AppState {
     /// mirror must not immediately restore the activity that was just removed.
     private func replaceHomeStateActivities() async {
         refreshPinnedSeries()
+        guard !Task.isCancelled else { return }
         let pinsModifiedAt = defaults.object(forKey: pinnedSeriesModifiedAtKey) as? Date ?? .distantPast
         let snapshot = HomeSyncSnapshot(
             pinnedSeriesKeys: pinnedSeriesKeys,
@@ -1196,5 +1243,13 @@ enum HomeSyncPolicy {
             newest[activity.id] = activity
         }
         return Array(newest.values.sorted { $0.readAt > $1.readAt }.prefix(limit))
+    }
+
+    static func resolveSeries(ids: [String], from available: [Series]) -> [Series] {
+        let byRemoteID = Dictionary(
+            available.map { ($0.key.remoteID, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return ids.compactMap { byRemoteID[$0] }
     }
 }

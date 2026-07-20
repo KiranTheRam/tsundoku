@@ -8,7 +8,8 @@ enum PageLoadPriority: Sendable {
     var taskPriority: TaskPriority { self == .visible ? .userInitiated : .utility }
     var urlSessionPriority: Float { self == .visible ? URLSessionTask.highPriority : URLSessionTask.lowPriority }
     var requestTimeout: TimeInterval { self == .visible ? 45 : 90 }
-    var maximumAttempts: Int { self == .visible ? 2 : 1 }
+    var maximumAttempts: Int { self == .visible ? 3 : 1 }
+    var attemptTimeout: Duration { self == .visible ? .seconds(30) : .seconds(90) }
 }
 
 enum PageLoadRetryPolicy {
@@ -162,9 +163,9 @@ actor PageLoader {
         var attempt = 1
         while true {
             do {
-                let data = try await transfer.data(
+                let data = try await transferData(
                     for: request,
-                    priority: priority.urlSessionPriority,
+                    priority: priority,
                     progress: { broadcaster.report($0) }
                 )
                 let disk = cacheURL(for: resourceID)
@@ -177,8 +178,31 @@ actor PageLoader {
                 guard PageLoadRetryPolicy.shouldRetry(error, attempt: attempt, priority: priority) else { throw error }
                 attempt += 1
                 broadcaster.report(0)
-                try await Task.sleep(for: .milliseconds(250))
+                try await Task.sleep(for: .milliseconds(250 * attempt))
             }
+        }
+    }
+
+    private func transferData(
+        for request: URLRequest,
+        priority: PageLoadPriority,
+        progress: @escaping PageTransferSession.ProgressHandler
+    ) async throws -> Data {
+        try await withThrowingTaskGroup(of: Data.self) { group in
+            group.addTask { [transfer] in
+                try await transfer.data(
+                    for: request,
+                    priority: priority.urlSessionPriority,
+                    progress: progress
+                )
+            }
+            group.addTask {
+                try await Task.sleep(for: priority.attemptTimeout)
+                throw URLError(.timedOut)
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else { throw CancellationError() }
+            return first
         }
     }
 
