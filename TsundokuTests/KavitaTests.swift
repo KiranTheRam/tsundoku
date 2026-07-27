@@ -74,6 +74,43 @@ final class KavitaTests: XCTestCase {
         XCTAssertEqual(statements.first?["value"] as? String, "2")
     }
 
+    func testInProgressSeriesUsesServerProgressFilterAndRecencySort() async throws {
+        KavitaMockURLProtocol.handler = { request in
+            switch request.url?.path {
+            case "/api/Series/all-v2":
+                let pagination = #"{"currentPage":1,"totalPages":1,"totalItems":1,"itemsPerPage":20}"#
+                return KavitaMockURLProtocol.response(
+                    request,
+                    headers: ["Pagination": pagination],
+                    body: #"[{"id":19,"name":"SAO","pages":400,"pagesRead":120,"libraryId":2}]"#
+                )
+            case "/api/Library/libraries":
+                return KavitaMockURLProtocol.response(request, body: #"[{"id":2,"name":"Books","type":2}]"#)
+            default:
+                return KavitaMockURLProtocol.response(request, status: 404, body: "{}")
+            }
+        }
+
+        let result = try await makeClient().inProgressSeries(pageSize: 20, libraryID: "2")
+
+        XCTAssertEqual(result.content.map(\.key.remoteID), ["19"])
+        XCTAssertEqual(result.content.first?.booksInProgressCount, 1)
+        let body = try XCTUnwrap(KavitaMockURLProtocol.requestBodies["/api/Series/all-v2"])
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        let statements = try XCTUnwrap(object["statements"] as? [[String: Any]])
+        XCTAssertEqual(statements.count, 3)
+        XCTAssertEqual(statements[0]["field"] as? Int, 19)
+        XCTAssertEqual(statements[1]["field"] as? Int, 20)
+        XCTAssertEqual(statements[1]["comparison"] as? Int, 1)
+        XCTAssertEqual(statements[1]["value"] as? String, "0")
+        XCTAssertEqual(statements[2]["field"] as? Int, 20)
+        XCTAssertEqual(statements[2]["comparison"] as? Int, 3)
+        XCTAssertEqual(statements[2]["value"] as? String, "100")
+        let sort = try XCTUnwrap(object["sortOptions"] as? [String: Any])
+        XCTAssertEqual(sort["sortField"] as? Int, 7)
+        XCTAssertEqual(sort["isAscending"] as? Bool, false)
+    }
+
     func testKavitaLibraryTypeControlsTrackerEligibility() throws {
         let manga = try JSONDecoder.kavita.decode(
             KavitaLibraryDTO.self,

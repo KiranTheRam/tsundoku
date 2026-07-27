@@ -123,6 +123,33 @@ actor KomgaClient {
         )
     }
 
+    func inProgressSeries(page: Int = 0, pageSize: Int = 20, libraryID: String? = nil) async throws -> PageResult<Series> {
+        var conditions: [[String: Any]] = [
+            ["readStatus": ["operator": "is", "value": "IN_PROGRESS"]]
+        ]
+        if let libraryID {
+            conditions.append(["libraryId": ["operator": "is", "value": libraryID]])
+        }
+        let data = try await request(
+            path: "api/v1/series/list",
+            method: "POST",
+            queryItems: [
+                .init(name: "page", value: String(page)),
+                .init(name: "size", value: String(pageSize)),
+                .init(name: "sort", value: "readDate,desc")
+            ],
+            jsonObject: ["condition": ["allOf": conditions]]
+        )
+        let result = try decoder.decode(KomgaSeriesPageDTO.self, from: data)
+        return PageResult(
+            content: result.content.map { $0.domain(serverID: profile.id) },
+            page: result.number,
+            totalPages: result.totalPages,
+            totalElements: result.totalElements,
+            isLast: result.last
+        )
+    }
+
     func series(id: String) async throws -> Series {
         let data = try await request(path: "api/v1/series/\(id)")
         return try decoder.decode(KomgaSeriesDTO.self, from: data).domain(serverID: profile.id)

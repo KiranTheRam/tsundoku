@@ -96,6 +96,174 @@ final class EPUBTests: XCTestCase {
         XCTAssertEqual(EPUBReaderMode.scrolling.title, "Vertical scroll")
     }
 
+    func testThemeOnlyReloadPreservesRenderedPage() {
+        let original = EPUBReaderPreferences(theme: .dark)
+        let black = EPUBReaderPreferences(theme: .black)
+        XCTAssertEqual(
+            EPUBPreferenceReloadPolicy.renderedPage(
+                from: original,
+                to: black,
+                currentRenderedPage: 2
+            ),
+            2
+        )
+
+        var resized = black
+        resized.fontSize += 1
+        XCTAssertNil(
+            EPUBPreferenceReloadPolicy.renderedPage(
+                from: black,
+                to: resized,
+                currentRenderedPage: 2
+            )
+        )
+
+        var scrolling = black
+        scrolling.mode = .scrolling
+        XCTAssertNil(
+            EPUBPreferenceReloadPolicy.renderedPage(
+                from: black,
+                to: scrolling,
+                currentRenderedPage: 2
+            )
+        )
+    }
+
+    @MainActor
+    func testPagedLocatorIgnoresCloserParagraphInOffscreenColumn() async throws {
+        let fragment = """
+        <style>
+        .book-content p { margin: 0; }
+        .book-content #visible { margin-top: 300px; }
+        .book-content #offscreen { break-before: column; margin-top: 100px; }
+        </style>
+        <p id="visible">Visible page paragraph.</p>
+        <p id="offscreen">Offscreen page paragraph.</p>
+        """
+        let prepared = EPUBDocumentBuilder.prepare(
+            fragment: fragment,
+            preferences: EPUBReaderPreferences(horizontalMargin: 24),
+            baseURL: URL(string: "https://kavita.example.com")!
+        )
+        let handler = EPUBTestScriptMessageHandler()
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.add(handler, name: "readerEvent")
+        let webView = WKWebView(
+            frame: CGRect(x: 0, y: 0, width: 390, height: 700),
+            configuration: configuration
+        )
+        let loaded = expectation(description: "Locator fixture loaded")
+        let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
+        webView.navigationDelegate = delegate
+        webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
+        await fulfillment(of: [loaded], timeout: 3)
+
+        try await webView.evaluateJavaScript(
+            EPUBReaderScriptTesting.observationScript(initialRenderedPage: 1)
+        )
+        try await Task.sleep(for: .milliseconds(100))
+        try await webView.evaluateJavaScript("window.tsundokuReport(false)")
+        try await Task.sleep(for: .milliseconds(50))
+
+        let message = try XCTUnwrap(handler.messages.last)
+        XCTAssertEqual(message["locator"] as? String, "//body/main[1]/p[1]")
+        XCTAssertEqual((message["page"] as? NSNumber)?.intValue, 1)
+    }
+
+    @MainActor
+    func testLastPagedColumnHasSymmetricMarginsAndExactViewportOffset() async throws {
+        let fragment = """
+        <style>
+        .book-content p { margin: 0; }
+        .book-content #second { break-before: column; }
+        </style>
+        <p id="first">First rendered page.</p>
+        <p id="second">Second rendered page.</p>
+        """
+        let prepared = EPUBDocumentBuilder.prepare(
+            fragment: fragment,
+            preferences: EPUBReaderPreferences(horizontalMargin: 24),
+            baseURL: URL(string: "https://kavita.example.com")!
+        )
+        let handler = EPUBTestScriptMessageHandler()
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.add(handler, name: "readerEvent")
+        let webView = WKWebView(
+            frame: CGRect(x: 0, y: 0, width: 390, height: 700),
+            configuration: configuration
+        )
+        let loaded = expectation(description: "Last-page inset fixture loaded")
+        let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
+        webView.navigationDelegate = delegate
+        webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
+        await fulfillment(of: [loaded], timeout: 3)
+
+        try await webView.evaluateJavaScript(
+            EPUBReaderScriptTesting.observationScript(initialRenderedPage: 2)
+        )
+        try await Task.sleep(for: .milliseconds(100))
+        let result = try await webView.evaluateJavaScript(
+            """
+            (() => {
+              const root = document.scrollingElement;
+              const rect = document.querySelector('#second').getBoundingClientRect();
+              return [root.clientWidth, root.scrollWidth, root.scrollLeft, rect.left, rect.right];
+            })()
+            """
+        )
+        let metrics = try XCTUnwrap(result as? [NSNumber])
+        XCTAssertEqual(metrics[0].doubleValue, 390, accuracy: 1)
+        XCTAssertEqual(metrics[1].doubleValue, 780, accuracy: 1)
+        XCTAssertEqual(metrics[2].doubleValue, 390, accuracy: 1)
+        XCTAssertEqual(metrics[3].doubleValue, 24, accuracy: 1)
+        XCTAssertEqual(metrics[4].doubleValue, 366, accuracy: 1)
+        let message = try XCTUnwrap(handler.messages.last)
+        XCTAssertEqual((message["page"] as? NSNumber)?.intValue, 2)
+        XCTAssertEqual((message["pageCount"] as? NSNumber)?.intValue, 2)
+    }
+
+    @MainActor
+    func testBlackThemeUsesTrueBlackBackgroundAndWhiteText() async throws {
+        let prepared = EPUBDocumentBuilder.prepare(
+            fragment: "<p style=\"background-color:white;color:black\">Reader content</p>",
+            preferences: EPUBReaderPreferences(theme: .black),
+            baseURL: URL(string: "https://kavita.example.com")!
+        )
+
+        XCTAssertEqual(EPUBTheme.black.title, "Black")
+        XCTAssertTrue(prepared.html.contains("background:#000000!important"))
+        XCTAssertTrue(prepared.html.contains("color:#ffffff!important"))
+        XCTAssertTrue(prepared.html.contains("background-color:transparent!important;color:#ffffff!important"))
+
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        let loaded = expectation(description: "Black EPUB theme loaded")
+        let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
+        webView.navigationDelegate = delegate
+        webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
+        await fulfillment(of: [loaded], timeout: 3)
+
+        let result = try await webView.evaluateJavaScript(
+            """
+            (() => {
+              const paragraph = document.querySelector('p');
+              return [
+                getComputedStyle(document.body).backgroundColor,
+                getComputedStyle(document.body).color,
+                getComputedStyle(paragraph).backgroundColor,
+                getComputedStyle(paragraph).color
+              ];
+            })()
+            """
+        )
+        let colors = try XCTUnwrap(result as? [String])
+        XCTAssertEqual(colors, [
+            "rgb(0, 0, 0)",
+            "rgb(255, 255, 255)",
+            "rgba(0, 0, 0, 0)",
+            "rgb(255, 255, 255)"
+        ])
+    }
+
     func testSectionSelectionChecksOnlyOneEntryWhenSpinesAreShared() throws {
         let first = EPUBTableOfContentsItem(title: "Chapter One", part: "//body/h1[1]", page: 0)
         let second = EPUBTableOfContentsItem(title: "Chapter Two", part: "//body/h1[2]", page: 0)
@@ -269,5 +437,15 @@ private final class EPUBTestNavigationDelegate: NSObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) {
         completion()
+    }
+}
+
+@MainActor
+private final class EPUBTestScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    private(set) var messages: [[String: Any]] = []
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any] else { return }
+        messages.append(body)
     }
 }

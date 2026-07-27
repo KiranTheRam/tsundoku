@@ -3,6 +3,25 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
 
+enum EPUBPreferenceReloadPolicy {
+    static func renderedPage(
+        from oldValue: EPUBReaderPreferences,
+        to newValue: EPUBReaderPreferences,
+        currentRenderedPage: Int
+    ) -> Int? {
+        guard oldValue.mode == .paged,
+              newValue.mode == .paged,
+              oldValue.theme != newValue.theme,
+              oldValue.fontFamily == newValue.fontFamily,
+              oldValue.fontSize == newValue.fontSize,
+              oldValue.lineHeight == newValue.lineHeight,
+              oldValue.horizontalMargin == newValue.horizontalMargin else {
+            return nil
+        }
+        return max(1, currentRenderedPage)
+    }
+}
+
 struct EPUBReaderScreen: View {
     private enum PresentedSheet: String, Identifiable {
         case tableOfContents
@@ -38,6 +57,7 @@ struct EPUBReaderScreen: View {
     @State private var pageNavigationRequest: EPUBPageNavigationRequest?
     @State private var pageNavigationSequence = 0
     @State private var loadSpineAtEnd = false
+    @State private var loadSpineRenderedPage: Int?
     @State private var scrubSpine: Double?
     @State private var isLoadingSpine = false
     @State private var showsSpineLoadingPill = false
@@ -66,6 +86,7 @@ struct EPUBReaderScreen: View {
                     documentID: loadID,
                     initialLocator: currentLocator,
                     initialAtEnd: loadSpineAtEnd,
+                    initialRenderedPage: loadSpineRenderedPage,
                     navigationRequest: pageNavigationRequest,
                     onLocationChanged: locationChanged,
                     onLocationSettled: locationSettled,
@@ -103,15 +124,20 @@ struct EPUBReaderScreen: View {
             guard !Task.isCancelled, isLoadingSpine else { return }
             withAnimation(.snappy) { showsSpineLoadingPill = true }
         }
-        .onChange(of: preferences) { _, value in
+        .onChange(of: preferences) { oldValue, value in
             guard didRestorePreferences else { return }
             appState.setEPUBReaderPreferences(value)
             preferenceReloadTask?.cancel()
             let locator = currentLocator
+            let renderedPage = EPUBPreferenceReloadPolicy.renderedPage(
+                from: oldValue,
+                to: value,
+                currentRenderedPage: currentRenderedPage
+            )
             preferenceReloadTask = Task {
                 try? await Task.sleep(for: .milliseconds(150))
                 guard !Task.isCancelled else { return }
-                await loadSpine(locator: locator)
+                await loadSpine(locator: locator, renderedPage: renderedPage)
             }
         }
         .onDisappear {
@@ -351,7 +377,7 @@ struct EPUBReaderScreen: View {
         }
     }
 
-    private func loadSpine(locator: String?, atEnd: Bool = false) async {
+    private func loadSpine(locator: String?, atEnd: Bool = false, renderedPage: Int? = nil) async {
         // Within-book section turns keep the current page rendered while the
         // next spine is fetched; only loadBook()/moveToAdjacent clear
         // preparedHTML for the full-screen "Preparing book…" state.
@@ -387,10 +413,11 @@ struct EPUBReaderScreen: View {
             )
             currentLocator = locator
             currentPercentage = 0
-            currentRenderedPage = 1
-            renderedPageCount = 1
+            currentRenderedPage = renderedPage ?? 1
+            renderedPageCount = max(1, renderedPage ?? 1)
             refreshBookmarkState(locator: locator)
             loadSpineAtEnd = atEnd
+            loadSpineRenderedPage = renderedPage
             resourceMap = prepared.resources
             preparedHTML = prepared.html
             loadID &+= 1
@@ -631,6 +658,7 @@ private struct EPUBWebView: UIViewRepresentable {
     let documentID: Int
     let initialLocator: String?
     let initialAtEnd: Bool
+    let initialRenderedPage: Int?
     let navigationRequest: EPUBPageNavigationRequest?
     let onLocationChanged: (String?, Double, Int, Int) -> Void
     let onLocationSettled: (String?, Double, Int, Int) -> Void
@@ -643,6 +671,7 @@ private struct EPUBWebView: UIViewRepresentable {
             documentID: documentID,
             initialLocator: initialLocator,
             initialAtEnd: initialAtEnd,
+            initialRenderedPage: initialRenderedPage,
             onLocationChanged: onLocationChanged,
             onLocationSettled: onLocationSettled,
             onPageBoundary: onPageBoundary,
@@ -709,6 +738,7 @@ private struct EPUBWebView: UIViewRepresentable {
         private let documentID: Int
         private let initialLocator: String?
         private let initialAtEnd: Bool
+        private let initialRenderedPage: Int?
         private let onLocationChanged: (String?, Double, Int, Int) -> Void
         private let onLocationSettled: (String?, Double, Int, Int) -> Void
         private let onPageBoundary: (Bool) -> Void
@@ -722,6 +752,7 @@ private struct EPUBWebView: UIViewRepresentable {
             documentID: Int,
             initialLocator: String?,
             initialAtEnd: Bool,
+            initialRenderedPage: Int?,
             onLocationChanged: @escaping (String?, Double, Int, Int) -> Void,
             onLocationSettled: @escaping (String?, Double, Int, Int) -> Void,
             onPageBoundary: @escaping (Bool) -> Void,
@@ -731,6 +762,7 @@ private struct EPUBWebView: UIViewRepresentable {
             self.documentID = documentID
             self.initialLocator = initialLocator
             self.initialAtEnd = initialAtEnd
+            self.initialRenderedPage = initialRenderedPage
             self.onLocationChanged = onLocationChanged
             self.onLocationSettled = onLocationSettled
             self.onPageBoundary = onPageBoundary
@@ -742,7 +774,12 @@ private struct EPUBWebView: UIViewRepresentable {
                 .flatMap { String(data: $0, encoding: .utf8) }
                 .map { String($0.dropFirst().dropLast()) }
                 ?? "null"
-            webView.evaluateJavaScript(Self.observationScript(locatorJSON: locatorJSON, initialAtEnd: initialAtEnd)) { [weak self] _, _ in
+            webView.evaluateJavaScript(Self.observationScript(
+                locatorJSON: locatorJSON,
+                initialAtEnd: initialAtEnd,
+                initialRenderedPage: initialRenderedPage,
+                isPaged: mode == .paged
+            )) { [weak self] _, _ in
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                     guard let self else { return }
                     self.didRestoreInitialLocation = true
@@ -841,9 +878,15 @@ private struct EPUBWebView: UIViewRepresentable {
             windowFeatures: WKWindowFeatures
         ) -> WKWebView? { nil }
 
-        private static func observationScript(locatorJSON: String, initialAtEnd: Bool) -> String {
+        fileprivate static func observationScript(
+            locatorJSON: String,
+            initialAtEnd: Bool,
+            initialRenderedPage: Int?,
+            isPaged: Bool
+        ) -> String {
             """
             (() => {
+              const paged = \(isPaged ? "true" : "false");
               const xpath = el => {
                 if (!el) return null;
                 const parts = [];
@@ -857,9 +900,25 @@ private struct EPUBWebView: UIViewRepresentable {
               };
               let timer;
               let turnInProgress = false;
+              const content = document.querySelector('.book-content');
+              const trailingInset = (() => {
+                if (!paged || !content) return null;
+                const inset = document.createElement('div');
+                inset.setAttribute('aria-hidden', 'true');
+                inset.style.cssText = 'position:absolute;top:0;height:1px;pointer-events:none;visibility:hidden';
+                document.body.appendChild(inset);
+                return inset;
+              })();
+              const updateTrailingInset = () => {
+                if (!trailingInset || !content) return;
+                const margin = Math.max(0, parseFloat(getComputedStyle(content).paddingRight) || 0);
+                trailingInset.style.left = content.scrollWidth + 'px';
+                trailingInset.style.width = margin + 'px';
+              };
+              updateTrailingInset();
               const horizontalMetrics = () => {
                 const root = document.scrollingElement;
-                const horizontal = root.scrollWidth > root.clientWidth + 2;
+                const horizontal = paged && root.scrollWidth > root.clientWidth + 2;
                 return {root, horizontal, viewport:Math.max(1, root.clientWidth)};
               };
               const snapHorizontalPage = () => {
@@ -873,23 +932,28 @@ private struct EPUBWebView: UIViewRepresentable {
               window.tsundokuReport = settled => {
                 const nodes = Array.from(document.querySelectorAll('.book-content p,.book-content div,.book-content li,.book-content h1,.book-content h2,.book-content h3,.book-content img'));
                 const line = Math.min(120, window.innerHeight * .15);
+                const {root, horizontal, viewport} = horizontalMetrics();
                 let target = null, distance = Infinity;
-                nodes.forEach(node => { const rect = node.getBoundingClientRect(); const d = Math.abs(rect.top - line) + Math.abs(rect.left) * .01; if (rect.bottom >= 0 && d < distance) { target = node; distance = d; } });
-                const root = document.scrollingElement;
-                const horizontal = root.scrollWidth > root.clientWidth + 2;
+                nodes.forEach(node => {
+                  const rect = node.getBoundingClientRect();
+                  const visible = horizontal
+                    ? rect.right > 0 && rect.left < viewport && rect.bottom > 0 && rect.top < root.clientHeight
+                    : rect.bottom >= 0;
+                  const d = Math.abs(rect.top - line) + Math.abs(rect.left) * .01;
+                  if (visible && d < distance) { target = node; distance = d; }
+                });
                 const max = horizontal ? root.scrollWidth - root.clientWidth : root.scrollHeight - root.clientHeight;
                 const offset = horizontal ? root.scrollLeft : root.scrollTop;
-                const viewport = Math.max(1, horizontal ? root.clientWidth : root.clientHeight);
-                const extent = Math.max(viewport, horizontal ? root.scrollWidth : root.scrollHeight);
-                const pageCount = Math.max(1, Math.ceil(extent / viewport));
-                const pageIndex = horizontal ? Math.round(offset / viewport) : Math.floor(offset / viewport);
+                const pageViewport = Math.max(1, horizontal ? viewport : root.clientHeight);
+                const extent = Math.max(pageViewport, horizontal ? root.scrollWidth : root.scrollHeight);
+                const pageCount = Math.max(1, Math.ceil(extent / pageViewport));
+                const pageIndex = horizontal ? Math.round(offset / pageViewport) : Math.floor(offset / pageViewport);
                 const page = Math.max(1, Math.min(pageCount, pageIndex + 1));
                 window.webkit.messageHandlers.readerEvent.postMessage({locator:xpath(target), percentage:max > 0 ? offset/max : 0, page, pageCount, settled:!!settled});
               };
               window.tsundokuTurnPage = direction => {
                 if (turnInProgress) return true;
-                const root = document.scrollingElement;
-                const horizontal = root.scrollWidth > root.clientWidth + 2;
+                const {root, horizontal} = horizontalMetrics();
                 const viewport = horizontal ? root.clientWidth : Math.max(1, root.clientHeight * .9);
                 const offset = horizontal ? root.scrollLeft : root.scrollTop;
                 const max = horizontal ? root.scrollWidth - root.clientWidth : root.scrollHeight - root.clientHeight;
@@ -920,11 +984,17 @@ private struct EPUBWebView: UIViewRepresentable {
                   turnInProgress = false;
                 }, 350);
               }, {passive:true});
-              window.tsundokuResizeObserver = new ResizeObserver(() => window.tsundokuReport(false));
-              const content = document.querySelector('.book-content');
+              window.tsundokuResizeObserver = new ResizeObserver(() => {
+                updateTrailingInset();
+                window.tsundokuReport(false);
+              });
               if (content) window.tsundokuResizeObserver.observe(content);
               const initial = \(locatorJSON);
-              if (initial) {
+              const initialPage = \(initialRenderedPage.map(String.init) ?? "null");
+              if (paged && initialPage) {
+                const root = document.scrollingElement;
+                root.scrollTo({left:(initialPage - 1) * root.clientWidth,behavior:'auto'});
+              } else if (initial) {
                 try { const node = document.evaluate(initial, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue; if (node) node.scrollIntoView({block:'start',inline:'start'}); } catch (_) {}
               } else if (\(initialAtEnd ? "true" : "false")) {
                 const root = document.scrollingElement;
@@ -939,6 +1009,25 @@ private struct EPUBWebView: UIViewRepresentable {
         }
     }
 }
+
+#if DEBUG
+enum EPUBReaderScriptTesting {
+    @MainActor
+    static func observationScript(
+        locatorJSON: String = "null",
+        initialAtEnd: Bool = false,
+        initialRenderedPage: Int? = nil,
+        isPaged: Bool = true
+    ) -> String {
+        EPUBWebView.Coordinator.observationScript(
+            locatorJSON: locatorJSON,
+            initialAtEnd: initialAtEnd,
+            initialRenderedPage: initialRenderedPage,
+            isPaged: isPaged
+        )
+    }
+}
+#endif
 
 private final class EPUBResourceSchemeHandler: NSObject, WKURLSchemeHandler, @unchecked Sendable {
     private let book: Book

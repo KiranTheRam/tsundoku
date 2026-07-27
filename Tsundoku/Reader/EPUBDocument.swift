@@ -150,10 +150,17 @@ enum EPUBDocumentBuilder {
     }
 
     private static func wrap(_ fragment: String, preferences: EPUBReaderPreferences) -> String {
-        let colors: (background: String, foreground: String, link: String) = switch preferences.theme {
-        case .dark: ("#111111", "#f0f0f0", "#8ab4f8")
-        case .light: ("#ffffff", "#171717", "#2459a8")
-        case .sepia: ("#f4ecd8", "#3d3427", "#735c2e")
+        let colors: (background: String, foreground: String, link: String, overrides: String) = switch preferences.theme {
+        case .dark: ("#111111", "#f0f0f0", "#8ab4f8", "")
+        case .black:
+            (
+                "#000000",
+                "#ffffff",
+                "#ffffff",
+                "html body .book-content,html body .book-content *:not(img):not(svg):not(video){background-color:transparent!important;color:#ffffff!important}html body .book-content a{text-decoration:underline!important}"
+            )
+        case .light: ("#ffffff", "#171717", "#2459a8", "")
+        case .sepia: ("#f4ecd8", "#3d3427", "#735c2e", "")
         }
         let family: String = switch preferences.fontFamily {
         case .publisher: "inherit"
@@ -169,9 +176,10 @@ enum EPUBDocumentBuilder {
         <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob: tsundoku-resource:; font-src data: tsundoku-resource:; style-src 'unsafe-inline' tsundoku-resource:; media-src tsundoku-resource:; connect-src 'none'; frame-src 'none'">
         <style>
-        *{box-sizing:border-box} html,body{margin:0;padding:0;background:\(colors.background);color:\(colors.foreground)}
+        *{box-sizing:border-box} html,body{margin:0;padding:0;background:\(colors.background)!important;color:\(colors.foreground)!important}
         body{font-family:\(family);font-size:\(preferences.fontSize)px;line-height:\(preferences.lineHeight);padding:0 \(preferences.horizontalMargin)px;-webkit-text-size-adjust:none}
         a{color:\(colors.link)} img,svg,video{max-width:100%;height:auto} table{max-width:100%}
+        \(colors.overrides)
         \(pagination)
         </style></head><body><main class="book-content">\(fragment)</main></body></html>
         """

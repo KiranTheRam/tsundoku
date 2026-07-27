@@ -30,7 +30,7 @@ apply to those services.
 
 ## Children
 
-Tsundoku does not knowingly collect personal information from anyone, including
+Tsundoku does not collect personal information from anyone, including
 children.
 
 ## Changes to this policy

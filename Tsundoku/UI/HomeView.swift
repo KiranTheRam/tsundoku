@@ -181,7 +181,7 @@ struct HomeView: View {
         let ids = HomeSyncPolicy.mergeActivities(
             appState.continueReadingActivities.filter { $0.serverID == activeServer },
             localActivities,
-            limit: 12
+            limit: 20
         ).map(\.seriesID)
 
         let cachedByRemoteID = Dictionary(
@@ -191,13 +191,21 @@ struct HomeView: View {
         // A locally recorded or cross-device activity is the immediate source
         // for this rail. Provider aggregate counters can lag a just-accepted
         // checkpoint, so they must not hide the series the user just opened.
-        continueReading = HomeSyncPolicy.resolveSeries(
+        let cachedLocal = HomeSyncPolicy.resolveSeries(
             ids: ids,
             from: Array(cachedByRemoteID.values)
         )
+        let cachedProvider = cachedByRemoteID.values
+            .filter { $0.booksInProgressCount > 0 }
+            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        continueReading = HomeSyncPolicy.mergeSeries(
+            locallyActive: cachedLocal,
+            providerActive: cachedProvider
+        )
 
         guard let client = appState.activeClient else { return }
-        let fetched = await withTaskGroup(of: (Int, Series?).self, returning: [Series].self) { group in
+        async let providerPage = try? client.inProgressSeries(pageSize: 20)
+        let fetchedLocal = await withTaskGroup(of: (Int, Series?).self, returning: [Series].self) { group in
             for (index, id) in ids.enumerated() {
                 group.addTask {
                     guard !Task.isCancelled else { return (index, nil) }
@@ -210,10 +218,15 @@ struct HomeView: View {
             }
             return values.sorted { $0.0 < $1.0 }.map(\.1)
         }
+        let fetchedProvider = await providerPage?.content.filter { $0.booksInProgressCount > 0 } ?? []
         guard !Task.isCancelled else { return }
-        let resolved = HomeSyncPolicy.resolveSeries(ids: ids, from: fetched)
+        let resolvedLocal = HomeSyncPolicy.resolveSeries(ids: ids, from: fetchedLocal)
+        let resolved = HomeSyncPolicy.mergeSeries(
+            locallyActive: resolvedLocal,
+            providerActive: fetchedProvider
+        )
         if !resolved.isEmpty || continueReading.isEmpty { continueReading = resolved }
-        cache(fetched)
+        cache(fetchedLocal + fetchedProvider)
     }
 
     private func cache(_ seriesValues: [Series]) {

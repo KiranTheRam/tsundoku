@@ -1,7 +1,13 @@
+import Foundation
 import XCTest
 @testable import Tsundoku
 
 final class DTOTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        KomgaMockURLProtocol.reset()
+    }
+
     func testKomgaServerMessagesRedactAPIKeys() {
         XCTAssertEqual(
             KomgaClient.redact("Rejected secret-key", secret: "secret-key"),
@@ -17,5 +23,120 @@ final class DTOTests: XCTestCase {
         XCTAssertEqual(book.readPage, 4)
         XCTAssertNotNil(book.readProgressModifiedAt)
         XCTAssertFalse(book.completed)
+    }
+
+    func testKomgaInProgressSeriesUsesReadStatusAndReadDateSort() async throws {
+        KomgaMockURLProtocol.handler = { request in
+            KomgaMockURLProtocol.response(
+                request,
+                body: #"{"content":[{"id":"sao","libraryId":"library","name":"SAO","metadata":{"title":"SAO","summary":"","status":"ONGOING","readingDirection":"LEFT_TO_RIGHT","genres":[],"tags":[],"links":[]},"booksCount":20,"booksReadCount":18,"booksInProgressCount":1}],"number":0,"totalPages":1,"totalElements":1,"last":true}"#
+            )
+        }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [KomgaMockURLProtocol.self]
+        let profile = ServerProfile(
+            id: ServerID(),
+            name: "Komga",
+            baseURL: URL(string: "https://komga.example.com")!,
+            userID: "reader",
+            username: "reader",
+            isActive: true
+        )
+        let client = KomgaClient(
+            profile: profile,
+            apiKey: "secret",
+            session: URLSession(configuration: configuration)
+        )
+
+        let result = try await client.inProgressSeries(pageSize: 20, libraryID: "library")
+
+        XCTAssertEqual(result.content.map(\.key.remoteID), ["sao"])
+        let request = try XCTUnwrap(KomgaMockURLProtocol.request)
+        XCTAssertEqual(request.url?.queryValue(named: "sort"), "readDate,desc")
+        let body = try XCTUnwrap(KomgaMockURLProtocol.requestBody)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        let condition = try XCTUnwrap(object["condition"] as? [String: Any])
+        let allOf = try XCTUnwrap(condition["allOf"] as? [[String: Any]])
+        XCTAssertEqual(allOf.count, 2)
+        let readStatus = try XCTUnwrap(allOf[0]["readStatus"] as? [String: Any])
+        XCTAssertEqual(readStatus["operator"] as? String, "is")
+        XCTAssertEqual(readStatus["value"] as? String, "IN_PROGRESS")
+        let library = try XCTUnwrap(allOf[1]["libraryId"] as? [String: Any])
+        XCTAssertEqual(library["value"] as? String, "library")
+    }
+}
+
+private final class KomgaMockURLProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+    nonisolated(unsafe) static var request: URLRequest?
+    nonisolated(unsafe) static var requestBody: Data?
+    private static let lock = NSLock()
+
+    static func reset() {
+        lock.withLock {
+            handler = nil
+            request = nil
+            requestBody = nil
+        }
+    }
+
+    static func response(
+        _ request: URLRequest,
+        status: Int = 200,
+        body: String
+    ) -> (HTTPURLResponse, Data) {
+        (
+            HTTPURLResponse(
+                url: request.url!,
+                statusCode: status,
+                httpVersion: nil,
+                headerFields: nil
+            )!,
+            Data(body.utf8)
+        )
+    }
+
+    static func bodyData(for request: URLRequest) -> Data? {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return nil }
+        stream.open()
+        defer { stream.close() }
+        var result = Data()
+        let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 4_096)
+        defer { buffer.deallocate() }
+        while stream.hasBytesAvailable {
+            let count = stream.read(buffer, maxLength: 4_096)
+            guard count > 0 else { break }
+            result.append(buffer, count: count)
+        }
+        return result
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        do {
+            let callback = Self.lock.withLock { () -> ((URLRequest) throws -> (HTTPURLResponse, Data))? in
+                Self.request = request
+                Self.requestBody = Self.bodyData(for: request)
+                return Self.handler
+            }
+            let (response, data) = try XCTUnwrap(callback)(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
+}
+
+private extension URL {
+    func queryValue(named name: String) -> String? {
+        URLComponents(url: self, resolvingAgainstBaseURL: false)?.queryItems?
+            .first(where: { $0.name == name })?.value
     }
 }

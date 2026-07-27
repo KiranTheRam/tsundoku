@@ -300,6 +300,7 @@ enum EPUBReaderMode: String, Codable, CaseIterable, Sendable, Identifiable {
 
 enum EPUBTheme: String, Codable, CaseIterable, Sendable, Identifiable {
     case dark
+    case black
     case light
     case sepia
 

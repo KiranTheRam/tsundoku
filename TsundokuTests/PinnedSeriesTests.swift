@@ -83,6 +83,22 @@ struct PinnedSeriesTests {
         #expect(resolved.first?.booksInProgressCount == 0)
     }
 
+    @Test func continueReadingMergesProviderProgressWithoutDuplicatingLocalActivity() {
+        let serverID = ServerID()
+        let local = series(id: "local", title: "Local", serverID: serverID)
+        let sharedLocal = series(id: "shared", title: "Local Copy", serverID: serverID)
+        let sharedProvider = series(id: "shared", title: "Provider Copy", serverID: serverID)
+        let external = series(id: "external", title: "External", serverID: serverID)
+
+        let merged = HomeSyncPolicy.mergeSeries(
+            locallyActive: [local, sharedLocal],
+            providerActive: [sharedProvider, external]
+        )
+
+        #expect(merged.map(\.key.remoteID) == ["local", "shared", "external"])
+        #expect(merged[1].title == "Local Copy")
+    }
+
     @MainActor
     @Test func acknowledgedCompletionClearsExactResumeActivity() async throws {
         let suiteName = "CompletedResumeActivityTests.\(UUID().uuidString)"

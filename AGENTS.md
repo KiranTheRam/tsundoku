@@ -38,11 +38,33 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-07-18.
+- Snapshot date: 2026-07-27.
 - Marketing version: `1.0`.
-- Current build number: `45` in both `project.yml` and the checked-in Xcode
+- Current build number: `49` in both `project.yml` and the checked-in Xcode
   project.
-- Build 45 makes locally recorded and cross-device home activity authoritative
+- Build 49 keeps paged EPUBs on the same rendered page during color-only theme
+  changes, excludes off-screen columns from checkpoint locator selection, and
+  gives the final CSS column a true trailing inset. Last pages now snap to an
+  exact viewport offset with symmetric margins instead of remaining shifted
+  right and clipping text. It carries forward build 48, which adds a persistent
+  Black EPUB theme with a true-black background and
+  white text. It overrides publisher-supplied content backgrounds and text
+  colors so the reading surface remains consistently black and white. It
+  carries forward build 47, which makes provider-originated reading progress
+  eligible for Home's
+  Continue Reading rail. Home now queries Kavita and Komga for in-progress
+  series ordered by the provider's most recent reading activity, merges those
+  results with locally recorded and cross-device Tsundoku activity, and keeps
+  local activity authoritative while a newly accepted provider checkpoint may
+  still lag. Cached provider in-progress aggregates populate the rail while the
+  live query refreshes. It carries forward build 46, which removes the fixed
+  per-destination widths from the custom iPad dock
+  labels. The dock now grows from each label's rendered width on iPads,
+  preventing Downloads, Settings, and other text from being clipped on the
+  13-inch iPad and at larger accessibility text sizes. The existing compact
+  Library layout still collapses primary labels to icons when the catalog scopes
+  need the room. It carries forward build 45, which makes locally recorded and
+  cross-device home activity authoritative
   for Continue Reading presentation instead of hiding it while a provider's
   aggregate in-progress counter lags. Provider-acknowledged completion now
   removes the exact resume activity directly. Synchronizable Keychain snapshots
@@ -88,20 +110,31 @@ Important UX preferences established through testing:
   device reset. Settled forward page counts are aggregated across devices via
   CloudKit-backed per-device daily buckets and a synchronizable Keychain mirror,
   and appear in Settings and the statistics widget. Build 41 was successfully
-  archived and uploaded to App Store Connect on 2026-07-17. Build 45 is locally
-  complete, validated, signed, archived, and uploaded to App Store Connect on
-  2026-07-18. Apple is processing the TestFlight package; it is not ready to
-  install until that processing completes. Build 44 was uploaded earlier the
-  same day and superseded by build 45 before tester use.
+  archived and uploaded to App Store Connect on 2026-07-17. Build 49 is locally
+  complete, signed, archived, and uploaded to App Store Connect on 2026-07-27.
+  Apple is processing the TestFlight package; it is not ready to install until
+  that processing completes. Build 48 was uploaded earlier and is superseded by
+  build 49.
 - App Store Connect Apple ID: `6791371915`.
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
-- Latest unit result: 117 passed, 0 failed, and one credential-gated live test
-  skipped, on the iOS 26.5 iPhone 17 Pro simulator. The live Kavita suite also
-  passed separately against Kavita 0.9.0.2, including decoded Manga and Comics
-  pages, standalone-book and volume naming, exact unread progress removal, and
-  restored original read state.
+- Build 49's focused EPUB suite passed 19 of 19 tests on the iOS 27.0 iPhone 17
+  Pro simulator, including WebKit checks for visible-column locator selection,
+  exact rendered-page theme restoration, and symmetric final-page margins. The
+  full suite passed 124, failed 0, and skipped one credential-gated live test. A
+  separate read-only live Kavita check reproduced Sword Art Online 19: Moon
+  Cradle section 11 and confirmed page 2 now lands at the full viewport offset
+  with 24-point left and right margins. Build 47's focused Continue
+  Reading/provider suite passed 31 of 31 tests. A live Kavita query returned the
+  server's current in-progress series and specifically resolved Sword Art
+  Online 19: Moon Cradle at 9 of 44 pages without opening it in Tsundoku. Build
+  46's focused dock suite passed 2 of 2 tests on the iOS 27.0 13-inch iPad Pro
+  simulator. The last complete iOS 26.5 result remains 117 passed, 0 failed, and
+  one credential-gated live test skipped. The live Kavita suite also passed
+  separately against Kavita 0.9.0.2, including
+  decoded Manga and Comics pages, standalone-book and volume naming, exact
+  unread progress removal, and restored original read state.
 - This directory is a Git worktree whose private Forgejo origin is
   `https://forgejo.ram-home.org/kiran/tsundoku.git` on branch `main`.
 - `project.yml` is the project source of truth; the generated
@@ -238,6 +271,13 @@ Reader layout invariants:
   HTML is sanitized and may load only same-origin resources through the
   `tsundoku-resource` scheme. Preserve percent-encoded Kavita `book-resources`
   file paths and derive response MIME types from their `file` query item.
+- EPUB's Black theme uses `#000000` for the page background and `#ffffff` for
+  text, overriding publisher-supplied content colors. Keep it distinct from the
+  existing softer Dark theme.
+- Color-only EPUB theme changes preserve the exact rendered page. In paged mode,
+  locator sampling must exclude elements wholly outside the visible horizontal
+  column, and the final column's scrollable extent must include its trailing
+  margin so every page snaps to an exact viewport multiple.
 - Paged EPUB uses app-controlled viewport offsets; keep WebKit's native pan
   disabled in paged mode and snap restores/turns to exact viewport boundaries.
   The user-facing term for an EPUB spine item is “Section.” The bottom bar shows
@@ -317,10 +357,14 @@ Reader layout invariants:
 
 Host state at handoff:
 
-- Xcode 26.6 (`17F113`).
-- Useful iOS 26.5 simulator IDs:
-  - iPhone 17 Pro: `4D297291-A112-4C59-9E2D-C79108A540D4`
-  - iPad mini (A17 Pro): `0EFC1F35-18D3-4471-8B9D-9576A2DB26BC`
+- Xcode 27.0 beta (`27A5218g`) is currently installed at
+  `/Applications/Xcode-beta.app`. The active `xcode-select` path still points to
+  Command Line Tools, so prefix build commands with
+  `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer`.
+- Useful iOS 27.0 simulator IDs:
+  - iPhone 17 Pro: `92B34D24-64C7-4BCF-BA4C-EA871D5088FD`
+  - iPad Pro 13-inch (M5): `D3514670-5E11-4EC0-9841-CD519DA0160B`
+- The older iOS 26.5 simulator devices are currently unavailable to Xcode.
 - On 2026-07-17 the simulator device set briefly lived on the Samsung 2TB
   external drive via a `~/Library/Developer/CoreSimulator` symlink; the
   simulator service cannot use that volume (macOS denies it removable-volume
@@ -342,13 +386,13 @@ Regenerate after changing `project.yml` when XcodeGen is available:
 xcodegen generate
 ```
 
-Run unit tests on the known iOS 26.5 simulator:
+Run unit tests on the known iOS 27.0 simulator:
 
 ```sh
-xcodebuild test -quiet \
+DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer xcodebuild test -quiet \
   -project Tsundoku.xcodeproj \
   -scheme Tsundoku \
-  -destination 'platform=iOS Simulator,id=4D297291-A112-4C59-9E2D-C79108A540D4' \
+  -destination 'platform=iOS Simulator,id=92B34D24-64C7-4BCF-BA4C-EA871D5088FD' \
   -only-testing:TsundokuTests \
   CODE_SIGNING_ALLOWED=NO
 ```

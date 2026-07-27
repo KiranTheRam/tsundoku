@@ -190,6 +190,47 @@ actor KavitaClient {
         )
     }
 
+    func inProgressSeries(page: Int = 0, pageSize: Int = 20, libraryID: String? = nil) async throws -> PageResult<Series> {
+        var statements: [[String: Any]] = [
+            ["comparison": 1, "field": 20, "value": "0"],
+            ["comparison": 3, "field": 20, "value": "100"]
+        ]
+        if let libraryID {
+            statements.insert(["comparison": 0, "field": 19, "value": libraryID], at: 0)
+        }
+        let body: [String: Any] = [
+            "statements": statements,
+            "combination": 1,
+            "sortOptions": ["sortField": 7, "isAscending": false],
+            "entityType": 0,
+            "limitTo": 0
+        ]
+        let response = try await request(
+            path: "api/Series/all-v2",
+            method: "POST",
+            queryItems: [
+                .init(name: "PageNumber", value: String(page + 1)),
+                .init(name: "PageSize", value: String(pageSize))
+            ],
+            jsonObject: body
+        )
+        let values = try decoder.decode([KavitaSeriesDTO].self, from: response.data)
+        try await ensureLibraryTypes()
+        let pagination = pagination(
+            from: response.response,
+            fallbackPage: page,
+            itemCount: values.count,
+            pageSize: pageSize
+        )
+        return PageResult(
+            content: values.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId]) },
+            page: max(0, pagination.currentPage - 1),
+            totalPages: pagination.totalPages,
+            totalElements: pagination.totalItems,
+            isLast: pagination.currentPage >= pagination.totalPages
+        )
+    }
+
     func series(id: String) async throws -> Series {
         async let valueTask = request(path: "api/Series/\(id)")
         async let metadataTask = request(path: "api/Series/metadata", queryItems: [.init(name: "seriesId", value: id)])

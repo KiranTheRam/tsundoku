@@ -124,6 +124,13 @@ struct ServerClient: Sendable {
         }
     }
 
+    func inProgressSeries(page: Int = 0, pageSize: Int = 20, libraryID: String? = nil) async throws -> PageResult<Series> {
+        switch backend {
+        case .komga(let client): try await client.inProgressSeries(page: page, pageSize: pageSize, libraryID: libraryID)
+        case .kavita(let client): try await client.inProgressSeries(page: page, pageSize: pageSize, libraryID: libraryID)
+        }
+    }
+
     func series(id: String) async throws -> Series {
         switch backend {
         case .komga(let client): try await client.series(id: id)

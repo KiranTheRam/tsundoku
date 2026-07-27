@@ -1252,4 +1252,13 @@ enum HomeSyncPolicy {
         )
         return ids.compactMap { byRemoteID[$0] }
     }
+
+    static func mergeSeries(
+        locallyActive: [Series],
+        providerActive: [Series],
+        limit: Int = 20
+    ) -> [Series] {
+        var seen = Set<String>()
+        return Array((locallyActive + providerActive).filter { seen.insert($0.id).inserted }.prefix(limit))
+    }
 }

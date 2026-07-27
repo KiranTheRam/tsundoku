@@ -317,9 +317,11 @@ private struct iPadCustomBarShell: View {
 
                 Text(destination.title)
                     .font(.caption.weight(selection == destination ? .semibold : .medium))
+                    .lineLimit(1)
                     .fixedSize()
-                    .frame(width: AppDockLayout.labelWidth(for: destination), alignment: .leading)
-                    .frame(width: iconOnly ? 0 : AppDockLayout.labelWidth(for: destination), alignment: .leading)
+                    // Let every label contribute its real rendered width to the
+                    // dock. Only the compact Library layout collapses labels.
+                    .frame(width: iconOnly ? 0 : nil, alignment: .leading)
                     .clipped()
             }
             .padding(.horizontal, iconOnly ? 0 : 10)
@@ -432,16 +434,6 @@ enum AppDockLayout {
 
     static func libraryScopeTrayWidth(compact: Bool) -> CGFloat {
         compact ? 270 : 288
-    }
-
-    static func labelWidth(for destination: AppDestination) -> CGFloat {
-        switch destination {
-        case .home: 34
-        case .library: 42
-        case .downloads: 62
-        case .settings: 46
-        case .search: 40
-        }
     }
 
     static func usesCompactLibraryLayout(selection: AppDestination, size: CGSize) -> Bool {
