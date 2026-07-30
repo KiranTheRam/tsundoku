@@ -40,8 +40,14 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-07-30.
 - Marketing version: `1.0`.
-- Current build number: `53` in both `project.yml` and the checked-in Xcode
+- Current build number: `54` in both `project.yml` and the checked-in Xcode
   project.
+- Build 54 adds a widget-style play control to each Home Continue Reading
+  cover. The 44-point accent circle sits inside an independent 52-point touch
+  target and opens the last active book directly; the surrounding cover remains
+  a separate link to series details. Local/cross-device book activity selects
+  the exact volume when available, while provider-only activity retains the
+  existing most-recent in-progress fallback.
 - Build 53 prevents late asynchronous page-progress callbacks from replacing a
   decoded manga page with a permanent Loading page placeholder. A finished
   image or failure is now terminal for that page view. Live Kavita validation
@@ -136,7 +142,11 @@ Important UX preferences established through testing:
   device reset. Settled forward page counts are aggregated across devices via
   CloudKit-backed per-device daily buckets and a synchronizable Keychain mirror,
   and appear in Settings and the statistics widget. Build 41 was successfully
-  archived and uploaded to App Store Connect on 2026-07-17. Build 53 is locally
+  archived and uploaded to App Store Connect on 2026-07-17. Build 54 is locally
+  complete, signed, archived, and uploaded to App Store Connect on 2026-07-30
+  using stable Xcode 26.6. App Store Connect accepted the upload and began
+  processing it; it is not ready for TestFlight or review selection until
+  processing completes. Build 53 is locally
   complete, signed, archived, and uploaded to App Store Connect on 2026-07-30
   using stable Xcode 26.6. App Store Connect accepted the upload and began
   processing it; it is not ready for TestFlight or review selection until
@@ -156,7 +166,12 @@ Important UX preferences established through testing:
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
-- Build 53's full suite passed 129, failed 0, and skipped one credential-gated
+- Build 54's full suite passed 130, failed 0, and skipped one credential-gated
+  live test. Its focused Continue Reading suite passed 9 of 9 tests. An iOS
+  27.0 iPhone 17 Pro live Kavita run confirmed that the play control opened We
+  Never Learn Volume 10 directly at its current Page 11 checkpoint, while the
+  surrounding cover opened only the series detail screen.
+  Build 53's full suite passed 129, failed 0, and skipped one credential-gated
   live test. Its focused setup and restored-page suite passed 13 of 13 tests,
   and the live Kavita restored-page check passed on an iOS 27.0 iPhone 17 Pro
   simulator.

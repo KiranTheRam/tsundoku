@@ -1253,6 +1253,21 @@ enum HomeSyncPolicy {
         return Array(newest.values.sorted { $0.readAt > $1.readAt }.prefix(limit))
     }
 
+    static func preferredResumeBookID(
+        serverID: String,
+        seriesID: String,
+        from activities: [HomeBookActivity]
+    ) -> String? {
+        activities
+            .filter {
+                $0.serverID == serverID &&
+                    $0.seriesID == seriesID &&
+                    ($0.pageCount <= 0 || $0.page < $0.pageCount)
+            }
+            .max { $0.readAt < $1.readAt }?
+            .bookID
+    }
+
     static func resolveSeries(ids: [String], from available: [Series]) -> [Series] {
         let byRemoteID = Dictionary(
             available.map { ($0.key.remoteID, $0) },

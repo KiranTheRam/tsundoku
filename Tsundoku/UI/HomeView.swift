@@ -20,7 +20,12 @@ struct HomeView: View {
                 }
 
                 if !continueReading.isEmpty {
-                    HomeSeriesRail(title: "Continue Reading", symbol: "play.circle.fill", series: continueReading)
+                    HomeSeriesRail(
+                        title: "Continue Reading",
+                        symbol: "play.circle.fill",
+                        series: continueReading,
+                        resumeBookID: preferredResumeBookID
+                    )
                 }
 
                 if !recentlyUpdated.isEmpty {
@@ -66,6 +71,13 @@ struct HomeView: View {
         }
         .navigationTitle("Home")
         .navigationDestination(for: Series.self) { SeriesDetailView(series: $0) }
+        .navigationDestination(for: HomeResumeDestination.self) { destination in
+            SeriesDetailView(
+                series: destination.series,
+                preferredBookID: destination.preferredBookID,
+                resumesReading: true
+            )
+        }
         .refreshable { await refreshFromServer() }
         .task(id: pinnedSeriesTaskID) { await loadPinnedSeries() }
         .task(id: homeLoadTaskID) { await loadRecentlyUpdated() }
@@ -74,6 +86,26 @@ struct HomeView: View {
 
     private func sectionHeader(_ title: String, symbol: String) -> some View {
         Label(title, systemImage: symbol).displayHeader().padding(.horizontal)
+    }
+
+    private func preferredResumeBookID(for series: Series) -> String? {
+        let localHistory = history.map {
+            HomeBookActivity(
+                serverID: $0.serverID,
+                seriesID: $0.seriesID,
+                bookID: $0.bookID,
+                seriesTitle: $0.seriesTitle,
+                bookTitle: $0.bookTitle,
+                page: $0.page,
+                pageCount: 0,
+                readAt: $0.readAt
+            )
+        }
+        return HomeSyncPolicy.preferredResumeBookID(
+            serverID: series.key.serverID.description,
+            seriesID: series.key.remoteID,
+            from: appState.recentBookActivities + localHistory
+        )
     }
 
     private var continueReadingTaskID: String {
@@ -242,17 +274,30 @@ struct HomeView: View {
     }
 }
 
+private struct HomeResumeDestination: Hashable {
+    let series: Series
+    let preferredBookID: String?
+}
+
 private struct HomeSeriesRail: View {
     let title: String
     let symbol: String
     let series: [Series]
     let onUnpin: ((Series) -> Void)?
+    let resumeBookID: ((Series) -> String?)?
 
-    init(title: String, symbol: String, series: [Series], onUnpin: ((Series) -> Void)? = nil) {
+    init(
+        title: String,
+        symbol: String,
+        series: [Series],
+        onUnpin: ((Series) -> Void)? = nil,
+        resumeBookID: ((Series) -> String?)? = nil
+    ) {
         self.title = title
         self.symbol = symbol
         self.series = series
         self.onUnpin = onUnpin
+        self.resumeBookID = resumeBookID
     }
 
     var body: some View {
@@ -260,13 +305,39 @@ private struct HomeSeriesRail: View {
         ScrollView(.horizontal) {
             LazyHStack(alignment: .top, spacing: 14) {
                 ForEach(series) { item in
-                    NavigationLink(value: item) {
-                        SeriesCard(series: item).frame(width: 142)
-                    }
-                    .buttonStyle(PressableCardButtonStyle())
-                    .contextMenu {
-                        if let onUnpin {
-                            Button("Unpin", systemImage: "pin.slash") { onUnpin(item) }
+                    ZStack(alignment: .topTrailing) {
+                        NavigationLink(value: item) {
+                            SeriesCard(series: item).frame(width: 142)
+                        }
+                        .buttonStyle(PressableCardButtonStyle())
+                        .contextMenu {
+                            if let onUnpin {
+                                Button("Unpin", systemImage: "pin.slash") { onUnpin(item) }
+                            }
+                        }
+
+                        if let resumeBookID {
+                            NavigationLink(value: HomeResumeDestination(
+                                series: item,
+                                preferredBookID: resumeBookID(item)
+                            )) {
+                                Image(systemName: "play.fill")
+                                    .font(.body.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 44, height: 44)
+                                    .background(Color.accentColor, in: Circle())
+                                    .overlay {
+                                        Circle().stroke(.white.opacity(0.24), lineWidth: 1)
+                                    }
+                                    .shadow(color: .black.opacity(0.28), radius: 5, y: 2)
+                                    .frame(width: 52, height: 52)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .padding(6)
+                            .accessibilityLabel("Resume \(item.title)")
+                            .accessibilityHint("Opens the reader at your saved position")
+                            .accessibilityIdentifier("home.continue-reading.resume.\(item.key.remoteID)")
                         }
                     }
                 }

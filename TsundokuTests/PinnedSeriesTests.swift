@@ -99,6 +99,58 @@ struct PinnedSeriesTests {
         #expect(merged[1].title == "Local Copy")
     }
 
+    @Test func resumeSelectsTheNewestIncompleteBookForTheExactSeriesAndServer() {
+        let now = Date.now
+        let activities = [
+            HomeBookActivity(
+                serverID: "server",
+                seriesID: "series",
+                bookID: "older",
+                seriesTitle: "Series",
+                bookTitle: "Volume 1",
+                page: 10,
+                pageCount: 100,
+                readAt: now.addingTimeInterval(-20)
+            ),
+            HomeBookActivity(
+                serverID: "server",
+                seriesID: "series",
+                bookID: "finished",
+                seriesTitle: "Series",
+                bookTitle: "Volume 2",
+                page: 100,
+                pageCount: 100,
+                readAt: now
+            ),
+            HomeBookActivity(
+                serverID: "server",
+                seriesID: "series",
+                bookID: "newest-incomplete",
+                seriesTitle: "Series",
+                bookTitle: "Volume 3",
+                page: 20,
+                pageCount: 100,
+                readAt: now.addingTimeInterval(-10)
+            ),
+            HomeBookActivity(
+                serverID: "other-server",
+                seriesID: "series",
+                bookID: "wrong-server",
+                seriesTitle: "Series",
+                bookTitle: "Volume 4",
+                page: 30,
+                pageCount: 100,
+                readAt: now.addingTimeInterval(10)
+            )
+        ]
+
+        #expect(HomeSyncPolicy.preferredResumeBookID(
+            serverID: "server",
+            seriesID: "series",
+            from: activities
+        ) == "newest-incomplete")
+    }
+
     @MainActor
     @Test func acknowledgedCompletionClearsExactResumeActivity() async throws {
         let suiteName = "CompletedResumeActivityTests.\(UUID().uuidString)"
