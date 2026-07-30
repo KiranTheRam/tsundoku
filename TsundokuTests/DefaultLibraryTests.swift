@@ -53,7 +53,17 @@ struct DefaultLibraryTests {
         )
 
         #expect(presentation.indicator == .symbol("icloud"))
-        #expect(presentation.message.contains("No existing setup was found"))
+        #expect(presentation.message == "No setup data from other devices was found. Make sure you’re signed in to iCloud and have iCloud Keychain enabled, then check again.")
+    }
+
+    @Test func completedEmptySetupCheckExplainsICloudRequirementsWhenSignedOut() {
+        let presentation = ConnectionSetupPresentation(
+            cloudStatus: .noAccount,
+            setupStatus: .noSetupFound
+        )
+
+        #expect(presentation.indicator == .symbol("exclamationmark.icloud"))
+        #expect(presentation.message == "No setup data from other devices was found. Make sure you’re signed in to iCloud and have iCloud Keychain enabled, then check again.")
     }
 
     @Test func setupPresentationSpinsOnlyDuringActiveCheck() {

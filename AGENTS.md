@@ -40,9 +40,19 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-07-30.
 - Marketing version: `1.0`.
-- Current build number: `52` in both `project.yml` and the checked-in Xcode
+- Current build number: `53` in both `project.yml` and the checked-in Xcode
   project.
-- Build 52 fixes the App Review clean-install onboarding rejection from build
+- Build 53 prevents late asynchronous page-progress callbacks from replacing a
+  decoded manga page with a permanent Loading page placeholder. A finished
+  image or failure is now terminal for that page view. Live Kavita validation
+  reproduced the issue on We Never Learn Volume 10 at restored Page 7: the
+  server returned the page successfully, a valid 1500-by-2250 PNG was present
+  in the app cache, and the stale presentation callback hid it. The fixed build
+  displayed the same restored page immediately, and live progress was restored
+  to Kavita raw page 6 / displayed Page 7 after testing. Build 53 also clarifies
+  the empty iCloud setup message by stating that no other-device data was found
+  and asking the user to verify both iCloud sign-in and iCloud Keychain.
+  Build 52 fixes the App Review clean-install onboarding rejection from build
   45. The Add Server screen previously rendered its iCloud setup-recovery
   spinner unconditionally, treated an available iCloud account as still
   checking, and kept the setup state at checking forever when no synchronized
@@ -126,7 +136,11 @@ Important UX preferences established through testing:
   device reset. Settled forward page counts are aggregated across devices via
   CloudKit-backed per-device daily buckets and a synchronizable Keychain mirror,
   and appear in Settings and the statistics widget. Build 41 was successfully
-  archived and uploaded to App Store Connect on 2026-07-17. Build 52 is locally
+  archived and uploaded to App Store Connect on 2026-07-17. Build 53 is locally
+  complete, signed, archived, and uploaded to App Store Connect on 2026-07-30
+  using stable Xcode 26.6. App Store Connect accepted the upload and began
+  processing it; it is not ready for TestFlight or review selection until
+  processing completes. Build 52 is locally
   complete, signed, archived, and uploaded to App Store Connect on 2026-07-30
   using stable Xcode 26.6. App Store Connect accepted the upload and began
   processing it; it is not ready for TestFlight or review selection until
@@ -142,7 +156,11 @@ Important UX preferences established through testing:
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
-- Build 52's full suite passed 127, failed 0, and skipped one credential-gated
+- Build 53's full suite passed 129, failed 0, and skipped one credential-gated
+  live test. Its focused setup and restored-page suite passed 13 of 13 tests,
+  and the live Kavita restored-page check passed on an iOS 27.0 iPhone 17 Pro
+  simulator.
+  Build 52's full suite passed 127, failed 0, and skipped one credential-gated
   live test under stable Xcode 26.6 on an iOS 26.5 iPad Air 11-inch simulator.
   A clean-install simulator run confirmed the setup check reaches a terminal
   no-account state without a spinner and Check Again completes normally.

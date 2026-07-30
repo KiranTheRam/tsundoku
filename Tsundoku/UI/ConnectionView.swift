@@ -26,13 +26,13 @@ struct ConnectionSetupPresentation: Equatable {
         case .noSetupFound:
             switch cloudStatus {
             case .noAccount:
-                message = "Sign in to iCloud and enable iCloud Keychain to restore setup from another device."
+                message = "No setup data from other devices was found. Make sure you’re signed in to iCloud and have iCloud Keychain enabled, then check again."
                 indicator = .symbol("exclamationmark.icloud")
             case .restricted, .temporarilyUnavailable, .failed:
                 message = "iCloud setup is temporarily unavailable. You can retry or add a server manually."
                 indicator = .symbol("exclamationmark.icloud")
             case .checking, .available:
-                message = "No existing setup was found. You can add a server manually or check again after iCloud finishes syncing."
+                message = "No setup data from other devices was found. Make sure you’re signed in to iCloud and have iCloud Keychain enabled, then check again."
                 indicator = .symbol("icloud")
             }
         }

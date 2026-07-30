@@ -48,4 +48,16 @@ struct ReaderPreloadTests {
         #expect(!PageLoadRetryPolicy.shouldRetry(URLError(.timedOut), attempt: 1, priority: .prefetch))
         #expect(!PageLoadRetryPolicy.shouldRetry(URLError(.cancelled), attempt: 1, priority: .visible))
     }
+
+    @Test("Late progress cannot replace a finished page")
+    func terminalPagePresentation() {
+        var loadedPage = ReaderPagePresentationGate()
+        #expect(loadedPage.acceptsProgress)
+        loadedPage.finish()
+        #expect(!loadedPage.acceptsProgress)
+
+        var failedPage = ReaderPagePresentationGate()
+        failedPage.finish()
+        #expect(!failedPage.acceptsProgress)
+    }
 }

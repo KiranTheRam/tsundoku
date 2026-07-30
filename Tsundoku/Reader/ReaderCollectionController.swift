@@ -479,12 +479,23 @@ private final class ReaderPageProgressRelay: @unchecked Sendable {
     }
 }
 
+struct ReaderPagePresentationGate {
+    private(set) var isFinished = false
+
+    var acceptsProgress: Bool { !isFinished }
+
+    mutating func finish() {
+        isFinished = true
+    }
+}
+
 @MainActor
 private final class ReaderPageImageView: UIView {
     private let imageView = UIImageView()
     private let progressView = UIProgressView(progressViewStyle: .default)
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let label = UILabel()
+    private var presentationGate = ReaderPagePresentationGate()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -522,6 +533,11 @@ private final class ReaderPageImageView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func showProgress(_ fraction: Double?) {
+        // URLSession progress callbacks are relayed through independent main
+        // actor tasks and may arrive after decoding has completed. Once an
+        // image or failure is displayed, stale progress must never replace it
+        // with an indefinite loading placeholder.
+        guard presentationGate.acceptsProgress else { return }
         imageView.image = nil
         progressView.isHidden = fraction == nil
         if let fraction {
@@ -538,6 +554,7 @@ private final class ReaderPageImageView: UIView {
     }
 
     func show(image: UIImage) {
+        presentationGate.finish()
         imageView.image = image
         progressView.isHidden = true
         spinner.stopAnimating()
@@ -546,6 +563,7 @@ private final class ReaderPageImageView: UIView {
     }
 
     func showFailure() {
+        presentationGate.finish()
         progressView.isHidden = true
         spinner.stopAnimating()
         label.isHidden = false
