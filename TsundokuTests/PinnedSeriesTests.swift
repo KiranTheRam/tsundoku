@@ -214,11 +214,64 @@ struct PinnedSeriesTests {
         let book = book(id: "volume-10", series: series, serverID: serverID)
 
         state.recordHistory(book: book, seriesTitle: series.title, page: 1)
-        state.reconcileFinishedResumeActivities(with: [series])
+        let removed = state.reconcileFinishedResumeActivities(with: [series])
 
+        #expect(removed == Set([series.key.id]))
         #expect(state.recentBookActivities.isEmpty)
         #expect(state.continueReadingActivities.isEmpty)
         #expect(try container.mainContext.fetch(FetchDescriptor<HistoryRecord>()).isEmpty)
+    }
+
+    @MainActor
+    @Test func recentAcknowledgedActivitySurvivesTheProviderAggregateGracePeriod() throws {
+        let suiteName = "RecentProviderLagTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let container = try AppModelContainer.make(inMemory: true)
+        let state = AppState(modelContainer: container, defaults: defaults)
+        let serverID = ServerID()
+        let series = series(id: "series", title: "Series", serverID: serverID)
+        let book = book(id: "volume-1", series: series, serverID: serverID)
+
+        state.recordHistory(book: book, seriesTitle: series.title, page: 4)
+        let removed = state.reconcileFinishedResumeActivities(
+            with: [series],
+            preservingRecentActivityFor: HomeSyncPolicy.providerProgressReconciliationGracePeriod
+        )
+
+        #expect(removed.isEmpty)
+        #expect(state.recentBookActivities.map(\.bookID) == ["volume-1"])
+        #expect(state.continueReadingActivities.map(\.seriesID) == ["series"])
+        #expect(try container.mainContext.fetch(FetchDescriptor<HistoryRecord>()).count == 1)
+    }
+
+    @MainActor
+    @Test func seriesReadStatusClearsOnlyThatSeriesResumeActivity() throws {
+        let suiteName = "SeriesReadStatusTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let container = try AppModelContainer.make(inMemory: true)
+        let state = AppState(modelContainer: container, defaults: defaults)
+        let serverID = ServerID()
+        let target = series(id: "target", title: "Target", serverID: serverID)
+        let other = series(id: "other", title: "Other", serverID: serverID)
+
+        state.recordHistory(
+            book: book(id: "target-1", series: target, serverID: serverID),
+            seriesTitle: target.title,
+            page: 5
+        )
+        state.recordHistory(
+            book: book(id: "other-1", series: other, serverID: serverID),
+            seriesTitle: other.title,
+            page: 6
+        )
+        state.clearReadingProgress(for: target)
+
+        #expect(state.recentBookActivities.map(\.seriesID) == ["other"])
+        #expect(state.continueReadingActivities.map(\.seriesID) == ["other"])
+        let history = try container.mainContext.fetch(FetchDescriptor<HistoryRecord>())
+        #expect(history.map(\.seriesID) == ["other"])
     }
 
     @MainActor

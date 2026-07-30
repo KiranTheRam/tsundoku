@@ -147,6 +147,34 @@ final class ProgressCoordinator {
         }
     }
 
+    @discardableResult
+    func setReadStatus(series: Series, read: Bool, client: ServerClient) async -> Bool {
+        let operation: ProgressSyncNotice.Operation = read
+            ? .markRead(title: series.title)
+            : .markUnread(title: series.title)
+        cancelPendingProgress(for: series.key)
+        showNotice(.init(state: .syncing, operation: operation, providerName: client.providerName))
+        do {
+            try await client.setReadStatus(series: series, read: read)
+            showNotice(
+                .init(state: .succeeded, operation: operation, providerName: client.providerName),
+                dismissAfter: .seconds(3.5)
+            )
+            return true
+        } catch {
+            guard ProgressSyncFailurePolicy.shouldReport(error) else { return false }
+            showNotice(
+                .init(
+                    state: .failed(error.localizedDescription),
+                    operation: operation,
+                    providerName: client.providerName
+                ),
+                dismissAfter: .seconds(6)
+            )
+            return false
+        }
+    }
+
     func pendingCheckpoint(for book: BookKey) -> ReadingCheckpoint? {
         let id = book.id
         let descriptor = FetchDescriptor<PendingProgressRecord>(predicate: #Predicate { $0.id == id })
@@ -220,6 +248,18 @@ final class ProgressCoordinator {
             try? context.save()
         }
         refreshProblemCount()
+    }
+
+    private func cancelPendingProgress(for series: SeriesKey) {
+        let records = (try? container.mainContext.fetch(FetchDescriptor<PendingProgressRecord>())) ?? []
+        let checkpoints = records.compactMap {
+            try? JSONDecoder().decode(ReadingCheckpoint.self, from: $0.payload)
+        }
+        for checkpoint in checkpoints where
+            checkpoint.book.serverID == series.serverID &&
+            checkpoint.remoteContext?.seriesID == series.remoteID {
+            cancelPendingProgress(for: checkpoint.book)
+        }
     }
 
     private func flush(_ checkpoint: ReadingCheckpoint, client: ServerClient) async {

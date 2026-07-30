@@ -252,7 +252,12 @@ struct HomeView: View {
         }
         let fetchedProvider = await providerPage?.content.filter { $0.booksInProgressCount > 0 } ?? []
         guard !Task.isCancelled else { return }
+        let removedLocalSeries = appState.reconcileFinishedResumeActivities(
+            with: fetchedLocal,
+            preservingRecentActivityFor: HomeSyncPolicy.providerProgressReconciliationGracePeriod
+        )
         let resolvedLocal = HomeSyncPolicy.resolveSeries(ids: ids, from: fetchedLocal)
+            .filter { !removedLocalSeries.contains($0.key.id) }
         let resolved = HomeSyncPolicy.mergeSeries(
             locallyActive: resolvedLocal,
             providerActive: fetchedProvider
@@ -317,27 +322,37 @@ private struct HomeSeriesRail: View {
                         }
 
                         if let resumeBookID {
-                            NavigationLink(value: HomeResumeDestination(
-                                series: item,
-                                preferredBookID: resumeBookID(item)
-                            )) {
-                                Image(systemName: "play.fill")
-                                    .font(.body.weight(.bold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 44, height: 44)
-                                    .background(Color.accentColor, in: Circle())
-                                    .overlay {
-                                        Circle().stroke(.white.opacity(0.24), lineWidth: 1)
+                            VStack {
+                                Spacer(minLength: 0)
+                                HStack {
+                                    Spacer(minLength: 0)
+                                    NavigationLink(value: HomeResumeDestination(
+                                        series: item,
+                                        preferredBookID: resumeBookID(item)
+                                    )) {
+                                        Image(systemName: "play.fill")
+                                            .font(.body.weight(.bold))
+                                            .foregroundStyle(.white)
+                                            .frame(width: 44, height: 44)
+                                            .background(Color.accentColor, in: Circle())
+                                            .overlay {
+                                                Circle().stroke(.white.opacity(0.24), lineWidth: 1)
+                                            }
+                                            .shadow(color: .black.opacity(0.28), radius: 5, y: 2)
+                                            .frame(width: 52, height: 52)
+                                            .contentShape(Circle())
                                     }
-                                    .shadow(color: .black.opacity(0.28), radius: 5, y: 2)
-                                    .frame(width: 52, height: 52)
-                                    .contentShape(Circle())
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Resume \(item.title)")
+                                    .accessibilityHint("Opens the reader at your saved position")
+                                    .accessibilityIdentifier("home.continue-reading.resume.\(item.key.remoteID)")
+                                }
                             }
-                            .buttonStyle(.plain)
                             .padding(6)
-                            .accessibilityLabel("Resume \(item.title)")
-                            .accessibilityHint("Opens the reader at your saved position")
-                            .accessibilityIdentifier("home.continue-reading.resume.\(item.key.remoteID)")
+                            .frame(
+                                width: 142,
+                                height: 142 / SeriesCardMetrics.coverAspectRatio
+                            )
                         }
                     }
                 }

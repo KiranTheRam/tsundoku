@@ -35,7 +35,7 @@ struct SeriesCard: View {
                     .clipShape(.rect(cornerRadius: DesignTokens.cardCornerRadius))
                     .contentShape(.rect(cornerRadius: DesignTokens.cardCornerRadius))
                     .cardShadow()
-                    .overlay(alignment: .bottomTrailing) {
+                    .overlay(alignment: .topTrailing) {
                         if series.unreadCount > 0 {
                             Text("\(series.unreadCount)")
                                 .font(.caption.bold()).padding(.horizontal, 7).padding(.vertical, 4)

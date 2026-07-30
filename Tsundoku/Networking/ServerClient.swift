@@ -6,6 +6,7 @@ struct ServerCapabilities: Hashable, Sendable {
     let collectionsAreLibraryScoped: Bool
     let readingListsAreLibraryScoped: Bool
     let regressionRequiresReset: Bool
+    let supportsSeriesReadStatus: Bool
 }
 
 enum ServerClientError: LocalizedError {
@@ -48,7 +49,8 @@ struct ServerClient: Sendable {
                 supportsPasswordLogin: true,
                 collectionsAreLibraryScoped: true,
                 readingListsAreLibraryScoped: true,
-                regressionRequiresReset: true
+                regressionRequiresReset: true,
+                supportsSeriesReadStatus: false
             )
         case .kavita:
             ServerCapabilities(
@@ -56,7 +58,8 @@ struct ServerClient: Sendable {
                 supportsPasswordLogin: false,
                 collectionsAreLibraryScoped: false,
                 readingListsAreLibraryScoped: false,
-                regressionRequiresReset: false
+                regressionRequiresReset: false,
+                supportsSeriesReadStatus: true
             )
         }
     }
@@ -217,6 +220,15 @@ struct ServerClient: Sendable {
         switch backend {
         case .komga(let client): try await client.markUnread(bookID: book.key.remoteID)
         case .kavita(let client): try await client.markUnread(book: book)
+        }
+    }
+
+    func setReadStatus(series: Series, read: Bool) async throws {
+        switch backend {
+        case .komga:
+            throw ServerClientError.unsupported("Komga series-level read status is not supported.")
+        case .kavita(let client):
+            try await client.setReadStatus(seriesID: series.key.remoteID, read: read)
         }
     }
 

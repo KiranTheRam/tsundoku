@@ -441,6 +441,22 @@ actor KavitaClient {
         )
     }
 
+    func setReadStatus(seriesID: String, read: Bool) async throws {
+        guard let numericSeriesID = Int(seriesID) else {
+            throw KavitaClientError.missingRemoteContext
+        }
+        _ = try await request(
+            path: read
+                ? "api/Reader/mark-multiple-series-read"
+                : "api/Reader/mark-multiple-series-unread",
+            method: "POST",
+            jsonObject: [
+                "seriesIds": [numericSeriesID],
+                "generateReadingSession": read
+            ]
+        )
+    }
+
     func collections(page: Int = 0, pageSize: Int = 100) async throws -> PageResult<CatalogCollection> {
         let response = try await request(path: "api/Collection")
         let values = try decoder.decode([KavitaCollectionDTO].self, from: response.data)

@@ -720,6 +720,30 @@ final class AppState {
         scheduleHomeStateMirror(replacingActivities: true)
     }
 
+    func clearReadingProgress(for series: Series) {
+        let context = modelContainer.mainContext
+        let serverID = series.key.serverID.description
+        let seriesID = series.key.remoteID
+        let descriptor = FetchDescriptor<HistoryRecord>(predicate: #Predicate {
+            $0.serverID == serverID && $0.seriesID == seriesID
+        })
+        if let records = try? context.fetch(descriptor) {
+            records.forEach(context.delete)
+        }
+        try? context.save()
+
+        recentBookActivities.removeAll {
+            $0.serverID == serverID && $0.seriesID == seriesID
+        }
+        continueReadingActivities.removeAll {
+            $0.serverID == serverID && $0.seriesID == seriesID
+        }
+        mirrorContinueReadingLocally(continueReadingActivities)
+        mirrorRecentBooksLocally(recentBookActivities)
+        refreshSystemIntegrationSnapshot()
+        scheduleHomeStateMirror(replacingActivities: true)
+    }
+
     /// Completion acknowledged by the active provider is authoritative. Clear
     /// the exact book's resume activity without depending on a series aggregate
     /// counter that may be stale immediately after the write.
@@ -759,50 +783,80 @@ final class AppState {
         scheduleHomeStateMirror(replacingActivities: true)
     }
 
-    /// Cleans resume artifacts left by older builds after a manual Read/Unread
-    /// operation. Server series state is authoritative, while a durable local
-    /// checkpoint protects reading that has not reached the server yet.
-    func reconcileFinishedResumeActivities(with seriesValues: [Series]) {
+    /// Cleans resume artifacts when the server confirms that a series has no
+    /// in-progress content. A short grace period lets a newly acknowledged
+    /// checkpoint remain authoritative while provider aggregates catch up, and
+    /// a durable pending checkpoint always protects offline reading.
+    @discardableResult
+    func reconcileFinishedResumeActivities(
+        with seriesValues: [Series],
+        preservingRecentActivityFor gracePeriod: TimeInterval = 0,
+        now: Date = .now
+    ) -> Set<String> {
         let serversAndSeriesWithoutProgress = Set(seriesValues.compactMap { series -> String? in
             guard series.booksInProgressCount == 0 else { return nil }
             return series.key.id
         })
-        let stale = recentBookActivities.filter { activity in
-            guard serversAndSeriesWithoutProgress.contains("\(activity.serverID):series:\(activity.seriesID)"),
-                  let uuid = UUID(uuidString: activity.serverID) else { return false }
-            return progress.pendingCheckpoint(
-                for: BookKey(serverID: ServerID(uuid), remoteID: activity.bookID)
-            ) == nil
-        }
-        guard !stale.isEmpty else { return }
+        guard !serversAndSeriesWithoutProgress.isEmpty else { return [] }
 
         let context = modelContainer.mainContext
-        for activity in stale {
-            let serverID = activity.serverID
-            let bookID = activity.bookID
-            let descriptor = FetchDescriptor<HistoryRecord>(predicate: #Predicate {
-                $0.serverID == serverID && $0.bookID == bookID
-            })
-            if let records = try? context.fetch(descriptor) {
-                records.forEach(context.delete)
-            }
+        let history = (try? context.fetch(FetchDescriptor<HistoryRecord>())) ?? []
+        var latestActivity: [String: Date] = [:]
+        func recordActivity(serverID: String, seriesID: String, readAt: Date) {
+            let key = "\(serverID):series:\(seriesID)"
+            latestActivity[key] = max(latestActivity[key] ?? .distantPast, readAt)
         }
+        continueReadingActivities.forEach {
+            recordActivity(serverID: $0.serverID, seriesID: $0.seriesID, readAt: $0.readAt)
+        }
+        recentBookActivities.forEach {
+            recordActivity(serverID: $0.serverID, seriesID: $0.seriesID, readAt: $0.readAt)
+        }
+        history.forEach {
+            recordActivity(serverID: $0.serverID, seriesID: $0.seriesID, readAt: $0.readAt)
+        }
+
+        var protectedByPendingProgress = Set<String>()
+        let localBooks = recentBookActivities.map {
+            ($0.serverID, $0.seriesID, $0.bookID)
+        } + history.map {
+            ($0.serverID, $0.seriesID, $0.bookID)
+        }
+        for (serverID, seriesID, bookID) in localBooks {
+            let key = "\(serverID):series:\(seriesID)"
+            guard serversAndSeriesWithoutProgress.contains(key),
+                  let uuid = UUID(uuidString: serverID),
+                  progress.pendingCheckpoint(
+                    for: BookKey(serverID: ServerID(uuid), remoteID: bookID)
+                  ) != nil else {
+                continue
+            }
+            protectedByPendingProgress.insert(key)
+        }
+
+        let cutoff = now.addingTimeInterval(-max(0, gracePeriod))
+        let removableSeries = Set(serversAndSeriesWithoutProgress.filter {
+            !protectedByPendingProgress.contains($0) &&
+                (latestActivity[$0] ?? .distantPast) <= cutoff
+        })
+        guard !removableSeries.isEmpty else { return [] }
+
+        history
+            .filter { removableSeries.contains("\($0.serverID):series:\($0.seriesID)") }
+            .forEach(context.delete)
         try? context.save()
 
-        let staleIDs = Set(stale.map(\.id))
-        recentBookActivities.removeAll { staleIDs.contains($0.id) }
-        let activeSeriesIDs = Set(recentBookActivities.map { "\($0.serverID):\($0.seriesID)" })
+        recentBookActivities.removeAll {
+            removableSeries.contains("\($0.serverID):series:\($0.seriesID)")
+        }
         continueReadingActivities.removeAll { activity in
-            !activeSeriesIDs.contains(activity.id)
-                && stale.contains { staleActivity in
-                    staleActivity.serverID == activity.serverID
-                        && staleActivity.seriesID == activity.seriesID
-                }
+            removableSeries.contains("\(activity.serverID):series:\(activity.seriesID)")
         }
         mirrorContinueReadingLocally(continueReadingActivities)
         mirrorRecentBooksLocally(recentBookActivities)
         refreshSystemIntegrationSnapshot()
         scheduleHomeStateMirror(replacingActivities: true)
+        return removableSeries
     }
 
     /// Reconciles the fast local mirror with the CloudKit-backed preference
@@ -1229,6 +1283,10 @@ struct HomeSyncSnapshot: Codable, Equatable, Sendable {
 }
 
 enum HomeSyncPolicy {
+    /// A freshly written checkpoint may briefly precede Kavita/Komga's series
+    /// aggregate refresh. Older zero-progress activity is safe to reconcile.
+    static let providerProgressReconciliationGracePeriod: TimeInterval = 5 * 60
+
     static func mergeActivities(
         _ lhs: [HomeSeriesActivity],
         _ rhs: [HomeSeriesActivity],

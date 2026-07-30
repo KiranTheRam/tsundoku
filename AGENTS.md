@@ -40,8 +40,17 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-07-30.
 - Marketing version: `1.0`.
-- Current build number: `54` in both `project.yml` and the checked-in Xcode
+- Current build number: `55` in both `project.yml` and the checked-in Xcode
   project.
+- Build 55 moves Continue Reading play controls to the bottom-right of covers
+  while unread-count badges remain at the top-right. Kavita series details now
+  offer Mark series read and Mark series unread in the three-dot menu through
+  Kavita's bulk series endpoints; successful actions clear only that series'
+  local resume artifacts. Home now reconciles zero-progress provider state
+  against old local and cross-device activity, with a five-minute checkpoint
+  grace period and durable pending-progress protection. Live Kavita validation
+  confirmed Assassination Classroom has 0 of 27 books read and no provider
+  progress; its erroneous Continue Reading entry came from stale local activity.
 - Build 54 adds a widget-style play control to each Home Continue Reading
   cover. The 44-point accent circle sits inside an independent 52-point touch
   target and opens the last active book directly; the surrounding cover remains
@@ -142,7 +151,12 @@ Important UX preferences established through testing:
   device reset. Settled forward page counts are aggregated across devices via
   CloudKit-backed per-device daily buckets and a synchronizable Keychain mirror,
   and appear in Settings and the statistics widget. Build 41 was successfully
-  archived and uploaded to App Store Connect on 2026-07-17. Build 54 is locally
+  archived and uploaded to App Store Connect on 2026-07-17. Build 55 is locally
+  complete, signed, archived, and uploaded to App Store Connect on 2026-07-30
+  using stable Xcode 26.6. App Store Connect accepted the upload and began
+  processing it; it is not ready for TestFlight or review selection until
+  processing completes.
+  Build 54 is locally
   complete, signed, archived, and uploaded to App Store Connect on 2026-07-30
   using stable Xcode 26.6. App Store Connect accepted the upload and began
   processing it; it is not ready for TestFlight or review selection until
@@ -166,6 +180,12 @@ Important UX preferences established through testing:
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
+- Build 55's full suite passed 133, failed 0, and skipped one credential-gated
+  live test under stable Xcode 26.6 on an iOS 27.0 iPhone 17 Pro simulator.
+  Focused Kavita and Home-state coverage passed 32 of 32 tests. A live,
+  idempotent Kavita series-unread request for Assassination Classroom returned
+  successfully and readback remained no progress; simulator inspection
+  confirmed 0 of 27 books read and the corrected Home cover overlays.
 - Build 54's full suite passed 130, failed 0, and skipped one credential-gated
   live test. Its focused Continue Reading suite passed 9 of 9 tests. An iOS
   27.0 iPhone 17 Pro live Kavita run confirmed that the play control opened We

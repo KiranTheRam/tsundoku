@@ -198,6 +198,29 @@ final class KavitaTests: XCTestCase {
         XCTAssertEqual(json["volumeIds"] as? [Int], [])
     }
 
+    func testSeriesReadStatusUsesKavitaBulkSeriesEndpoints() async throws {
+        KavitaMockURLProtocol.handler = { request in
+            KavitaMockURLProtocol.response(request, body: "{}")
+        }
+        let client = makeClient()
+
+        try await client.setReadStatus(seriesID: "332", read: true)
+        try await client.setReadStatus(seriesID: "332", read: false)
+
+        let readBody = try XCTUnwrap(
+            KavitaMockURLProtocol.requestBodyLists["/api/Reader/mark-multiple-series-read"]?.first
+        )
+        let unreadBody = try XCTUnwrap(
+            KavitaMockURLProtocol.requestBodyLists["/api/Reader/mark-multiple-series-unread"]?.first
+        )
+        let readJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: readBody) as? [String: Any])
+        let unreadJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: unreadBody) as? [String: Any])
+        XCTAssertEqual(readJSON["seriesIds"] as? [Int], [332])
+        XCTAssertEqual(readJSON["generateReadingSession"] as? Bool, true)
+        XCTAssertEqual(unreadJSON["seriesIds"] as? [Int], [332])
+        XCTAssertEqual(unreadJSON["generateReadingSession"] as? Bool, false)
+    }
+
     func testPDFManifestAndPageRequestsEnableExtraction() async throws {
         KavitaMockURLProtocol.handler = { request in
             KavitaMockURLProtocol.response(

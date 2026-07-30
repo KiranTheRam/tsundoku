@@ -14,6 +14,7 @@ struct SeriesDetailView: View {
     @State private var loadErrorMessage: String?
     @State private var trackerLinkReminder: String?
     @State private var didAttemptAutomaticResume = false
+    @State private var isChangingSeriesReadStatus = false
     private let preferredBookID: String?
     private let resumesReading: Bool
 
@@ -102,6 +103,17 @@ struct SeriesDetailView: View {
                 .accessibilityIdentifier("series.togglePin")
 
                 Menu {
+                    if appState.activeClient?.capabilities.supportsSeriesReadStatus == true {
+                        Button("Mark series read", systemImage: "checkmark.circle") {
+                            Task { await setSeriesReadStatus(read: true) }
+                        }
+                        .disabled(isChangingSeriesReadStatus)
+                        Button("Mark series unread", systemImage: "circle") {
+                            Task { await setSeriesReadStatus(read: false) }
+                        }
+                        .disabled(isChangingSeriesReadStatus)
+                        Divider()
+                    }
                     if series.libraryContentType != .other {
                         Button("Tracker settings", systemImage: "link") { showsTrackerLink = true }
                     }
@@ -110,6 +122,8 @@ struct SeriesDetailView: View {
                     }
                     Button("Refresh", systemImage: "arrow.clockwise") { Task { await load() } }
                 } label: { Image(systemName: "ellipsis.circle") }
+                    .accessibilityLabel("Series actions")
+                    .accessibilityIdentifier("series.actions")
             }
         }
         .task { await load() }
@@ -219,6 +233,20 @@ struct SeriesDetailView: View {
         guard let client = appState.activeClient else { return }
         if await progress.setReadStatus(book: book, read: false, client: client) {
             appState.clearReadingProgress(for: book)
+            await load()
+        }
+    }
+
+    private func setSeriesReadStatus(read: Bool) async {
+        guard !isChangingSeriesReadStatus,
+              let client = appState.activeClient,
+              client.capabilities.supportsSeriesReadStatus else {
+            return
+        }
+        isChangingSeriesReadStatus = true
+        defer { isChangingSeriesReadStatus = false }
+        if await progress.setReadStatus(series: series, read: read, client: client) {
+            appState.clearReadingProgress(for: series)
             await load()
         }
     }
