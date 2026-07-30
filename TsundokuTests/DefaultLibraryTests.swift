@@ -45,4 +45,38 @@ struct DefaultLibraryTests {
         #expect(StartupConnectionErrorPolicy.message(failureCount: 2, latestError: "Offline") == nil)
         #expect(StartupConnectionErrorPolicy.message(failureCount: 3, latestError: "Offline") == "Offline")
     }
+
+    @Test func completedEmptySetupCheckHasTerminalPresentation() {
+        let presentation = ConnectionSetupPresentation(
+            cloudStatus: .available,
+            setupStatus: .noSetupFound
+        )
+
+        #expect(presentation.indicator == .symbol("icloud"))
+        #expect(presentation.message.contains("No existing setup was found"))
+    }
+
+    @Test func setupPresentationSpinsOnlyDuringActiveCheck() {
+        let checking = ConnectionSetupPresentation(
+            cloudStatus: .checking,
+            setupStatus: .checking
+        )
+        let waitingForCredentials = ConnectionSetupPresentation(
+            cloudStatus: .available,
+            setupStatus: .waitingForCredentials
+        )
+
+        #expect(checking.indicator == .progress)
+        #expect(waitingForCredentials.indicator == .symbol("key.icloud"))
+    }
+
+    @Test func completedSetupCheckExplainsUnavailableICloud() {
+        let presentation = ConnectionSetupPresentation(
+            cloudStatus: .temporarilyUnavailable,
+            setupStatus: .noSetupFound
+        )
+
+        #expect(presentation.indicator == .symbol("exclamationmark.icloud"))
+        #expect(presentation.message.contains("temporarily unavailable"))
+    }
 }

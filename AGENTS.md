@@ -38,11 +38,27 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-07-27.
+- Snapshot date: 2026-07-30.
 - Marketing version: `1.0`.
-- Current build number: `49` in both `project.yml` and the checked-in Xcode
+- Current build number: `52` in both `project.yml` and the checked-in Xcode
   project.
-- Build 49 keeps paged EPUBs on the same rendered page during color-only theme
+- Build 52 fixes the App Review clean-install onboarding rejection from build
+  45. The Add Server screen previously rendered its iCloud setup-recovery
+  spinner unconditionally, treated an available iCloud account as still
+  checking, and kept the setup state at checking forever when no synchronized
+  server existed. A completed empty check now has an explicit No Setup Found
+  state, no-account and unavailable states render without a spinner, and
+  delayed CloudKit/Keychain imports continue polling silently in the
+  background. Build 51 is a clean stable-Xcode rebuild of build 50 with no
+  product-code changes after build 50's TestFlight record validated but did not become
+  eligible for its automatic internal-group assignments. Build 50 is itself a
+  stable-Xcode rebuild of build 49. App Store Connect likewise validated build
+  51 but did not create its TestFlight testing state: its status and group
+  controls remain blank/disabled. This reproduces Apple's known TestFlight
+  backend-processing failure rather than a signing or package defect. Do not
+  upload another identical build as a workaround; escalate builds 50 and 51 to
+  Apple through Feedback Assistant or Developer Support.
+  Build 49 keeps paged EPUBs on the same rendered page during color-only theme
   changes, excludes off-screen columns from checkpoint locator selection, and
   gives the final CSS column a true trailing inset. Last pages now snap to an
   exact viewport offset with symmetric margins instead of remaining shifted
@@ -110,16 +126,33 @@ Important UX preferences established through testing:
   device reset. Settled forward page counts are aggregated across devices via
   CloudKit-backed per-device daily buckets and a synchronizable Keychain mirror,
   and appear in Settings and the statistics widget. Build 41 was successfully
-  archived and uploaded to App Store Connect on 2026-07-17. Build 49 is locally
-  complete, signed, archived, and uploaded to App Store Connect on 2026-07-27.
-  Apple is processing the TestFlight package; it is not ready to install until
-  that processing completes. Build 48 was uploaded earlier and is superseded by
-  build 49.
+  archived and uploaded to App Store Connect on 2026-07-17. Build 52 is locally
+  complete, signed, archived, and uploaded to App Store Connect on 2026-07-30
+  using stable Xcode 26.6. App Store Connect accepted the upload and began
+  processing it; it is not ready for TestFlight or review selection until
+  processing completes. Build 51 is locally
+  complete, signed, archived, and uploaded to App Store Connect on 2026-07-29
+  using stable Xcode 26.6. App Store Connect validated the binary with SDK and
+  platform `23F81a`; its TestFlight status and group controls still had not been
+  created several hours later. Build 50 has the same failure and is superseded
+  by build 51. Build 49 remains usable by existing internal testers, but App
+  Store Connect blocks adding it to an external group because it was compiled
+  with beta Xcode.
 - App Store Connect Apple ID: `6791371915`.
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
-- Build 49's focused EPUB suite passed 19 of 19 tests on the iOS 27.0 iPhone 17
+- Build 52's full suite passed 127, failed 0, and skipped one credential-gated
+  live test under stable Xcode 26.6 on an iOS 26.5 iPad Air 11-inch simulator.
+  A clean-install simulator run confirmed the setup check reaches a terminal
+  no-account state without a spinner and Check Again completes normally.
+  Build 51's full suite passed 124, failed 0, and skipped one credential-gated
+  live test under stable Xcode 26.6 on an iOS 26.5 iPhone 17 Pro simulator.
+  A separate pre-upload App Store export verified the Apple Distribution
+  signature, IPA integrity, production push and CloudKit entitlements,
+  TestFlight beta entitlement, disabled `get-task-allow`, embedded app-group
+  access, symbols, version, deployment target, and encryption declaration.
+  Build 49's focused EPUB suite passed 19 of 19 tests on the iOS 27.0 iPhone 17
   Pro simulator, including WebKit checks for visible-column locator selection,
   exact rendered-page theme restoration, and symmetric final-page margins. The
   full suite passed 124, failed 0, and skipped one credential-gated live test. A
@@ -357,14 +390,15 @@ Reader layout invariants:
 
 Host state at handoff:
 
-- Xcode 27.0 beta (`27A5218g`) is currently installed at
-  `/Applications/Xcode-beta.app`. The active `xcode-select` path still points to
-  Command Line Tools, so prefix build commands with
-  `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer`.
+- Stable Xcode 26.6 (`17F113`) is installed at `/Applications/Xcode.app` and is
+  the active `xcode-select` developer directory. Xcode 27.0 beta (`27A5218g`)
+  remains installed at `/Applications/Xcode-beta.app`; prefix commands with its
+  `DEVELOPER_DIR` only when explicitly validating against the beta toolchain.
 - Useful iOS 27.0 simulator IDs:
   - iPhone 17 Pro: `92B34D24-64C7-4BCF-BA4C-EA871D5088FD`
   - iPad Pro 13-inch (M5): `D3514670-5E11-4EC0-9841-CD519DA0160B`
-- The older iOS 26.5 simulator devices are currently unavailable to Xcode.
+- iOS 26.5 simulator devices are available again. Build 51's full suite used
+  iPhone 17 Pro `40142E86-EF3D-4E05-8844-533AA130D19D`.
 - On 2026-07-17 the simulator device set briefly lived on the Samsung 2TB
   external drive via a `~/Library/Developer/CoreSimulator` symlink; the
   simulator service cannot use that volume (macOS denies it removable-volume

@@ -1,5 +1,44 @@
 import SwiftUI
 
+struct ConnectionSetupPresentation: Equatable {
+    enum Indicator: Equatable {
+        case progress
+        case symbol(String)
+    }
+
+    let message: String
+    let indicator: Indicator
+
+    init(
+        cloudStatus: AppState.CloudSyncStatus,
+        setupStatus: AppState.SetupSyncStatus
+    ) {
+        switch setupStatus {
+        case .checking:
+            message = "Checking iCloud and iCloud Keychain for setup from another device. You can also add a server manually."
+            indicator = .progress
+        case .waitingForCredentials:
+            message = "Your server setup was found. Waiting for its credential to arrive from iCloud Keychain."
+            indicator = .symbol("key.icloud")
+        case .ready:
+            message = "Your existing server setup is available on this device."
+            indicator = .symbol("checkmark.icloud")
+        case .noSetupFound:
+            switch cloudStatus {
+            case .noAccount:
+                message = "Sign in to iCloud and enable iCloud Keychain to restore setup from another device."
+                indicator = .symbol("exclamationmark.icloud")
+            case .restricted, .temporarilyUnavailable, .failed:
+                message = "iCloud setup is temporarily unavailable. You can retry or add a server manually."
+                indicator = .symbol("exclamationmark.icloud")
+            case .checking, .available:
+                message = "No existing setup was found. You can add a server manually or check again after iCloud finishes syncing."
+                indicator = .symbol("icloud")
+            }
+        }
+    }
+}
+
 struct ConnectionView: View {
     enum Authentication: String, CaseIterable, Identifiable {
         case apiKey = "API Key"
@@ -23,14 +62,22 @@ struct ConnectionView: View {
         Form {
             Section("Existing setup") {
                 HStack(spacing: 12) {
-                    ProgressView()
-                    Text(existingSetupMessage)
+                    switch existingSetupPresentation.indicator {
+                    case .progress:
+                        ProgressView()
+                    case .symbol(let name):
+                        Image(systemName: name)
+                            .foregroundStyle(.tint)
+                            .accessibilityHidden(true)
+                    }
+                    Text(existingSetupPresentation.message)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
                 Button("Check Again", systemImage: "arrow.clockwise.icloud") {
                     appState.beginSetupReconciliation()
                 }
+                .disabled(appState.setupSyncStatus == .checking)
                 .accessibilityIdentifier("connection.checkSyncedSetup")
             }
 
@@ -119,14 +166,10 @@ struct ConnectionView: View {
         return authentication == .apiKey ? !apiKey.isEmpty : !email.isEmpty && !password.isEmpty
     }
 
-    private var existingSetupMessage: String {
-        switch appState.cloudSyncStatus {
-        case .noAccount:
-            "Sign in to iCloud and enable iCloud Keychain to restore setup from another device."
-        case .restricted, .temporarilyUnavailable, .failed:
-            "iCloud setup is temporarily unavailable. You can retry or add a server manually."
-        case .checking, .available:
-            "Checking iCloud and iCloud Keychain for setup from another device. You can also add a server manually."
-        }
+    private var existingSetupPresentation: ConnectionSetupPresentation {
+        ConnectionSetupPresentation(
+            cloudStatus: appState.cloudSyncStatus,
+            setupStatus: appState.setupSyncStatus
+        )
     }
 }

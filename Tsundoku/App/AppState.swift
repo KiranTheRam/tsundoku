@@ -27,6 +27,7 @@ final class AppState {
         case checking
         case waitingForCredentials
         case ready
+        case noSetupFound
     }
 
     private enum ActivationResult: Equatable {
@@ -398,9 +399,16 @@ final class AppState {
             guard !Task.isCancelled else { return }
 
             await reconcileServerSetupMirror()
+            loadProfiles(activateClient: false)
+            if activeProfile == nil {
+                // A clean installation is a valid completed result, not an
+                // indefinitely loading state. Keep the reconciliation task
+                // polling below so a delayed CloudKit or Keychain import can
+                // still be adopted automatically.
+                setupSyncStatus = .noSetupFound
+            }
             await reconcileHomeStateMirror()
             await reconcileReadingStatisticsMirror()
-            loadProfiles(activateClient: false)
             refreshPinnedSeries()
             trackers.refreshConfiguration()
             await trackers.reconcileKeychainConfiguration()

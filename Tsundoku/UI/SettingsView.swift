@@ -254,6 +254,7 @@ struct SettingsView: View {
         case .checking: "Checking iCloud…"
         case .waitingForCredentials: "Waiting for Keychain…"
         case .ready: "Up to date"
+        case .noSetupFound: "No setup found"
         }
     }
 
@@ -262,6 +263,7 @@ struct SettingsView: View {
         case .checking: "arrow.triangle.2.circlepath.icloud"
         case .waitingForCredentials: "key.icloud"
         case .ready: "checkmark.icloud.fill"
+        case .noSetupFound: "icloud"
         }
     }
 
