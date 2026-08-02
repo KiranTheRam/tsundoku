@@ -256,6 +256,7 @@ private final class PageProgressBroadcaster: @unchecked Sendable {
     private let lock = NSLock()
     private var handlers: [UUID: PageLoader.ProgressHandler] = [:]
     private var latest: Double? = 0
+    private var lastBroadcast: Double? = 0
 
     func add(_ id: UUID, handler: @escaping PageLoader.ProgressHandler) {
         let value = lock.withLock {
@@ -270,8 +271,10 @@ private final class PageProgressBroadcaster: @unchecked Sendable {
     }
 
     func report(_ value: Double?) {
-        let callbacks = lock.withLock {
+        let callbacks: [PageLoader.ProgressHandler] = lock.withLock {
             latest = value
+            guard PageLoadingProgress.shouldEmit(previous: lastBroadcast, next: value) else { return [] }
+            lastBroadcast = value
             return Array(handlers.values)
         }
         callbacks.forEach { $0(value) }
@@ -282,6 +285,17 @@ enum PageLoadingProgress {
     static func fraction(totalBytesWritten: Int64, expectedBytes: Int64) -> Double? {
         guard expectedBytes > 0 else { return nil }
         return min(1, max(0, Double(totalBytesWritten) / Double(expectedBytes)))
+    }
+
+    /// Download delegates can report hundreds of tiny increments for a large
+    /// color page. Each visible-page update ultimately animates UIKit progress
+    /// on the main actor, so emit meaningful steps instead of one animation per
+    /// network chunk. Unknown progress, completion, and retries remain prompt.
+    static func shouldEmit(previous: Double?, next: Double?, minimumStep: Double = 0.05) -> Bool {
+        guard previous != next else { return false }
+        guard let previous, let next else { return true }
+        if next >= 1 || next < previous { return true }
+        return next - previous >= minimumStep - 1e-9
     }
 }
 

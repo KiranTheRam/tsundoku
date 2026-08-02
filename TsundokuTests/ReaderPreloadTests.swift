@@ -33,11 +33,34 @@ struct ReaderPreloadTests {
         #expect(ReaderPreloadPlanner.displayIndexes(around: 0, unitCount: 0, mode: .pagedLeftToRight).isEmpty)
     }
 
+    @Test("Active preload window finishes before the newest position starts")
+    func stablePreloadHandoff() {
+        var state = ReaderPreloadSchedulingState()
+        #expect(state.request(5) == 5)
+        #expect(state.request(6) == nil)
+        #expect(state.request(9) == nil)
+        #expect(state.finish() == 9)
+        #expect(state.finish() == nil)
+        #expect(state.request(10) == 10)
+    }
+
     @Test("Byte progress handles known and unknown response lengths")
     func byteProgress() {
         #expect(PageLoadingProgress.fraction(totalBytesWritten: 25, expectedBytes: 100) == 0.25)
         #expect(PageLoadingProgress.fraction(totalBytesWritten: 125, expectedBytes: 100) == 1)
         #expect(PageLoadingProgress.fraction(totalBytesWritten: 25, expectedBytes: -1) == nil)
+    }
+
+    @Test("Large-page progress updates are coalesced")
+    func progressCoalescing() {
+        #expect(!PageLoadingProgress.shouldEmit(previous: 0, next: 0))
+        #expect(!PageLoadingProgress.shouldEmit(previous: 0.10, next: 0.12))
+        #expect(PageLoadingProgress.shouldEmit(previous: 0.10, next: 0.15))
+        #expect(PageLoadingProgress.shouldEmit(previous: 0.92, next: 1))
+        #expect(PageLoadingProgress.shouldEmit(previous: 0.70, next: 0))
+        #expect(PageLoadingProgress.shouldEmit(previous: nil, next: 0.2))
+        #expect(PageLoadingProgress.shouldEmit(previous: 0.2, next: nil))
+        #expect(!PageLoadingProgress.shouldEmit(previous: nil, next: nil))
     }
 
     @Test("Visible page loads retry transient transport failures")

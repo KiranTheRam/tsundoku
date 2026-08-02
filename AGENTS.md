@@ -38,10 +38,22 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-07-30.
+- Snapshot date: 2026-08-02.
 - Marketing version: `1.0`.
-- Current build number: `55` in both `project.yml` and the checked-in Xcode
+- Current build number: `56` in both `project.yml` and the checked-in Xcode
   project.
+- Build 56 fixes vertical-reader stalls on large color manga. Preload windows
+  now finish their bounded work instead of cancelling and restarting slow page
+  transfers every time the vertical reading line crosses a page; the newest
+  position is retained for the next window. Visible download progress is
+  coalesced into meaningful five-percent steps so large pages cannot flood the
+  main actor with hundreds of tiny animated updates. Live Kavita testing used
+  One Piece - Digital Colored Comics Volume 1 (745 MB / 219 pages): sampled
+  color pages were roughly 2.9-3.8 MB and took 1.1-2.6 seconds to fetch, versus
+  roughly 0.95-1.98 MB and 0.36-0.83 seconds for black-and-white One Piece.
+  Rapid vertical scrolling reached displayed Page 9 with the destination image
+  already present. The live checkpoint was restored from raw page 8 to its
+  original raw page 4 / displayed Page 5 after testing.
 - Build 55 moves Continue Reading play controls to the bottom-right of covers
   while unread-count badges remain at the top-right. Kavita series details now
   offer Mark series read and Mark series unread in the three-dot menu through
@@ -151,7 +163,15 @@ Important UX preferences established through testing:
   device reset. Settled forward page counts are aggregated across devices via
   CloudKit-backed per-device daily buckets and a synchronizable Keychain mirror,
   and appear in Settings and the statistics widget. Build 41 was successfully
-  archived and uploaded to App Store Connect on 2026-07-17. Build 55 is locally
+  archived and uploaded to App Store Connect on 2026-07-17. Build 56 is locally
+  complete, signed, archived, and uploaded to App Store Connect on 2026-08-02
+  using stable Xcode 26.6. App Store Connect accepted the upload and began
+  processing it; it is not ready for TestFlight installation until processing
+  completes. A separate local App Store export verified IPA integrity, the
+  Apple Distribution signature, production push and CloudKit entitlements,
+  TestFlight beta entitlement, disabled `get-task-allow`, matching app/dSYM
+  UUIDs, version and deployment target, encryption declaration, and absence of
+  the ignored Kavita credential file. Build 55 is locally
   complete, signed, archived, and uploaded to App Store Connect on 2026-07-30
   using stable Xcode 26.6. App Store Connect accepted the upload and began
   processing it; it is not ready for TestFlight or review selection until
@@ -180,6 +200,10 @@ Important UX preferences established through testing:
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
+- Build 56's full suite passed 135, failed 0, and skipped one credential-gated
+  live test under stable Xcode 26.6 on an iOS 26.5 iPhone 17 Pro simulator.
+  The focused preload suite passed 8 of 8 tests, and the live Kavita vertical
+  reader check passed on One Piece - Digital Colored Comics Volume 1.
 - Build 55's full suite passed 133, failed 0, and skipped one credential-gated
   live test under stable Xcode 26.6 on an iOS 27.0 iPhone 17 Pro simulator.
   Focused Kavita and Home-state coverage passed 32 of 32 tests. A live,

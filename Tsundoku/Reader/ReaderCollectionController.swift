@@ -12,6 +12,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     private var lastNavigationRequestID: Int
     private var pageReportingState = ReaderPageReportingState()
     private var preloadTask: Task<Void, Never>?
+    private var preloadSchedulingState = ReaderPreloadSchedulingState()
     private var lastPreloadedDisplayIndex: Int?
     private var hasPositionedInitially = false
     var onPageChanged: ((Int) -> Void)?
@@ -177,14 +178,22 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     private func preload(aroundDisplayIndex index: Int) {
         guard index != lastPreloadedDisplayIndex else { return }
         lastPreloadedDisplayIndex = index
+        // A vertical scroll can cross several reading-line boundaries before a
+        // large color page finishes downloading. Keep the current bounded
+        // window alive rather than cancelling and restarting the same bytes on
+        // every boundary; when it drains, continue from the newest position.
+        guard let nextIndex = preloadSchedulingState.request(index) else { return }
+        startPreload(aroundDisplayIndex: nextIndex)
+    }
+
+    private func startPreload(aroundDisplayIndex index: Int) {
         let indexes = ReaderPreloadPlanner.displayIndexes(
             around: index,
             unitCount: units.count,
             mode: preferences.mode
         )
-        preloadTask?.cancel()
         let cropPolicy = preferences.cropPolicy
-        preloadTask = Task(priority: .utility) { [book, client, loader, units, cropPolicy] in
+        preloadTask = Task(priority: .utility) { [weak self, book, client, loader, units, cropPolicy] in
             let jobs = indexes.enumerated().flatMap { offset, displayIndex -> [(segment: PageSegment, decode: Bool)] in
                 guard units.indices.contains(displayIndex) else { return [] }
                 return units[displayIndex].segments.map { ($0, offset < 2) }
@@ -236,7 +245,15 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
                     }
                 }
             }
+            guard !Task.isCancelled else { return }
+            self?.preloadDidFinish()
         }
+    }
+
+    private func preloadDidFinish() {
+        preloadTask = nil
+        guard let index = preloadSchedulingState.finish() else { return }
+        startPreload(aroundDisplayIndex: index)
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -365,6 +382,30 @@ enum ReaderPreloadPlanner {
             }
         }
         return result
+    }
+}
+
+struct ReaderPreloadSchedulingState {
+    private var activeIndex: Int?
+    private var pendingIndex: Int?
+
+    /// Starts immediately only when the bounded scheduler is idle. While it is
+    /// active, retain just the newest reading position for the next window.
+    mutating func request(_ index: Int) -> Int? {
+        guard activeIndex == nil else {
+            pendingIndex = index
+            return nil
+        }
+        activeIndex = index
+        return index
+    }
+
+    mutating func finish() -> Int? {
+        activeIndex = nil
+        guard let pendingIndex else { return nil }
+        self.pendingIndex = nil
+        activeIndex = pendingIndex
+        return pendingIndex
     }
 }
 
