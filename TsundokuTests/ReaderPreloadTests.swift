@@ -4,7 +4,7 @@ import Testing
 
 @Suite("Reader preloading")
 struct ReaderPreloadTests {
-    @Test("LTR and vertical preload six ahead and two behind")
+    @Test("Vertical scrolling keeps a wider preload window than paged reading")
     func forwardPreloadWindow() {
         #expect(
             ReaderPreloadPlanner.displayIndexes(around: 10, unitCount: 30, mode: .pagedLeftToRight)
@@ -12,8 +12,15 @@ struct ReaderPreloadTests {
         )
         #expect(
             ReaderPreloadPlanner.displayIndexes(around: 10, unitCount: 30, mode: .verticalContinuous)
-                == [11, 12, 13, 14, 15, 16, 9, 8]
+                == [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 9, 8, 7]
         )
+    }
+
+    @Test("Color-page cache retains a fast-fling working set")
+    func colorPageCachePolicy() {
+        #expect(PageMemoryCachePolicy.compressedByteLimit == 192 * 1024 * 1024)
+        #expect(PageMemoryCachePolicy.decodedByteLimit == 256 * 1024 * 1024)
+        #expect(PageMemoryCachePolicy.decodedCountLimit == 24)
     }
 
     @Test("RTL preloads toward decreasing display indexes")

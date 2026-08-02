@@ -28,8 +28,15 @@ enum ImageProcessor {
             width: rect.width * segment.normalizedCrop.width,
             height: rect.height * segment.normalizedCrop.height
         ).integral.intersection(CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height))
-        guard let cropped = cgImage.cropping(to: segmentRect) else { return source }
-        return UIImage(cgImage: cropped, scale: source.scale, orientation: source.imageOrientation)
+        guard let cropped = cgImage.cropping(to: segmentRect) else {
+            return source.preparingForDisplay() ?? source
+        }
+        let image = UIImage(cgImage: cropped, scale: source.scale, orientation: source.imageOrientation)
+        // UIImage may otherwise defer decompression until Core Animation first
+        // draws the page. That main-thread cost is visible as a hitch on large
+        // color pages, so finish bitmap preparation in PageLoader's detached
+        // decode task before the image reaches the collection view.
+        return image.preparingForDisplay() ?? image
     }
 
     private static func detectedContentRect(in image: CGImage) -> CGRect? {

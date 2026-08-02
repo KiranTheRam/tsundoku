@@ -27,6 +27,15 @@ enum PageLoadRetryPolicy {
     }
 }
 
+enum PageMemoryCachePolicy {
+    // Color manga pages are commonly 14-29 MB once decoded. Keep enough
+    // display-ready pages for a fast vertical fling while still letting
+    // NSCache discard them immediately when the system applies memory pressure.
+    static let compressedByteLimit = 192 * 1024 * 1024
+    static let decodedByteLimit = 256 * 1024 * 1024
+    static let decodedCountLimit = 24
+}
+
 actor PageLoader {
     typealias ProgressHandler = @Sendable (Double?) -> Void
 
@@ -37,17 +46,23 @@ actor PageLoader {
         var waiters: Set<UUID>
     }
 
+    private struct ImageFlight {
+        let id: UUID
+        let task: Task<UIImage?, Never>
+    }
+
     private let memory = NSCache<NSString, NSData>()
     private let images = NSCache<NSString, UIImage>()
     private let fileManager = FileManager.default
     private let root: URL
     private let transfer = PageTransferSession()
     private var inFlight: [String: Flight] = [:]
+    private var imageInFlight: [String: ImageFlight] = [:]
 
     init() {
-        memory.totalCostLimit = 96 * 1024 * 1024
-        images.countLimit = 10
-        images.totalCostLimit = 96 * 1024 * 1024
+        memory.totalCostLimit = PageMemoryCachePolicy.compressedByteLimit
+        images.countLimit = PageMemoryCachePolicy.decodedCountLimit
+        images.totalCostLimit = PageMemoryCachePolicy.decodedByteLimit
         root = fileManager.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "PageCache", directoryHint: .isDirectory)
         try? fileManager.createDirectory(at: root, withIntermediateDirectories: true)
     }
@@ -132,9 +147,29 @@ actor PageLoader {
             priority: priority,
             progress: progress
         )
-        let image = await Task.detached(priority: priority.taskPriority) {
+
+        // `data` is actor-reentrant. A visible cell and its prefetch can both
+        // arrive here after awaiting the same transfer, so check the cache
+        // again and share one expensive full-resolution decode when necessary.
+        if let cached = images.object(forKey: imageID as NSString) {
+            progress(1)
+            return cached
+        }
+        if let flight = imageInFlight[imageID] {
+            let image = await flight.task.value
+            progress(1)
+            return image
+        }
+
+        let flightID = UUID()
+        let task = Task.detached(priority: priority.taskPriority) {
             ImageProcessor.image(from: bytes, segment: segment, cropPolicy: cropPolicy)
-        }.value
+        }
+        imageInFlight[imageID] = ImageFlight(id: flightID, task: task)
+        let image = await task.value
+        if imageInFlight[imageID]?.id == flightID {
+            imageInFlight[imageID] = nil
+        }
         if let image, let cgImage = image.cgImage {
             images.setObject(
                 image,

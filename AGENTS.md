@@ -40,8 +40,20 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-08-02.
 - Marketing version: `1.0`.
-- Current build number: `56` in both `project.yml` and the checked-in Xcode
+- Current build number: `57` in both `project.yml` and the checked-in Xcode
   project.
+- Build 57 addresses the remaining fast-scroll hitch on already-cached large
+  color pages. Page bitmaps are now fully prepared off the main thread, and
+  concurrent visible/prefetch requests share one decode. Vertical mode decodes
+  and retains three pages behind and ten ahead instead of decoding only the
+  nearest two; its decoded-image cache is 256 MB / 24 images and its compressed
+  data cache is 192 MB, with both remaining purgeable under iOS memory pressure.
+  Original cached and downloaded image bytes remain untouched. Live Kavita
+  testing used cached One Piece - Digital Colored Comics Volume 1 pages on an
+  iOS 26.5 iPhone 17 Pro simulator. The reader rendered the full-resolution
+  color artwork after repeated rapid navigation, and Kavita progress was
+  restored from the test's displayed Page 18 to its original raw page 16 /
+  displayed Page 17.
 - Build 56 fixes vertical-reader stalls on large color manga. Preload windows
   now finish their bounded work instead of cancelling and restarting slow page
   transfers every time the vertical reading line crosses a page; the newest
@@ -163,7 +175,15 @@ Important UX preferences established through testing:
   device reset. Settled forward page counts are aggregated across devices via
   CloudKit-backed per-device daily buckets and a synchronizable Keychain mirror,
   and appear in Settings and the statistics widget. Build 41 was successfully
-  archived and uploaded to App Store Connect on 2026-07-17. Build 56 is locally
+  archived and uploaded to App Store Connect on 2026-07-17. Build 57 is locally
+  complete, signed, archived, and uploaded to App Store Connect on 2026-08-02
+  using stable Xcode 26.6. App Store Connect accepted the upload and began
+  processing it; it is not ready for TestFlight installation until processing
+  completes. A separate App Store export verified the Apple Distribution
+  signature, IPA integrity, production push and CloudKit entitlements,
+  TestFlight beta entitlement, disabled `get-task-allow`, matching app/dSYM
+  UUIDs, version and deployment target, and absence of private local files.
+  Build 56 is locally
   complete, signed, archived, and uploaded to App Store Connect on 2026-08-02
   using stable Xcode 26.6. App Store Connect accepted the upload and began
   processing it; it is not ready for TestFlight installation until processing
@@ -200,6 +220,13 @@ Important UX preferences established through testing:
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
+- Build 57's full suite passed 136, failed 0, and skipped one credential-gated
+  live test under stable Xcode 26.6 on an iOS 26.5 iPhone 17 Pro simulator.
+  The focused preload suite passed 9 of 9 tests. Live Kavita validation used
+  One Piece - Digital Colored Comics Volume 1 with its compressed pages already
+  cached, confirming the remaining work was local decode/render rather than
+  network transfer. Full-resolution color pages rendered successfully during
+  rapid navigation, and the original Kavita checkpoint was restored.
 - Build 56's full suite passed 135, failed 0, and skipped one credential-gated
   live test under stable Xcode 26.6 on an iOS 26.5 iPhone 17 Pro simulator.
   The focused preload suite passed 8 of 8 tests, and the live Kavita vertical
@@ -245,8 +272,10 @@ Important UX preferences established through testing:
   separately against Kavita 0.9.0.2, including
   decoded Manga and Comics pages, standalone-book and volume naming, exact
   unread progress removal, and restored original read state.
-- This directory is a Git worktree whose private Forgejo origin is
-  `https://forgejo.ram-home.org/kiran/tsundoku.git` on branch `main`.
+- This directory is a Git worktree whose private Forgejo remote is named
+  `forgejo` and points to `https://forgejo.ram-home.org/kiran/tsundoku.git` on
+  branch `main`. The separate `origin` remote points to GitHub; do not use a
+  Forgejo token with it.
 - `project.yml` is the project source of truth; the generated
   `Tsundoku.xcodeproj` is also checked in for convenience. Legacy bundle,
   CloudKit, Keychain, background-session/task, and OAuth identifiers retain
@@ -374,7 +403,9 @@ Reader layout invariants:
 - In vertical mode, the current page is sampled near the top reading line, not
   viewport center, to avoid skipping short pages.
 - Opening a vertical or RTL reader must not accidentally write the last page.
-- Page preloading currently keeps two pages behind and six pages ahead.
+- Paged preloading keeps two pages behind and six pages ahead. Vertical
+  continuous preloading keeps three pages behind and ten pages ahead, and the
+  entire window is decoded and display-ready off the main thread.
 - EPUB reader edge taps paginate only in paged mode; scrolling-mode taps only
   toggle dark chrome. Paged EPUB also supports horizontal swipes and its bottom
   arrows turn rendered pages, crossing spines only at page boundaries. Server

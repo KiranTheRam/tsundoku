@@ -194,9 +194,9 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
         )
         let cropPolicy = preferences.cropPolicy
         preloadTask = Task(priority: .utility) { [weak self, book, client, loader, units, cropPolicy] in
-            let jobs = indexes.enumerated().flatMap { offset, displayIndex -> [(segment: PageSegment, decode: Bool)] in
+            let jobs = indexes.flatMap { displayIndex -> [PageSegment] in
                 guard units.indices.contains(displayIndex) else { return [] }
-                return units[displayIndex].segments.map { ($0, offset < 2) }
+                return units[displayIndex].segments
             }
             await withTaskGroup(of: Void.self) { group in
                 var iterator = jobs.makeIterator()
@@ -204,44 +204,26 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
                     guard let job = iterator.next() else { break }
                     group.addTask {
                         guard !Task.isCancelled else { return }
-                        if job.decode {
-                            _ = try? await loader.image(
-                                for: book,
-                                segment: job.segment,
-                                cropPolicy: cropPolicy,
-                                client: client,
-                                priority: .prefetch
-                            )
-                        } else {
-                            _ = try? await loader.data(
-                                for: book,
-                                zeroBasedPage: job.segment.pageIndex,
-                                client: client,
-                                priority: .prefetch
-                            )
-                        }
+                        _ = try? await loader.image(
+                            for: book,
+                            segment: job,
+                            cropPolicy: cropPolicy,
+                            client: client,
+                            priority: .prefetch
+                        )
                     }
                 }
                 while await group.next() != nil {
                     guard let job = iterator.next(), !Task.isCancelled else { continue }
                     group.addTask {
                         guard !Task.isCancelled else { return }
-                        if job.decode {
-                            _ = try? await loader.image(
-                                for: book,
-                                segment: job.segment,
-                                cropPolicy: cropPolicy,
-                                client: client,
-                                priority: .prefetch
-                            )
-                        } else {
-                            _ = try? await loader.data(
-                                for: book,
-                                zeroBasedPage: job.segment.pageIndex,
-                                client: client,
-                                priority: .prefetch
-                            )
-                        }
+                        _ = try? await loader.image(
+                            for: book,
+                            segment: job,
+                            cropPolicy: cropPolicy,
+                            client: client,
+                            priority: .prefetch
+                        )
                     }
                 }
             }
@@ -357,16 +339,19 @@ enum ReaderVisiblePageReference {
 }
 
 enum ReaderPreloadPlanner {
-    /// Keeps two pages behind and six pages in the direction the reader advances.
+    /// Keeps a wider display-ready window for vertical flings while paged modes
+    /// retain the smaller window they need for one-page-at-a-time navigation.
     /// Display units are reversed for RTL, so its forward direction is negative.
     static func displayIndexes(
         around current: Int,
         unitCount: Int,
         mode: ReaderMode,
-        aheadCount: Int = 6,
-        behindCount: Int = 2
+        aheadCount: Int? = nil,
+        behindCount: Int? = nil
     ) -> [Int] {
         guard unitCount > 0, (0..<unitCount).contains(current) else { return [] }
+        let aheadCount = aheadCount ?? (mode == .verticalContinuous ? 10 : 6)
+        let behindCount = behindCount ?? (mode == .verticalContinuous ? 3 : 2)
         let forward = mode == .pagedRightToLeft ? -1 : 1
         var result: [Int] = []
         if aheadCount > 0 {
