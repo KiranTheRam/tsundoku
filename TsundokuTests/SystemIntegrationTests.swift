@@ -6,8 +6,9 @@ import Testing
 struct SystemIntegrationTests {
     @Test("Widget resume URLs round-trip into navigation requests")
     func resumeURLRoundTrip() throws {
+        let serverID = UUID().uuidString
         let item = SystemResumeItem(
-            serverID: "server",
+            serverID: serverID,
             seriesID: "series",
             bookID: "book",
             seriesTitle: "Series",
@@ -18,10 +19,70 @@ struct SystemIntegrationTests {
         )
         let request = try #require(SystemNavigationRequest(url: item.resumeURL))
         #expect(request.kind == .series)
-        #expect(request.serverID == "server")
+        #expect(request.serverID == serverID)
         #expect(request.seriesID == "series")
         #expect(request.bookID == "book")
         #expect(item.progress == 0.37)
+    }
+
+    @Test("Widget placeholders and malformed identities never route as real series")
+    func invalidWidgetIdentityRefreshesSafely() {
+        let previewItem = SystemResumeItem(
+            serverID: "preview",
+            seriesID: "series",
+            bookID: "book",
+            seriesTitle: "Preview Series",
+            bookTitle: "Preview Book",
+            page: 1,
+            pageCount: 10,
+            readAt: .now
+        )
+
+        #expect(!previewItem.hasValidNavigationIdentity)
+        #expect(previewItem.resumeURL == TsundokuSharedStore.widgetRefreshURL)
+        #expect(SystemNavigationRequest(url: URL(string: "tsundoku://read?server=preview&series=series&book=book")!) == nil)
+        #expect(!SystemNavigationRequest.series(
+            serverID: "preview",
+            seriesID: "series",
+            bookID: "book"
+        ).hasValidPayload)
+    }
+
+    @Test("Malformed items are removed from shared widget snapshots")
+    func widgetSnapshotValidation() {
+        let validServerID = UUID().uuidString
+        let valid = SystemResumeItem(
+            serverID: validServerID,
+            seriesID: "valid-series",
+            bookID: "valid-book",
+            seriesTitle: "Valid Series",
+            bookTitle: "Valid Book",
+            page: 3,
+            pageCount: 10,
+            readAt: .now
+        )
+        let malformed = SystemResumeItem(
+            serverID: "preview",
+            seriesID: "preview-series",
+            bookID: "preview-book",
+            seriesTitle: "Preview Series",
+            bookTitle: "Preview Book",
+            page: 1,
+            pageCount: 10,
+            readAt: .now
+        )
+        let snapshot = TsundokuSystemSnapshot(
+            series: [
+                SystemSeriesSummary(serverID: validServerID, seriesID: "valid-series", title: "Valid Series"),
+                SystemSeriesSummary(serverID: "preview", seriesID: "preview-series", title: "Preview Series")
+            ],
+            recentItems: [valid, malformed],
+            statistics: .zero,
+            generatedAt: .now
+        ).validatedForSystemUse
+
+        #expect(snapshot.series.map(\.seriesID) == ["valid-series"])
+        #expect(snapshot.recentItems.map(\.bookID) == ["valid-book"])
     }
 
     @Test("Statistics merge independent devices without double counting stale buckets")

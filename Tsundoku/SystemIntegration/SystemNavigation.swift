@@ -20,13 +20,15 @@ extension AppState {
             FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate { $0.remoteID == seriesID })
         )
         let configuredServerIDs = Set(profiles.map(\.id))
-        let localCachedSeries = matchingCachedSeries?.first { record in
+        let configuredCachedSeries = matchingCachedSeries?.filter { record in
             guard let serverID = ServerID(string: record.serverID) else { return false }
             return configuredServerIDs.contains(serverID)
-        }
+        } ?? []
+        let cachedServerIDs = Set(configuredCachedSeries.compactMap { ServerID(string: $0.serverID) })
+        let uniquelyCachedServerID = cachedServerIDs.count == 1 ? cachedServerIDs.first : nil
         let serverID = profiles.contains(where: { $0.id == requestedServerID })
             ? requestedServerID
-            : localCachedSeries.flatMap { ServerID(string: $0.serverID) }
+            : uniquelyCachedServerID ?? (profiles.count == 1 ? profiles[0].id : nil)
 
         guard let serverID else {
             throw ServerClientError.unsupported("The server for this series is not configured on this device yet.")
@@ -52,7 +54,8 @@ extension AppState {
             cacheSeriesForSystemIntegration([series])
         }
         let mirroredBook = recentBookActivities.first {
-            $0.seriesID == seriesID &&
+            $0.serverID == serverID.description &&
+                $0.seriesID == seriesID &&
                 ($0.pageCount <= 0 || $0.page < $0.pageCount)
         }?.bookID
         return SeriesLaunchRequest(

@@ -63,7 +63,7 @@ struct ReaderPreferences: Codable, Hashable, Sendable {
     init(
         mode: ReaderMode = .pagedRightToLeft,
         spreadMode: SpreadMode = .automatic,
-        widePagePolicy: WidePagePolicy = .split,
+        widePagePolicy: WidePagePolicy = .fit,
         cropPolicy: CropPolicy = .none,
         pageGap: Double = 8,
         showsStatusBar: Bool = false,
@@ -84,7 +84,7 @@ struct ReaderPreferences: Codable, Hashable, Sendable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         mode = try values.decodeIfPresent(ReaderMode.self, forKey: .mode) ?? .pagedRightToLeft
         spreadMode = try values.decodeIfPresent(SpreadMode.self, forKey: .spreadMode) ?? .automatic
-        widePagePolicy = try values.decodeIfPresent(WidePagePolicy.self, forKey: .widePagePolicy) ?? .split
+        widePagePolicy = try values.decodeIfPresent(WidePagePolicy.self, forKey: .widePagePolicy) ?? .fit
         cropPolicy = try values.decodeIfPresent(CropPolicy.self, forKey: .cropPolicy) ?? .none
         pageGap = try values.decodeIfPresent(Double.self, forKey: .pageGap) ?? 8
         showsStatusBar = try values.decodeIfPresent(Bool.self, forKey: .showsStatusBar) ?? false

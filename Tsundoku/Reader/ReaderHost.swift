@@ -11,6 +11,7 @@ struct ReaderHost: UIViewControllerRepresentable {
     let navigationRequestID: Int
     let onPageChanged: (Int) -> Void
     let onPageSettled: (Int) -> Void
+    let onBoundaryReached: (Bool) async -> Bool
     let onToggleChrome: () -> Void
 
     func makeUIViewController(context: Context) -> ReaderCollectionController {
@@ -26,6 +27,7 @@ struct ReaderHost: UIViewControllerRepresentable {
         )
         controller.onPageChanged = onPageChanged
         controller.onPageSettled = onPageSettled
+        controller.onBoundaryReached = onBoundaryReached
         controller.onToggleChrome = onToggleChrome
         return controller
     }
@@ -33,6 +35,7 @@ struct ReaderHost: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: ReaderCollectionController, context: Context) {
         controller.onPageChanged = onPageChanged
         controller.onPageSettled = onPageSettled
+        controller.onBoundaryReached = onBoundaryReached
         controller.onToggleChrome = onToggleChrome
         controller.handleNavigationRequest(id: navigationRequestID, page: initialPage)
     }

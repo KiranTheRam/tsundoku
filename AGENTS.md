@@ -38,10 +38,54 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-08-02.
+- Snapshot date: 2026-08-06.
 - Marketing version: `1.0`.
-- Current build number: `57` in both `project.yml` and the checked-in Xcode
+- Current build number: `62` in both `project.yml` and the checked-in Xcode
   project.
+- Build 62 restores useful Continue Reading widgets across every iOS 26 Home
+  Screen appearance. Book covers and the play control now opt into full-color
+  accented rendering so Clear and Tinted modes cannot flatten them into blank
+  opaque shapes, both widget configurations declare a concrete removable
+  background, and the no-resume state uses a simple archive-safe layout whose
+  tap asks the app to republish its snapshot. It carries forward build 60's
+  placeholder validation, fast missing-snapshot retry, foreground timeline
+  reload, stale server-profile recovery, and exact-book deep-link protection.
+- Build 61 makes in-reader chapter/volume boundaries behave as a continuous
+  content stream instead of performing a fresh resume. Moving forward now
+  enters the next book on its first page, moving backward enters the previous
+  book on its final page, and speculative image preparation targets that same
+  boundary page. Normal opens from Home, Library, widgets, and the other app
+  surfaces continue to honor live, pending, and local-history resume progress.
+- Build 60 fixes a Continue Reading widget that could remain on WidgetKit's
+  redacted preview and then open the preview's fake `preview` series identity.
+  Placeholder entries now use a dedicated safe refresh link rather than a read
+  link, malformed shared items and pending routes are discarded, missing shared
+  snapshots retry after one minute, and every app foreground republishes the
+  current snapshot and requests fresh widget timelines. A stale real route also
+  recovers after a server profile UUID changes when its cached series has a
+  unique configured match or only one server profile is configured. Mirrored
+  preferred-book lookup is now scoped to that resolved server so equal remote
+  IDs on different providers cannot cross-contaminate a resume.
+- Build 59 makes manga chapter/volume handoffs feel continuous in both
+  directions. The incoming reader glides over the outgoing page in the active
+  LTR, RTL, or vertical reading direction, with a Reduce Motion dissolve. A
+  short opaque reader-chrome card identifies the destination as the next or
+  previous Chapter/Volume and shows its title. Loading chrome is delayed so a
+  prepared transition does not flash a spinner. Both boundary directions are
+  speculatively prepared near their corresponding edge, and the just-departed
+  book is retained as the reverse destination so immediate back-and-forth
+  navigation does not repeat adjacency or manifest requests. The build carries
+  forward build 58's outgoing-checkpoint flush and incoming-callback gating.
+- Build 58 makes Fit the default wide-page policy for new manga-reader
+  preferences while preserving every explicitly saved Fit or Split choice.
+  Paged LTR, paged RTL, and vertical continuous readers now continue into the
+  adjacent chapter or volume when the user pushes past the reading boundary.
+  The incoming manifest and restored display unit are prepared near the end of
+  the outgoing book, which remains visible if a live request still needs time.
+  The outgoing checkpoint is persisted and synced immediately but silently;
+  the incoming server checkpoint is restored without being treated as a settled
+  reading event. Late UIKit callbacks from the outgoing book are rejected after
+  the book identity changes so they cannot overwrite incoming progress.
 - Build 57 addresses the remaining fast-scroll hitch on already-cached large
   color pages. Page bitmaps are now fully prepared off the main thread, and
   concurrent visible/prefetch requests share one decode. Vertical mode decodes
@@ -175,7 +219,47 @@ Important UX preferences established through testing:
   device reset. Settled forward page counts are aggregated across devices via
   CloudKit-backed per-device daily buckets and a synchronizable Keychain mirror,
   and appear in Settings and the statistics widget. Build 41 was successfully
-  archived and uploaded to App Store Connect on 2026-07-17. Build 57 is locally
+  archived and uploaded to App Store Connect on 2026-07-17. Build 62 is locally
+  complete, signed, archived, and uploaded to App Store Connect on 2026-08-06
+  using stable Xcode 26.6. App Store Connect accepted the upload and began
+  processing it; it is not ready for TestFlight installation until processing
+  completes. A separate App Store export verified the Apple Distribution
+  signature, IPA integrity and icons, production push and CloudKit entitlements,
+  TestFlight beta entitlement, the shared App Group on both the app and widget,
+  disabled `get-task-allow`, matching app/dSYM UUIDs, version and deployment
+  target, encryption declaration, and absence of private local files. Build 61 is locally
+  complete, signed, archived, and uploaded to App Store Connect on 2026-08-06
+  using stable Xcode 26.6. App Store Connect accepted the upload and began
+  processing it; it is not ready for TestFlight installation until processing
+  completes. A separate App Store export verified the Apple Distribution
+  signature, IPA integrity and icons, production push and CloudKit entitlements,
+  TestFlight beta entitlement, the shared App Group on both the app and widget,
+  disabled `get-task-allow`, matching app/dSYM UUIDs, version and deployment
+  target, encryption declaration, and absence of private local files. Build 60 is locally
+  complete, signed, archived, and uploaded to App Store Connect on 2026-08-04
+  using stable Xcode 26.6. App Store Connect accepted the upload and began
+  processing it; it is not ready for TestFlight installation until processing
+  completes. A separate App Store export verified the Apple Distribution
+  signature, IPA integrity and icons, production push and CloudKit entitlements,
+  TestFlight beta entitlement, the shared App Group on both the app and widget,
+  disabled `get-task-allow`, matching app/dSYM UUIDs, version and deployment
+  target, encryption declaration, and absence of private local files. Build 59 is locally
+  complete, signed, archived, and uploaded to App Store Connect on 2026-08-03
+  using stable Xcode 26.6. App Store Connect accepted the upload and began
+  processing it; it is not ready for TestFlight installation until processing
+  completes. A separate App Store export verified the Apple Distribution
+  signature, IPA integrity and icons, production push and CloudKit entitlements,
+  TestFlight beta entitlement, disabled `get-task-allow`, matching app/dSYM
+  UUIDs, version and deployment target, encryption declaration, and absence of
+  private local files. Build 58 is locally
+  complete, signed, archived, and uploaded to App Store Connect on 2026-08-03
+  using stable Xcode 26.6. App Store Connect accepted the upload and began
+  processing it; it is not ready for TestFlight installation until processing
+  completes. A separate App Store export verified the Apple Distribution
+  signature, IPA integrity and icons, production push and CloudKit entitlements,
+  TestFlight beta entitlement, disabled `get-task-allow`, matching app/dSYM
+  UUIDs, version and deployment target, encryption declaration, and absence of
+  private local files. Build 57 is locally
   complete, signed, archived, and uploaded to App Store Connect on 2026-08-02
   using stable Xcode 26.6. App Store Connect accepted the upload and began
   processing it; it is not ready for TestFlight installation until processing
@@ -220,6 +304,46 @@ Important UX preferences established through testing:
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
+- Build 62's full suite passed 149, failed 0, and skipped one credential-gated
+  live test under stable Xcode 26.6 on an iOS 26.5 iPhone 17 Pro simulator. The
+  focused system-integration suite passed 8 of 8 tests. Updating the app in
+  place retained the existing small widget and its data; it rendered a real One
+  Piece cover, title, Page 3 progress, and play control in Default, Dark, Clear,
+  and Tinted appearances. Tapping it opened One Piece - Digital Colored Comics
+  Volume 2 at Page 3 of 209. Closing the reader synchronized the same Page 3
+  checkpoint, so live Kavita progress was not changed by validation.
+- Build 61's full suite passed 149, failed 0, and skipped one credential-gated
+  live test under stable Xcode 26.6 on an iOS 26.5 iPhone 17 Pro simulator. The
+  focused boundary/progress suite passed 15 of 15 tests, including forward
+  first-page entry, backward final-page entry, transition motion, callback
+  gating, and independent cross-book checkpoints. Runtime UI validation was not
+  repeated because the project's only simulator was shut down after the test
+  run; deterministic boundary policy and the complete compiled suite passed.
+- Build 60's full suite passed 148, failed 0, and skipped one credential-gated
+  live test under stable Xcode 26.6 on an iOS 26.5 iPhone 17 Pro simulator. The
+  focused system-integration suite passed 8 of 8 tests, including malformed
+  placeholder identities and shared-snapshot validation. A widget placed before
+  installing the fixed build retained its placement and rendered the real One
+  Piece cover, title, progress, and play control after the update. Its tap opened
+  One Piece - Digital Colored Comics Volume 2 at the existing Page 3 checkpoint.
+  Replaying the old `server=preview` link opened Tsundoku without an error alert
+  or a bogus series route.
+- Build 59's full suite passed 146, failed 0, and skipped one credential-gated
+  live test under stable Xcode 26.6 on an iOS 26.5 iPhone 17 Pro simulator.
+  Focused transition, wide-page, and progress coverage passed 17 of 17 tests.
+  Live Kavita validation moved One Piece - Digital Colored Comics from Volume 2
+  to Volume 1 and immediately back to Volume 2. Both destination cards were
+  visible over already-rendered pages, the reverse transition reused the
+  retained book, and both live checkpoints were restored and verified after
+  the reader closed.
+- Build 58's full suite passed 144, failed 0, and skipped one credential-gated
+  live test under stable Xcode 26.6 on an iOS 26.5 iPhone 17 Pro simulator.
+  Focused wide-page, book-boundary, and progress coverage passed 15 of 15 tests.
+  Live Kavita validation transitioned One Piece - Digital Colored Comics from
+  Volume 1 to Volume 2 with the incoming first page rendered. The outgoing
+  checkpoint synchronized immediately while Volume 2's initial restore wrote
+  nothing. Readback confirmed both live checkpoints were restored to their
+  originals: Volume 1 raw page 29 and Volume 2 raw page 0.
 - Build 57's full suite passed 136, failed 0, and skipped one credential-gated
   live test under stable Xcode 26.6 on an iOS 26.5 iPhone 17 Pro simulator.
   The focused preload suite passed 9 of 9 tests. Live Kavita validation used
@@ -406,6 +530,16 @@ Reader layout invariants:
 - Paged preloading keeps two pages behind and six pages ahead. Vertical
   continuous preloading keeps three pages behind and ten pages ahead, and the
   entire window is decoded and display-ready off the main thread.
+- At a manga book boundary, forward overscroll/swipe and edge/keyboard page-turn
+  requests continue into the next book; the equivalent reverse gesture can
+  return to the previous book. An in-reader forward transition always enters
+  the first page and a backward transition always enters the final page; only
+  fresh opens from app surfaces restore saved progress. Debounce duplicate
+  boundary requests, keep the outgoing page visible while an uncached adjacent
+  manifest loads, and gate all old-controller page callbacks by their hosted
+  book ID. Animate the incoming reader in the semantic reading direction,
+  identify the destination with the Chapter/Volume transition card, and retain
+  the outgoing book as the immediate reverse destination.
 - EPUB reader edge taps paginate only in paged mode; scrolling-mode taps only
   toggle dark chrome. Paged EPUB also supports horizontal swipes and its bottom
   arrows turn rendered pages, crossing spines only at page boundaries. Server
@@ -471,9 +605,9 @@ Reader layout invariants:
   cover refresh. Series content uses deterministic numeric/natural ordering.
 - Consistently cropped manga-cover cards.
 - Paged LTR, paged RTL, and vertical continuous reader modes.
-- Spreads, cover-alone handling, wide-page splitting, border crop, pinch and
+- Spreads, cover-alone handling, wide-page fit/splitting, border crop, pinch and
   double-tap zoom, brightness, bookmarks, slider, keyboard controls, cross-book
-  navigation, realtime page number, loading progress, and prefetch.
+  swipe/scroll navigation, realtime page number, loading progress, and prefetch.
 - Kavita catalog/search/covers/collections/reading lists, image/PDF page APIs,
   progress/adjacency, and paged/scrolling EPUB with TOC, typography, bookmarks,
   precise resume, and controlled external links.

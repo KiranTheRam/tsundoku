@@ -7,6 +7,7 @@ struct ReaderScreen: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     let seriesTitle: String
     let seriesReadingDirection: String
     let seriesTags: [String]
@@ -28,6 +29,12 @@ struct ReaderScreen: View {
     @State private var bookmarkFeedbackTrigger = 0
     @State private var adjacentBookFeedbackTrigger = 0
     @State private var lastStatisticsPosition: Int?
+    @State private var preparedNextBook: PreparedReaderBook?
+    @State private var preparedPreviousBook: PreparedReaderBook?
+    @State private var adjacentTransitionDirection: Bool?
+    @State private var showsAdjacentLoadingPill = false
+    @State private var completedTransitionNotice: ReaderBookTransitionNotice?
+    @State private var readerTransitionDirection = true
 
     init(
         book: Book,
@@ -46,6 +53,7 @@ struct ReaderScreen: View {
     var body: some View {
         GeometryReader { geometry in
             let landscape = geometry.size.width > geometry.size.height
+            let hostedBookID = book.id
             ZStack {
                 Color.black.ignoresSafeArea()
                 if !pages.isEmpty {
@@ -58,11 +66,13 @@ struct ReaderScreen: View {
                         preferences: preferences,
                         initialPage: currentPage,
                         navigationRequestID: navigationRequestID,
-                        onPageChanged: visiblePageChanged,
-                        onPageSettled: pageSettled,
+                        onPageChanged: { page in visiblePageChanged(page, hostedBookID: hostedBookID) },
+                        onPageSettled: { page in pageSettled(page, hostedBookID: hostedBookID) },
+                        onBoundaryReached: moveToAdjacent,
                         onToggleChrome: { withAnimation(.snappy) { showsChrome.toggle() } }
                     )
                     .id("\(book.id)-\(preferences.mode.rawValue)-\(preferences.spreadMode.rawValue)-\(landscape)")
+                    .transition(readerContentTransition)
                     .zIndex(0)
                 } else {
                     ProgressView().tint(.white)
@@ -76,6 +86,21 @@ struct ReaderScreen: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.98)))
                         .zIndex(10)
                 }
+                if showsAdjacentLoadingPill, let next = adjacentTransitionDirection {
+                    Label(next ? "Loading next book…" : "Loading previous book…", systemImage: "books.vertical")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .readerChromePanel()
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                        .zIndex(20)
+                }
+                if let notice = completedTransitionNotice {
+                    ReaderBookTransitionBanner(notice: notice)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                        .zIndex(21)
+                }
             }
             .onAppear { updateLayout(for: geometry.size) }
             .onChange(of: geometry.size) { _, size in updateLayout(for: size) }
@@ -85,6 +110,29 @@ struct ReaderScreen: View {
         .task {
             restorePreferences()
             await load()
+        }
+        .task(id: nextBookPrefetchKey) {
+            guard shouldPrepareNextBook else { return }
+            await prepareAdjacentBookIfNeeded(next: true)
+        }
+        .task(id: previousBookPrefetchKey) {
+            guard shouldPreparePreviousBook else { return }
+            await prepareAdjacentBookIfNeeded(next: false)
+        }
+        .task(id: adjacentTransitionDirection) {
+            guard adjacentTransitionDirection != nil else {
+                showsAdjacentLoadingPill = false
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled, adjacentTransitionDirection != nil else { return }
+            withAnimation(.snappy) { showsAdjacentLoadingPill = true }
+        }
+        .task(id: completedTransitionNotice) {
+            guard let notice = completedTransitionNotice else { return }
+            try? await Task.sleep(for: .milliseconds(1_500))
+            guard !Task.isCancelled, completedTransitionNotice == notice else { return }
+            withAnimation(.easeOut(duration: 0.2)) { completedTransitionNotice = nil }
         }
         .onChange(of: preferences) { _, updated in
             guard didRestorePreferences else { return }
@@ -107,7 +155,7 @@ struct ReaderScreen: View {
         .sensoryFeedback(.impact(weight: .light), trigger: bookmarkFeedbackTrigger) { old, new in new > old }
         .sensoryFeedback(.impact(weight: .medium), trigger: adjacentBookFeedbackTrigger) { old, new in new > old }
         .sheet(isPresented: $showsSettings) { ReaderSettingsView(preferences: $preferences) }
-        .alert("Reader error", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) { Button("Close") { dismiss() } } message: { Text(errorMessage ?? "") }
+        .alert("Reader error", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) { Button("OK", role: .cancel) {} } message: { Text(errorMessage ?? "") }
     }
 
     private var readerChrome: some View {
@@ -176,7 +224,7 @@ struct ReaderScreen: View {
                         .tint(.white)
                 }
                 HStack {
-                    Button { Task { await moveToAdjacent(next: false) } } label: {
+                    Button { Task { _ = await moveToAdjacent(next: false) } } label: {
                         Label("Previous book", systemImage: "backward.end")
                             .labelStyle(.iconOnly)
                             .frame(width: 44, height: 44)
@@ -193,7 +241,7 @@ struct ReaderScreen: View {
                     .font(.caption)
                     Spacer()
 
-                    Button { Task { await moveToAdjacent(next: true) } } label: {
+                    Button { Task { _ = await moveToAdjacent(next: true) } } label: {
                         Label("Next book", systemImage: "forward.end")
                             .labelStyle(.iconOnly)
                             .frame(width: 44, height: 44)
@@ -243,16 +291,20 @@ struct ReaderScreen: View {
     }
 
     private func restorePosition(for sourceBook: Book) {
+        currentPage = resumePosition(for: sourceBook, pageCount: pages.count)
+        lastStatisticsPosition = currentPage + 1
+    }
+
+    private func resumePosition(for sourceBook: Book, pageCount: Int) -> Int {
         let pending = progress.pendingCheckpoint(for: sourceBook.key)
-        currentPage = ReaderResumePosition.zeroBasedPage(
+        return ReaderResumePosition.zeroBasedPage(
             remoteOneBasedPage: sourceBook.readPage,
             remoteModifiedAt: sourceBook.readProgressModifiedAt,
             pendingOneBasedPage: pending?.page,
             pendingObservedAt: pending?.observedAt,
-            historyOneBasedPage: localHistory?.page,
-            pageCount: pages.count
+            historyOneBasedPage: localHistory(for: sourceBook.key)?.page,
+            pageCount: pageCount
         )
-        lastStatisticsPosition = currentPage + 1
     }
 
     private func restorePreferences() {
@@ -266,18 +318,174 @@ struct ReaderScreen: View {
         didRestorePreferences = true
     }
 
-    private func moveToAdjacent(next: Bool) async {
-        guard !opensDownloadedPackage, let client = matchingClient else { return }
+    private func moveToAdjacent(next: Bool) async -> Bool {
+        guard adjacentTransitionDirection == nil,
+              !opensDownloadedPackage,
+              let client = matchingClient else { return false }
+        let sourceBook = book
+        let sourcePages = pages
+        adjacentTransitionDirection = next
         flushCurrentPage(noticePolicy: .silent, beginBackgroundExecution: false)
         do {
-            book = try await client.adjacentBook(from: book, next: next)
-            pages = []
-            currentPage = 0
+            let prepared: PreparedReaderBook
+            if let cached = preparedAdjacentBook(next: next, sourceBookID: sourceBook.id) {
+                prepared = cached
+            } else {
+                prepared = try await loadAdjacentBook(from: sourceBook, next: next, client: client)
+            }
+            try Task.checkCancellation()
+            guard book.id == sourceBook.id else {
+                adjacentTransitionDirection = nil
+                return false
+            }
+            let destinationPage = ReaderBookTransitionPolicy.destinationPage(
+                next: next,
+                pageCount: prepared.pages.count
+            )
+            let reversePreparedBook = PreparedReaderBook(
+                sourceBookID: prepared.book.id,
+                book: sourceBook,
+                pages: sourcePages
+            )
+            readerTransitionDirection = next
+            let notice = ReaderBookTransitionNotice(next: next, book: prepared.book)
+            withAnimation(readerBookTransitionAnimation) {
+                book = prepared.book
+                pages = prepared.pages
+                currentPage = destinationPage
+                lastStatisticsPosition = destinationPage + 1
+                if next {
+                    preparedNextBook = nil
+                    preparedPreviousBook = reversePreparedBook
+                } else {
+                    preparedPreviousBook = nil
+                    preparedNextBook = reversePreparedBook
+                }
+                rebuildDisplayUnits()
+                completedTransitionNotice = notice
+                showsAdjacentLoadingPill = false
+            }
             adjacentBookFeedbackTrigger &+= 1
-            await load()
+            adjacentTransitionDirection = nil
+            return true
+        } catch is CancellationError {
+            showsAdjacentLoadingPill = false
+            adjacentTransitionDirection = nil
+            return false
         } catch {
+            showsAdjacentLoadingPill = false
+            adjacentTransitionDirection = nil
             errorMessage = next ? "There is no next book in this series." : "There is no previous book in this series."
+            return false
         }
+    }
+
+    private func prepareAdjacentBookIfNeeded(next: Bool) async {
+        guard preparedAdjacentBook(next: next, sourceBookID: book.id) == nil,
+              let client = matchingClient else { return }
+        let sourceBook = book
+        do {
+            let prepared = try await loadAdjacentBook(from: sourceBook, next: next, client: client)
+            guard !Task.isCancelled, book.id == sourceBook.id else { return }
+            if next {
+                preparedNextBook = prepared
+            } else {
+                preparedPreviousBook = prepared
+            }
+
+            let targetPage = ReaderBookTransitionPolicy.destinationPage(
+                next: next,
+                pageCount: prepared.pages.count
+            )
+            let units = ReaderPagePlanner.units(
+                pages: prepared.pages,
+                preferences: preferences,
+                landscape: isLandscape
+            )
+            guard let unit = units.first(where: { unit in
+                unit.segments.contains { $0.pageIndex == targetPage }
+            }) else { return }
+            for segment in unit.segments {
+                guard !Task.isCancelled else { return }
+                _ = try? await loader.image(
+                    for: prepared.book,
+                    segment: segment,
+                    cropPolicy: preferences.cropPolicy,
+                    client: client,
+                    priority: .prefetch
+                )
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            // Reaching the boundary performs a visible retry and reports any
+            // failure. Speculative preparation remains silent.
+        }
+    }
+
+    private func loadAdjacentBook(
+        from sourceBook: Book,
+        next: Bool,
+        client: ServerClient
+    ) async throws -> PreparedReaderBook {
+        let adjacentBook = try await client.adjacentBook(from: sourceBook, next: next)
+        guard adjacentBook.contentKind != .epub else {
+            throw ServerClientError.unsupported("The adjacent item uses the EPUB reader.")
+        }
+        let adjacentPages = try await client.pages(book: adjacentBook)
+        guard !adjacentPages.isEmpty else {
+            throw ServerClientError.unsupported("The adjacent book has no readable pages.")
+        }
+        return PreparedReaderBook(
+            sourceBookID: sourceBook.id,
+            book: adjacentBook,
+            pages: adjacentPages
+        )
+    }
+
+    private var shouldPrepareNextBook: Bool {
+        !opensDownloadedPackage &&
+            matchingClient != nil &&
+            !pages.isEmpty &&
+            currentPage >= max(0, pages.count - 7)
+    }
+
+    private var shouldPreparePreviousBook: Bool {
+        !opensDownloadedPackage &&
+            matchingClient != nil &&
+            !pages.isEmpty &&
+            currentPage <= min(6, pages.count - 1)
+    }
+
+    private var nextBookPrefetchKey: String {
+        "\(book.id):\(shouldPrepareNextBook)"
+    }
+
+    private var previousBookPrefetchKey: String {
+        "\(book.id):\(shouldPreparePreviousBook)"
+    }
+
+    private func preparedAdjacentBook(next: Bool, sourceBookID: String) -> PreparedReaderBook? {
+        let prepared = next ? preparedNextBook : preparedPreviousBook
+        return prepared?.sourceBookID == sourceBookID ? prepared : nil
+    }
+
+    private var readerBookTransitionAnimation: Animation {
+        accessibilityReduceMotion
+            ? .easeOut(duration: 0.12)
+            : .smooth(duration: 0.34)
+    }
+
+    private var readerContentTransition: AnyTransition {
+        guard !accessibilityReduceMotion else { return .opacity }
+        let edge = ReaderBookTransitionMotion.insertionEdge(
+            mode: preferences.mode,
+            next: readerTransitionDirection
+        ).swiftUIEdge
+        return .asymmetric(
+            insertion: .move(edge: edge).combined(with: .opacity),
+            removal: .opacity
+        )
     }
 
     private var defaultMode: ReaderMode {
@@ -290,11 +498,16 @@ struct ReaderScreen: View {
         }
     }
 
-    private func visiblePageChanged(_ page: Int) {
+    private func visiblePageChanged(_ page: Int, hostedBookID: String) {
+        guard ReaderBookCallbackGate.accepts(hostedBookID: hostedBookID, currentBookID: book.id) else { return }
         currentPage = page
     }
 
-    private func pageSettled(_ page: Int) {
+    private func pageSettled(_ page: Int, hostedBookID: String) {
+        // The outgoing UIKit reader can finish its drag callbacks while SwiftUI
+        // is installing the adjacent book. Never apply a late old-book page to
+        // the incoming book's history, statistics, or provider checkpoint.
+        guard ReaderBookCallbackGate.accepts(hostedBookID: hostedBookID, currentBookID: book.id) else { return }
         currentPage = page
         let position = page + 1
         if let previous = lastStatisticsPosition {
@@ -320,7 +533,11 @@ struct ReaderScreen: View {
         beginBackgroundExecution: Bool = true
     ) {
         guard !pages.isEmpty else { return }
-        let checkpoint = ReadingCheckpoint(book: book, zeroBasedPage: currentPage, pageCount: pages.count)
+        let checkpoint = ReaderBookTransitionPolicy.outgoingCheckpoint(
+            book: book,
+            currentPage: currentPage,
+            pageCount: pages.count
+        )
         if let client = matchingClient {
             progress.record(checkpoint, client: client, immediate: true, noticePolicy: noticePolicy)
             if beginBackgroundExecution { progress.beginBackgroundFlush(client: client) }
@@ -345,9 +562,9 @@ struct ReaderScreen: View {
         )
     }
 
-    private var localHistory: HistoryRecord? {
-        let bookID = book.key.remoteID
-        let serverID = book.key.serverID.description
+    private func localHistory(for key: BookKey) -> HistoryRecord? {
+        let bookID = key.remoteID
+        let serverID = key.serverID.description
         let descriptor = FetchDescriptor<HistoryRecord>(
             predicate: #Predicate { $0.bookID == bookID && $0.serverID == serverID },
             sortBy: [SortDescriptor(\.readAt, order: .reverse)]
@@ -378,6 +595,108 @@ struct ReaderScreen: View {
         else { modelContext.insert(BookmarkRecord(key: key, title: "\(seriesTitle) · \(book.displayTitle)")) }
         try? modelContext.save()
         bookmarkFeedbackTrigger &+= 1
+    }
+}
+
+private struct PreparedReaderBook {
+    let sourceBookID: String
+    let book: Book
+    let pages: [BookPage]
+}
+
+struct ReaderBookTransitionNotice: Hashable {
+    let next: Bool
+    let destinationTitle: String
+    let progressUnit: TrackerProgressUnit
+
+    init(next: Bool, book: Book) {
+        self.next = next
+        destinationTitle = book.displayTitle
+        progressUnit = book.trackerProgressUnit
+    }
+
+    var heading: String {
+        let unit = progressUnit.rawValue.capitalized
+        return next ? "Continued to Next \(unit)" : "Returned to Previous \(unit)"
+    }
+
+    var systemImage: String {
+        next ? "arrow.forward.circle.fill" : "arrow.backward.circle.fill"
+    }
+}
+
+enum ReaderBookTransitionEdge: Equatable {
+    case top
+    case bottom
+    case leading
+    case trailing
+
+    var swiftUIEdge: Edge {
+        switch self {
+        case .top: .top
+        case .bottom: .bottom
+        case .leading: .leading
+        case .trailing: .trailing
+        }
+    }
+}
+
+enum ReaderBookTransitionMotion {
+    static func insertionEdge(mode: ReaderMode, next: Bool) -> ReaderBookTransitionEdge {
+        switch mode {
+        case .verticalContinuous:
+            next ? .bottom : .top
+        case .pagedLeftToRight:
+            next ? .trailing : .leading
+        case .pagedRightToLeft:
+            next ? .leading : .trailing
+        }
+    }
+}
+
+private struct ReaderBookTransitionBanner: View {
+    let notice: ReaderBookTransitionNotice
+
+    var body: some View {
+        VStack(spacing: 5) {
+            HStack(spacing: 6) {
+                Image(systemName: notice.systemImage)
+                    .foregroundStyle(.tint)
+                Text(notice.heading)
+            }
+            .font(.caption.weight(.bold))
+            .textCase(.uppercase)
+            Text(notice.destinationTitle)
+                .font(.headline)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 13)
+        .frame(maxWidth: 340)
+        .readerChromePanel()
+        .padding(.horizontal, 24)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(notice.heading): \(notice.destinationTitle)")
+    }
+}
+
+enum ReaderBookTransitionPolicy {
+    static func destinationPage(next: Bool, pageCount: Int) -> Int {
+        guard pageCount > 0 else { return 0 }
+        return next ? 0 : pageCount - 1
+    }
+
+    static func outgoingCheckpoint(book: Book, currentPage: Int, pageCount: Int) -> ReadingCheckpoint {
+        ReadingCheckpoint(book: book, zeroBasedPage: currentPage, pageCount: pageCount)
+    }
+}
+
+enum ReaderBookCallbackGate {
+    static func accepts(hostedBookID: String, currentBookID: String) -> Bool {
+        hostedBookID == currentBookID
     }
 }
 

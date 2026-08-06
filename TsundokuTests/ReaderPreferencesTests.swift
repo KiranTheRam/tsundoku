@@ -10,7 +10,12 @@ struct ReaderPreferencesTests {
         #expect(preferences.mode == .verticalContinuous)
         #expect(preferences.brightness == 0.7)
         #expect(preferences.spreadMode == .automatic)
+        #expect(preferences.widePagePolicy == .fit)
         #expect(preferences.keepsCoverSingle)
+    }
+
+    @Test func freshPreferencesFitWidePagesByDefault() {
+        #expect(ReaderPreferences().widePagePolicy == .fit)
     }
 
     @MainActor

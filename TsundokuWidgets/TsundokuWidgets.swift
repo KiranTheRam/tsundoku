@@ -6,23 +6,28 @@ import WidgetKit
 struct TsundokuWidgetEntry: TimelineEntry {
     let date: Date
     let snapshot: TsundokuSystemSnapshot
+    let isPlaceholder: Bool
 }
 
 struct TsundokuWidgetProvider: TimelineProvider {
     func placeholder(in context: Context) -> TsundokuWidgetEntry {
-        TsundokuWidgetEntry(date: .now, snapshot: .preview)
+        TsundokuWidgetEntry(date: .now, snapshot: .preview, isPlaceholder: true)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (TsundokuWidgetEntry) -> Void) {
+        let isPlaceholder = context.isPreview
         completion(TsundokuWidgetEntry(
             date: .now,
-            snapshot: context.isPreview ? .preview : TsundokuSharedStore.loadSnapshot()
+            snapshot: isPlaceholder ? .preview : TsundokuSharedStore.loadSnapshot(),
+            isPlaceholder: isPlaceholder
         ))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<TsundokuWidgetEntry>) -> Void) {
-        let entry = TsundokuWidgetEntry(date: .now, snapshot: TsundokuSharedStore.loadSnapshot())
-        completion(Timeline(entries: [entry], policy: .after(.now.addingTimeInterval(30 * 60))))
+        let snapshot = TsundokuSharedStore.loadSnapshot()
+        let entry = TsundokuWidgetEntry(date: .now, snapshot: snapshot, isPlaceholder: false)
+        let refreshInterval: TimeInterval = snapshot.generatedAt == .distantPast ? 60 : 30 * 60
+        completion(Timeline(entries: [entry], policy: .after(.now.addingTimeInterval(refreshInterval))))
     }
 }
 
@@ -32,7 +37,9 @@ struct ContinueReadingWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: TsundokuWidgetProvider()) { entry in
             ContinueReadingWidgetView(entry: entry)
-                .containerBackground(.background, for: .widget)
+                .containerBackground(for: .widget) {
+                    Color(uiColor: .secondarySystemBackground)
+                }
         }
         .configurationDisplayName("Continue Reading")
         .description("Resume your most recently read books at the exact saved position.")
@@ -49,19 +56,45 @@ private struct ContinueReadingWidgetView: View {
             switch family {
             case .systemSmall:
                 SmallResumeView(item: first)
-                    .widgetURL(first.resumeURL)
+                    .widgetURL(entry.isPlaceholder ? TsundokuSharedStore.widgetRefreshURL : first.resumeURL)
             case .systemLarge:
-                ResumeListView(items: Array(entry.snapshot.recentItems.prefix(5)))
+                ResumeListView(
+                    items: Array(entry.snapshot.recentItems.prefix(5)),
+                    linksEnabled: !entry.isPlaceholder
+                )
+                .widgetURL(entry.isPlaceholder ? TsundokuSharedStore.widgetRefreshURL : nil)
             default:
-                ResumeListView(items: Array(entry.snapshot.recentItems.prefix(2)))
+                ResumeListView(
+                    items: Array(entry.snapshot.recentItems.prefix(2)),
+                    linksEnabled: !entry.isPlaceholder
+                )
+                .widgetURL(entry.isPlaceholder ? TsundokuSharedStore.widgetRefreshURL : nil)
             }
         } else {
-            ContentUnavailableView {
-                Label("Nothing to resume", systemImage: "book.closed")
-            } description: {
-                Text("Start reading in Tsundoku")
-            }
+            WidgetEmptyState()
+                .widgetURL(TsundokuSharedStore.widgetRefreshURL)
         }
+    }
+}
+
+private struct WidgetEmptyState: View {
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "book.closed.fill")
+                .font(.title)
+                .foregroundStyle(.tint)
+                .widgetAccentable()
+            Text("Nothing to resume")
+                .font(.headline)
+                .multilineTextAlignment(.center)
+            Text("Open Tsundoku and start reading")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(12)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -87,11 +120,12 @@ private struct SmallResumeView: View {
                 ProgressView(value: item.progress)
                     .tint(.accentColor)
                 Spacer(minLength: 0)
-                Image(systemName: "play.fill")
-                    .font(.body.weight(.bold))
-                    .foregroundStyle(.white)
+                Image(systemName: "play.circle.fill")
+                    .resizable()
+                    .widgetAccentedRenderingMode(.fullColor)
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, Color.accentColor)
                     .frame(width: 44, height: 44)
-                    .background(Color.accentColor, in: Circle())
                     .accessibilityHidden(true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -104,42 +138,56 @@ private struct SmallResumeView: View {
 
 private struct ResumeListView: View {
     let items: [SystemResumeItem]
+    let linksEnabled: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("Continue Reading", systemImage: "book.fill")
                 .font(.headline)
             ForEach(items) { item in
-                Link(destination: item.resumeURL) {
-                    HStack(spacing: 8) {
-                        WidgetCover(item: item)
-                            .frame(width: 32, height: 48)
-                            .clipShape(.rect(cornerRadius: 6))
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(item.seriesTitle)
-                                .font(.subheadline.weight(.semibold))
-                                .lineLimit(1)
-                            Text("\(item.bookTitle) · \(progressLabel(item))")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                            ProgressView(value: item.progress)
-                                .tint(.accentColor)
-                        }
-                        Spacer(minLength: 4)
-                        Image(systemName: "play.fill")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 40, height: 40)
-                            .background(Color.accentColor, in: Circle())
+                if linksEnabled {
+                    Link(destination: item.resumeURL) {
+                        ResumeRow(item: item)
                     }
-                    .contentShape(.rect)
+                    .buttonStyle(.plain)
+                } else {
+                    ResumeRow(item: item)
                 }
-                .buttonStyle(.plain)
             }
             Spacer(minLength: 0)
         }
         .padding(12)
+    }
+}
+
+private struct ResumeRow: View {
+    let item: SystemResumeItem
+
+    var body: some View {
+        HStack(spacing: 8) {
+            WidgetCover(item: item)
+                .frame(width: 32, height: 48)
+                .clipShape(.rect(cornerRadius: 6))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.seriesTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Text("\(item.bookTitle) · \(progressLabel(item))")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                ProgressView(value: item.progress)
+                    .tint(.accentColor)
+            }
+            Spacer(minLength: 4)
+            Image(systemName: "play.circle.fill")
+                .resizable()
+                .widgetAccentedRenderingMode(.fullColor)
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.white, Color.accentColor)
+                .frame(width: 40, height: 40)
+        }
+        .contentShape(.rect)
     }
 }
 
@@ -150,6 +198,7 @@ private struct WidgetCover: View {
         if let data = try? Data(contentsOf: item.coverURL), let image = UIImage(data: data) {
             Image(uiImage: image)
                 .resizable()
+                .widgetAccentedRenderingMode(.fullColor)
                 .scaledToFill()
         } else {
             ZStack {
@@ -168,7 +217,9 @@ struct ReadingStatisticsWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: TsundokuWidgetProvider()) { entry in
             ReadingStatisticsWidgetView(statistics: entry.snapshot.statistics)
-                .containerBackground(.background, for: .widget)
+                .containerBackground(for: .widget) {
+                    Color(uiColor: .secondarySystemBackground)
+                }
         }
         .configurationDisplayName("Reading Statistics")
         .description("See pages read today and this week across your devices.")

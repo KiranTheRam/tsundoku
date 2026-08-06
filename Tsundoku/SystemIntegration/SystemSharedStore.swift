@@ -23,6 +23,7 @@ enum TsundokuSharedStore {
     static let appGroupIdentifier = "group.com.kramji12.KomgaReader"
     static let snapshotKey = "tsundoku.system.snapshot.v1"
     static let pendingRouteKey = "tsundoku.system.pending-route.v1"
+    static let widgetRefreshURL = URL(string: "tsundoku://widget-refresh")!
 
     static var defaults: UserDefaults {
         UserDefaults(suiteName: appGroupIdentifier) ?? .standard
@@ -56,7 +57,7 @@ enum TsundokuSharedStore {
               let snapshot = try? JSONDecoder().decode(TsundokuSystemSnapshot.self, from: data) else {
             return .empty
         }
-        return snapshot
+        return snapshot.validatedForSystemUse
     }
 
     static func saveSnapshot(_ snapshot: TsundokuSystemSnapshot) {
@@ -65,13 +66,19 @@ enum TsundokuSharedStore {
     }
 
     static func savePendingRoute(_ request: SystemNavigationRequest) {
+        guard request.hasValidPayload else { return }
         guard let data = try? JSONEncoder().encode(request) else { return }
         defaults.set(data, forKey: pendingRouteKey)
     }
 
     static func pendingRoute() -> SystemNavigationRequest? {
-        defaults.data(forKey: pendingRouteKey)
-            .flatMap { try? JSONDecoder().decode(SystemNavigationRequest.self, from: $0) }
+        guard let data = defaults.data(forKey: pendingRouteKey),
+              let request = try? JSONDecoder().decode(SystemNavigationRequest.self, from: data),
+              request.hasValidPayload else {
+            defaults.removeObject(forKey: pendingRouteKey)
+            return nil
+        }
+        return request
     }
 
     static func clearPendingRoute(id: UUID) {
@@ -87,6 +94,9 @@ struct SystemSeriesSummary: Codable, Hashable, Sendable, Identifiable {
 
     var id: String { "\(serverID):series:\(seriesID)" }
     var coverURL: URL { TsundokuSharedStore.coverURL(for: id) }
+    var hasValidNavigationIdentity: Bool {
+        UUID(uuidString: serverID) != nil && !seriesID.isEmpty
+    }
 }
 
 struct SystemResumeItem: Codable, Hashable, Sendable, Identifiable {
@@ -107,7 +117,12 @@ struct SystemResumeItem: Codable, Hashable, Sendable, Identifiable {
         return min(1, max(0, Double(page) / Double(pageCount)))
     }
 
+    var hasValidNavigationIdentity: Bool {
+        UUID(uuidString: serverID) != nil && !seriesID.isEmpty && !bookID.isEmpty
+    }
+
     var resumeURL: URL {
+        guard hasValidNavigationIdentity else { return TsundokuSharedStore.widgetRefreshURL }
         var components = URLComponents()
         components.scheme = "tsundoku"
         components.host = "read"
@@ -169,6 +184,15 @@ struct TsundokuSystemSnapshot: Codable, Equatable, Sendable {
         statistics: .zero,
         generatedAt: .distantPast
     )
+
+    var validatedForSystemUse: Self {
+        Self(
+            series: series.filter(\.hasValidNavigationIdentity),
+            recentItems: recentItems.filter(\.hasValidNavigationIdentity),
+            statistics: statistics,
+            generatedAt: generatedAt
+        )
+    }
 }
 
 struct SystemNavigationRequest: Codable, Equatable, Sendable, Identifiable {
@@ -215,6 +239,17 @@ struct SystemNavigationRequest: Codable, Equatable, Sendable, Identifiable {
         Self(id: UUID(), kind: .search, serverID: nil, seriesID: nil, bookID: nil, query: query)
     }
 
+    var hasValidPayload: Bool {
+        switch kind {
+        case .series:
+            guard let serverID, UUID(uuidString: serverID) != nil,
+                  let seriesID, !seriesID.isEmpty else { return false }
+            return true
+        case .search:
+            return query != nil
+        }
+    }
+
     init?(url: URL) {
         guard url.scheme?.caseInsensitiveCompare("tsundoku") == .orderedSame else { return nil }
         let values = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
@@ -223,8 +258,10 @@ struct SystemNavigationRequest: Codable, Equatable, Sendable, Identifiable {
         }
         switch url.host {
         case "read", "series":
-            guard let serverID = value("server"), let seriesID = value("series") else { return nil }
-            self = .series(serverID: serverID, seriesID: seriesID, bookID: value("book"))
+            guard let serverID = value("server"), UUID(uuidString: serverID) != nil,
+                  let seriesID = value("series"), !seriesID.isEmpty else { return nil }
+            let bookID = value("book").flatMap { $0.isEmpty ? nil : $0 }
+            self = .series(serverID: serverID, seriesID: seriesID, bookID: bookID)
         case "search":
             guard let query = value("query") else { return nil }
             self = .search(query)

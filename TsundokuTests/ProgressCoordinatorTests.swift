@@ -63,6 +63,29 @@ struct ProgressCoordinatorTests {
         #expect(coordinator.pendingCheckpoint(for: book)?.page == 25)
     }
 
+    @Test("Cross-book reading keeps independent durable checkpoints")
+    func crossBookCheckpointsRemainIndependent() throws {
+        let container = try AppModelContainer.make(inMemory: true)
+        let coordinator = ProgressCoordinator(modelContainer: container)
+        let serverID = ServerID(UUID(uuidString: "55555555-5555-5555-5555-555555555555")!)
+        let outgoingBook = BookKey(serverID: serverID, remoteID: "chapter-1")
+        let incomingBook = BookKey(serverID: serverID, remoteID: "chapter-2")
+
+        coordinator.recordOffline(
+            ReadingCheckpoint(book: outgoingBook, zeroBasedPage: 19, pageCount: 20)
+        )
+        coordinator.recordOffline(
+            ReadingCheckpoint(book: incomingBook, zeroBasedPage: 2, pageCount: 24)
+        )
+
+        let outgoing = try #require(coordinator.pendingCheckpoint(for: outgoingBook))
+        let incoming = try #require(coordinator.pendingCheckpoint(for: incomingBook))
+        #expect(outgoing.page == 20)
+        #expect(outgoing.completed)
+        #expect(incoming.page == 3)
+        #expect(!incoming.completed)
+    }
+
     @Test("Progress retries use bounded exponential backoff")
     func retryBackoffIsBounded() {
         #expect(ProgressRetryPolicy.delay(attempts: 0) == 5)

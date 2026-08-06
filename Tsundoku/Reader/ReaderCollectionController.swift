@@ -15,8 +15,11 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     private var preloadSchedulingState = ReaderPreloadSchedulingState()
     private var lastPreloadedDisplayIndex: Int?
     private var hasPositionedInitially = false
+    private var boundaryRequestState = ReaderBoundaryRequestState()
+    private var boundaryTask: Task<Void, Never>?
     var onPageChanged: ((Int) -> Void)?
     var onPageSettled: ((Int) -> Void)?
+    var onBoundaryReached: ((Bool) async -> Bool)?
     var onToggleChrome: (() -> Void)?
 
     init(
@@ -79,7 +82,10 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
         preload(aroundDisplayIndex: index)
     }
 
-    deinit { preloadTask?.cancel() }
+    deinit {
+        preloadTask?.cancel()
+        boundaryTask?.cancel()
+    }
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
@@ -129,6 +135,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     override func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard hasPositionedInitially else { return }
         reportVisiblePage(settled: false)
+        requestAdjacentBookIfOverscrolling(scrollView)
     }
 
     override func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
@@ -261,13 +268,84 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
         }
     }
 
-    @objc private func nextUnit() { moveUnit(by: preferences.mode == .pagedRightToLeft ? -1 : 1) }
-    @objc private func previousUnit() { moveUnit(by: preferences.mode == .pagedRightToLeft ? 1 : -1) }
+    @objc private func nextUnit() { moveUnit(by: preferences.mode == .pagedRightToLeft ? -1 : 1, next: true) }
+    @objc private func previousUnit() { moveUnit(by: preferences.mode == .pagedRightToLeft ? 1 : -1, next: false) }
 
-    private func moveUnit(by delta: Int) {
+    private func moveUnit(by delta: Int, next: Bool) {
         let current = collectionView.indexPathsForVisibleItems.sorted().first?.item ?? 0
-        let destination = min(max(0, current + delta), max(0, units.count - 1))
+        let proposed = current + delta
+        guard units.indices.contains(proposed) else {
+            requestAdjacentBook(next: next)
+            return
+        }
+        let destination = proposed
         collectionView.scrollToItem(at: IndexPath(item: destination, section: 0), at: preferences.mode == .verticalContinuous ? .top : .centeredHorizontally, animated: true)
+    }
+
+    private func requestAdjacentBookIfOverscrolling(_ scrollView: UIScrollView) {
+        guard scrollView.isDragging else { return }
+        let vertical = preferences.mode == .verticalContinuous
+        let offset = vertical ? scrollView.contentOffset.y : scrollView.contentOffset.x
+        let viewportLength = vertical ? scrollView.bounds.height : scrollView.bounds.width
+        let contentLength = vertical ? scrollView.contentSize.height : scrollView.contentSize.width
+        let leadingInset = vertical ? scrollView.adjustedContentInset.top : scrollView.adjustedContentInset.left
+        let trailingInset = vertical ? scrollView.adjustedContentInset.bottom : scrollView.adjustedContentInset.right
+        let minimumOffset = -leadingInset
+        let maximumOffset = max(minimumOffset, contentLength - viewportLength + trailingInset)
+        guard let next = ReaderBoundaryNavigation.requestedNext(
+            mode: preferences.mode,
+            offset: offset,
+            minimumOffset: minimumOffset,
+            maximumOffset: maximumOffset
+        ) else { return }
+        requestAdjacentBook(next: next)
+    }
+
+    private func requestAdjacentBook(next: Bool) {
+        guard let onBoundaryReached, boundaryRequestState.begin() else { return }
+        boundaryTask = Task { [weak self] in
+            let moved = await onBoundaryReached(next)
+            guard !Task.isCancelled else { return }
+            self?.boundaryTask = nil
+            // A successful request replaces this controller. Keep its latch set
+            // until deinit so the same rubber-band gesture cannot advance twice
+            // while SwiftUI installs the incoming book.
+            if !moved { self?.boundaryRequestState.finish() }
+        }
+    }
+}
+
+enum ReaderBoundaryNavigation {
+    static let overscrollThreshold: CGFloat = 36
+
+    static func requestedNext(
+        mode: ReaderMode,
+        offset: CGFloat,
+        minimumOffset: CGFloat,
+        maximumOffset: CGFloat,
+        threshold: CGFloat = overscrollThreshold
+    ) -> Bool? {
+        if offset <= minimumOffset - threshold {
+            return mode == .pagedRightToLeft
+        }
+        if offset >= maximumOffset + threshold {
+            return mode != .pagedRightToLeft
+        }
+        return nil
+    }
+}
+
+struct ReaderBoundaryRequestState {
+    private(set) var isPending = false
+
+    mutating func begin() -> Bool {
+        guard !isPending else { return false }
+        isPending = true
+        return true
+    }
+
+    mutating func finish() {
+        isPending = false
     }
 }
 
