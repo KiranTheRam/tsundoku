@@ -6,6 +6,8 @@ struct CollectionsCatalogView: View {
     @State private var values: [CatalogCollection] = []
     @State private var errorMessage: String?
     @State private var hasLoaded = false
+    @State private var loadedSource: CatalogLoadSource?
+    @State private var activeLoadID: UUID?
 
     var body: some View {
         LazyVStack(spacing: 0) {
@@ -21,7 +23,10 @@ struct CollectionsCatalogView: View {
                     .frame(minHeight: 300)
             }
             ForEach(values) { collection in
-                NavigationLink(value: collection) {
+                NavigationLink(value: CatalogCollectionRoute(
+                    collection: collection,
+                    serverID: loadedSource?.serverID
+                )) {
                     HStack(spacing: 14) {
                         Image(systemName: collection.ordered ? "rectangle.stack.badge.play" : "rectangle.stack")
                             .font(.title2).frame(width: 42, height: 56).background(.quaternary, in: .rect(cornerRadius: 9))
@@ -38,25 +43,56 @@ struct CollectionsCatalogView: View {
                 Divider().padding(.leading, 70)
             }
         }
-        .navigationDestination(for: CatalogCollection.self) { CollectionDetailView(collection: $0) }
-        .task(id: libraryID) { await load() }
+        .navigationDestination(for: CatalogCollectionRoute.self) {
+            CollectionDetailView(collection: $0.collection, serverID: $0.serverID)
+        }
+        .task(id: loadSource) { await load() }
     }
 
     private func load() async {
-        guard let client = appState.activeClient else { return }
+        let source = loadSource
+        if loadedSource?.serverID != source.serverID || loadedSource?.libraryID != source.libraryID {
+            values = []
+            errorMessage = nil
+            hasLoaded = false
+        } else if values.isEmpty {
+            errorMessage = nil
+            hasLoaded = false
+        }
+        loadedSource = source
+        let loadID = UUID()
+        activeLoadID = loadID
+        guard let serverID = source.serverID,
+              let client = appState.client(for: serverID) else {
+            return
+        }
         do {
-            values = try await client.collections(libraryID: libraryID).content
+            let fetched = try await client.collections(libraryID: libraryID).content
+            guard activeLoadID == loadID, loadSource == source else { return }
+            values = fetched
             errorMessage = nil
             hasLoaded = true
         } catch is CancellationError {
             return
-        } catch { errorMessage = error.localizedDescription }
+        } catch {
+            guard activeLoadID == loadID, loadSource == source else { return }
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private var loadSource: CatalogLoadSource {
+        CatalogLoadSource(
+            serverID: appState.activeProfile?.id,
+            clientServerID: appState.activeClient?.profile.id,
+            libraryID: libraryID
+        )
     }
 }
 
 private struct CollectionDetailView: View {
     @Environment(AppState.self) private var appState
     let collection: CatalogCollection
+    let serverID: ServerID?
     @State private var series: [Series] = []
     @State private var errorMessage: String?
     @State private var hasLoaded = false
@@ -75,18 +111,27 @@ private struct CollectionDetailView: View {
             }
         }
         .navigationTitle(collection.name)
-        .task { await load() }
+        .task(id: loadTaskID) { await load() }
     }
 
     private func load() async {
-        guard let client = appState.activeClient else { return }
+        guard let serverID, let client = appState.client(for: serverID) else { return }
         do {
-            series = try await client.collectionSeries(collectionID: collection.id).content
+            let fetched = try await client.collectionSeries(collectionID: collection.id).content
+            guard appState.activeProfile?.id == serverID else { return }
+            series = fetched
             errorMessage = nil
             hasLoaded = true
         } catch is CancellationError {
             return
-        } catch { errorMessage = error.localizedDescription }
+        } catch {
+            guard appState.activeProfile?.id == serverID else { return }
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private var loadTaskID: String {
+        "\(serverID?.description ?? "none"):\(appState.activeClient?.profile.id.description ?? "pending")"
     }
 }
 
@@ -96,6 +141,8 @@ struct ReadListsCatalogView: View {
     @State private var values: [CatalogReadingList] = []
     @State private var errorMessage: String?
     @State private var hasLoaded = false
+    @State private var loadedSource: CatalogLoadSource?
+    @State private var activeLoadID: UUID?
 
     var body: some View {
         LazyVStack(spacing: 0) {
@@ -111,7 +158,10 @@ struct ReadListsCatalogView: View {
                     .frame(minHeight: 300)
             }
             ForEach(values) { readList in
-                NavigationLink(value: readList) {
+                NavigationLink(value: CatalogReadListRoute(
+                    readList: readList,
+                    serverID: loadedSource?.serverID
+                )) {
                     HStack(spacing: 14) {
                         Image(systemName: "list.bullet.rectangle").font(.title2).frame(width: 42, height: 56).background(.quaternary, in: .rect(cornerRadius: 9))
                         VStack(alignment: .leading) {
@@ -128,25 +178,56 @@ struct ReadListsCatalogView: View {
                 Divider().padding(.leading, 70)
             }
         }
-        .navigationDestination(for: CatalogReadingList.self) { ReadListDetailView(readList: $0) }
-        .task(id: libraryID) { await load() }
+        .navigationDestination(for: CatalogReadListRoute.self) {
+            ReadListDetailView(readList: $0.readList, serverID: $0.serverID)
+        }
+        .task(id: loadSource) { await load() }
     }
 
     private func load() async {
-        guard let client = appState.activeClient else { return }
+        let source = loadSource
+        if loadedSource?.serverID != source.serverID || loadedSource?.libraryID != source.libraryID {
+            values = []
+            errorMessage = nil
+            hasLoaded = false
+        } else if values.isEmpty {
+            errorMessage = nil
+            hasLoaded = false
+        }
+        loadedSource = source
+        let loadID = UUID()
+        activeLoadID = loadID
+        guard let serverID = source.serverID,
+              let client = appState.client(for: serverID) else {
+            return
+        }
         do {
-            values = try await client.readLists(libraryID: libraryID).content
+            let fetched = try await client.readLists(libraryID: libraryID).content
+            guard activeLoadID == loadID, loadSource == source else { return }
+            values = fetched
             errorMessage = nil
             hasLoaded = true
         } catch is CancellationError {
             return
-        } catch { errorMessage = error.localizedDescription }
+        } catch {
+            guard activeLoadID == loadID, loadSource == source else { return }
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private var loadSource: CatalogLoadSource {
+        CatalogLoadSource(
+            serverID: appState.activeProfile?.id,
+            clientServerID: appState.activeClient?.profile.id,
+            libraryID: libraryID
+        )
     }
 }
 
 private struct ReadListDetailView: View {
     @Environment(AppState.self) private var appState
     let readList: CatalogReadingList
+    let serverID: ServerID?
     @State private var books: [Book] = []
     @State private var selection: Book?
     @State private var errorMessage: String?
@@ -173,7 +254,7 @@ private struct ReadListDetailView: View {
             }
         }
         .navigationTitle(readList.name)
-        .task { await reloadBooks() }
+        .task(id: loadTaskID) { await reloadBooks() }
         .fullScreenCover(item: $selection, onDismiss: {
             Task { await reloadBooks() }
         }) { book in
@@ -191,12 +272,37 @@ private struct ReadListDetailView: View {
     }
 
     private func reloadBooks() async {
-        guard let client = appState.activeClient else { return }
+        guard let serverID, let client = appState.client(for: serverID) else { return }
         do {
-            books = try await client.readListBooks(readListID: readList.id).content
+            let fetched = try await client.readListBooks(readListID: readList.id).content
+            guard appState.activeProfile?.id == serverID else { return }
+            books = fetched
             errorMessage = nil
         } catch is CancellationError {
             return
-        } catch { errorMessage = error.localizedDescription }
+        } catch {
+            guard appState.activeProfile?.id == serverID else { return }
+            errorMessage = error.localizedDescription
+        }
     }
+
+    private var loadTaskID: String {
+        "\(serverID?.description ?? "none"):\(appState.activeClient?.profile.id.description ?? "pending")"
+    }
+}
+
+private struct CatalogLoadSource: Hashable {
+    let serverID: ServerID?
+    let clientServerID: ServerID?
+    let libraryID: String?
+}
+
+private struct CatalogCollectionRoute: Hashable {
+    let collection: CatalogCollection
+    let serverID: ServerID?
+}
+
+private struct CatalogReadListRoute: Hashable {
+    let readList: CatalogReadingList
+    let serverID: ServerID?
 }

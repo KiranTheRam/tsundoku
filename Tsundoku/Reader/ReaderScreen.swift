@@ -577,8 +577,7 @@ struct ReaderScreen: View {
     }
 
     private var matchingClient: ServerClient? {
-        guard appState.activeClient?.profile.id == book.key.serverID else { return nil }
-        return appState.activeClient
+        appState.client(for: book.key.serverID)
     }
 
     private var isCurrentPageBookmarked: Bool {

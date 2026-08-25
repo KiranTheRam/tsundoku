@@ -38,10 +38,21 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-08-24.
+- Snapshot date: 2026-08-25.
 - Marketing version: `1.0`.
 - Current build number: `65` in both `project.yml` and the checked-in Xcode
   project.
+- A post-build-65 code review is locally complete and intentionally has not
+  been uploaded to TestFlight. It rejects content operations when a retained
+  navigation item belongs to another server, prevents superseded Home,
+  Library, Search, collection, readlist, and series-detail loads from replacing
+  current state, batches SwiftData catalog upserts, and coalesces reader-driven
+  widget, Spotlight, App Shortcut, and synchronizable Keychain work. Poster
+  downloads now throttle widget reloads, EPUB resources that differ only by a
+  stripped credential no longer create duplicate-key crashes, and pending
+  cross-device mirrors flush when the app backgrounds. The marketing version
+  and build number remain `1.0` (`65`) until the user completes TestFlight
+  readiness testing.
 - Build 65 fixes EPUB progress that appeared to sync successfully but resumed
   at the locator from the start of the prior reading session. Kavita represents
   an EPUB checkpoint with both a section number and an XPath inside that
@@ -346,6 +357,14 @@ Important UX preferences established through testing:
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
+- The post-build-65 review suite passed 158, failed 0, and skipped one
+  credential-gated live test under stable Xcode 26.6 on the iOS 26.5 iPhone 17
+  Pro simulator. Focused EPUB, provider-ownership, and system-integration
+  coverage passed 34 of 34 tests. A fresh generic Release simulator build and
+  static analyzer run completed with no diagnostics. A signed Debug build
+  launched successfully and read-only smoke testing rendered cached Home
+  content, live Library series and collections, collection details, and live
+  Search results without changing provider progress.
 - Build 65's full suite passed 154, failed 0, and skipped one credential-gated
   live test under stable Xcode 26.6 on an iOS 26.5 iPhone 17 Pro simulator. The
   focused EPUB, Kavita, checkpoint, and merge suite passed 54 of 54 tests. A
@@ -451,6 +470,9 @@ Important UX preferences established through testing:
   `forgejo` and points to `https://forgejo.ram-home.org/kiran/tsundoku.git` on
   branch `main`. The separate `origin` remote points to GitHub; do not use a
   Forgejo token with it.
+- The annotated Forgejo rollback tag
+  `checkpoint/pre-code-review-2026-08-25-build-65` resolves to pre-review commit
+  `0f7300e28d948df7e1c96ddfc8c976b720a919bb`.
 - `project.yml` is the project source of truth; the generated
   `Tsundoku.xcodeproj` is also checked in for convenience. Legacy bundle,
   CloudKit, Keychain, background-session/task, and OAuth identifiers retain

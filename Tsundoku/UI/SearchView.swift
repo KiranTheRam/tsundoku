@@ -9,6 +9,7 @@ struct SearchView: View {
     @State private var isSearching = false
     @State private var isSearchPresented = false
     @State private var errorMessage: String?
+    @State private var activeSearchID: UUID?
     @FocusState private var isSearchFocused: Bool
 
     init(activationID: Int = 0, requestedQuery: String? = nil) {
@@ -48,24 +49,68 @@ struct SearchView: View {
             isSearchPresented = true
             isSearchFocused = true
         }
-        .task(id: query) {
-            guard !query.isEmpty else { results = []; errorMessage = nil; return }
+        .task(id: searchTaskID) {
+            guard !query.isEmpty, appState.activeClient != nil else {
+                resetSearch()
+                return
+            }
+            activeSearchID = nil
+            isSearching = true
+            errorMessage = nil
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
             await search()
         }
     }
 
+    private var searchTaskID: String {
+        let profileID = appState.activeProfile?.id.description ?? "none"
+        let clientID = appState.activeClient?.profile.id.description ?? "pending"
+        return "\(profileID):\(clientID):\(query)"
+    }
+
     private func search() async {
-        guard let client = appState.activeClient else { return }
+        guard let serverID = appState.activeProfile?.id,
+              let client = appState.client(for: serverID) else {
+            resetSearch()
+            return
+        }
+        let searchQuery = query
+        let searchID = UUID()
+        activeSearchID = searchID
         isSearching = true
         errorMessage = nil
+        defer {
+            if activeSearchID == searchID {
+                activeSearchID = nil
+                isSearching = false
+            }
+        }
         do {
-            results = try await client.series(pageSize: 100, search: query).content
-            appState.cacheSeriesForSystemIntegration(results)
+            let fetched = try await client.series(pageSize: 100, search: searchQuery).content
+            guard activeSearchID == searchID,
+                  query == searchQuery,
+                  appState.activeProfile?.id == serverID else {
+                return
+            }
+            results = fetched
+            appState.cacheSeriesForSystemIntegration(fetched)
         }
         catch is CancellationError { return }
-        catch { errorMessage = error.localizedDescription }
+        catch {
+            guard activeSearchID == searchID,
+                  query == searchQuery,
+                  appState.activeProfile?.id == serverID else {
+                return
+            }
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func resetSearch() {
+        activeSearchID = nil
+        results = []
         isSearching = false
+        errorMessage = nil
     }
 }

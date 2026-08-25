@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 @testable import Tsundoku
 
@@ -202,5 +203,95 @@ struct SystemIntegrationTests {
         #expect(ranks.count == 2)
         #expect(ranks["server:series:we-never-learn"] == 0)
         #expect(ranks["server:series:akira"] == 1)
+    }
+
+    @Test("Widget snapshots recover a stale server ID only from a unique catalog match")
+    func snapshotRecoversUniqueServerMatch() {
+        let configuredServerID = UUID().uuidString
+        let staleServerID = UUID().uuidString
+        let activity = HomeBookActivity(
+            serverID: staleServerID,
+            seriesID: "series",
+            bookID: "book",
+            seriesTitle: "Series",
+            bookTitle: "Volume 1",
+            page: 8,
+            pageCount: 100,
+            readAt: .now
+        )
+
+        let snapshot = SystemSnapshotPolicy.makeSnapshot(
+            catalogSeries: [
+                SystemSeriesSummary(
+                    serverID: configuredServerID,
+                    seriesID: "series",
+                    title: "Series"
+                )
+            ],
+            recentActivities: [activity],
+            statistics: .zero
+        )
+
+        #expect(snapshot.recentItems.first?.serverID == configuredServerID)
+        #expect(snapshot.series.filter { $0.seriesID == "series" }.count == 1)
+
+        let otherConfiguredServerID = UUID().uuidString
+        let ambiguous = SystemSnapshotPolicy.makeSnapshot(
+            catalogSeries: [
+                SystemSeriesSummary(
+                    serverID: configuredServerID,
+                    seriesID: "series",
+                    title: "First Copy"
+                ),
+                SystemSeriesSummary(
+                    serverID: otherConfiguredServerID,
+                    seriesID: "series",
+                    title: "Second Copy"
+                )
+            ],
+            recentActivities: [activity],
+            statistics: .zero
+        )
+        #expect(ambiguous.recentItems.first?.serverID == staleServerID)
+    }
+
+    @MainActor
+    @Test("Catalog cache batches inserts and updates without duplicating series")
+    func catalogCacheBatchUpsert() throws {
+        let suiteName = "SystemCatalogCacheTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let container = try AppModelContainer.make(inMemory: true)
+        let state = AppState(modelContainer: container, defaults: defaults)
+        let serverID = ServerID()
+        let first = series(id: "first", title: "First", serverID: serverID)
+        let second = series(id: "second", title: "Second", serverID: serverID)
+
+        state.cacheSeriesForSystemIntegration([first, second])
+        state.cacheSeriesForSystemIntegration([
+            series(id: "first", title: "Renamed First", serverID: serverID)
+        ])
+
+        let records = try container.mainContext.fetch(FetchDescriptor<CachedSeriesRecord>())
+        #expect(records.count == 2)
+        #expect(records.first(where: { $0.remoteID == "first" })?.title == "Renamed First")
+        #expect(records.first(where: { $0.remoteID == "second" })?.title == "Second")
+    }
+
+    private func series(id: String, title: String, serverID: ServerID) -> Series {
+        Series(
+            key: SeriesKey(serverID: serverID, remoteID: id),
+            libraryID: "library",
+            title: title,
+            summary: "",
+            status: "",
+            readingDirection: "LEFT_TO_RIGHT",
+            genres: [],
+            tags: [],
+            booksCount: 1,
+            booksReadCount: 0,
+            booksInProgressCount: 0,
+            lastModified: nil
+        )
     }
 }

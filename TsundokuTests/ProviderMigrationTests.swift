@@ -62,9 +62,80 @@ final class ProviderMigrationTests: XCTestCase {
         XCTAssertNil(decoded.epubLocator)
     }
 
+    func testServerFacadeRejectsItemsOwnedByAnotherServer() async throws {
+        let activeServerID = ServerID()
+        let activeProfile = ServerProfile(
+            id: activeServerID,
+            name: "Active",
+            baseURL: try XCTUnwrap(URL(string: "https://example.com")),
+            userID: "user",
+            username: "reader",
+            isActive: true,
+            kind: .komga
+        )
+        let client = ServerClient(
+            komga: KomgaClient(profile: activeProfile, apiKey: "unused"),
+            profile: activeProfile
+        )
+        let foreignServerID = ServerID()
+        let foreignSeries = Series(
+            key: SeriesKey(serverID: foreignServerID, remoteID: "series"),
+            libraryID: "library",
+            title: "Foreign Series",
+            summary: "",
+            status: "",
+            readingDirection: "LEFT_TO_RIGHT",
+            genres: [],
+            tags: [],
+            booksCount: 1,
+            booksReadCount: 0,
+            booksInProgressCount: 0,
+            lastModified: nil
+        )
+        let foreignBook = Book(
+            key: BookKey(serverID: foreignServerID, remoteID: "book"),
+            seriesKey: foreignSeries.key,
+            title: "Foreign Book",
+            number: "1",
+            numberSort: 1,
+            sizeBytes: 0,
+            fileHash: "hash",
+            mediaType: "application/zip",
+            pageCount: 10,
+            readPage: nil,
+            completed: false,
+            readProgressModifiedAt: nil,
+            lastModified: nil
+        )
+
+        await assertMismatchedServer { try await client.markRead(book: foreignBook) }
+        await assertMismatchedServer { try await client.markUnread(book: foreignBook) }
+        await assertMismatchedServer {
+            try await client.markProgress(book: foreignBook, position: 3)
+        }
+        await assertMismatchedServer {
+            _ = try await client.pageRequest(book: foreignBook, zeroBasedPage: 0)
+        }
+        await assertMismatchedServer {
+            _ = try await client.posterData(for: foreignSeries)
+        }
+        await assertMismatchedServer {
+            try await client.setReadStatus(series: foreignSeries, read: true)
+        }
+    }
+
     private func removing(keys: [String], from data: Data) throws -> Data {
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         keys.forEach { object.removeValue(forKey: $0) }
         return try JSONSerialization.data(withJSONObject: object)
+    }
+
+    private func assertMismatchedServer(_ operation: () async throws -> Void) async {
+        do {
+            try await operation()
+            XCTFail("Expected the server ownership check to reject the request")
+        } catch {
+            XCTAssertEqual(error as? ServerClientError, .mismatchedServer)
+        }
     }
 }

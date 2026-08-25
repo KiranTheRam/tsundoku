@@ -24,7 +24,7 @@ struct HomeView: View {
                         title: "Continue Reading",
                         symbol: "play.circle.fill",
                         series: continueReading,
-                        resumeBookID: preferredResumeBookID
+                        resumeBookIDs: preferredResumeBookIDs
                     )
                 }
 
@@ -88,7 +88,8 @@ struct HomeView: View {
         Label(title, systemImage: symbol).displayHeader().padding(.horizontal)
     }
 
-    private func preferredResumeBookID(for series: Series) -> String? {
+    private var preferredResumeBookIDs: [String: String] {
+        guard let serverID = appState.activeProfile?.id.description else { return [:] }
         let localHistory = history.map {
             HomeBookActivity(
                 serverID: $0.serverID,
@@ -101,9 +102,8 @@ struct HomeView: View {
                 readAt: $0.readAt
             )
         }
-        return HomeSyncPolicy.preferredResumeBookID(
-            serverID: series.key.serverID.description,
-            seriesID: series.key.remoteID,
+        return HomeSyncPolicy.preferredResumeBookIDs(
+            serverID: serverID,
             from: appState.recentBookActivities + localHistory
         )
     }
@@ -130,24 +130,32 @@ struct HomeView: View {
     }
 
     private func loadRecentlyUpdated() async {
-        let libraryID = appState.activeProfile.flatMap { appState.defaultLibraryID(for: $0.id) }
+        guard let serverID = appState.activeProfile?.id else {
+            recentlyUpdated = []
+            isLoadingUpdates = false
+            updateError = nil
+            return
+        }
+        let libraryID = appState.defaultLibraryID(for: serverID)
         let cached = cachedSeries(libraryID: libraryID).sorted {
             ($0.lastModified ?? .distantPast) > ($1.lastModified ?? .distantPast)
         }.prefix(24).map { $0 }
         recentlyUpdated = cached
         isLoadingUpdates = cached.isEmpty
         updateError = nil
-        guard let client = appState.activeClient else { return }
+        guard let client = appState.client(for: serverID) else { return }
         do {
             let values = try await client.updatedSeries(pageSize: 24, libraryID: libraryID).content
+            guard !Task.isCancelled, appState.activeProfile?.id == serverID else { return }
             recentlyUpdated = values
             cache(values)
         } catch is CancellationError {
             return
         } catch {
+            guard appState.activeProfile?.id == serverID else { return }
             if recentlyUpdated.isEmpty { updateError = error.localizedDescription }
         }
-        isLoadingUpdates = false
+        if appState.activeProfile?.id == serverID { isLoadingUpdates = false }
     }
 
     private func refreshFromServer() async {
@@ -174,7 +182,7 @@ struct HomeView: View {
             uniquingKeysWith: { first, _ in first }
         )
         pinnedSeries = keys.compactMap { resolved[$0] }
-        guard let client = appState.activeClient else { return }
+        guard let client = appState.client(for: activeServer) else { return }
         let fetched = await withTaskGroup(of: (Int, Series?).self, returning: [(Int, Series)].self) { group in
             for (index, key) in keys.enumerated() {
                 group.addTask {
@@ -188,17 +196,18 @@ struct HomeView: View {
             }
             return values.sorted { $0.0 < $1.0 }
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, appState.activeProfile?.id == activeServer else { return }
         for (_, series) in fetched { resolved[series.key] = series }
         pinnedSeries = keys.compactMap { resolved[$0] }
         cache(fetched.map(\.1))
     }
 
     private func loadContinueReading() async {
-        guard let activeServer = appState.activeProfile?.id.description else {
+        guard let activeServerID = appState.activeProfile?.id else {
             continueReading = []
             return
         }
+        let activeServer = activeServerID.description
         appState.refreshContinueReadingActivities()
         let localActivities = history
             .filter { $0.serverID == activeServer }
@@ -235,7 +244,7 @@ struct HomeView: View {
             providerActive: cachedProvider
         )
 
-        guard let client = appState.activeClient else { return }
+        guard let client = appState.client(for: activeServerID) else { return }
         async let providerPage = try? client.inProgressSeries(pageSize: 20)
         let fetchedLocal = await withTaskGroup(of: (Int, Series?).self, returning: [Series].self) { group in
             for (index, id) in ids.enumerated() {
@@ -251,7 +260,7 @@ struct HomeView: View {
             return values.sorted { $0.0 < $1.0 }.map(\.1)
         }
         let fetchedProvider = await providerPage?.content.filter { $0.booksInProgressCount > 0 } ?? []
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, appState.activeProfile?.id == activeServerID else { return }
         let removedLocalSeries = appState.reconcileFinishedResumeActivities(
             with: fetchedLocal,
             preservingRecentActivityFor: HomeSyncPolicy.providerProgressReconciliationGracePeriod
@@ -289,20 +298,20 @@ private struct HomeSeriesRail: View {
     let symbol: String
     let series: [Series]
     let onUnpin: ((Series) -> Void)?
-    let resumeBookID: ((Series) -> String?)?
+    let resumeBookIDs: [String: String]?
 
     init(
         title: String,
         symbol: String,
         series: [Series],
         onUnpin: ((Series) -> Void)? = nil,
-        resumeBookID: ((Series) -> String?)? = nil
+        resumeBookIDs: [String: String]? = nil
     ) {
         self.title = title
         self.symbol = symbol
         self.series = series
         self.onUnpin = onUnpin
-        self.resumeBookID = resumeBookID
+        self.resumeBookIDs = resumeBookIDs
     }
 
     var body: some View {
@@ -321,14 +330,14 @@ private struct HomeSeriesRail: View {
                             }
                         }
 
-                        if let resumeBookID {
+                        if let resumeBookIDs {
                             VStack {
                                 Spacer(minLength: 0)
                                 HStack {
                                     Spacer(minLength: 0)
                                     NavigationLink(value: HomeResumeDestination(
                                         series: item,
-                                        preferredBookID: resumeBookID(item)
+                                        preferredBookID: resumeBookIDs[item.key.remoteID]
                                     )) {
                                         Image(systemName: "play.fill")
                                             .font(.body.weight(.bold))

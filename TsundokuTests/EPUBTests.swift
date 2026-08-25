@@ -26,6 +26,27 @@ final class EPUBTests: XCTestCase {
         XCTAssertEqual(components.queryItems?.first(where: { $0.name == "file" })?.value, "Images/cover.jpg")
     }
 
+    func testResourceRewritingCoalescesReferencesThatOnlyDifferByCredentials() throws {
+        let fragment = """
+        <img src="https://kavita.example.com/api/Book/5/book-resources?apiKey=first&file=Images%2Fcover.jpg">
+        <img src="https://kavita.example.com/api/Book/5/book-resources?apiKey=second&file=Images%2Fcover.jpg">
+        """
+
+        let prepared = EPUBDocumentBuilder.prepare(
+            fragment: fragment,
+            preferences: EPUBReaderPreferences(),
+            baseURL: try XCTUnwrap(URL(string: "https://kavita.example.com"))
+        )
+
+        XCTAssertEqual(prepared.resources.count, 1)
+        XCTAssertFalse(prepared.html.contains("first"))
+        XCTAssertFalse(prepared.html.contains("second"))
+        XCTAssertEqual(
+            prepared.html.components(separatedBy: "tsundoku-resource://remote/").count - 1,
+            2
+        )
+    }
+
     func testPagedLayoutOwnsViewportGeometryDespitePublisherCSS() throws {
         let fragment = """
         <style>body{width:61px;padding:33px}.book-content{width:72px;padding:19px}</style>

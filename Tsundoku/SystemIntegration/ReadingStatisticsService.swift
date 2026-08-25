@@ -73,23 +73,110 @@ enum ReadingStatisticsPolicy {
     }
 }
 
+enum SystemSnapshotPolicy {
+    static func makeSnapshot(
+        catalogSeries: [SystemSeriesSummary],
+        recentActivities: [HomeBookActivity],
+        statistics: ReadingStatistics,
+        generatedAt: Date = .now
+    ) -> TsundokuSystemSnapshot {
+        var seriesByID: [String: SystemSeriesSummary] = [:]
+        for summary in catalogSeries { seriesByID[summary.id] = summary }
+        let catalogByRemoteID = Dictionary(grouping: catalogSeries, by: \.seriesID)
+
+        let normalizedActivities = recentActivities.map { activity in
+            let directID = "\(activity.serverID):series:\(activity.seriesID)"
+            let matchingServerIDs = Set(
+                catalogByRemoteID[activity.seriesID, default: []].map(\.serverID)
+            )
+            let uniqueLocalServerID = matchingServerIDs.count == 1 ? matchingServerIDs.first : nil
+            return HomeBookActivity(
+                serverID: seriesByID[directID] == nil
+                    ? uniqueLocalServerID ?? activity.serverID
+                    : activity.serverID,
+                seriesID: activity.seriesID,
+                bookID: activity.bookID,
+                seriesTitle: activity.seriesTitle,
+                bookTitle: activity.bookTitle,
+                page: activity.page,
+                pageCount: activity.pageCount,
+                readAt: activity.readAt
+            )
+        }
+        let mergedActivities = HomeSyncPolicy.mergeBookActivities([], normalizedActivities)
+        for activity in mergedActivities where seriesByID["\(activity.serverID):series:\(activity.seriesID)"] == nil {
+            let summary = SystemSeriesSummary(
+                serverID: activity.serverID,
+                seriesID: activity.seriesID,
+                title: activity.seriesTitle
+            )
+            seriesByID[summary.id] = summary
+        }
+        let recentItems = mergedActivities
+            .filter { $0.pageCount <= 0 || $0.page < $0.pageCount }
+            .prefix(8)
+            .map {
+                SystemResumeItem(
+                    serverID: $0.serverID,
+                    seriesID: $0.seriesID,
+                    bookID: $0.bookID,
+                    seriesTitle: $0.seriesTitle,
+                    bookTitle: $0.bookTitle,
+                    page: $0.page,
+                    pageCount: $0.pageCount,
+                    readAt: $0.readAt
+                )
+            }
+        return TsundokuSystemSnapshot(
+            series: seriesByID.values.sorted(by: seriesSort),
+            recentItems: recentItems,
+            statistics: statistics,
+            generatedAt: generatedAt
+        )
+    }
+
+    static func seriesSort(_ lhs: SystemSeriesSummary, _ rhs: SystemSeriesSummary) -> Bool {
+        let titleOrder = lhs.title.localizedStandardCompare(rhs.title)
+        if titleOrder != .orderedSame { return titleOrder == .orderedAscending }
+        return lhs.id < rhs.id
+    }
+}
+
 extension AppState {
     func cacheSeriesForSystemIntegration(_ values: [Series]) {
+        guard !values.isEmpty else { return }
         let context = modelContainer.mainContext
+        let records = (try? context.fetch(FetchDescriptor<CachedSeriesRecord>())) ?? []
+        var recordsByID = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var changedSystemSeries = false
+        let cachedAt = Date.now
+
         for series in values {
-            let id = series.id
-            let descriptor = FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate { $0.id == id })
-            if let record = try? context.fetch(descriptor).first {
-                record.payload = (try? JSONEncoder().encode(series)) ?? record.payload
+            guard let payload = try? JSONEncoder().encode(series) else { continue }
+            if let record = recordsByID[series.id] {
+                changedSystemSeries = changedSystemSeries ||
+                    record.serverID != series.key.serverID.description ||
+                    record.remoteID != series.key.remoteID ||
+                    record.title != series.title
+                record.serverID = series.key.serverID.description
+                record.remoteID = series.key.remoteID
+                record.payload = payload
                 record.libraryID = series.libraryID
                 record.title = series.title
-                record.cachedAt = .now
+                record.cachedAt = cachedAt
             } else {
-                context.insert(CachedSeriesRecord(series: series))
+                let record = CachedSeriesRecord(series: series)
+                record.cachedAt = cachedAt
+                context.insert(record)
+                recordsByID[series.id] = record
+                changedSystemSeries = true
             }
         }
-        try? context.save()
-        refreshSystemIntegrationSnapshot(reindexSeries: true)
+        guard (try? context.save()) != nil else { return }
+        if changedSystemSeries {
+            hasLoadedSystemSeriesSummaries = false
+            scheduleSystemIntegrationSnapshot(reindexSeries: true)
+        }
     }
 
     func recordReadingAdvance(
@@ -137,7 +224,7 @@ extension AppState {
             calendar: calendar
         )
         scheduleReadingStatisticsMirror()
-        refreshSystemIntegrationSnapshot()
+        scheduleSystemIntegrationSnapshot()
     }
 
     func readingStatistics(
@@ -185,60 +272,48 @@ extension AppState {
 
     func refreshSystemIntegrationSnapshot(reindexSeries: Bool = false) {
         guard !Self.isRunningUnitTests else { return }
-        let context = modelContainer.mainContext
-        let records = (try? context.fetch(
-            FetchDescriptor<CachedSeriesRecord>(sortBy: [SortDescriptor(\.title)])
-        )) ?? []
-        var seriesByID = Dictionary(uniqueKeysWithValues: records.map {
-            let summary = SystemSeriesSummary(serverID: $0.serverID, seriesID: $0.remoteID, title: $0.title)
-            return (summary.id, summary)
-        })
-        let recordsByRemoteID = Dictionary(grouping: records, by: \.remoteID)
-        let normalizedActivities = recentBookActivities.map { activity in
-            let directID = "\(activity.serverID):series:\(activity.seriesID)"
-            let uniqueLocalServerID = recordsByRemoteID[activity.seriesID]
-                .flatMap { $0.count == 1 ? $0.first?.serverID : nil }
-            return HomeBookActivity(
-                serverID: seriesByID[directID] == nil ? uniqueLocalServerID ?? activity.serverID : activity.serverID,
-                seriesID: activity.seriesID,
-                bookID: activity.bookID,
-                seriesTitle: activity.seriesTitle,
-                bookTitle: activity.bookTitle,
-                page: activity.page,
-                pageCount: activity.pageCount,
-                readAt: activity.readAt
-            )
+        systemSnapshotRefreshTask?.cancel()
+        systemSnapshotRefreshTask = nil
+        let shouldReindex = reindexSeries || systemSnapshotNeedsReindex
+        systemSnapshotNeedsReindex = false
+        publishSystemIntegrationSnapshot(reindexSeries: shouldReindex)
+    }
+
+    func scheduleSystemIntegrationSnapshot(reindexSeries: Bool = false) {
+        guard !Self.isRunningUnitTests else { return }
+        systemSnapshotNeedsReindex = systemSnapshotNeedsReindex || reindexSeries
+        systemSnapshotRefreshTask?.cancel()
+        systemSnapshotRefreshTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let self else { return }
+            let shouldReindex = systemSnapshotNeedsReindex
+            systemSnapshotNeedsReindex = false
+            systemSnapshotRefreshTask = nil
+            publishSystemIntegrationSnapshot(reindexSeries: shouldReindex)
         }
-        let recentActivities = HomeSyncPolicy.mergeBookActivities([], normalizedActivities)
-        for activity in recentActivities where seriesByID["\(activity.serverID):series:\(activity.seriesID)"] == nil {
-            let summary = SystemSeriesSummary(
-                serverID: activity.serverID,
-                seriesID: activity.seriesID,
-                title: activity.seriesTitle
-            )
-            seriesByID[summary.id] = summary
-        }
-        let recent = recentActivities
-            .filter { $0.pageCount <= 0 || $0.page < $0.pageCount }
-            .map {
-                SystemResumeItem(
-                    serverID: $0.serverID,
-                    seriesID: $0.seriesID,
-                    bookID: $0.bookID,
-                    seriesTitle: $0.seriesTitle,
-                    bookTitle: $0.bookTitle,
-                    page: $0.page,
-                    pageCount: $0.pageCount,
-                    readAt: $0.readAt
+    }
+
+    private func publishSystemIntegrationSnapshot(reindexSeries: Bool) {
+        if reindexSeries || !hasLoadedSystemSeriesSummaries {
+            let records = (try? modelContainer.mainContext.fetch(
+                FetchDescriptor<CachedSeriesRecord>(sortBy: [SortDescriptor(\.title)])
+            )) ?? []
+            var summariesByID: [String: SystemSeriesSummary] = [:]
+            for record in records {
+                let summary = SystemSeriesSummary(
+                    serverID: record.serverID,
+                    seriesID: record.remoteID,
+                    title: record.title
                 )
+                summariesByID[summary.id] = summary
             }
-        let snapshot = TsundokuSystemSnapshot(
-            series: seriesByID.values.sorted {
-                $0.title.localizedStandardCompare($1.title) == .orderedAscending
-            },
-            recentItems: Array(recent.prefix(8)),
-            statistics: readingStatistics(),
-            generatedAt: .now
+            systemSeriesSummaries = summariesByID.values.sorted(by: SystemSnapshotPolicy.seriesSort)
+            hasLoadedSystemSeriesSummaries = true
+        }
+        let snapshot = SystemSnapshotPolicy.makeSnapshot(
+            catalogSeries: systemSeriesSummaries,
+            recentActivities: recentBookActivities,
+            statistics: readingStatistics()
         )
         TsundokuSharedStore.saveSnapshot(snapshot)
         TsundokuAppShortcuts.updateAppShortcutParameters()
@@ -246,16 +321,39 @@ extension AppState {
 
         if reindexSeries {
             let entities = snapshot.series.map(SeriesAppEntity.init)
-            Task {
-                try? await CSSearchableIndex.default().deleteAppEntities(ofType: SeriesAppEntity.self)
-                try? await CSSearchableIndex.default().indexAppEntities(entities)
+            systemSearchIndexTask?.cancel()
+            systemSearchIndexTask = Task {
+                do {
+                    try await CSSearchableIndex.default().deleteAppEntities(ofType: SeriesAppEntity.self)
+                    try Task.checkCancellation()
+                    try await CSSearchableIndex.default().indexAppEntities(entities)
+                } catch {
+                    // A newer catalog publication supersedes this indexing pass;
+                    // transient Spotlight failures retry on the next refresh.
+                }
             }
         }
     }
 
     private func scheduleReadingStatisticsMirror() {
         guard !Self.isRunningUnitTests else { return }
-        Task { await saveReadingStatisticsMirror() }
+        readingStatisticsMirrorTask?.cancel()
+        readingStatisticsMirrorTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let self else { return }
+            readingStatisticsMirrorTask = nil
+            await saveReadingStatisticsMirror()
+        }
+    }
+
+    func flushReadingStatisticsMirror() {
+        guard !Self.isRunningUnitTests, readingStatisticsMirrorTask != nil else { return }
+        readingStatisticsMirrorTask?.cancel()
+        readingStatisticsMirrorTask = nil
+        Task { [weak self] in
+            guard let self else { return }
+            await saveReadingStatisticsMirror()
+        }
     }
 
     private func saveReadingStatisticsMirror() async {
@@ -288,7 +386,10 @@ extension AppState {
     private func applyReadingStatisticsBuckets(_ buckets: [ReadingStatisticsBucket]) {
         let context = modelContainer.mainContext
         let records = (try? context.fetch(FetchDescriptor<PreferenceRecord>())) ?? []
-        var recordsByID = Dictionary(uniqueKeysWithValues: records.map { ($0.id, $0) })
+        var recordsByID = Dictionary(
+            records.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
         for bucket in buckets {
             let encoded = (try? JSONEncoder().encode(bucket)) ?? Data()
             if let record = recordsByID[bucket.id] {

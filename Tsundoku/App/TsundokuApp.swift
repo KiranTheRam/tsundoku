@@ -48,6 +48,11 @@ struct TsundokuApp: App {
                         if let client = appState.activeClient {
                             appState.progress.beginBackgroundFlush(client: client)
                         }
+                        // Flush coalesced reader, widget, and cross-device
+                        // state while the progress flush holds background time.
+                        appState.refreshSystemIntegrationSnapshot()
+                        appState.flushHomeStateMirror()
+                        appState.flushReadingStatisticsMirror()
                     case .inactive:
                         break
                     @unknown default:

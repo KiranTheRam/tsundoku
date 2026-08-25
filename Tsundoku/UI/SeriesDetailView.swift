@@ -15,16 +15,30 @@ struct SeriesDetailView: View {
     @State private var trackerLinkReminder: String?
     @State private var didAttemptAutomaticResume = false
     @State private var isChangingSeriesReadStatus = false
+    @State private var activeLoadID: UUID?
     private let preferredBookID: String?
     private let resumesReading: Bool
 
+    private var matchingClient: ServerClient? {
+        appState.client(for: series.key.serverID)
+    }
+
+    private var detailLoadTaskID: String {
+        "\(series.key.id):\(appState.activeClient?.profile.id.description ?? "pending")"
+    }
+
     init(series: Series, preferredBookID: String? = nil, resumesReading: Bool = false) {
         _series = State(initialValue: series)
+        let serverID = series.key.serverID.description
+        _downloadRecords = Query(filter: #Predicate<DownloadRecord> { $0.serverID == serverID })
         self.preferredBookID = preferredBookID
         self.resumesReading = resumesReading
     }
 
     var body: some View {
+        let downloadStates = downloadRecords.reduce(into: [String: DownloadState]()) {
+            $0[$1.id] = $1.state
+        }
         List {
             Section {
                 HStack(alignment: .top, spacing: 18) {
@@ -56,7 +70,7 @@ struct SeriesDetailView: View {
                 ForEach(books) { book in
                     HStack(spacing: 4) {
                         Button { selectedBook = book } label: {
-                            BookRow(book: book, downloadState: downloadState(for: book))
+                            BookRow(book: book, downloadState: downloadStates[book.id])
                         }
                         .buttonStyle(.plain)
 
@@ -103,7 +117,7 @@ struct SeriesDetailView: View {
                 .accessibilityIdentifier("series.togglePin")
 
                 Menu {
-                    if appState.activeClient?.capabilities.supportsSeriesReadStatus == true {
+                    if matchingClient?.capabilities.supportsSeriesReadStatus == true {
                         Button("Mark series read", systemImage: "checkmark.circle") {
                             Task { await setSeriesReadStatus(read: true) }
                         }
@@ -126,7 +140,7 @@ struct SeriesDetailView: View {
                     .accessibilityIdentifier("series.actions")
             }
         }
-        .task { await load() }
+        .task(id: detailLoadTaskID) { await load() }
         .fullScreenCover(item: $selectedBook, onDismiss: {
             Task { await load() }
         }) { book in
@@ -157,14 +171,26 @@ struct SeriesDetailView: View {
     }
 
     private func load() async {
+        let loadID = UUID()
+        activeLoadID = loadID
         loadCachedBooks()
-        guard let client = appState.activeClient else { return }
         isLoading = books.isEmpty
+        defer {
+            if activeLoadID == loadID { isLoading = false }
+        }
+        let seriesKey = series.key
+        guard let client = matchingClient else { return }
         do {
-            async let refreshed = client.series(id: series.key.remoteID)
-            async let page = client.books(seriesID: series.key.remoteID)
-            series = try await refreshed
-            books = SeriesBookOrdering.sorted(try await page.content)
+            async let refreshed = client.series(id: seriesKey.remoteID)
+            async let page = client.books(seriesID: seriesKey.remoteID)
+            let (refreshedSeries, refreshedPage) = try await (refreshed, page)
+            guard activeLoadID == loadID,
+                  !Task.isCancelled,
+                  appState.client(for: seriesKey.serverID) != nil else {
+                return
+            }
+            series = refreshedSeries
+            books = SeriesBookOrdering.sorted(refreshedPage.content)
             cacheBooks()
             cacheSeries()
             resumeIfRequested()
@@ -173,18 +199,20 @@ struct SeriesDetailView: View {
                 case .noAction:
                     break
                 case .needsManualConfiguration(let services):
+                    guard activeLoadID == loadID else { return }
                     let names = services.map(\.title).joined(separator: " and ")
                     trackerLinkReminder = "Tsundoku couldn't confidently match \(series.title) on \(names). Configure the tracker match now, or choose Later and use Tracker Settings whenever you're ready."
                 }
             }
+            guard activeLoadID == loadID else { return }
             await appState.trackers.syncLinkedProgress(for: series)
-            loadErrorMessage = nil
+            if activeLoadID == loadID { loadErrorMessage = nil }
         } catch is CancellationError {
             return
         } catch {
+            guard activeLoadID == loadID else { return }
             if books.isEmpty { loadErrorMessage = error.localizedDescription }
         }
-        isLoading = false
     }
 
     private func resumeIfRequested() {
@@ -203,7 +231,7 @@ struct SeriesDetailView: View {
     }
 
     private func download(_ book: Book) async {
-        guard let client = appState.activeClient else { return }
+        guard let client = appState.client(for: book.key.serverID) else { return }
         do {
             let pages = book.contentKind == .epub ? [] : try await client.pages(book: book)
             try await appState.downloads.start(
@@ -217,12 +245,8 @@ struct SeriesDetailView: View {
         } catch { errorMessage = error.localizedDescription }
     }
 
-    private func downloadState(for book: Book) -> DownloadState? {
-        downloadRecords.first { $0.id == book.id }?.state
-    }
-
     private func markRead(_ book: Book) async {
-        guard let client = appState.activeClient else { return }
+        guard let client = appState.client(for: book.key.serverID) else { return }
         if await progress.setReadStatus(book: book, read: true, client: client) {
             appState.clearReadingProgress(for: book)
             await load()
@@ -230,7 +254,7 @@ struct SeriesDetailView: View {
     }
 
     private func markUnread(_ book: Book) async {
-        guard let client = appState.activeClient else { return }
+        guard let client = appState.client(for: book.key.serverID) else { return }
         if await progress.setReadStatus(book: book, read: false, client: client) {
             appState.clearReadingProgress(for: book)
             await load()
@@ -239,7 +263,7 @@ struct SeriesDetailView: View {
 
     private func setSeriesReadStatus(read: Bool) async {
         guard !isChangingSeriesReadStatus,
-              let client = appState.activeClient,
+              let client = matchingClient,
               client.capabilities.supportsSeriesReadStatus else {
             return
         }
@@ -260,13 +284,28 @@ struct SeriesDetailView: View {
 
     private func cacheBooks() {
         let context = appState.modelContainer.mainContext
+        let serverID = series.key.serverID.description
+        let seriesID = series.key.remoteID
+        let descriptor = FetchDescriptor<CachedBookRecord>(predicate: #Predicate {
+            $0.serverID == serverID && $0.seriesID == seriesID
+        })
+        let existing = (try? context.fetch(descriptor)) ?? []
+        var recordsByID = Dictionary(existing.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let cachedAt = Date.now
         for book in books {
-            let id = book.id
-            let descriptor = FetchDescriptor<CachedBookRecord>(predicate: #Predicate { $0.id == id })
-            if let record = try? context.fetch(descriptor).first {
-                record.payload = (try? JSONEncoder().encode(book)) ?? record.payload
-                record.cachedAt = .now
-            } else { context.insert(CachedBookRecord(book: book)) }
+            guard let payload = try? JSONEncoder().encode(book) else { continue }
+            if let record = recordsByID[book.id] {
+                record.serverID = book.key.serverID.description
+                record.remoteID = book.key.remoteID
+                record.seriesID = book.seriesKey.remoteID
+                record.payload = payload
+                record.cachedAt = cachedAt
+            } else {
+                let record = CachedBookRecord(book: book)
+                record.cachedAt = cachedAt
+                context.insert(record)
+                recordsByID[book.id] = record
+            }
         }
         try? context.save()
     }

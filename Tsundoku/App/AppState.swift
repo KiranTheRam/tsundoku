@@ -48,6 +48,13 @@ final class AppState {
     @ObservationIgnored private var activationRequestID = UUID()
     @ObservationIgnored private var setupReconciliationTask: Task<Void, Never>?
     @ObservationIgnored private var homeStateMirrorTask: Task<Void, Never>?
+    @ObservationIgnored private var homeStateMirrorReplacesActivities = false
+    @ObservationIgnored var readingStatisticsMirrorTask: Task<Void, Never>?
+    @ObservationIgnored var systemSnapshotRefreshTask: Task<Void, Never>?
+    @ObservationIgnored var systemSearchIndexTask: Task<Void, Never>?
+    @ObservationIgnored var systemSnapshotNeedsReindex = false
+    @ObservationIgnored var systemSeriesSummaries: [SystemSeriesSummary] = []
+    @ObservationIgnored var hasLoadedSystemSeriesSummaries = false
 
     private(set) var profiles: [ServerProfile] = []
     private(set) var activeProfile: ServerProfile?
@@ -133,6 +140,14 @@ final class AppState {
         } catch {
             startupError = error.localizedDescription
         }
+    }
+
+    /// Returns the active client only when it owns the requested domain item.
+    /// Navigation stacks can outlive a server switch, so callers must not use a
+    /// newly active provider with identifiers retained from the prior one.
+    func client(for serverID: ServerID) -> ServerClient? {
+        guard activeClient?.profile.id == serverID else { return nil }
+        return activeClient
     }
 
     private func reconcileServerSetupMirror() async {
@@ -682,7 +697,7 @@ final class AppState {
         )
         mirrorRecentBooksLocally(recentBookActivities)
         scheduleHomeStateMirror()
-        refreshSystemIntegrationSnapshot()
+        scheduleSystemIntegrationSnapshot()
     }
 
     /// Removes every local resume signal for a server-acknowledged Mark Unread.
@@ -1064,10 +1079,40 @@ final class AppState {
 
     private func scheduleHomeStateMirror(replacingActivities: Bool = false) {
         guard !Self.isRunningUnitTests else { return }
+        homeStateMirrorReplacesActivities = homeStateMirrorReplacesActivities || replacingActivities
         homeStateMirrorTask?.cancel()
         homeStateMirrorTask = Task { [weak self] in
             guard let self else { return }
-            if replacingActivities {
+            if !homeStateMirrorReplacesActivities {
+                // Settled reader pages can arrive rapidly. Coalesce their
+                // synchronizable Keychain writes while keeping explicit
+                // Mark Unread replacement snapshots immediate.
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+            }
+            let shouldReplaceActivities = homeStateMirrorReplacesActivities
+            homeStateMirrorReplacesActivities = false
+            homeStateMirrorTask = nil
+            if shouldReplaceActivities {
+                await replaceHomeStateActivities()
+            } else {
+                await saveHomeStateMirror()
+            }
+        }
+    }
+
+    /// Publishes a pending synchronizable home snapshot without waiting for
+    /// its reader-event debounce. The app calls this while it still has iOS
+    /// background execution time.
+    func flushHomeStateMirror() {
+        guard !Self.isRunningUnitTests, homeStateMirrorTask != nil else { return }
+        homeStateMirrorTask?.cancel()
+        homeStateMirrorTask = nil
+        let shouldReplaceActivities = homeStateMirrorReplacesActivities
+        homeStateMirrorReplacesActivities = false
+        Task { [weak self] in
+            guard let self else { return }
+            if shouldReplaceActivities {
                 await replaceHomeStateActivities()
             } else {
                 await saveHomeStateMirror()
@@ -1117,9 +1162,12 @@ final class AppState {
             FetchDescriptor<HistoryRecord>(sortBy: [SortDescriptor(\.readAt, order: .reverse)])
         )) ?? []
         let cachedBooks = (try? context.fetch(FetchDescriptor<CachedBookRecord>())) ?? []
-        let booksByID = Dictionary(uniqueKeysWithValues: cachedBooks.compactMap { record in
-            (try? JSONDecoder().decode(Book.self, from: record.payload)).map { ($0.key.id, $0) }
-        })
+        let booksByID = Dictionary(
+            cachedBooks.compactMap { record in
+                (try? JSONDecoder().decode(Book.self, from: record.payload)).map { ($0.key.id, $0) }
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
         return HomeSyncPolicy.mergeBookActivities([], records.map { record in
             let cached = booksByID["\(record.serverID):book:\(record.bookID)"]
             return HomeBookActivity(
@@ -1316,14 +1364,22 @@ enum HomeSyncPolicy {
         seriesID: String,
         from activities: [HomeBookActivity]
     ) -> String? {
-        activities
-            .filter {
-                $0.serverID == serverID &&
-                    $0.seriesID == seriesID &&
-                    ($0.pageCount <= 0 || $0.page < $0.pageCount)
+        preferredResumeBookIDs(serverID: serverID, from: activities)[seriesID]
+    }
+
+    static func preferredResumeBookIDs(
+        serverID: String,
+        from activities: [HomeBookActivity]
+    ) -> [String: String] {
+        var newestBySeries: [String: HomeBookActivity] = [:]
+        for activity in activities where
+            activity.serverID == serverID &&
+            (activity.pageCount <= 0 || activity.page < activity.pageCount) {
+            if (newestBySeries[activity.seriesID]?.readAt ?? .distantPast) < activity.readAt {
+                newestBySeries[activity.seriesID] = activity
             }
-            .max { $0.readAt < $1.readAt }?
-            .bookID
+        }
+        return newestBySeries.mapValues(\.bookID)
     }
 
     static func resolveSeries(ids: [String], from available: [Series]) -> [Series] {

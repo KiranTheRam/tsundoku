@@ -92,7 +92,7 @@ struct LibraryView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         libraryButton(title: "All Libraries", id: nil)
-                        ForEach(libraries.filter { !$0.unavailable }) { library in
+                        ForEach(availableLibraries) { library in
                             libraryButton(title: library.name, id: library.id)
                         }
                     }
@@ -153,8 +153,16 @@ struct LibraryView: View {
         return libraries.first(where: { $0.id == selectedLibrary })?.name ?? "Selected Library"
     }
 
+    private var availableLibraries: [Library] {
+        libraries.filter { !$0.unavailable }
+    }
+
     private var isServerWideScope: Bool {
-        guard scope != .series, let client = appState.activeClient else { return false }
+        guard scope != .series,
+              let serverID = appState.activeProfile?.id,
+              let client = appState.client(for: serverID) else {
+            return false
+        }
         return scope == .collections
             ? !client.capabilities.collectionsAreLibraryScoped
             : !client.capabilities.readingListsAreLibraryScoped
@@ -180,10 +188,10 @@ struct LibraryView: View {
             isLast = false
         }
 
-        guard let client = appState.activeClient else { return }
+        guard let client = appState.client(for: profile.id) else { return }
         do {
             let refreshed = try await client.libraries()
-            guard configuredServerID == serverID else { return }
+            guard configuredServerID == serverID, appState.activeProfile?.id == profile.id else { return }
             libraries = refreshed
             appState.cacheLibraries(refreshed, for: profile.id)
             if let selectedLibrary,
@@ -193,6 +201,7 @@ struct LibraryView: View {
         } catch is CancellationError {
             return
         } catch {
+            guard appState.activeProfile?.id == profile.id else { return }
             if libraries.isEmpty { errorMessage = error.localizedDescription }
         }
     }
@@ -215,10 +224,17 @@ struct LibraryView: View {
         if scope == .series { await reload() }
     }
 
-    private func loadMore() { guard !isLoading && !isLast else { return }; Task { await loadPage(page + 1, replacing: false) } }
+    private func loadMore() {
+        guard !isLoading && !isLast else { return }
+        Task { await loadPage(page + 1, replacing: false) }
+    }
 
     private func loadPage(_ target: Int, replacing: Bool) async {
-        guard let client = appState.activeClient else { return }
+        guard let serverID = appState.activeProfile?.id,
+              configuredServerID == serverID.description,
+              let client = appState.client(for: serverID) else {
+            return
+        }
         let requestedLibrary = selectedLibrary
         let loadID = UUID()
         activeLoadID = loadID
@@ -231,7 +247,11 @@ struct LibraryView: View {
         }
         do {
             let result = try await client.series(page: target, libraryID: requestedLibrary)
-            guard requestedLibrary == selectedLibrary else { return }
+            guard activeLoadID == loadID,
+                  configuredServerID == serverID.description,
+                  requestedLibrary == selectedLibrary else {
+                return
+            }
             if replacing {
                 items = result.content
             } else {
@@ -244,7 +264,11 @@ struct LibraryView: View {
         } catch is CancellationError {
             return
         } catch {
-            guard requestedLibrary == selectedLibrary else { return }
+            guard activeLoadID == loadID,
+                  configuredServerID == serverID.description,
+                  requestedLibrary == selectedLibrary else {
+                return
+            }
             if items.isEmpty { items = cachedSeries(libraryID: requestedLibrary) }
             if items.isEmpty { errorMessage = error.localizedDescription }
         }
@@ -264,6 +288,8 @@ struct LibraryView: View {
     }
 
     private func selectLibrary(_ libraryID: String?) {
+        activeLoadID = nil
+        isLoading = false
         selectedLibrary = libraryID
         items = cachedSeries(libraryID: libraryID)
         page = 0

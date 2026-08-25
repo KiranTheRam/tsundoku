@@ -5,6 +5,7 @@ actor PosterCache {
     private let memory = NSCache<NSString, NSData>()
     private let directory: URL
     private var inFlight: [String: Task<Data, Error>] = [:]
+    private var widgetReloadTask: Task<Void, Never>?
     private var generation = 0
 
     init(directory: URL? = nil) {
@@ -38,9 +39,8 @@ actor PosterCache {
             return try await task.value
         }
 
-        let remoteID = series.key.remoteID
         let requestGeneration = generation
-        let task = Task { try await client.posterData(seriesID: remoteID) }
+        let task = Task { try await client.posterData(for: series) }
         inFlight[key] = task
         do {
             let data = try await task.value
@@ -48,7 +48,7 @@ actor PosterCache {
             guard requestGeneration == generation else { throw CancellationError() }
             memory.setObject(data as NSData, forKey: key as NSString, cost: data.count)
             try? data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            WidgetCenter.shared.reloadTimelines(ofKind: "com.kramji12.KomgaReader.continue-reading")
+            scheduleWidgetReload()
             return data
         } catch {
             inFlight[key] = nil
@@ -58,8 +58,10 @@ actor PosterCache {
 
     func removeAll() {
         generation &+= 1
-        inFlight.values.forEach { $0.cancel() }
+        for task in inFlight.values { task.cancel() }
         inFlight.removeAll()
+        widgetReloadTask?.cancel()
+        widgetReloadTask = nil
         memory.removeAllObjects()
         try? FileManager.default.removeItem(at: directory)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -70,5 +72,19 @@ actor PosterCache {
             character.isLetter || character.isNumber || character == "-" ? character : "_"
         }
         return directory.appending(path: String(safeName) + ".img")
+    }
+
+    private func scheduleWidgetReload() {
+        guard widgetReloadTask == nil else { return }
+        widgetReloadTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            WidgetCenter.shared.reloadTimelines(ofKind: "com.kramji12.KomgaReader.continue-reading")
+            await self?.finishWidgetReload()
+        }
+    }
+
+    private func finishWidgetReload() {
+        widgetReloadTask = nil
     }
 }

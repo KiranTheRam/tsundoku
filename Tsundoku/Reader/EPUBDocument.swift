@@ -16,9 +16,12 @@ enum EPUBDocumentBuilder {
     ) -> EPUBPreparedDocument {
         let sanitized = removeUntrustedMarkup(from: fragment)
         let pairs = resourcePairs(in: sanitized, baseURL: baseURL)
-        let mappings = Dictionary(uniqueKeysWithValues: pairs.map { pair in
-            (pair.sanitized.absoluteString, customResourceURL(for: pair.sanitized).absoluteString)
-        })
+        let mappings = Dictionary(
+            pairs.map { pair in
+                (pair.sanitized.absoluteString, customResourceURL(for: pair.sanitized).absoluteString)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
         var rewritten = sanitized
         for pair in pairs.sorted(by: { $0.original.count > $1.original.count }) {
             let local = mappings[pair.sanitized.absoluteString]!

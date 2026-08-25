@@ -9,11 +9,14 @@ struct ServerCapabilities: Hashable, Sendable {
     let supportsSeriesReadStatus: Bool
 }
 
-enum ServerClientError: LocalizedError {
+enum ServerClientError: LocalizedError, Equatable {
+    case mismatchedServer
     case unsupported(String)
 
     var errorDescription: String? {
         switch self {
+        case .mismatchedServer:
+            "This item belongs to a different server than the active connection."
         case .unsupported(let message): message
         }
     }
@@ -156,28 +159,36 @@ struct ServerClient: Sendable {
     }
 
     func adjacentBook(from book: Book, next: Bool) async throws -> Book {
-        switch backend {
+        try validateServerOwnership(book.key.serverID)
+        return switch backend {
         case .komga(let client): try await client.adjacentBook(from: book.key.remoteID, next: next)
         case .kavita(let client): try await client.adjacentBook(from: book, next: next)
         }
     }
 
     func pages(book: Book) async throws -> [BookPage] {
-        switch backend {
+        try validateServerOwnership(book.key.serverID)
+        return switch backend {
         case .komga(let client): try await client.pages(bookID: book.key.remoteID)
         case .kavita(let client): try await client.pages(book: book)
         }
     }
 
-    func posterData(seriesID: String) async throws -> Data {
+    private func posterData(seriesID: String) async throws -> Data {
         switch backend {
         case .komga(let client): try await client.posterData(seriesID: seriesID)
         case .kavita(let client): try await client.posterData(seriesID: seriesID)
         }
     }
 
+    func posterData(for series: Series) async throws -> Data {
+        try validateServerOwnership(series.key.serverID)
+        return try await posterData(seriesID: series.key.remoteID)
+    }
+
     func pageRequest(book: Book, zeroBasedPage: Int) async throws -> URLRequest {
-        switch backend {
+        try validateServerOwnership(book.key.serverID)
+        return switch backend {
         case .komga(let client):
             try await client.authenticatedRequest(
                 path: "api/v1/books/\(book.key.remoteID)/pages/\(zeroBasedPage)",
@@ -189,6 +200,7 @@ struct ServerClient: Sendable {
     }
 
     func remoteProgress(for book: Book) async throws -> RemoteProgress {
+        try validateServerOwnership(book.key.serverID)
         switch backend {
         case .komga(let client):
             let remote = try await client.book(id: book.key.remoteID)
@@ -203,6 +215,7 @@ struct ServerClient: Sendable {
     }
 
     func markProgress(book: Book, position: Int, completed: Bool = false, locator: String? = nil) async throws {
+        try validateServerOwnership(book.key.serverID)
         switch backend {
         case .komga(let client): try await client.markProgress(bookID: book.key.remoteID, page: position, completed: completed)
         case .kavita(let client): try await client.markProgress(book: book, position: position, completed: completed, locator: locator)
@@ -210,6 +223,7 @@ struct ServerClient: Sendable {
     }
 
     func markRead(book: Book) async throws {
+        try validateServerOwnership(book.key.serverID)
         switch backend {
         case .komga(let client): try await client.markProgress(bookID: book.key.remoteID, page: book.pageCount, completed: true)
         case .kavita(let client): try await client.markRead(book: book)
@@ -217,6 +231,7 @@ struct ServerClient: Sendable {
     }
 
     func markUnread(book: Book) async throws {
+        try validateServerOwnership(book.key.serverID)
         switch backend {
         case .komga(let client): try await client.markUnread(bookID: book.key.remoteID)
         case .kavita(let client): try await client.markUnread(book: book)
@@ -224,6 +239,7 @@ struct ServerClient: Sendable {
     }
 
     func setReadStatus(series: Series, read: Bool) async throws {
+        try validateServerOwnership(series.key.serverID)
         switch backend {
         case .komga:
             throw ServerClientError.unsupported("Komga series-level read status is not supported.")
@@ -233,35 +249,40 @@ struct ServerClient: Sendable {
     }
 
     func epubInfo(book: Book) async throws -> KavitaBookInfoDTO {
-        switch backend {
+        try validateServerOwnership(book.key.serverID)
+        return switch backend {
         case .komga: throw ServerClientError.unsupported("Komga does not expose prepared EPUB content.")
         case .kavita(let client): try await client.epubInfo(book: book)
         }
     }
 
     func epubTableOfContents(book: Book) async throws -> [EPUBTableOfContentsItem] {
-        switch backend {
+        try validateServerOwnership(book.key.serverID)
+        return switch backend {
         case .komga: throw ServerClientError.unsupported("Komga does not expose prepared EPUB content.")
         case .kavita(let client): try await client.epubTableOfContents(book: book)
         }
     }
 
     func epubPage(book: Book, index: Int) async throws -> String {
-        switch backend {
+        try validateServerOwnership(book.key.serverID)
+        return switch backend {
         case .komga: throw ServerClientError.unsupported("Komga does not expose prepared EPUB content.")
         case .kavita(let client): try await client.epubPage(book: book, index: index)
         }
     }
 
     func epubPageRequest(book: Book, index: Int) async throws -> URLRequest {
-        switch backend {
+        try validateServerOwnership(book.key.serverID)
+        return switch backend {
         case .komga: throw ServerClientError.unsupported("Komga does not expose prepared EPUB content.")
         case .kavita(let client): try await client.epubPageRequest(book: book, index: index)
         }
     }
 
     func epubResourceRequest(book: Book, reference: String) async throws -> URLRequest {
-        switch backend {
+        try validateServerOwnership(book.key.serverID)
+        return switch backend {
         case .komga: throw ServerClientError.unsupported("Komga does not expose prepared EPUB content.")
         case .kavita(let client): try await client.epubResourceRequest(book: book, reference: reference)
         }
@@ -272,5 +293,9 @@ struct ServerClient: Sendable {
         case .komga: throw ServerClientError.unsupported("This resource request is unavailable for Komga.")
         case .kavita(let client): try await client.data(for: request)
         }
+    }
+
+    private func validateServerOwnership(_ serverID: ServerID) throws {
+        guard serverID == profile.id else { throw ServerClientError.mismatchedServer }
     }
 }
