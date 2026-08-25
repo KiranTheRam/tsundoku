@@ -275,7 +275,8 @@ final class ProgressCoordinator {
                 local: checkpoint,
                 remotePage: remote.position,
                 remoteCompleted: remote.completed,
-                remoteObservedAt: remote.modifiedAt
+                remoteObservedAt: remote.modifiedAt,
+                remoteEPUBLocator: remote.epubLocator
             )
             switch resolution {
             case .keepRemote:

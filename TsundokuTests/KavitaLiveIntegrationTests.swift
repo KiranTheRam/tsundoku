@@ -169,7 +169,8 @@ final class KavitaLiveIntegrationTests: XCTestCase {
 
             try await client.markProgress(book: book, position: 1, completed: false, locator: "//body/main[1]")
             let backward = try await client.remoteProgress(for: book)
-            XCTAssertNil(backward.position)
+            XCTAssertEqual(backward.position, 1)
+            XCTAssertEqual(backward.epubLocator, "//body/main[1]")
 
             try await client.markRead(book: book)
             let markedRead = try await client.remoteProgress(for: book)

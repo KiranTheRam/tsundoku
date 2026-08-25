@@ -532,6 +532,57 @@ enum KavitaProgressPolicy {
     }
 }
 
+enum KavitaEPUBProgressPolicy {
+    // Kavita ignores a brand-new raw-page-zero write and Mark Unread can retain
+    // the previous BookScrollId. Store Tsundoku's first section at raw page one
+    // with a valid, inert XPath predicate so it remains distinguishable from
+    // both the real second section and a later unread reset to raw page zero.
+    private static let firstSectionMarker = "[boolean('tsundoku-first-section')]"
+
+    static func storedProgress(
+        position: Int,
+        pageCount: Int,
+        completed: Bool,
+        locator: String?
+    ) -> (rawPage: Int, locator: String?) {
+        let locator = unmarked(locator)
+        guard !completed, position == 1, let locator else {
+            return (
+                KavitaProgressPolicy.rawPage(
+                    position: position,
+                    pageCount: pageCount,
+                    completed: completed
+                ),
+                locator
+            )
+        }
+        return (1, locator + firstSectionMarker)
+    }
+
+    static func resumeProgress(
+        rawPage: Int,
+        pageCount: Int,
+        locator: String?
+    ) -> (position: Int?, locator: String?) {
+        guard KavitaProgressPolicy.hasProgress(rawPage: rawPage) else {
+            return (nil, nil)
+        }
+        let isFirstSection = rawPage == 1 && locator?.hasSuffix(firstSectionMarker) == true
+        return (
+            isFirstSection
+                ? 1
+                : KavitaProgressPolicy.normalizedPosition(rawPage: rawPage, pageCount: pageCount),
+            unmarked(locator)
+        )
+    }
+
+    private static func unmarked(_ locator: String?) -> String? {
+        guard let locator = locator?.nilIfEmpty else { return nil }
+        guard locator.hasSuffix(firstSectionMarker) else { return locator }
+        return String(locator.dropLast(firstSectionMarker.count)).nilIfEmpty
+    }
+}
+
 extension Int {
     var mediaType: String {
         switch KavitaMangaFormat(rawValue: self) {

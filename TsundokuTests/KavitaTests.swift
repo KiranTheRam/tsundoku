@@ -172,14 +172,115 @@ final class KavitaTests: XCTestCase {
             locator: "//body/main[1]/p[2]"
         )
         try await client.markProgress(book: book, position: 1, completed: false, locator: nil)
+        let firstSectionLocator = "//body/main[1]/p[18]"
+        try await client.markProgress(
+            book: book,
+            position: 1,
+            completed: false,
+            locator: firstSectionLocator
+        )
 
         let bodies = KavitaMockURLProtocol.requestBodyLists["/api/Reader/progress"] ?? []
-        XCTAssertEqual(bodies.count, 2)
+        XCTAssertEqual(bodies.count, 3)
         let forward = try JSONDecoder.kavita.decode(KavitaProgressDTO.self, from: bodies[0])
         let backward = try JSONDecoder.kavita.decode(KavitaProgressDTO.self, from: bodies[1])
+        let firstSection = try JSONDecoder.kavita.decode(KavitaProgressDTO.self, from: bodies[2])
         XCTAssertEqual(forward.pageNum, 4)
         XCTAssertEqual(forward.bookScrollId, "//body/main[1]/p[2]")
         XCTAssertEqual(backward.pageNum, 0)
+        XCTAssertNil(backward.bookScrollId)
+        XCTAssertEqual(firstSection.pageNum, 1)
+        let resumedFirstSection = KavitaEPUBProgressPolicy.resumeProgress(
+            rawPage: firstSection.pageNum,
+            pageCount: book.pageCount,
+            locator: firstSection.bookScrollId
+        )
+        XCTAssertEqual(resumedFirstSection.position, 1)
+        XCTAssertEqual(resumedFirstSection.locator, firstSectionLocator)
+        let unread = KavitaEPUBProgressPolicy.resumeProgress(
+            rawPage: 0,
+            pageCount: book.pageCount,
+            locator: firstSection.bookScrollId
+        )
+        XCTAssertNil(unread.position)
+        XCTAssertNil(unread.locator)
+    }
+
+    func testFirstEPUBSectionLocatorIsResumableProgress() async throws {
+        let locator = "//body/main[1]/p[18]"
+        let stored = KavitaEPUBProgressPolicy.storedProgress(
+            position: 1,
+            pageCount: 10,
+            completed: false,
+            locator: locator
+        )
+        let response = KavitaProgressDTO(
+            volumeId: 4,
+            chapterId: 5,
+            pageNum: stored.rawPage,
+            seriesId: 3,
+            libraryId: 2,
+            bookScrollId: stored.locator,
+            lastModifiedUtc: Date(timeIntervalSince1970: 1_777_000_000)
+        )
+        let responseBody = try XCTUnwrap(
+            String(data: JSONEncoder.kavita.encode(response), encoding: .utf8)
+        )
+        KavitaMockURLProtocol.handler = { request in
+            KavitaMockURLProtocol.response(request, body: responseBody)
+        }
+        let kavita = makeClient()
+        let profile = await kavita.profile
+        let book = makeBook(mediaType: "application/epub+zip", serverID: profile.id)
+
+        let remote = try await kavita.remoteProgress(for: book)
+
+        XCTAssertEqual(remote.position, 1)
+        XCTAssertEqual(remote.epubLocator, locator)
+        XCTAssertNotNil(remote.modifiedAt)
+    }
+
+    @MainActor
+    func testProgressCoordinatorWritesNewerLocatorWithinTheSameEPUBSection() async throws {
+        KavitaMockURLProtocol.handler = { request in
+            switch request.url?.path {
+            case "/api/Reader/get-progress":
+                return KavitaMockURLProtocol.response(
+                    request,
+                    body: #"{"volumeId":4,"chapterId":5,"pageNum":3,"seriesId":3,"libraryId":2,"bookScrollId":"//body/main[1]/p[3]","lastModifiedUtc":"2020-01-01T00:00:00Z"}"#
+                )
+            case "/api/Reader/progress":
+                return KavitaMockURLProtocol.response(request, body: "{}")
+            default:
+                return KavitaMockURLProtocol.response(request, status: 404, body: "{}")
+            }
+        }
+        let kavita = makeClient()
+        let profile = await kavita.profile
+        let client = ServerClient(kavita: kavita, profile: profile)
+        let book = makeBook(mediaType: "application/epub+zip", serverID: profile.id)
+        let container = try AppModelContainer.make(inMemory: true)
+        let coordinator = ProgressCoordinator(modelContainer: container)
+        let locator = "//body/main[1]/p[18]"
+
+        coordinator.record(
+            ReadingCheckpoint(
+                book: book,
+                zeroBasedPage: 3,
+                observedAt: Date(timeIntervalSince1970: 2_000_000_000),
+                epubLocator: locator
+            ),
+            client: client
+        )
+        await coordinator.flushAllImmediately(client: client)
+
+        let body = try XCTUnwrap(
+            KavitaMockURLProtocol.requestBodyLists["/api/Reader/progress"]?.first
+        )
+        let written = try JSONDecoder.kavita.decode(KavitaProgressDTO.self, from: body)
+        XCTAssertEqual(written.pageNum, 3)
+        XCTAssertEqual(written.bookScrollId, locator)
+        XCTAssertNil(coordinator.pendingCheckpoint(for: book.key))
     }
 
     func testMarkUnreadRemovesExactChapterProgress() async throws {
@@ -428,8 +529,7 @@ final class KavitaTests: XCTestCase {
         )
     }
 
-    private func makeBook(mediaType: String) -> Book {
-        let serverID = ServerID()
+    private func makeBook(mediaType: String, serverID: ServerID = ServerID()) -> Book {
         return Book(
             key: BookKey(serverID: serverID, remoteID: "5"),
             seriesKey: SeriesKey(serverID: serverID, remoteID: "3"),

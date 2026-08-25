@@ -338,13 +338,24 @@ struct ProgressMergePolicy: Sendable {
         local: ReadingCheckpoint,
         remotePage: Int?,
         remoteCompleted: Bool,
-        remoteObservedAt: Date?
+        remoteObservedAt: Date?,
+        remoteEPUBLocator: String? = nil
     ) -> ProgressConflictResolution {
         if local.intentionalRegression { return .pushRegression }
         if let remoteObservedAt, remoteObservedAt > local.observedAt { return .keepRemote }
         if local.completed { return .pushCompletion }
         guard let remotePage else { return .pushLocal }
         if remoteCompleted || local.page < remotePage { return .pushRegression }
-        return local.page == remotePage ? .keepRemote : .pushLocal
+        if local.page == remotePage {
+            // An EPUB's provider page is its spine/section. Reading can advance
+            // many rendered pages without changing that value, so a newer XPath
+            // still needs to be written even when the section is unchanged.
+            if let locator = local.epubLocator?.nilIfEmpty,
+               locator != remoteEPUBLocator?.nilIfEmpty {
+                return .pushLocal
+            }
+            return .keepRemote
+        }
+        return .pushLocal
     }
 }

@@ -38,10 +38,25 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-08-06.
+- Snapshot date: 2026-08-24.
 - Marketing version: `1.0`.
-- Current build number: `62` in both `project.yml` and the checked-in Xcode
+- Current build number: `65` in both `project.yml` and the checked-in Xcode
   project.
+- Build 65 fixes EPUB progress that appeared to sync successfully but resumed
+  at the locator from the start of the prior reading session. Kavita represents
+  an EPUB checkpoint with both a section number and an XPath inside that
+  section; progress conflict resolution now writes a newer XPath even when the
+  section number is unchanged. First-section progress uses a marked but valid
+  Kavita XPath with a nonzero sentinel, then decodes back to section one; if
+  Kavita later resets the raw page to zero for Mark Unread, the retained marker
+  is ignored. Identical EPUB checkpoints and same-page image checkpoints remain
+  no-ops.
+- Build 64 attempted to distinguish first-section EPUB progress from unread
+  state using a raw-zero XPath alone, but Kavita can retain that XPath during
+  Mark Unread. It was uploaded on 2026-08-24 and is superseded by build 65.
+- Build 63 contained the same-section conflict-resolution fix but still dropped
+  a saved XPath in an EPUB's first section. It was uploaded on 2026-08-24 and is
+  superseded by build 65.
 - Build 62 restores useful Continue Reading widgets across every iOS 26 Home
   Screen appearance. Book covers and the play control now opt into full-color
   accented rendering so Clear and Tinted modes cannot flatten them into blank
@@ -219,7 +234,34 @@ Important UX preferences established through testing:
   device reset. Settled forward page counts are aggregated across devices via
   CloudKit-backed per-device daily buckets and a synchronizable Keychain mirror,
   and appear in Settings and the statistics widget. Build 41 was successfully
-  archived and uploaded to App Store Connect on 2026-07-17. Build 62 is locally
+  archived and uploaded to App Store Connect on 2026-07-17. Build 65 is locally
+  complete, signed, archived, and uploaded to App Store Connect on 2026-08-24
+  using stable Xcode 26.6. App Store Connect accepted the upload and began
+  processing it; it is not ready for TestFlight installation until processing
+  completes. A separate App Store export verified the Apple Distribution
+  signature, IPA integrity and raster icons, production push and CloudKit
+  entitlements, TestFlight beta entitlement, the shared App Group on both the
+  app and widget, disabled `get-task-allow`, matching app/dSYM UUIDs, version
+  and deployment target, encryption declaration, and absence of private local
+  files. Build 64 is locally
+  complete, signed, archived, and uploaded to App Store Connect on 2026-08-24
+  using stable Xcode 26.6. App Store Connect accepted the upload and began
+  processing it; it is not ready for TestFlight installation until processing
+  completes. A separate App Store export verified the Apple Distribution
+  signature, IPA integrity and raster icons, production push and CloudKit
+  entitlements, TestFlight beta entitlement, the shared App Group on both the
+  app and widget, disabled `get-task-allow`, matching app/dSYM UUIDs, version
+  and deployment target, encryption declaration, and absence of private local
+  files. Build 63 is locally
+  complete, signed, archived, and uploaded to App Store Connect on 2026-08-24
+  using stable Xcode 26.6. App Store Connect accepted the upload and began
+  processing it; it is not ready for TestFlight installation until processing
+  completes. A separate App Store export verified the Apple Distribution
+  signature, IPA integrity and raster icons, production push and CloudKit
+  entitlements, TestFlight beta entitlement, the shared App Group on both the
+  app and widget, disabled `get-task-allow`, matching app/dSYM UUIDs, version
+  and deployment target, encryption declaration, and absence of private local
+  files. Build 62 is locally
   complete, signed, archived, and uploaded to App Store Connect on 2026-08-06
   using stable Xcode 26.6. App Store Connect accepted the upload and began
   processing it; it is not ready for TestFlight installation until processing
@@ -304,6 +346,15 @@ Important UX preferences established through testing:
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
+- Build 65's full suite passed 154, failed 0, and skipped one credential-gated
+  live test under stable Xcode 26.6 on an iOS 26.5 iPhone 17 Pro simulator. The
+  focused EPUB, Kavita, checkpoint, and merge suite passed 54 of 54 tests. A
+  provider-level regression test reproduced an older and newer XPath within
+  the same EPUB section, verified that the newer locator was sent to Kavita,
+  and confirmed that the durable pending checkpoint cleared only after the
+  provider acknowledged the write. Separate coverage verified that the marked
+  first-section sentinel decodes to section one, while Kavita raw page zero
+  remains unread even when Mark Unread retains that marker.
 - Build 62's full suite passed 149, failed 0, and skipped one credential-gated
   live test under stable Xcode 26.6 on an iOS 26.5 iPhone 17 Pro simulator. The
   focused system-integration suite passed 8 of 8 tests. Updating the app in

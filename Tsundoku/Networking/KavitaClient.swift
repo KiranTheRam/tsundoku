@@ -272,10 +272,20 @@ actor KavitaClient {
         async let progressTask = progress(chapterID: id)
         let (info, progress) = try await (infoTask, progressTask)
         let pageCount = max(1, info.pages)
-        let modifiedAt = progress.lastModifiedUtc?.meaningfulKavitaProgressDate
-        let hasProgress = KavitaProgressPolicy.hasProgress(rawPage: progress.pageNum)
-        let normalized = hasProgress ? KavitaProgressPolicy.normalizedPosition(rawPage: progress.pageNum, pageCount: pageCount) : nil
         let contentKind: BookContentKind = info.seriesFormat == KavitaMangaFormat.epub.rawValue ? .epub : .images
+        let modifiedAt = progress.lastModifiedUtc?.meaningfulKavitaProgressDate
+        let normalized: Int?
+        if contentKind == .epub {
+            normalized = KavitaEPUBProgressPolicy.resumeProgress(
+                rawPage: progress.pageNum,
+                pageCount: pageCount,
+                locator: progress.bookScrollId
+            ).position
+        } else {
+            normalized = KavitaProgressPolicy.hasProgress(rawPage: progress.pageNum)
+                ? KavitaProgressPolicy.normalizedPosition(rawPage: progress.pageNum, pageCount: pageCount)
+                : nil
+        }
         let label = KavitaBookNaming.resolve(
             chapterTitle: info.chapterTitle,
             titleName: nil,
@@ -299,7 +309,7 @@ actor KavitaClient {
             pageCount: pageCount,
             readPage: normalized,
             completed: KavitaProgressPolicy.isComplete(rawPage: progress.pageNum, pageCount: pageCount),
-            readProgressModifiedAt: hasProgress ? modifiedAt : nil,
+            readProgressModifiedAt: normalized == nil ? nil : modifiedAt,
             lastModified: nil,
             contentKind: contentKind,
             remoteContext: RemoteBookContext(
@@ -392,24 +402,54 @@ actor KavitaClient {
     func remoteProgress(for book: Book) async throws -> RemoteProgress {
         let value = try await progress(chapterID: book.remoteContext.chapterID)
         let modifiedAt = value.lastModifiedUtc?.meaningfulKavitaProgressDate
-        let hasProgress = KavitaProgressPolicy.hasProgress(rawPage: value.pageNum)
+        let normalized: (position: Int?, locator: String?)
+        if book.contentKind == .epub {
+            normalized = KavitaEPUBProgressPolicy.resumeProgress(
+                rawPage: value.pageNum,
+                pageCount: book.pageCount,
+                locator: value.bookScrollId
+            )
+        } else {
+            let hasProgress = KavitaProgressPolicy.hasProgress(rawPage: value.pageNum)
+            normalized = (
+                hasProgress
+                    ? KavitaProgressPolicy.normalizedPosition(rawPage: value.pageNum, pageCount: book.pageCount)
+                    : nil,
+                nil
+            )
+        }
         return RemoteProgress(
-            position: hasProgress ? KavitaProgressPolicy.normalizedPosition(rawPage: value.pageNum, pageCount: book.pageCount) : nil,
+            position: normalized.position,
             completed: KavitaProgressPolicy.isComplete(rawPage: value.pageNum, pageCount: book.pageCount),
-            modifiedAt: hasProgress ? modifiedAt : nil,
-            epubLocator: hasProgress ? value.bookScrollId : nil
+            modifiedAt: normalized.position == nil ? nil : modifiedAt,
+            epubLocator: normalized.locator
         )
     }
 
     func markProgress(book: Book, position: Int, completed: Bool, locator: String?) async throws {
         guard let context = numericContext(book.remoteContext) else { throw KavitaClientError.missingRemoteContext }
+        let stored = book.contentKind == .epub
+            ? KavitaEPUBProgressPolicy.storedProgress(
+                position: position,
+                pageCount: book.pageCount,
+                completed: completed,
+                locator: locator
+            )
+            : (
+                rawPage: KavitaProgressPolicy.rawPage(
+                    position: position,
+                    pageCount: book.pageCount,
+                    completed: completed
+                ),
+                locator: nil
+            )
         let payload = KavitaProgressDTO(
             volumeId: context.volume,
             chapterId: context.chapter,
-            pageNum: KavitaProgressPolicy.rawPage(position: position, pageCount: book.pageCount, completed: completed),
+            pageNum: stored.rawPage,
             seriesId: context.series,
             libraryId: context.library,
-            bookScrollId: locator
+            bookScrollId: stored.locator
         )
         _ = try await request(path: "api/Reader/progress", method: "POST", body: JSONEncoder.kavita.encode(payload))
     }

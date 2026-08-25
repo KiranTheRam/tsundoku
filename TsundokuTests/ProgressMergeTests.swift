@@ -38,4 +38,69 @@ final class ProgressMergeTests: XCTestCase {
             .pushRegression
         )
     }
+
+    func testNewerEPUBLocatorIsPushedWithinTheSameSection() {
+        let observedAt = Date(timeIntervalSince1970: 2_000)
+        let local = ReadingCheckpoint(
+            book: book,
+            zeroBasedPage: 3,
+            pageCount: 10,
+            observedAt: observedAt,
+            epubLocator: "//body/main[1]/p[18]"
+        )
+
+        XCTAssertEqual(
+            ProgressMergePolicy().resolve(
+                local: local,
+                remotePage: 4,
+                remoteCompleted: false,
+                remoteObservedAt: observedAt.addingTimeInterval(-10),
+                remoteEPUBLocator: "//body/main[1]/p[3]"
+            ),
+            .pushLocal
+        )
+    }
+
+    func testMatchingEPUBLocatorDoesNotRewriteTheSameSection() {
+        let observedAt = Date(timeIntervalSince1970: 2_000)
+        let locator = "//body/main[1]/p[18]"
+        let local = ReadingCheckpoint(
+            book: book,
+            zeroBasedPage: 3,
+            pageCount: 10,
+            observedAt: observedAt,
+            epubLocator: locator
+        )
+
+        XCTAssertEqual(
+            ProgressMergePolicy().resolve(
+                local: local,
+                remotePage: 4,
+                remoteCompleted: false,
+                remoteObservedAt: observedAt.addingTimeInterval(-10),
+                remoteEPUBLocator: locator
+            ),
+            .keepRemote
+        )
+    }
+
+    func testImageCheckpointStillAvoidsSamePageRewrite() {
+        let observedAt = Date(timeIntervalSince1970: 2_000)
+        let local = ReadingCheckpoint(
+            book: book,
+            zeroBasedPage: 3,
+            pageCount: 10,
+            observedAt: observedAt
+        )
+
+        XCTAssertEqual(
+            ProgressMergePolicy().resolve(
+                local: local,
+                remotePage: 4,
+                remoteCompleted: false,
+                remoteObservedAt: observedAt.addingTimeInterval(-10)
+            ),
+            .keepRemote
+        )
+    }
 }
