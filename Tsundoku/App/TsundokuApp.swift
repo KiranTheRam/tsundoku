@@ -41,6 +41,7 @@ struct TsundokuApp: App {
                     switch phase {
                     case .active:
                         appState.refreshSystemIntegrationSnapshot()
+                        appState.refreshEPUBReaderSettings()
                         SystemNavigationRouter.shared.consumeStoredRequest()
                         appState.beginSetupReconciliation()
                     case .background:
@@ -51,6 +52,7 @@ struct TsundokuApp: App {
                         // Flush coalesced reader, widget, and cross-device
                         // state while the progress flush holds background time.
                         appState.refreshSystemIntegrationSnapshot()
+                        appState.flushEPUBReaderSettingsMirror()
                         appState.flushHomeStateMirror()
                         appState.flushReadingStatisticsMirror()
                     case .inactive:

@@ -153,23 +153,40 @@ enum EPUBDocumentBuilder {
     }
 
     private static func wrap(_ fragment: String, preferences: EPUBReaderPreferences) -> String {
-        let colors: (background: String, foreground: String, link: String, overrides: String) = switch preferences.theme {
-        case .dark: ("#111111", "#f0f0f0", "#8ab4f8", "")
+        let colors: (
+            background: String,
+            foreground: String,
+            link: String,
+            overrides: String,
+            pageCue: String,
+            pageEdge: String
+        ) = switch preferences.theme {
+        case .dark: ("#111111", "#f0f0f0", "#8ab4f8", "", "rgba(255,255,255,.13)", "rgba(255,255,255,.26)")
         case .black:
             (
                 "#000000",
                 "#ffffff",
                 "#ffffff",
-                "html body .book-content,html body .book-content *:not(img):not(svg):not(video){background-color:transparent!important;color:#ffffff!important}html body .book-content a{text-decoration:underline!important}"
+                "html body .book-content,html body .book-content *:not(img):not(svg):not(video){background-color:transparent!important;color:#ffffff!important}html body .book-content a{text-decoration:underline!important}",
+                "rgba(255,255,255,.15)",
+                "rgba(255,255,255,.30)"
             )
-        case .light: ("#ffffff", "#171717", "#2459a8", "")
-        case .sepia: ("#f4ecd8", "#3d3427", "#735c2e", "")
+        case .light: ("#ffffff", "#171717", "#2459a8", "", "rgba(0,0,0,.28)", "rgba(255,255,255,.45)")
+        case .sepia: ("#f4ecd8", "#3d3427", "#735c2e", "", "rgba(0,0,0,.24)", "rgba(255,255,255,.35)")
         }
-        let family: String = switch preferences.fontFamily {
-        case .publisher: "inherit"
-        case .system: "-apple-system, system-ui, sans-serif"
-        case .serif: "ui-serif, Georgia, serif"
+        let alignmentRule: String = switch preferences.textAlignment {
+        case .publisher: ""
+        case .left: ".book-content p,.book-content li,.book-content blockquote{text-align:left!important}"
+        case .justified: ".book-content p,.book-content li,.book-content blockquote{text-align:justify!important;text-justify:inter-word}"
         }
+        let paragraphRule: String = switch preferences.paragraphStyle {
+        case .publisher: ""
+        case .margin: ".book-content p{text-indent:0!important}"
+        case .indented: ".book-content p{text-indent:1.5em!important}"
+        }
+        let fontRule = preferences.fontFamily == .publisher ? "" :
+            "html body .book-content,html body .book-content *{font-family:\(preferences.fontFamily.cssFamily)!important}"
+        let typographyRule = "html body .book-content{font-size:\(preferences.fontSize)px!important}html body .book-content p,html body .book-content li,html body .book-content blockquote{font-size:\(preferences.fontSize)px!important;line-height:\(preferences.lineHeight)!important}html body .book-content,html body .book-content *{letter-spacing:\(preferences.characterSpacing)em!important;word-spacing:\(preferences.wordSpacing)em!important}"
         let pagination = preferences.mode == .paged
             ? "html{height:100%!important;width:100%!important;overflow-x:auto!important;overflow-y:hidden!important}body{height:100%!important;width:100vw!important;margin:0!important;padding:0!important;overflow:visible!important}.book-content{height:100vh!important;width:100vw!important;margin:0!important;padding:0 \(preferences.horizontalMargin)px!important;column-width:calc(100vw - \(preferences.horizontalMargin * 2)px)!important;column-gap:\(preferences.horizontalMargin * 2)px!important;column-fill:auto!important;overflow:visible!important}html::-webkit-scrollbar{display:none}"
             : "html,body{min-height:100%;overflow-x:hidden}.book-content{max-width:760px;margin:0 auto}"
@@ -180,11 +197,20 @@ enum EPUBDocumentBuilder {
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob: tsundoku-resource:; font-src data: tsundoku-resource:; style-src 'unsafe-inline' tsundoku-resource:; media-src tsundoku-resource:; connect-src 'none'; frame-src 'none'">
         <style>
         *{box-sizing:border-box} html,body{margin:0;padding:0;background:\(colors.background)!important;color:\(colors.foreground)!important}
-        body{font-family:\(family);font-size:\(preferences.fontSize)px;line-height:\(preferences.lineHeight);padding:0 \(preferences.horizontalMargin)px;-webkit-text-size-adjust:none}
+        body{font-family:\(preferences.fontFamily.cssFamily);font-size:\(preferences.fontSize)px;line-height:\(preferences.lineHeight);padding:0 \(preferences.horizontalMargin)px;letter-spacing:\(preferences.characterSpacing)em;word-spacing:\(preferences.wordSpacing)em;-webkit-text-size-adjust:none}
         a{color:\(colors.link)} img,svg,video{max-width:100%;height:auto} table{max-width:100%}
+        \(fontRule)
+        \(typographyRule)
+        \(alignmentRule)
+        \(paragraphRule)
+        #tsundoku-page-cue{position:fixed;inset:0;z-index:2147483647;pointer-events:none;opacity:0;box-shadow:inset 0 0 18px rgba(0,0,0,.12)}
+        #tsundoku-page-cue.next{background:linear-gradient(to left,\(colors.pageEdge),transparent 2%),linear-gradient(to left,\(colors.pageCue),transparent 24%);animation:tsundoku-page-cue .34s ease-out}
+        #tsundoku-page-cue.previous{background:linear-gradient(to right,\(colors.pageEdge),transparent 2%),linear-gradient(to right,\(colors.pageCue),transparent 24%);animation:tsundoku-page-cue .34s ease-out}
+        @keyframes tsundoku-page-cue{0%{opacity:0}28%{opacity:.82}100%{opacity:0}}
+        @media(prefers-reduced-motion:reduce){#tsundoku-page-cue.next,#tsundoku-page-cue.previous{animation-duration:.12s}}
         \(colors.overrides)
         \(pagination)
-        </style></head><body><main class="book-content">\(fragment)</main></body></html>
+        </style></head><body><main class="book-content">\(fragment)</main><div id="tsundoku-page-cue" aria-hidden="true"></div></body></html>
         """
     }
 }

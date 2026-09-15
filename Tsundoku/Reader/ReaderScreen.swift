@@ -12,6 +12,8 @@ struct ReaderScreen: View {
     let seriesReadingDirection: String
     let seriesTags: [String]
     let opensDownloadedPackage: Bool
+    let onBookChange: (Book) -> Void
+    let onClose: (() -> Void)?
 
     @State private var book: Book
     @State private var pages: [BookPage] = []
@@ -41,13 +43,17 @@ struct ReaderScreen: View {
         seriesTitle: String,
         seriesReadingDirection: String,
         seriesTags: [String],
-        opensDownloadedPackage: Bool = false
+        opensDownloadedPackage: Bool = false,
+        onBookChange: @escaping (Book) -> Void = { _ in },
+        onClose: (() -> Void)? = nil
     ) {
         _book = State(initialValue: book)
         self.seriesTitle = seriesTitle
         self.seriesReadingDirection = seriesReadingDirection
         self.seriesTags = seriesTags
         self.opensDownloadedPackage = opensDownloadedPackage
+        self.onBookChange = onBookChange
+        self.onClose = onClose
     }
 
     var body: some View {
@@ -55,32 +61,39 @@ struct ReaderScreen: View {
             let landscape = geometry.size.width > geometry.size.height
             let hostedBookID = book.id
             ZStack {
-                Color.black.ignoresSafeArea()
-                if !pages.isEmpty {
-                    ReaderHost(
-                        units: displayUnits,
-                        pages: pages,
-                        book: book,
-                        client: matchingClient,
-                        loader: loader,
-                        preferences: preferences,
-                        initialPage: currentPage,
-                        navigationRequestID: navigationRequestID,
-                        onPageChanged: { page in visiblePageChanged(page, hostedBookID: hostedBookID) },
-                        onPageSettled: { page in pageSettled(page, hostedBookID: hostedBookID) },
-                        onBoundaryReached: moveToAdjacent,
-                        onToggleChrome: { withAnimation(.snappy) { showsChrome.toggle() } }
-                    )
-                    .id("\(book.id)-\(preferences.mode.rawValue)-\(preferences.spreadMode.rawValue)-\(landscape)")
-                    .transition(readerContentTransition)
-                    .zIndex(0)
-                } else {
-                    ProgressView().tint(.white)
+                GeometryReader { fullScreenGeometry in
+                    ZStack {
+                        Color.black
+                        if !pages.isEmpty {
+                            ReaderHost(
+                                units: displayUnits,
+                                pages: pages,
+                                book: book,
+                                client: matchingClient,
+                                loader: loader,
+                                preferences: preferences,
+                                initialPage: currentPage,
+                                navigationRequestID: navigationRequestID,
+                                onPageChanged: { page in visiblePageChanged(page, hostedBookID: hostedBookID) },
+                                onPageSettled: { page in pageSettled(page, hostedBookID: hostedBookID) },
+                                onBoundaryReached: moveToAdjacent,
+                                onToggleChrome: { withAnimation(.snappy) { showsChrome.toggle() } }
+                            )
+                            .id("\(book.id)-\(preferences.mode.rawValue)-\(preferences.spreadMode.rawValue)-\(landscape)")
+                            .transition(readerContentTransition)
+                            .zIndex(0)
+                        } else {
+                            ProgressView().tint(.white)
+                        }
+                        Color.black.opacity(max(0, 1 - preferences.brightness) * 0.8)
+                            .allowsHitTesting(false)
+                            .zIndex(1)
+                    }
+                    .onAppear { updateLayout(for: fullScreenGeometry.size) }
+                    .onChange(of: fullScreenGeometry.size) { _, size in updateLayout(for: size) }
                 }
-                Color.black.opacity(max(0, 1 - preferences.brightness) * 0.8)
-                    .allowsHitTesting(false)
-                    .ignoresSafeArea()
-                    .zIndex(1)
+                .ignoresSafeArea()
+
                 if showsChrome {
                     readerChrome
                         .transition(.opacity.combined(with: .scale(scale: 0.98)))
@@ -102,13 +115,12 @@ struct ReaderScreen: View {
                         .zIndex(21)
                 }
             }
-            .onAppear { updateLayout(for: geometry.size) }
-            .onChange(of: geometry.size) { _, size in updateLayout(for: size) }
         }
         .statusBarHidden(!preferences.showsStatusBar)
         .persistentSystemOverlays(showsChrome ? .automatic : .hidden)
-        .task {
+        .task(id: matchingClient?.profile.id) {
             restorePreferences()
+            guard matchingClient != nil || DownloadPaths.imageManifest(for: book.key) != nil else { return }
             await load()
         }
         .task(id: nextBookPrefetchKey) {
@@ -139,6 +151,9 @@ struct ReaderScreen: View {
             appState.setReaderPreferences(updated)
             rebuildDisplayUnits()
         }
+        .onChange(of: book) { _, updated in
+            onBookChange(updated)
+        }
         .onDisappear {
             appState.setReaderPreferences(preferences)
             flushCurrentPage()
@@ -165,7 +180,7 @@ struct ReaderScreen: View {
 
         return VStack {
             HStack {
-                Button { dismiss() } label: {
+                Button { closeReader() } label: {
                     Image(systemName: "xmark")
                         .frame(width: topControlSize, height: topControlSize)
                         .contentShape(.rect)
@@ -287,6 +302,14 @@ struct ReaderScreen: View {
             restorePosition(for: remoteBook)
         } catch {
             if pages.isEmpty { errorMessage = error.localizedDescription }
+        }
+    }
+
+    private func closeReader() {
+        if let onClose {
+            onClose()
+        } else {
+            dismiss()
         }
     }
 

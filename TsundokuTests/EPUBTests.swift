@@ -1,9 +1,102 @@
 import Foundation
+import UIKit
 import WebKit
 import XCTest
 @testable import Tsundoku
 
 final class EPUBTests: XCTestCase {
+    func testOlderEPUBPreferencesPreserveExistingValuesAndDefaultNewTypographyOptions() throws {
+        let data = Data(
+            #"{"mode":"scrolling","theme":"sepia","fontFamily":"serif","fontSize":21,"lineHeight":1.7,"horizontalMargin":30}"#.utf8
+        )
+
+        let preferences = try JSONDecoder().decode(EPUBReaderPreferences.self, from: data)
+
+        XCTAssertEqual(preferences.mode, .scrolling)
+        XCTAssertEqual(preferences.theme, .sepia)
+        XCTAssertEqual(preferences.fontFamily, .serif)
+        XCTAssertEqual(preferences.fontSize, 21)
+        XCTAssertEqual(preferences.lineHeight, 1.7)
+        XCTAssertEqual(preferences.horizontalMargin, 30)
+        XCTAssertEqual(preferences.textAlignment, .publisher)
+        XCTAssertEqual(preferences.paragraphStyle, .publisher)
+        XCTAssertEqual(preferences.characterSpacing, 0)
+        XCTAssertEqual(preferences.wordSpacing, 0)
+    }
+
+    func testReadingFontFamiliesAreAvailableOnIOS() {
+        for family in ["Athelas", "Charter", "Iowan Old Style", "Baskerville"] {
+            XCTAssertFalse(UIFont.fontNames(forFamilyName: family).isEmpty, "Missing reading font: \(family)")
+        }
+    }
+
+    func testTypographyPreferencesProduceReaderCSS() throws {
+        let prepared = EPUBDocumentBuilder.prepare(
+            fragment: "<p>Reading typography</p>",
+            preferences: EPUBReaderPreferences(
+                fontFamily: .charter,
+                fontSize: 23,
+                lineHeight: 1.8,
+                horizontalMargin: 36,
+                textAlignment: .justified,
+                paragraphStyle: .indented,
+                characterSpacing: 0.04,
+                wordSpacing: 0.12
+            ),
+            baseURL: try XCTUnwrap(URL(string: "https://kavita.example.com"))
+        )
+
+        XCTAssertTrue(prepared.html.contains("font-family:Charter"))
+        XCTAssertTrue(prepared.html.contains("font-size:23.0px"))
+        XCTAssertTrue(prepared.html.contains("line-height:1.8"))
+        XCTAssertTrue(prepared.html.contains("padding:0 36.0px!important"))
+        XCTAssertTrue(prepared.html.contains("text-align:justify!important"))
+        XCTAssertTrue(prepared.html.contains("text-indent:1.5em!important"))
+        XCTAssertTrue(prepared.html.contains("letter-spacing:0.04em"))
+        XCTAssertTrue(prepared.html.contains("word-spacing:0.12em"))
+    }
+
+    @MainActor
+    func testExplicitTypographyOverridesPublisherStylesInRenderedBook() async throws {
+        let prepared = EPUBDocumentBuilder.prepare(
+            fragment: "<style>p{font-family:serif;font-size:12px;line-height:1;letter-spacing:0}</style><p id='sample'>Actual book <em>text</em></p>",
+            preferences: EPUBReaderPreferences(fontFamily: .system, fontSize: 24, lineHeight: 1.8, characterSpacing: 0.04),
+            baseURL: URL(string: "https://kavita.example.com")!
+        )
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        let loaded = expectation(description: "Styled book loaded")
+        let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
+        webView.navigationDelegate = delegate
+        webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
+        await fulfillment(of: [loaded], timeout: 3)
+        let result = try await webView.evaluateJavaScript("""
+            (() => { const p = getComputedStyle(document.querySelector('p'));
+            return [p.fontFamily, p.fontSize, p.lineHeight, p.letterSpacing,
+                    getComputedStyle(document.querySelector('em')).fontStyle]; })()
+            """) as? [String]
+        XCTAssertTrue(try XCTUnwrap(result?.first).contains("system"))
+        XCTAssertEqual(result?[1], "24px")
+        let lineHeight = try XCTUnwrap(Double(try XCTUnwrap(result?[2]).replacingOccurrences(of: "px", with: "")))
+        XCTAssertEqual(lineHeight, 43.2, accuracy: 0.001)
+        XCTAssertEqual(result?[3], "0.96px")
+        XCTAssertEqual(result?[4], "italic")
+    }
+
+    @MainActor
+    func testPagedDocumentsAndNavigationIncludeDirectionalPageDepthCue() throws {
+        let prepared = EPUBDocumentBuilder.prepare(
+            fragment: "<p>Page cue</p>",
+            preferences: EPUBReaderPreferences(mode: .paged),
+            baseURL: try XCTUnwrap(URL(string: "https://kavita.example.com"))
+        )
+        let script = EPUBReaderScriptTesting.observationScript(isPaged: true)
+
+        XCTAssertTrue(prepared.html.contains("id=\"tsundoku-page-cue\""))
+        XCTAssertTrue(prepared.html.contains("linear-gradient(to left"))
+        XCTAssertTrue(prepared.html.contains("prefers-reduced-motion:reduce"))
+        XCTAssertTrue(script.contains("direction > 0 ? 'next' : 'previous'"))
+    }
+
     func testHTMLWrappingRemovesScriptsCredentialsAndRewritesResources() throws {
         let fragment = """
         <script>alert('bad')</script>
@@ -115,6 +208,195 @@ final class EPUBTests: XCTestCase {
     func testEPUBReaderModeUsesUserFacingLayoutNames() {
         XCTAssertEqual(EPUBReaderMode.paged.title, "Paged")
         XCTAssertEqual(EPUBReaderMode.scrolling.title, "Vertical scroll")
+    }
+
+    func testVerticalSectionOverscrollRequestsTheAdjacentSection() {
+        XCTAssertEqual(
+            EPUBSectionBoundaryNavigation.requestedNext(
+                offset: 1_037,
+                minimumOffset: 0,
+                maximumOffset: 1_000
+            ),
+            true
+        )
+        XCTAssertEqual(
+            EPUBSectionBoundaryNavigation.requestedNext(
+                offset: -37,
+                minimumOffset: 0,
+                maximumOffset: 1_000
+            ),
+            false
+        )
+        XCTAssertNil(
+            EPUBSectionBoundaryNavigation.requestedNext(
+                offset: 1_035,
+                minimumOffset: 0,
+                maximumOffset: 1_000
+            )
+        )
+    }
+
+    func testSectionTransitionFollowsTheReaderDirection() {
+        XCTAssertEqual(
+            EPUBSpineTransitionMotion.insertionEdge(mode: .scrolling, next: true),
+            .bottom
+        )
+        XCTAssertEqual(
+            EPUBSpineTransitionMotion.insertionEdge(mode: .scrolling, next: false),
+            .top
+        )
+        XCTAssertEqual(
+            EPUBSpineTransitionMotion.insertionEdge(mode: .paged, next: true),
+            .trailing
+        )
+        XCTAssertEqual(
+            EPUBSpineTransitionMotion.insertionEdge(mode: .paged, next: false),
+            .leading
+        )
+    }
+
+    func testSectionPrefetchStartsBeforeTheReaderReachesAnEdge() {
+        XCTAssertEqual(EPUBSpinePrefetchPolicy.targets(currentSpine: 6, spineCount: 20), [7, 5, 8, 4, 9, 3])
+        XCTAssertEqual(EPUBSpinePrefetchPolicy.targets(currentSpine: 0, spineCount: 20), [1, 2, 3])
+        XCTAssertEqual(EPUBSpinePrefetchPolicy.targets(currentSpine: 19, spineCount: 20), [18, 17, 16])
+        XCTAssertEqual(EPUBSpinePrefetchPolicy.targets(currentSpine: 0, spineCount: 1), [])
+        // A forward handoff retains the already prepared second destination.
+        let current = Set(EPUBSpinePrefetchPolicy.targets(currentSpine: 6, spineCount: 20))
+        let next = Set(EPUBSpinePrefetchPolicy.targets(currentSpine: 7, spineCount: 20))
+        XCTAssertTrue(current.intersection(next).contains(8))
+    }
+
+    func testResourceCacheCoalescesConcurrentRequestsAndReusesCompletedBytes() async throws {
+        let cache = EPUBResourceCache()
+        let counter = EPUBResourceLoadCounter()
+        let key = EPUBResourceCache.Key(book: BookKey(serverID: ServerID(), remoteID: "book"), revision: "1", url: URL(string: "https://example.com/font.woff2")!)
+        let load: @Sendable () async throws -> Data = {
+            await counter.increment()
+            try await Task.sleep(for: .milliseconds(40))
+            return Data([1, 2, 3])
+        }
+        async let first = cache.data(for: key, load: load)
+        async let second = cache.data(for: key, load: load)
+        let values = try await [first, second]
+        XCTAssertEqual(values, [Data([1, 2, 3]), Data([1, 2, 3])])
+        let third = try await cache.data(for: key, load: load)
+        XCTAssertEqual(third, values[0])
+        let calls = await counter.value
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testResourceCacheScopesBooksRevisionsAndServersAndEvictsToBudget() async throws {
+        let cache = EPUBResourceCache(byteLimit: 4)
+        let counter = EPUBResourceLoadCounter()
+        let server = ServerID()
+        let url = URL(string: "https://example.com/shared.png")!
+        let keys = [
+            EPUBResourceCache.Key(book: BookKey(serverID: server, remoteID: "a"), revision: "1", url: url),
+            EPUBResourceCache.Key(book: BookKey(serverID: server, remoteID: "b"), revision: "1", url: url),
+            EPUBResourceCache.Key(book: BookKey(serverID: server, remoteID: "a"), revision: "2", url: url),
+            EPUBResourceCache.Key(book: BookKey(serverID: ServerID(), remoteID: "a"), revision: "1", url: url)
+        ]
+        let load: @Sendable () async throws -> Data = { await counter.increment(); return Data([1, 2]) }
+        for key in keys { _ = try await cache.data(for: key, load: load) }
+        _ = try await cache.data(for: keys[0], load: load)
+        let calls = await counter.value
+        XCTAssertEqual(calls, 5, "The oldest resource must be fetched again after eviction")
+        await cache.removeAll()
+        _ = try await cache.data(for: keys[0], load: load)
+        let afterPurge = await counter.value
+        XCTAssertEqual(afterPurge, 6)
+    }
+
+    func testResourceCacheAllowsRetryAfterFailure() async throws {
+        let cache = EPUBResourceCache()
+        let key = EPUBResourceCache.Key(book: BookKey(serverID: ServerID(), remoteID: "book"), revision: "1", url: URL(string: "https://example.com/image.png")!)
+        do {
+            _ = try await cache.data(for: key) { throw URLError(.timedOut) }
+            XCTFail("Expected the first transfer to fail")
+        } catch {}
+        let bytes = try await cache.data(for: key) { Data([7]) }
+        XCTAssertEqual(bytes, Data([7]))
+    }
+
+    @MainActor
+    func testRenderReadinessWaitsForRestorationAndLayoutWithoutFixedDelay() async throws {
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 1024, height: 1366))
+        let loaded = expectation(description: "iPad-sized section loaded")
+        let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
+        webView.navigationDelegate = delegate
+        webView.loadHTMLString(
+            "<html style='height:4000px'><body style='min-height:4000px'>Test section</body></html>",
+            baseURL: nil
+        )
+        await fulfillment(of: [loaded], timeout: 3)
+        let script = EPUBRenderReadiness.script(
+            restoration: "document.scrollingElement.scrollTop = 900;"
+        )
+        _ = try await webView.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
+        let offset = try await webView.evaluateJavaScript("window.scrollY") as? NSNumber
+        XCTAssertEqual(offset?.intValue, 900)
+        XCTAssertFalse(script.contains("setTimeout"))
+    }
+
+    func testBoundaryGestureRearmsAcrossRepeatedCachedSectionVisits() {
+        var gesture = EPUBBoundaryGestureState()
+        for _ in 0..<100 {
+            gesture.observe(offset: 1040, minimumOffset: 0, maximumOffset: 1000)
+            XCTAssertEqual(gesture.finish(), true)
+            XCTAssertNil(gesture.finish(), "A drag must never dispatch twice")
+            gesture.observe(offset: -40, minimumOffset: 0, maximumOffset: 1000)
+            XCTAssertEqual(gesture.finish(), false)
+        }
+    }
+
+    func testBoundaryGestureRemembersThresholdUntilRelease() {
+        var gesture = EPUBBoundaryGestureState()
+        gesture.observe(offset: 1040, minimumOffset: 0, maximumOffset: 1000)
+        gesture.observe(offset: 1010, minimumOffset: 0, maximumOffset: 1000)
+        XCTAssertEqual(gesture.finish(), true)
+    }
+
+    func testBoundaryGestureCancellationAndRetractionAllowRetry() {
+        var gesture = EPUBBoundaryGestureState()
+        gesture.observe(offset: 1040, minimumOffset: 0, maximumOffset: 1000)
+        gesture.reset()
+        XCTAssertNil(gesture.finish())
+        gesture.observe(offset: 1040, minimumOffset: 0, maximumOffset: 1000)
+        gesture.observe(offset: 950, minimumOffset: 0, maximumOffset: 1000)
+        XCTAssertNil(gesture.finish())
+        gesture.observe(offset: 1040, minimumOffset: 0, maximumOffset: 1000)
+        XCTAssertEqual(gesture.finish(), true)
+    }
+
+    func testBoundaryGestureHandlesShortSectionsAndReleaseOnlySample() {
+        var gesture = EPUBBoundaryGestureState()
+        gesture.observe(offset: 36, minimumOffset: 0, maximumOffset: 0)
+        XCTAssertEqual(gesture.finish(), true)
+        gesture.observe(offset: -36, minimumOffset: 0, maximumOffset: 0)
+        XCTAssertEqual(gesture.finish(), false)
+        gesture.observe(offset: 20, minimumOffset: 0, maximumOffset: 0)
+        XCTAssertNil(gesture.finish())
+    }
+
+    func testQuickBoundaryReleaseUsesOutwardDragAndRejectsInteriorFlicks() {
+        XCTAssertEqual(EPUBSectionBoundaryNavigation.releaseFallback(
+            startOffset: 1000, translation: -100, minimumOffset: 0, maximumOffset: 1000
+        ), true)
+        XCTAssertEqual(EPUBSectionBoundaryNavigation.releaseFallback(
+            startOffset: 0, translation: 100, minimumOffset: 0, maximumOffset: 1000
+        ), false)
+        XCTAssertNil(EPUBSectionBoundaryNavigation.releaseFallback(
+            startOffset: 500, translation: -600, minimumOffset: 0, maximumOffset: 1000
+        ))
+        XCTAssertNil(EPUBSectionBoundaryNavigation.releaseFallback(
+            startOffset: 1000, translation: 100, minimumOffset: 0, maximumOffset: 1000
+        ))
+        XCTAssertNil(EPUBSectionBoundaryNavigation.releaseFallback(
+            startOffset: 1000, translation: -30, minimumOffset: 0, maximumOffset: 1000
+        ))
+        XCTAssertEqual(EPUBSectionBoundaryNavigation.releaseFallback(
+            startOffset: 0, translation: -100, minimumOffset: 0, maximumOffset: 0
+        ), true)
     }
 
     func testThemeOnlyReloadPreservesRenderedPage() {
@@ -241,6 +523,45 @@ final class EPUBTests: XCTestCase {
         let message = try XCTUnwrap(handler.messages.last)
         XCTAssertEqual((message["page"] as? NSNumber)?.intValue, 2)
         XCTAssertEqual((message["pageCount"] as? NSNumber)?.intValue, 2)
+    }
+
+    @MainActor
+    func testVerticalScrollReportsTheFinalPartialViewportAsTheLastPage() async throws {
+        let prepared = EPUBDocumentBuilder.prepare(
+            fragment: "<div style=\"height:1500px\">Vertical reader content</div>",
+            preferences: EPUBReaderPreferences(mode: .scrolling),
+            baseURL: URL(string: "https://kavita.example.com")!
+        )
+        let handler = EPUBTestScriptMessageHandler()
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.add(handler, name: "readerEvent")
+        let webView = WKWebView(
+            frame: CGRect(x: 0, y: 0, width: 390, height: 700),
+            configuration: configuration
+        )
+        let loaded = expectation(description: "Vertical EPUB fixture loaded")
+        let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
+        webView.navigationDelegate = delegate
+        webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
+        await fulfillment(of: [loaded], timeout: 3)
+
+        try await webView.evaluateJavaScript(
+            EPUBReaderScriptTesting.observationScript(isPaged: false)
+        )
+        try await Task.sleep(for: .milliseconds(100))
+        try await webView.evaluateJavaScript(
+            "document.scrollingElement.scrollTo({top:document.scrollingElement.scrollHeight,behavior:'auto'});"
+        )
+        try await webView.evaluateJavaScript("window.tsundokuReport(true)")
+        try await Task.sleep(for: .milliseconds(50))
+
+        let message = try XCTUnwrap(handler.messages.last)
+        let page = try XCTUnwrap((message["page"] as? NSNumber)?.intValue)
+        let pageCount = try XCTUnwrap((message["pageCount"] as? NSNumber)?.intValue)
+        let percentage = try XCTUnwrap(message["percentage"] as? Double)
+        XCTAssertGreaterThan(pageCount, 1)
+        XCTAssertEqual(page, pageCount)
+        XCTAssertEqual(percentage, 1, accuracy: 0.001)
     }
 
     @MainActor
@@ -469,4 +790,9 @@ private final class EPUBTestScriptMessageHandler: NSObject, WKScriptMessageHandl
         guard let body = message.body as? [String: Any] else { return }
         messages.append(body)
     }
+}
+
+private actor EPUBResourceLoadCounter {
+    private(set) var value = 0
+    func increment() { value += 1 }
 }

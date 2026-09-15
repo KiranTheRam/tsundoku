@@ -7,7 +7,7 @@ struct SeriesDetailView: View {
     @Query private var downloadRecords: [DownloadRecord]
     @State private var series: Series
     @State private var books: [Book] = []
-    @State private var selectedBook: Book?
+    @AppStorage("series.booksDescending") private var booksDescending = false
     @State private var showsTrackerLink = false
     @State private var isLoading = false
     @State private var errorMessage: String?
@@ -59,7 +59,38 @@ struct SeriesDetailView: View {
                 if !series.summary.isEmpty { Text(series.summary) }
             }
 
-            Section("Books") {
+            if let book = SeriesBookOrdering.inProgressBook(in: books) {
+                Section("Continue Reading") {
+                    Button { presentReader(book) } label: {
+                        HStack(spacing: 12) {
+                            BookRow(book: book, downloadState: downloadStates[book.id])
+                            Image(systemName: "play.circle.fill")
+                                .font(.title)
+                                .foregroundStyle(.tint)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("series.continueReading")
+                    .accessibilityHint("Resume \(book.displayTitle) at your saved position")
+                }
+            }
+
+            Section {
+                HStack {
+                    Text("Books").font(.headline)
+                    Spacer()
+                    Button {
+                        booksDescending.toggle()
+                    } label: {
+                        Label(booksDescending ? "Descending" : "Ascending",
+                              systemImage: booksDescending ? "arrow.down" : "arrow.up")
+                            .font(.subheadline)
+                    }
+                    .buttonStyle(.borderless)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("series.sortOrder")
+                    .accessibilityHint("Reverse the order of books")
+                }
                 if isLoading && books.isEmpty { ProgressView().frame(maxWidth: .infinity) }
                 if let loadErrorMessage, books.isEmpty, !isLoading {
                     LoadFailureView(title: "Couldn't load books", message: loadErrorMessage) {
@@ -67,9 +98,9 @@ struct SeriesDetailView: View {
                     }
                     .listRowSeparator(.hidden)
                 }
-                ForEach(books) { book in
+                ForEach(SeriesBookOrdering.sorted(books, descending: booksDescending)) { book in
                     HStack(spacing: 4) {
-                        Button { selectedBook = book } label: {
+                        Button { presentReader(book) } label: {
                             BookRow(book: book, downloadState: downloadStates[book.id])
                         }
                         .buttonStyle(.plain)
@@ -141,19 +172,8 @@ struct SeriesDetailView: View {
             }
         }
         .task(id: detailLoadTaskID) { await load() }
-        .fullScreenCover(item: $selectedBook, onDismiss: {
+        .onChange(of: appState.readerDismissalRevision) {
             Task { await load() }
-        }) { book in
-            if book.contentKind == .epub {
-                EPUBReaderScreen(book: book, seriesTitle: series.title)
-            } else {
-                ReaderScreen(
-                    book: book,
-                    seriesTitle: series.title,
-                    seriesReadingDirection: series.readingDirection,
-                    seriesTags: series.tags
-                )
-            }
         }
         .sheet(isPresented: $showsTrackerLink) { TrackerLinkView(series: series) }
         .alert("Series error", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
@@ -220,14 +240,21 @@ struct SeriesDetailView: View {
         didAttemptAutomaticResume = true
         if let preferredBookID,
            let preferred = books.first(where: { $0.key.remoteID == preferredBookID }) {
-            selectedBook = preferred
+            presentReader(preferred)
             return
         }
-        selectedBook = books
-            .filter { !$0.completed && $0.readPage != nil }
-            .max {
-                ($0.readProgressModifiedAt ?? .distantPast) < ($1.readProgressModifiedAt ?? .distantPast)
-            }
+        if let book = SeriesBookOrdering.inProgressBook(in: books) {
+            presentReader(book)
+        }
+    }
+
+    private func presentReader(_ book: Book) {
+        appState.presentReader(
+            book: book,
+            seriesTitle: series.title,
+            seriesReadingDirection: series.readingDirection,
+            seriesTags: series.tags
+        )
     }
 
     private func download(_ book: Book) async {
@@ -325,8 +352,18 @@ struct SeriesDetailView: View {
 }
 
 enum SeriesBookOrdering {
-    static func sorted(_ books: [Book]) -> [Book] {
-        books.sorted { lhs, rhs in
+    static func inProgressBook(in books: [Book]) -> Book? {
+        // Start with canonical order so missing/equal provider timestamps have
+        // the same result regardless of the user's display order.
+        sorted(books).filter { !$0.completed && $0.readPage != nil }.reduce(nil) { latest, book in
+            guard let latest else { return book }
+            return (book.readProgressModifiedAt ?? .distantPast) >
+                (latest.readProgressModifiedAt ?? .distantPast) ? book : latest
+        }
+    }
+
+    static func sorted(_ books: [Book], descending: Bool = false) -> [Book] {
+        let ascending = books.sorted { lhs, rhs in
             if lhs.numberSort != rhs.numberSort { return lhs.numberSort < rhs.numberSort }
             let numberOrder = lhs.number.localizedStandardCompare(rhs.number)
             if numberOrder != .orderedSame { return numberOrder == .orderedAscending }
@@ -334,6 +371,7 @@ enum SeriesBookOrdering {
             if titleOrder != .orderedSame { return titleOrder == .orderedAscending }
             return lhs.key.remoteID.localizedStandardCompare(rhs.key.remoteID) == .orderedAscending
         }
+        return descending ? Array(ascending.reversed()) : ascending
     }
 }
 

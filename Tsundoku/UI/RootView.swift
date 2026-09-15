@@ -55,6 +55,30 @@ struct RootView: View {
                 AdaptiveAppShell()
             }
         }
+        .fullScreenCover(item: presentedReaderBinding) { presentation in
+            if presentation.book.contentKind == .epub {
+                EPUBReaderScreen(
+                    book: presentation.book,
+                    seriesTitle: presentation.seriesTitle,
+                    onBookChange: { book in
+                        appState.updatePresentedReaderBook(book, presentationID: presentation.id)
+                    },
+                    onClose: { appState.dismissReader() }
+                )
+            } else {
+                ReaderScreen(
+                    book: presentation.book,
+                    seriesTitle: presentation.seriesTitle,
+                    seriesReadingDirection: presentation.seriesReadingDirection,
+                    seriesTags: presentation.seriesTags,
+                    opensDownloadedPackage: presentation.opensDownloadedPackage,
+                    onBookChange: { book in
+                        appState.updatePresentedReaderBook(book, presentationID: presentation.id)
+                    },
+                    onClose: { appState.dismissReader() }
+                )
+            }
+        }
         .alert("Connection problem", isPresented: Binding(
             get: { appState.startupError != nil },
             set: { if !$0 { appState.startupError = nil } }
@@ -87,6 +111,18 @@ struct RootView: View {
         .sensoryFeedback(.success, trigger: appState.downloads.completedDownloadEventCount) { old, new in
             new > old
         }
+    }
+
+    private var presentedReaderBinding: Binding<ReaderPresentation?> {
+        Binding(
+            get: { appState.presentedReader },
+            set: { proposed in
+                // A reader closes only through its explicit close action. Keep
+                // the durable session if the presentation system tears down a
+                // cover while the scene moves through the app switcher.
+                guard proposed != nil else { return }
+            }
+        )
     }
 }
 

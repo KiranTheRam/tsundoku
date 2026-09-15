@@ -229,7 +229,6 @@ private struct ReadListDetailView: View {
     let readList: CatalogReadingList
     let serverID: ServerID?
     @State private var books: [Book] = []
-    @State private var selection: Book?
     @State private var errorMessage: String?
 
     var body: some View {
@@ -241,7 +240,14 @@ private struct ReadListDetailView: View {
                 .listRowSeparator(.hidden)
             }
             ForEach(books) { book in
-                Button { selection = book } label: {
+                Button {
+                    appState.presentReader(
+                        book: book,
+                        seriesTitle: readList.name,
+                        seriesReadingDirection: book.remoteContext.readingDirection ?? "RIGHT_TO_LEFT",
+                        seriesTags: []
+                    )
+                } label: {
                     HStack {
                         Image(systemName: book.completed ? "checkmark.circle.fill" : "book.closed")
                         VStack(alignment: .leading) {
@@ -255,19 +261,8 @@ private struct ReadListDetailView: View {
         }
         .navigationTitle(readList.name)
         .task(id: loadTaskID) { await reloadBooks() }
-        .fullScreenCover(item: $selection, onDismiss: {
+        .onChange(of: appState.readerDismissalRevision) {
             Task { await reloadBooks() }
-        }) { book in
-            if book.contentKind == .epub {
-                EPUBReaderScreen(book: book, seriesTitle: readList.name)
-            } else {
-                ReaderScreen(
-                    book: book,
-                    seriesTitle: readList.name,
-                    seriesReadingDirection: book.remoteContext.readingDirection ?? "RIGHT_TO_LEFT",
-                    seriesTags: []
-                )
-            }
         }
     }
 

@@ -506,6 +506,32 @@ final class KavitaTests: XCTestCase {
             book(id: "3", number: "3", numberSort: 3)
         ]
         XCTAssertEqual(SeriesBookOrdering.sorted(unordered).map(\.key.remoteID), ["1", "2", "10", "3"])
+        XCTAssertEqual(SeriesBookOrdering.sorted(unordered, descending: true).map(\.key.remoteID), ["3", "10", "2", "1"])
+        XCTAssertNil(SeriesBookOrdering.inProgressBook(in: unordered))
+    }
+
+    func testContinueReadingSelectsLatestIncompleteProviderCheckpoint() {
+        let serverID = ServerID()
+        let seriesKey = SeriesKey(serverID: serverID, remoteID: "series")
+        func book(_ id: String, page: Int?, completed: Bool = false, date: Date?) -> Book {
+            Book(key: BookKey(serverID: serverID, remoteID: id), seriesKey: seriesKey,
+                 title: id, number: id, numberSort: Double(id)!, sizeBytes: 0,
+                 fileHash: id, mediaType: "application/epub+zip", pageCount: 44,
+                 readPage: page, completed: completed, readProgressModifiedAt: date,
+                 lastModified: nil, contentKind: .epub)
+        }
+        let older = book("1", page: 1, date: Date(timeIntervalSince1970: 100))
+        let latest = book("2", page: 14, date: Date(timeIntervalSince1970: 200))
+        let completed = book("3", page: 44, completed: true, date: Date(timeIntervalSince1970: 300))
+        let unread = book("4", page: nil, date: Date(timeIntervalSince1970: 400))
+        let books = [completed, unread, latest, older]
+        XCTAssertEqual(SeriesBookOrdering.inProgressBook(in: books)?.key, latest.key)
+        XCTAssertEqual(SeriesBookOrdering.inProgressBook(in: Array(books.reversed()))?.key, latest.key)
+        XCTAssertNil(SeriesBookOrdering.inProgressBook(in: [completed, unread]))
+        let firstSection = book("5", page: 1, date: nil)
+        let other = book("6", page: 2, date: nil)
+        XCTAssertEqual(SeriesBookOrdering.inProgressBook(in: [other, firstSection])?.key, firstSection.key)
+        XCTAssertEqual(SeriesBookOrdering.inProgressBook(in: [firstSection, other])?.key, firstSection.key)
     }
 
     private func makeClient() -> KavitaClient {

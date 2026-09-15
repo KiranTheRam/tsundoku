@@ -8,6 +8,15 @@ struct SeriesLaunchRequest: Hashable {
     let resumesReading: Bool
 }
 
+enum SystemNavigationConnectionPolicy {
+    static func requiresActivation(
+        connectedServerID: ServerID?,
+        requestedServerID: ServerID
+    ) -> Bool {
+        connectedServerID != requestedServerID
+    }
+}
+
 extension AppState {
     func resolveSeriesLaunch(_ request: SystemNavigationRequest) async throws -> SeriesLaunchRequest {
         guard request.kind == .series,
@@ -33,13 +42,19 @@ extension AppState {
         guard let serverID else {
             throw ServerClientError.unsupported("The server for this series is not configured on this device yet.")
         }
-        if activeProfile?.id != serverID {
-            guard let profile = profiles.first(where: { $0.id == serverID }) else {
-                throw ServerClientError.unsupported("The server for this series is not configured on this device yet.")
-            }
-            await activate(profile)
+        guard let profile = profiles.first(where: { $0.id == serverID }) else {
+            throw ServerClientError.unsupported("The server for this series is not configured on this device yet.")
         }
-        guard let client = activeClient, client.profile.id == serverID else {
+        let client: ServerClient?
+        if SystemNavigationConnectionPolicy.requiresActivation(
+            connectedServerID: activeClient?.profile.id,
+            requestedServerID: serverID
+        ) {
+            client = await ensureActiveClient(for: profile)
+        } else {
+            client = activeClient
+        }
+        guard let client, client.profile.id == serverID else {
             throw ServerClientError.unsupported("Tsundoku couldn't connect to the server for this series.")
         }
         let cachedID = SeriesKey(serverID: serverID, remoteID: seriesID).id

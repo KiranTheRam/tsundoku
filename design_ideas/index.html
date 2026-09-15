@@ -1,0 +1,802 @@
+<!doctype html><html lang="en" data-theme="screentone" data-mode="light"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tsundoku — theme proposals</title>
+<link rel="stylesheet" href="assets/tokens.css">
+<link rel="stylesheet" href="assets/app.css">
+</head><body>
+<div class="wrap">
+  <div class="gal-head">
+    <h1>Five themes for Tsundoku</h1>
+    <p class="lede">Tsundoku shows other people's artwork. Everything the app draws is a frame around
+    a cover, so a theme is really one decision: what should the frame do about the picture inside it?
+    Each of these five answers that differently.</p>
+  </div>
+
+  <p class="note">The app ships one look today — system light/dark with a fixed periwinkle accent
+  (<code>#466AFA</code>) and <code>.regularMaterial</code> surfaces. These proposals keep the existing
+  structure exactly as built: the same screens, the same custom iPad dock, the same reader.
+  What changes is the token set behind
+  <code>DesignSystem.swift</code>. Every screen below is rendered from the same markup, with only the
+  token block swapped — which is the point, and also how it would be built.</p>
+
+  <h2 class="sec">The set</h2>
+  <div class="themecards"><a class="tcard" href="themes/screentone.html">
+          <h3>Screentone</h3>
+          <p>Manga print: white stock, true black ink, halftone.</p>
+          <div class="chips"><i style="background:#FFFFFF"></i><i style="background:#000000"></i><i style="background:#DC1C24"></i><i style="background:#F1F1EC"></i><i style="background:#4B4B4B"></i></div>
+          <div style="margin-top:12px"><span class="tag">Light + dark</span></div>
+        </a><a class="tcard" href="themes/spectrum.html">
+          <h3>Spectrum</h3>
+          <p>Hue is information, never decoration.</p>
+          <div class="chips"><i style="background:#F2385A"></i><i style="background:#7C3AED"></i><i style="background:#009C8C"></i><i style="background:#D96A00"></i><i style="background:#FBF8FF"></i></div>
+          <div style="margin-top:12px"><span class="tag">Light + dark</span></div>
+        </a><a class="tcard" href="themes/sumi.html">
+          <h3>Sumi</h3>
+          <p>The chrome holds no colour, so the artwork holds all of it.</p>
+          <div class="chips"><i style="background:#000000"></i><i style="background:#C9A227"></i><i style="background:#F2F0EB"></i><i style="background:#151515"></i><i style="background:#98948C"></i></div>
+          <div style="margin-top:12px"><span class="tag">Dark</span></div>
+        </a><a class="tcard" href="themes/kissa.html">
+          <h3>Kissa</h3>
+          <p>A Shōwa coffee house: tan stock, brown ink, deep matcha.</p>
+          <div class="chips"><i style="background:#EDE3CB"></i><i style="background:#1E5A46"></i><i style="background:#2C2820"></i><i style="background:#F6EFDD"></i><i style="background:#6A6152"></i></div>
+          <div style="margin-top:12px"><span class="tag">Light + dark</span></div>
+        </a><a class="tcard" href="themes/clear.html">
+          <h3>Clear</h3>
+          <p>The legibility floor: no blur, no translucency, no shadow.</p>
+          <div class="chips"><i style="background:#FFFFFF"></i><i style="background:#000000"></i><i style="background:#0B4FD6"></i><i style="background:#B00020"></i><i style="background:#E9E9EB"></i></div>
+          <div style="margin-top:12px"><span class="tag">Light + dark</span></div>
+        </a></div>
+
+  <h2 class="sec">Home, all five</h2>
+  <div class="screens"><div class="shot">
+          <div style="width:180px;height:391px;overflow:visible">
+            <div class="scaled" style="transform:scale(0.46)"
+                 data-theme="screentone" data-mode="light">
+              <div class="frame" data-dest="home"><div class="statusbar"><span>9:41</span><span class="right"><span class="bars"><i></i><i></i><i></i><i></i></span><svg viewBox="0 0 20 15" width="17" height="13" fill="currentColor" aria-hidden="true"><path d="M10 12.6 7.4 10a3.7 3.7 0 0 1 5.2 0zM4.6 7.2A7.7 7.7 0 0 1 15.4 7.2l-1.5 1.5a5.6 5.6 0 0 0-7.8 0zM1.8 4.4a11.6 11.6 0 0 1 16.4 0l-1.5 1.5a9.5 9.5 0 0 0-13.4 0z"/></svg><span class="batt"></span></span></div><div class="screen"><div class="scroll">
+      <div class="navlarge"><h1>Home</h1></div>
+      <div style="height:10px"></div>
+      <div class="rail"><div class="secheader"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="currentColor" stroke="none"><path d="M12 2.2A9.8 9.8 0 1 0 21.8 12 9.81 9.81 0 0 0 12 2.2zm-1.5 13.9V7.9l6.3 4.1z"/></svg></span>Continue Reading</div>
+        <div class="railrow"><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:repeating-conic-gradient(from 200deg at 50% 88%, rgba(255,255,255,.30) 0deg 7deg, transparent 7deg 16deg),linear-gradient(150deg, #E8481F 0%, #FFC13B 100%)"></div>
+      <div class="cap">One Piece<span class="vol">Digital Colored · Vol. 2</span></div>
+      <div class="rule"></div>
+      <div class="badge">14</div>
+      <div class="play"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="currentColor" stroke="none"><path d="M8.4 5.4v13.2l10.4-6.6z"/></svg></div>
+    </div>
+      <div class="t">One Piece</div>
+    </div><div class="cardcol" data-kind="books">
+      <div class="cover " style="" data-kind="books">
+      <div class="art" style="background-image:radial-gradient(circle at 64% 27%, rgba(255,255,255,.88) 0 17%, transparent 17.6%),linear-gradient(150deg, #241A63 0%, #8A6BE0 100%)"></div>
+      <div class="cap">Sword Art Online 19<span class="vol">Moon Cradle</span></div>
+      <div class="rule"></div>
+      <div class="badge">2</div>
+      <div class="play"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="currentColor" stroke="none"><path d="M8.4 5.4v13.2l10.4-6.6z"/></svg></div>
+    </div>
+      <div class="t">Sword Art Online 19</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:linear-gradient(112deg, transparent 0 36%, rgba(255,255,255,.30) 36% 46%, transparent 46% 56%, rgba(0,0,0,.24) 56% 64%, transparent 64%),linear-gradient(150deg, #FF4E93 0%, #3FD0E6 100%)"></div>
+      <div class="cap">We Never Learn<span class="vol">Vol. 10</span></div>
+      <div class="rule"></div>
+      <div class="badge">3</div>
+      <div class="play"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="currentColor" stroke="none"><path d="M8.4 5.4v13.2l10.4-6.6z"/></svg></div>
+    </div>
+      <div class="t">We Never Learn</div>
+    </div></div></div>
+      <div class="rail"><div class="secheader"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2 13.6 8 18.4 9.6 13.6 11.2 12 16l-1.6-4.8L5.6 9.6 10.4 8z"/><path d="M18.4 15.2l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg></span>Recently Updated</div>
+        <div class="railrow"><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:radial-gradient(circle at 50% 122%, rgba(255,255,255,.34) 0 44%, transparent 44.6%),radial-gradient(circle at 50% 122%, rgba(0,0,0,.20) 0 62%, transparent 62.5%),linear-gradient(150deg, #35754F 0%, #E7DFC2 100%)"></div>
+      <div class="cap">Frieren<span class="vol">Vol. 5</span></div>
+      <div class="rule"></div>
+      <div class="badge">5</div>
+      
+    </div>
+      <div class="t">Frieren</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:repeating-conic-gradient(from 200deg at 50% 88%, rgba(255,255,255,.30) 0deg 7deg, transparent 7deg 16deg),linear-gradient(150deg, #0A2A84 0%, #25CDF2 100%)"></div>
+      <div class="cap">Blue Lock<span class="vol">Vol. 8</span></div>
+      <div class="rule"></div>
+      
+      
+    </div>
+      <div class="t">Blue Lock</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:linear-gradient(112deg, transparent 0 36%, rgba(255,255,255,.30) 36% 46%, transparent 46% 56%, rgba(0,0,0,.24) 56% 64%, transparent 64%),linear-gradient(150deg, #BF2F19 0%, #1B1B1B 100%)"></div>
+      <div class="cap">Chainsaw Man<span class="vol">Vol. 3</span></div>
+      <div class="rule"></div>
+      <div class="badge">2</div>
+      
+    </div>
+      <div class="t">Chainsaw Man</div>
+    </div></div></div>
+      <div class="secheader"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.6 12a8.4 8.4 0 1 0 2.5-6"/><path d="M3.3 3.4v3.4h3.4"/><path d="M12 7.7V12l3 1.8"/></svg></span>Recent History</div>
+      <div class="hrow card"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.4 4.6h5.1A2.5 2.5 0 0 1 12 7.1v12.3a2.1 2.1 0 0 0-2.1-2.1H4.4z"/><path d="M19.6 4.6h-5.1A2.5 2.5 0 0 0 12 7.1v12.3a2.1 2.1 0 0 1 2.1-2.1h5.5z"/></svg></span>
+        <div class="body"><div class="a">One Piece</div><div class="b">Digital Colored Vol. 2 · Page 17</div></div>
+        <div class="t">12 min ago</div></div><div class="hrow card"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.4 4.6h5.1A2.5 2.5 0 0 1 12 7.1v12.3a2.1 2.1 0 0 0-2.1-2.1H4.4z"/><path d="M19.6 4.6h-5.1A2.5 2.5 0 0 0 12 7.1v12.3a2.1 2.1 0 0 1 2.1-2.1h5.5z"/></svg></span>
+        <div class="body"><div class="a">Sword Art Online 19</div><div class="b">Moon Cradle · Page 14</div></div>
+        <div class="t">2 hr ago</div></div><div class="hrow card"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.4 4.6h5.1A2.5 2.5 0 0 1 12 7.1v12.3a2.1 2.1 0 0 0-2.1-2.1H4.4z"/><path d="M19.6 4.6h-5.1A2.5 2.5 0 0 0 12 7.1v12.3a2.1 2.1 0 0 1 2.1-2.1h5.5z"/></svg></span>
+        <div class="body"><div class="a">We Never Learn</div><div class="b">Volume 10 · Page 11</div></div>
+        <div class="t">yesterday</div></div>
+    </div><div class="tabbar"><div class="tab on"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 11.2 12 4l8.8 7.2"/><path d="M5.4 12.6V19a1 1 0 0 0 1 1h11.2a1 1 0 0 0 1-1v-6.4"/></svg></span>Home</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.3" y="4.5" width="3.6" height="15" rx="1"/><rect x="8.4" y="4.5" width="3.6" height="15" rx="1"/><path d="M14.6 5.6l3.4-.9a1 1 0 0 1 1.2.7l3 11a1 1 0 0 1-.7 1.2l-2.6.7"/></svg></span>Library</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.8" cy="10.8" r="6.3"/><path d="M15.4 15.4 20.5 20.5"/></svg></span>Search</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.3"/><path d="M12 8.1v7.4M8.9 12.4 12 15.5l3.1-3.1"/></svg><span class="dot">2</span></span>Downloads</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.1"/><path d="M12 2.9v2.4M12 18.7v2.4M21.1 12h-2.4M5.3 12H2.9M18.4 5.6l-1.7 1.7M7.3 16.7l-1.7 1.7M18.4 18.4l-1.7-1.7M7.3 7.3 5.6 5.6"/></svg></span>Settings</div></div><div class="homebar"></div></div></div>
+            </div></div>
+          <div class="cap" style="max-width:180px;margin-top:22px">
+            <b>Screentone</b>Light</div></div><div class="shot">
+          <div style="width:180px;height:391px;overflow:visible">
+            <div class="scaled" style="transform:scale(0.46)"
+                 data-theme="spectrum" data-mode="light">
+              <div class="frame" data-dest="home"><div class="statusbar"><span>9:41</span><span class="right"><span class="bars"><i></i><i></i><i></i><i></i></span><svg viewBox="0 0 20 15" width="17" height="13" fill="currentColor" aria-hidden="true"><path d="M10 12.6 7.4 10a3.7 3.7 0 0 1 5.2 0zM4.6 7.2A7.7 7.7 0 0 1 15.4 7.2l-1.5 1.5a5.6 5.6 0 0 0-7.8 0zM1.8 4.4a11.6 11.6 0 0 1 16.4 0l-1.5 1.5a9.5 9.5 0 0 0-13.4 0z"/></svg><span class="batt"></span></span></div><div class="screen"><div class="scroll">
+      <div class="navlarge"><h1>Home</h1></div>
+      <div style="height:10px"></div>
+      <div class="rail"><div class="secheader"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="currentColor" stroke="none"><path d="M12 2.2A9.8 9.8 0 1 0 21.8 12 9.81 9.81 0 0 0 12 2.2zm-1.5 13.9V7.9l6.3 4.1z"/></svg></span>Continue Reading</div>
+        <div class="railrow"><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:repeating-conic-gradient(from 200deg at 50% 88%, rgba(255,255,255,.30) 0deg 7deg, transparent 7deg 16deg),linear-gradient(150deg, #E8481F 0%, #FFC13B 100%)"></div>
+      <div class="cap">One Piece<span class="vol">Digital Colored · Vol. 2</span></div>
+      <div class="rule"></div>
+      <div class="badge">14</div>
+      <div class="play"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="currentColor" stroke="none"><path d="M8.4 5.4v13.2l10.4-6.6z"/></svg></div>
+    </div>
+      <div class="t">One Piece</div>
+    </div><div class="cardcol" data-kind="books">
+      <div class="cover " style="" data-kind="books">
+      <div class="art" style="background-image:radial-gradient(circle at 64% 27%, rgba(255,255,255,.88) 0 17%, transparent 17.6%),linear-gradient(150deg, #241A63 0%, #8A6BE0 100%)"></div>
+      <div class="cap">Sword Art Online 19<span class="vol">Moon Cradle</span></div>
+      <div class="rule"></div>
+      <div class="badge">2</div>
+      <div class="play"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="currentColor" stroke="none"><path d="M8.4 5.4v13.2l10.4-6.6z"/></svg></div>
+    </div>
+      <div class="t">Sword Art Online 19</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:linear-gradient(112deg, transparent 0 36%, rgba(255,255,255,.30) 36% 46%, transparent 46% 56%, rgba(0,0,0,.24) 56% 64%, transparent 64%),linear-gradient(150deg, #FF4E93 0%, #3FD0E6 100%)"></div>
+      <div class="cap">We Never Learn<span class="vol">Vol. 10</span></div>
+      <div class="rule"></div>
+      <div class="badge">3</div>
+      <div class="play"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="currentColor" stroke="none"><path d="M8.4 5.4v13.2l10.4-6.6z"/></svg></div>
+    </div>
+      <div class="t">We Never Learn</div>
+    </div></div></div>
+      <div class="rail"><div class="secheader"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2 13.6 8 18.4 9.6 13.6 11.2 12 16l-1.6-4.8L5.6 9.6 10.4 8z"/><path d="M18.4 15.2l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg></span>Recently Updated</div>
+        <div class="railrow"><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:radial-gradient(circle at 50% 122%, rgba(255,255,255,.34) 0 44%, transparent 44.6%),radial-gradient(circle at 50% 122%, rgba(0,0,0,.20) 0 62%, transparent 62.5%),linear-gradient(150deg, #35754F 0%, #E7DFC2 100%)"></div>
+      <div class="cap">Frieren<span class="vol">Vol. 5</span></div>
+      <div class="rule"></div>
+      <div class="badge">5</div>
+      
+    </div>
+      <div class="t">Frieren</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:repeating-conic-gradient(from 200deg at 50% 88%, rgba(255,255,255,.30) 0deg 7deg, transparent 7deg 16deg),linear-gradient(150deg, #0A2A84 0%, #25CDF2 100%)"></div>
+      <div class="cap">Blue Lock<span class="vol">Vol. 8</span></div>
+      <div class="rule"></div>
+      
+      
+    </div>
+      <div class="t">Blue Lock</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:linear-gradient(112deg, transparent 0 36%, rgba(255,255,255,.30) 36% 46%, transparent 46% 56%, rgba(0,0,0,.24) 56% 64%, transparent 64%),linear-gradient(150deg, #BF2F19 0%, #1B1B1B 100%)"></div>
+      <div class="cap">Chainsaw Man<span class="vol">Vol. 3</span></div>
+      <div class="rule"></div>
+      <div class="badge">2</div>
+      
+    </div>
+      <div class="t">Chainsaw Man</div>
+    </div></div></div>
+      <div class="secheader"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.6 12a8.4 8.4 0 1 0 2.5-6"/><path d="M3.3 3.4v3.4h3.4"/><path d="M12 7.7V12l3 1.8"/></svg></span>Recent History</div>
+      <div class="hrow card"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.4 4.6h5.1A2.5 2.5 0 0 1 12 7.1v12.3a2.1 2.1 0 0 0-2.1-2.1H4.4z"/><path d="M19.6 4.6h-5.1A2.5 2.5 0 0 0 12 7.1v12.3a2.1 2.1 0 0 1 2.1-2.1h5.5z"/></svg></span>
+        <div class="body"><div class="a">One Piece</div><div class="b">Digital Colored Vol. 2 · Page 17</div></div>
+        <div class="t">12 min ago</div></div><div class="hrow card"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.4 4.6h5.1A2.5 2.5 0 0 1 12 7.1v12.3a2.1 2.1 0 0 0-2.1-2.1H4.4z"/><path d="M19.6 4.6h-5.1A2.5 2.5 0 0 0 12 7.1v12.3a2.1 2.1 0 0 1 2.1-2.1h5.5z"/></svg></span>
+        <div class="body"><div class="a">Sword Art Online 19</div><div class="b">Moon Cradle · Page 14</div></div>
+        <div class="t">2 hr ago</div></div><div class="hrow card"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.4 4.6h5.1A2.5 2.5 0 0 1 12 7.1v12.3a2.1 2.1 0 0 0-2.1-2.1H4.4z"/><path d="M19.6 4.6h-5.1A2.5 2.5 0 0 0 12 7.1v12.3a2.1 2.1 0 0 1 2.1-2.1h5.5z"/></svg></span>
+        <div class="body"><div class="a">We Never Learn</div><div class="b">Volume 10 · Page 11</div></div>
+        <div class="t">yesterday</div></div>
+    </div><div class="tabbar"><div class="tab on"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 11.2 12 4l8.8 7.2"/><path d="M5.4 12.6V19a1 1 0 0 0 1 1h11.2a1 1 0 0 0 1-1v-6.4"/></svg></span>Home</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.3" y="4.5" width="3.6" height="15" rx="1"/><rect x="8.4" y="4.5" width="3.6" height="15" rx="1"/><path d="M14.6 5.6l3.4-.9a1 1 0 0 1 1.2.7l3 11a1 1 0 0 1-.7 1.2l-2.6.7"/></svg></span>Library</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.8" cy="10.8" r="6.3"/><path d="M15.4 15.4 20.5 20.5"/></svg></span>Search</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.3"/><path d="M12 8.1v7.4M8.9 12.4 12 15.5l3.1-3.1"/></svg><span class="dot">2</span></span>Downloads</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.1"/><path d="M12 2.9v2.4M12 18.7v2.4M21.1 12h-2.4M5.3 12H2.9M18.4 5.6l-1.7 1.7M7.3 16.7l-1.7 1.7M18.4 18.4l-1.7-1.7M7.3 7.3 5.6 5.6"/></svg></span>Settings</div></div><div class="homebar"></div></div></div>
+            </div></div>
+          <div class="cap" style="max-width:180px;margin-top:22px">
+            <b>Spectrum</b>Colorful</div></div><div class="shot">
+          <div style="width:180px;height:391px;overflow:visible">
+            <div class="scaled" style="transform:scale(0.46)"
+                 data-theme="sumi" data-mode="dark">
+              <div class="frame" data-dest="home"><div class="statusbar"><span>9:41</span><span class="right"><span class="bars"><i></i><i></i><i></i><i></i></span><svg viewBox="0 0 20 15" width="17" height="13" fill="currentColor" aria-hidden="true"><path d="M10 12.6 7.4 10a3.7 3.7 0 0 1 5.2 0zM4.6 7.2A7.7 7.7 0 0 1 15.4 7.2l-1.5 1.5a5.6 5.6 0 0 0-7.8 0zM1.8 4.4a11.6 11.6 0 0 1 16.4 0l-1.5 1.5a9.5 9.5 0 0 0-13.4 0z"/></svg><span class="batt"></span></span></div><div class="screen"><div class="scroll">
+      <div class="navlarge"><h1>Home</h1></div>
+      <div style="height:10px"></div>
+      <div class="rail"><div class="secheader"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="currentColor" stroke="none"><path d="M12 2.2A9.8 9.8 0 1 0 21.8 12 9.81 9.81 0 0 0 12 2.2zm-1.5 13.9V7.9l6.3 4.1z"/></svg></span>Continue Reading</div>
+        <div class="railrow"><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:repeating-conic-gradient(from 200deg at 50% 88%, rgba(255,255,255,.30) 0deg 7deg, transparent 7deg 16deg),linear-gradient(150deg, #E8481F 0%, #FFC13B 100%)"></div>
+      <div class="cap">One Piece<span class="vol">Digital Colored · Vol. 2</span></div>
+      <div class="rule"></div>
+      <div class="badge">14</div>
+      <div class="play"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="currentColor" stroke="none"><path d="M8.4 5.4v13.2l10.4-6.6z"/></svg></div>
+    </div>
+      <div class="t">One Piece</div>
+    </div><div class="cardcol" data-kind="books">
+      <div class="cover " style="" data-kind="books">
+      <div class="art" style="background-image:radial-gradient(circle at 64% 27%, rgba(255,255,255,.88) 0 17%, transparent 17.6%),linear-gradient(150deg, #241A63 0%, #8A6BE0 100%)"></div>
+      <div class="cap">Sword Art Online 19<span class="vol">Moon Cradle</span></div>
+      <div class="rule"></div>
+      <div class="badge">2</div>
+      <div class="play"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="currentColor" stroke="none"><path d="M8.4 5.4v13.2l10.4-6.6z"/></svg></div>
+    </div>
+      <div class="t">Sword Art Online 19</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:linear-gradient(112deg, transparent 0 36%, rgba(255,255,255,.30) 36% 46%, transparent 46% 56%, rgba(0,0,0,.24) 56% 64%, transparent 64%),linear-gradient(150deg, #FF4E93 0%, #3FD0E6 100%)"></div>
+      <div class="cap">We Never Learn<span class="vol">Vol. 10</span></div>
+      <div class="rule"></div>
+      <div class="badge">3</div>
+      <div class="play"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="currentColor" stroke="none"><path d="M8.4 5.4v13.2l10.4-6.6z"/></svg></div>
+    </div>
+      <div class="t">We Never Learn</div>
+    </div></div></div>
+      <div class="rail"><div class="secheader"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2 13.6 8 18.4 9.6 13.6 11.2 12 16l-1.6-4.8L5.6 9.6 10.4 8z"/><path d="M18.4 15.2l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg></span>Recently Updated</div>
+        <div class="railrow"><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:radial-gradient(circle at 50% 122%, rgba(255,255,255,.34) 0 44%, transparent 44.6%),radial-gradient(circle at 50% 122%, rgba(0,0,0,.20) 0 62%, transparent 62.5%),linear-gradient(150deg, #35754F 0%, #E7DFC2 100%)"></div>
+      <div class="cap">Frieren<span class="vol">Vol. 5</span></div>
+      <div class="rule"></div>
+      <div class="badge">5</div>
+      
+    </div>
+      <div class="t">Frieren</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:repeating-conic-gradient(from 200deg at 50% 88%, rgba(255,255,255,.30) 0deg 7deg, transparent 7deg 16deg),linear-gradient(150deg, #0A2A84 0%, #25CDF2 100%)"></div>
+      <div class="cap">Blue Lock<span class="vol">Vol. 8</span></div>
+      <div class="rule"></div>
+      
+      
+    </div>
+      <div class="t">Blue Lock</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:linear-gradient(112deg, transparent 0 36%, rgba(255,255,255,.30) 36% 46%, transparent 46% 56%, rgba(0,0,0,.24) 56% 64%, transparent 64%),linear-gradient(150deg, #BF2F19 0%, #1B1B1B 100%)"></div>
+      <div class="cap">Chainsaw Man<span class="vol">Vol. 3</span></div>
+      <div class="rule"></div>
+      <div class="badge">2</div>
+      
+    </div>
+      <div class="t">Chainsaw Man</div>
+    </div></div></div>
+      <div class="secheader"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.6 12a8.4 8.4 0 1 0 2.5-6"/><path d="M3.3 3.4v3.4h3.4"/><path d="M12 7.7V12l3 1.8"/></svg></span>Recent History</div>
+      <div class="hrow card"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.4 4.6h5.1A2.5 2.5 0 0 1 12 7.1v12.3a2.1 2.1 0 0 0-2.1-2.1H4.4z"/><path d="M19.6 4.6h-5.1A2.5 2.5 0 0 0 12 7.1v12.3a2.1 2.1 0 0 1 2.1-2.1h5.5z"/></svg></span>
+        <div class="body"><div class="a">One Piece</div><div class="b">Digital Colored Vol. 2 · Page 17</div></div>
+        <div class="t">12 min ago</div></div><div class="hrow card"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.4 4.6h5.1A2.5 2.5 0 0 1 12 7.1v12.3a2.1 2.1 0 0 0-2.1-2.1H4.4z"/><path d="M19.6 4.6h-5.1A2.5 2.5 0 0 0 12 7.1v12.3a2.1 2.1 0 0 1 2.1-2.1h5.5z"/></svg></span>
+        <div class="body"><div class="a">Sword Art Online 19</div><div class="b">Moon Cradle · Page 14</div></div>
+        <div class="t">2 hr ago</div></div><div class="hrow card"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.4 4.6h5.1A2.5 2.5 0 0 1 12 7.1v12.3a2.1 2.1 0 0 0-2.1-2.1H4.4z"/><path d="M19.6 4.6h-5.1A2.5 2.5 0 0 0 12 7.1v12.3a2.1 2.1 0 0 1 2.1-2.1h5.5z"/></svg></span>
+        <div class="body"><div class="a">We Never Learn</div><div class="b">Volume 10 · Page 11</div></div>
+        <div class="t">yesterday</div></div>
+    </div><div class="tabbar"><div class="tab on"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 11.2 12 4l8.8 7.2"/><path d="M5.4 12.6V19a1 1 0 0 0 1 1h11.2a1 1 0 0 0 1-1v-6.4"/></svg></span>Home</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.3" y="4.5" width="3.6" height="15" rx="1"/><rect x="8.4" y="4.5" width="3.6" height="15" rx="1"/><path d="M14.6 5.6l3.4-.9a1 1 0 0 1 1.2.7l3 11a1 1 0 0 1-.7 1.2l-2.6.7"/></svg></span>Library</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.8" cy="10.8" r="6.3"/><path d="M15.4 15.4 20.5 20.5"/></svg></span>Search</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.3"/><path d="M12 8.1v7.4M8.9 12.4 12 15.5l3.1-3.1"/></svg><span class="dot">2</span></span>Downloads</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.1"/><path d="M12 2.9v2.4M12 18.7v2.4M21.1 12h-2.4M5.3 12H2.9M18.4 5.6l-1.7 1.7M7.3 16.7l-1.7 1.7M18.4 18.4l-1.7-1.7M7.3 7.3 5.6 5.6"/></svg></span>Settings</div></div><div class="homebar"></div></div></div>
+            </div></div>
+          <div class="cap" style="max-width:180px;margin-top:22px">
+            <b>Sumi</b>True black</div></div><div class="shot">
+          <div style="width:180px;height:391px;overflow:visible">
+            <div class="scaled" style="transform:scale(0.46)"
+                 data-theme="kissa" data-mode="light">
+              <div class="frame" data-dest="home"><div class="statusbar"><span>9:41</span><span class="right"><span class="bars"><i></i><i></i><i></i><i></i></span><svg viewBox="0 0 20 15" width="17" height="13" fill="currentColor" aria-hidden="true"><path d="M10 12.6 7.4 10a3.7 3.7 0 0 1 5.2 0zM4.6 7.2A7.7 7.7 0 0 1 15.4 7.2l-1.5 1.5a5.6 5.6 0 0 0-7.8 0zM1.8 4.4a11.6 11.6 0 0 1 16.4 0l-1.5 1.5a9.5 9.5 0 0 0-13.4 0z"/></svg><span class="batt"></span></span></div><div class="screen"><div class="scroll">
+      <div class="navlarge"><h1>Home</h1></div>
+      <div style="height:10px"></div>
+      <div class="rail"><div class="secheader"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="currentColor" stroke="none"><path d="M12 2.2A9.8 9.8 0 1 0 21.8 12 9.81 9.81 0 0 0 12 2.2zm-1.5 13.9V7.9l6.3 4.1z"/></svg></span>Continue Reading</div>
+        <div class="railrow"><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:repeating-conic-gradient(from 200deg at 50% 88%, rgba(255,255,255,.30) 0deg 7deg, transparent 7deg 16deg),linear-gradient(150deg, #E8481F 0%, #FFC13B 100%)"></div>
+      <div class="cap">One Piece<span class="vol">Digital Colored · Vol. 2</span></div>
+      <div class="rule"></div>
+      <div class="badge">14</div>
+      <div class="play"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="currentColor" stroke="none"><path d="M8.4 5.4v13.2l10.4-6.6z"/></svg></div>
+    </div>
+      <div class="t">One Piece</div>
+    </div><div class="cardcol" data-kind="books">
+      <div class="cover " style="" data-kind="books">
+      <div class="art" style="background-image:radial-gradient(circle at 64% 27%, rgba(255,255,255,.88) 0 17%, transparent 17.6%),linear-gradient(150deg, #241A63 0%, #8A6BE0 100%)"></div>
+      <div class="cap">Sword Art Online 19<span class="vol">Moon Cradle</span></div>
+      <div class="rule"></div>
+      <div class="badge">2</div>
+      <div class="play"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="currentColor" stroke="none"><path d="M8.4 5.4v13.2l10.4-6.6z"/></svg></div>
+    </div>
+      <div class="t">Sword Art Online 19</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:linear-gradient(112deg, transparent 0 36%, rgba(255,255,255,.30) 36% 46%, transparent 46% 56%, rgba(0,0,0,.24) 56% 64%, transparent 64%),linear-gradient(150deg, #FF4E93 0%, #3FD0E6 100%)"></div>
+      <div class="cap">We Never Learn<span class="vol">Vol. 10</span></div>
+      <div class="rule"></div>
+      <div class="badge">3</div>
+      <div class="play"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="currentColor" stroke="none"><path d="M8.4 5.4v13.2l10.4-6.6z"/></svg></div>
+    </div>
+      <div class="t">We Never Learn</div>
+    </div></div></div>
+      <div class="rail"><div class="secheader"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2 13.6 8 18.4 9.6 13.6 11.2 12 16l-1.6-4.8L5.6 9.6 10.4 8z"/><path d="M18.4 15.2l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg></span>Recently Updated</div>
+        <div class="railrow"><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:radial-gradient(circle at 50% 122%, rgba(255,255,255,.34) 0 44%, transparent 44.6%),radial-gradient(circle at 50% 122%, rgba(0,0,0,.20) 0 62%, transparent 62.5%),linear-gradient(150deg, #35754F 0%, #E7DFC2 100%)"></div>
+      <div class="cap">Frieren<span class="vol">Vol. 5</span></div>
+      <div class="rule"></div>
+      <div class="badge">5</div>
+      
+    </div>
+      <div class="t">Frieren</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:repeating-conic-gradient(from 200deg at 50% 88%, rgba(255,255,255,.30) 0deg 7deg, transparent 7deg 16deg),linear-gradient(150deg, #0A2A84 0%, #25CDF2 100%)"></div>
+      <div class="cap">Blue Lock<span class="vol">Vol. 8</span></div>
+      <div class="rule"></div>
+      
+      
+    </div>
+      <div class="t">Blue Lock</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:linear-gradient(112deg, transparent 0 36%, rgba(255,255,255,.30) 36% 46%, transparent 46% 56%, rgba(0,0,0,.24) 56% 64%, transparent 64%),linear-gradient(150deg, #BF2F19 0%, #1B1B1B 100%)"></div>
+      <div class="cap">Chainsaw Man<span class="vol">Vol. 3</span></div>
+      <div class="rule"></div>
+      <div class="badge">2</div>
+      
+    </div>
+      <div class="t">Chainsaw Man</div>
+    </div></div></div>
+      <div class="secheader"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.6 12a8.4 8.4 0 1 0 2.5-6"/><path d="M3.3 3.4v3.4h3.4"/><path d="M12 7.7V12l3 1.8"/></svg></span>Recent History</div>
+      <div class="hrow card"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.4 4.6h5.1A2.5 2.5 0 0 1 12 7.1v12.3a2.1 2.1 0 0 0-2.1-2.1H4.4z"/><path d="M19.6 4.6h-5.1A2.5 2.5 0 0 0 12 7.1v12.3a2.1 2.1 0 0 1 2.1-2.1h5.5z"/></svg></span>
+        <div class="body"><div class="a">One Piece</div><div class="b">Digital Colored Vol. 2 · Page 17</div></div>
+        <div class="t">12 min ago</div></div><div class="hrow card"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.4 4.6h5.1A2.5 2.5 0 0 1 12 7.1v12.3a2.1 2.1 0 0 0-2.1-2.1H4.4z"/><path d="M19.6 4.6h-5.1A2.5 2.5 0 0 0 12 7.1v12.3a2.1 2.1 0 0 1 2.1-2.1h5.5z"/></svg></span>
+        <div class="body"><div class="a">Sword Art Online 19</div><div class="b">Moon Cradle · Page 14</div></div>
+        <div class="t">2 hr ago</div></div><div class="hrow card"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.4 4.6h5.1A2.5 2.5 0 0 1 12 7.1v12.3a2.1 2.1 0 0 0-2.1-2.1H4.4z"/><path d="M19.6 4.6h-5.1A2.5 2.5 0 0 0 12 7.1v12.3a2.1 2.1 0 0 1 2.1-2.1h5.5z"/></svg></span>
+        <div class="body"><div class="a">We Never Learn</div><div class="b">Volume 10 · Page 11</div></div>
+        <div class="t">yesterday</div></div>
+    </div><div class="tabbar"><div class="tab on"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 11.2 12 4l8.8 7.2"/><path d="M5.4 12.6V19a1 1 0 0 0 1 1h11.2a1 1 0 0 0 1-1v-6.4"/></svg></span>Home</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.3" y="4.5" width="3.6" height="15" rx="1"/><rect x="8.4" y="4.5" width="3.6" height="15" rx="1"/><path d="M14.6 5.6l3.4-.9a1 1 0 0 1 1.2.7l3 11a1 1 0 0 1-.7 1.2l-2.6.7"/></svg></span>Library</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.8" cy="10.8" r="6.3"/><path d="M15.4 15.4 20.5 20.5"/></svg></span>Search</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.3"/><path d="M12 8.1v7.4M8.9 12.4 12 15.5l3.1-3.1"/></svg><span class="dot">2</span></span>Downloads</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.1"/><path d="M12 2.9v2.4M12 18.7v2.4M21.1 12h-2.4M5.3 12H2.9M18.4 5.6l-1.7 1.7M7.3 16.7l-1.7 1.7M18.4 18.4l-1.7-1.7M7.3 7.3 5.6 5.6"/></svg></span>Settings</div></div><div class="homebar"></div></div></div>
+            </div></div>
+          <div class="cap" style="max-width:180px;margin-top:22px">
+            <b>Kissa</b>Warm</div></div><div class="shot">
+          <div style="width:180px;height:391px;overflow:visible">
+            <div class="scaled" style="transform:scale(0.46)"
+                 data-theme="clear" data-mode="light">
+              <div class="frame" data-dest="home"><div class="statusbar"><span>9:41</span><span class="right"><span class="bars"><i></i><i></i><i></i><i></i></span><svg viewBox="0 0 20 15" width="17" height="13" fill="currentColor" aria-hidden="true"><path d="M10 12.6 7.4 10a3.7 3.7 0 0 1 5.2 0zM4.6 7.2A7.7 7.7 0 0 1 15.4 7.2l-1.5 1.5a5.6 5.6 0 0 0-7.8 0zM1.8 4.4a11.6 11.6 0 0 1 16.4 0l-1.5 1.5a9.5 9.5 0 0 0-13.4 0z"/></svg><span class="batt"></span></span></div><div class="screen"><div class="scroll">
+      <div class="navlarge"><h1>Home</h1></div>
+      <div style="height:10px"></div>
+      <div class="rail"><div class="secheader"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="currentColor" stroke="none"><path d="M12 2.2A9.8 9.8 0 1 0 21.8 12 9.81 9.81 0 0 0 12 2.2zm-1.5 13.9V7.9l6.3 4.1z"/></svg></span>Continue Reading</div>
+        <div class="railrow"><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:repeating-conic-gradient(from 200deg at 50% 88%, rgba(255,255,255,.30) 0deg 7deg, transparent 7deg 16deg),linear-gradient(150deg, #E8481F 0%, #FFC13B 100%)"></div>
+      <div class="cap">One Piece<span class="vol">Digital Colored · Vol. 2</span></div>
+      <div class="rule"></div>
+      <div class="badge">14</div>
+      <div class="play"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="currentColor" stroke="none"><path d="M8.4 5.4v13.2l10.4-6.6z"/></svg></div>
+    </div>
+      <div class="t">One Piece</div>
+    </div><div class="cardcol" data-kind="books">
+      <div class="cover " style="" data-kind="books">
+      <div class="art" style="background-image:radial-gradient(circle at 64% 27%, rgba(255,255,255,.88) 0 17%, transparent 17.6%),linear-gradient(150deg, #241A63 0%, #8A6BE0 100%)"></div>
+      <div class="cap">Sword Art Online 19<span class="vol">Moon Cradle</span></div>
+      <div class="rule"></div>
+      <div class="badge">2</div>
+      <div class="play"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="currentColor" stroke="none"><path d="M8.4 5.4v13.2l10.4-6.6z"/></svg></div>
+    </div>
+      <div class="t">Sword Art Online 19</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:linear-gradient(112deg, transparent 0 36%, rgba(255,255,255,.30) 36% 46%, transparent 46% 56%, rgba(0,0,0,.24) 56% 64%, transparent 64%),linear-gradient(150deg, #FF4E93 0%, #3FD0E6 100%)"></div>
+      <div class="cap">We Never Learn<span class="vol">Vol. 10</span></div>
+      <div class="rule"></div>
+      <div class="badge">3</div>
+      <div class="play"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="currentColor" stroke="none"><path d="M8.4 5.4v13.2l10.4-6.6z"/></svg></div>
+    </div>
+      <div class="t">We Never Learn</div>
+    </div></div></div>
+      <div class="rail"><div class="secheader"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2 13.6 8 18.4 9.6 13.6 11.2 12 16l-1.6-4.8L5.6 9.6 10.4 8z"/><path d="M18.4 15.2l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg></span>Recently Updated</div>
+        <div class="railrow"><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:radial-gradient(circle at 50% 122%, rgba(255,255,255,.34) 0 44%, transparent 44.6%),radial-gradient(circle at 50% 122%, rgba(0,0,0,.20) 0 62%, transparent 62.5%),linear-gradient(150deg, #35754F 0%, #E7DFC2 100%)"></div>
+      <div class="cap">Frieren<span class="vol">Vol. 5</span></div>
+      <div class="rule"></div>
+      <div class="badge">5</div>
+      
+    </div>
+      <div class="t">Frieren</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:repeating-conic-gradient(from 200deg at 50% 88%, rgba(255,255,255,.30) 0deg 7deg, transparent 7deg 16deg),linear-gradient(150deg, #0A2A84 0%, #25CDF2 100%)"></div>
+      <div class="cap">Blue Lock<span class="vol">Vol. 8</span></div>
+      <div class="rule"></div>
+      
+      
+    </div>
+      <div class="t">Blue Lock</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:linear-gradient(112deg, transparent 0 36%, rgba(255,255,255,.30) 36% 46%, transparent 46% 56%, rgba(0,0,0,.24) 56% 64%, transparent 64%),linear-gradient(150deg, #BF2F19 0%, #1B1B1B 100%)"></div>
+      <div class="cap">Chainsaw Man<span class="vol">Vol. 3</span></div>
+      <div class="rule"></div>
+      <div class="badge">2</div>
+      
+    </div>
+      <div class="t">Chainsaw Man</div>
+    </div></div></div>
+      <div class="secheader"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.6 12a8.4 8.4 0 1 0 2.5-6"/><path d="M3.3 3.4v3.4h3.4"/><path d="M12 7.7V12l3 1.8"/></svg></span>Recent History</div>
+      <div class="hrow card"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.4 4.6h5.1A2.5 2.5 0 0 1 12 7.1v12.3a2.1 2.1 0 0 0-2.1-2.1H4.4z"/><path d="M19.6 4.6h-5.1A2.5 2.5 0 0 0 12 7.1v12.3a2.1 2.1 0 0 1 2.1-2.1h5.5z"/></svg></span>
+        <div class="body"><div class="a">One Piece</div><div class="b">Digital Colored Vol. 2 · Page 17</div></div>
+        <div class="t">12 min ago</div></div><div class="hrow card"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.4 4.6h5.1A2.5 2.5 0 0 1 12 7.1v12.3a2.1 2.1 0 0 0-2.1-2.1H4.4z"/><path d="M19.6 4.6h-5.1A2.5 2.5 0 0 0 12 7.1v12.3a2.1 2.1 0 0 1 2.1-2.1h5.5z"/></svg></span>
+        <div class="body"><div class="a">Sword Art Online 19</div><div class="b">Moon Cradle · Page 14</div></div>
+        <div class="t">2 hr ago</div></div><div class="hrow card"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.4 4.6h5.1A2.5 2.5 0 0 1 12 7.1v12.3a2.1 2.1 0 0 0-2.1-2.1H4.4z"/><path d="M19.6 4.6h-5.1A2.5 2.5 0 0 0 12 7.1v12.3a2.1 2.1 0 0 1 2.1-2.1h5.5z"/></svg></span>
+        <div class="body"><div class="a">We Never Learn</div><div class="b">Volume 10 · Page 11</div></div>
+        <div class="t">yesterday</div></div>
+    </div><div class="tabbar"><div class="tab on"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 11.2 12 4l8.8 7.2"/><path d="M5.4 12.6V19a1 1 0 0 0 1 1h11.2a1 1 0 0 0 1-1v-6.4"/></svg></span>Home</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.3" y="4.5" width="3.6" height="15" rx="1"/><rect x="8.4" y="4.5" width="3.6" height="15" rx="1"/><path d="M14.6 5.6l3.4-.9a1 1 0 0 1 1.2.7l3 11a1 1 0 0 1-.7 1.2l-2.6.7"/></svg></span>Library</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.8" cy="10.8" r="6.3"/><path d="M15.4 15.4 20.5 20.5"/></svg></span>Search</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.3"/><path d="M12 8.1v7.4M8.9 12.4 12 15.5l3.1-3.1"/></svg><span class="dot">2</span></span>Downloads</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.1"/><path d="M12 2.9v2.4M12 18.7v2.4M21.1 12h-2.4M5.3 12H2.9M18.4 5.6l-1.7 1.7M7.3 16.7l-1.7 1.7M18.4 18.4l-1.7-1.7M7.3 7.3 5.6 5.6"/></svg></span>Settings</div></div><div class="homebar"></div></div></div>
+            </div></div>
+          <div class="cap" style="max-width:180px;margin-top:22px">
+            <b>Clear</b>High contrast</div></div></div>
+
+  <h2 class="sec">Library, all five</h2>
+  <div class="screens"><div class="shot">
+          <div style="width:180px;height:391px;overflow:visible">
+            <div class="scaled" style="transform:scale(0.46)"
+                 data-theme="screentone" data-mode="light">
+              <div class="frame" data-dest="library"><div class="statusbar"><span>9:41</span><span class="right"><span class="bars"><i></i><i></i><i></i><i></i></span><svg viewBox="0 0 20 15" width="17" height="13" fill="currentColor" aria-hidden="true"><path d="M10 12.6 7.4 10a3.7 3.7 0 0 1 5.2 0zM4.6 7.2A7.7 7.7 0 0 1 15.4 7.2l-1.5 1.5a5.6 5.6 0 0 0-7.8 0zM1.8 4.4a11.6 11.6 0 0 1 16.4 0l-1.5 1.5a9.5 9.5 0 0 0-13.4 0z"/></svg><span class="batt"></span></span></div><div class="screen"><div class="scroll">
+      <div class="seg" style="margin-top:6px"><span class="on">Series</span><span>Collections</span><span>Readlists</span></div>
+      <div class="libbar">
+        <div class="top"><span class="lbl"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.3" y="4.5" width="3.6" height="15" rx="1"/><rect x="8.4" y="4.5" width="3.6" height="15" rx="1"/><path d="M14.6 5.6l3.4-.9a1 1 0 0 1 1.2.7l3 11a1 1 0 0 1-.7 1.2l-2.6.7"/></svg></span>Kavita Library</span>
+          <span class="sel">Manga</span><span class="ref"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20.4 3.4v4.2h-4.2"/></svg></span></div>
+        <div class="chiprow"><div class="chip">All Libraries</div><div class="chip on">Manga</div><div class="chip">Light Novels</div><div class="chip">Comics</div></div>
+      </div>
+      <div class="grid"><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:radial-gradient(circle at center, rgba(0,0,0,.42) 2.1px, transparent 2.3px),linear-gradient(150deg, #F2CE00 0%, #161616 100%);background-size:9px 9px, auto"></div>
+      <div class="cap">Assassination Classroom<span class="vol">Vol. 12</span></div>
+      <div class="rule"></div>
+      <div class="badge">27</div>
+      
+    </div>
+      <div class="t">Assassination Classroom</div>
+    </div><div class="cardcol" data-kind="books">
+      <div class="cover " style="" data-kind="books">
+      <div class="art" style="background-image:radial-gradient(circle at 64% 27%, rgba(255,255,255,.88) 0 17%, transparent 17.6%),linear-gradient(150deg, #241A63 0%, #8A6BE0 100%)"></div>
+      <div class="cap">Sword Art Online 19<span class="vol">Moon Cradle</span></div>
+      <div class="rule"></div>
+      <div class="badge">2</div>
+      
+    </div>
+      <div class="t">Sword Art Online 19</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:radial-gradient(circle at center, rgba(0,0,0,.42) 2.1px, transparent 2.3px),linear-gradient(150deg, #472A7D 0%, #DEB247 100%);background-size:9px 9px, auto"></div>
+      <div class="cap">Witch Hat Atelier<span class="vol">Vol. 7</span></div>
+      <div class="rule"></div>
+      
+      
+    </div>
+      <div class="t">Witch Hat Atelier</div>
+    </div><div class="cardcol" data-kind="comics">
+      <div class="cover " style="" data-kind="comics">
+      <div class="art" style="background-image:repeating-linear-gradient(0deg, rgba(0,0,0,.24) 0 1.5px, transparent 1.5px 13px),repeating-linear-gradient(90deg, rgba(255,255,255,.18) 0 1.5px, transparent 1.5px 13px),linear-gradient(150deg, #374656 0%, #C4973A 100%)"></div>
+      <div class="cap">Vinland Saga<span class="vol">Vol. 4</span></div>
+      <div class="rule"></div>
+      <div class="badge">4</div>
+      
+    </div>
+      <div class="t">Vinland Saga</div>
+    </div><div class="cardcol" data-kind="comics">
+      <div class="cover " style="" data-kind="comics">
+      <div class="art" style="background-image:linear-gradient(112deg, transparent 0 36%, rgba(255,255,255,.30) 36% 46%, transparent 46% 56%, rgba(0,0,0,.24) 56% 64%, transparent 64%),linear-gradient(150deg, #741C48 0%, #F0A257 100%)"></div>
+      <div class="cap">Saga<span class="vol">Vol. 1</span></div>
+      <div class="rule"></div>
+      <div class="badge">1</div>
+      
+    </div>
+      <div class="t">Saga</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:radial-gradient(circle at 50% 122%, rgba(255,255,255,.34) 0 44%, transparent 44.6%),radial-gradient(circle at 50% 122%, rgba(0,0,0,.20) 0 62%, transparent 62.5%),linear-gradient(150deg, #875929 0%, #EDD696 100%)"></div>
+      <div class="cap">Delicious in Dungeon<span class="vol">Vol. 6</span></div>
+      <div class="rule"></div>
+      <div class="badge">6</div>
+      
+    </div>
+      <div class="t">Delicious in Dungeon</div>
+    </div></div>
+    </div><div class="tabbar"><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 11.2 12 4l8.8 7.2"/><path d="M5.4 12.6V19a1 1 0 0 0 1 1h11.2a1 1 0 0 0 1-1v-6.4"/></svg></span>Home</div><div class="tab on"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.3" y="4.5" width="3.6" height="15" rx="1"/><rect x="8.4" y="4.5" width="3.6" height="15" rx="1"/><path d="M14.6 5.6l3.4-.9a1 1 0 0 1 1.2.7l3 11a1 1 0 0 1-.7 1.2l-2.6.7"/></svg></span>Library</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.8" cy="10.8" r="6.3"/><path d="M15.4 15.4 20.5 20.5"/></svg></span>Search</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.3"/><path d="M12 8.1v7.4M8.9 12.4 12 15.5l3.1-3.1"/></svg><span class="dot">2</span></span>Downloads</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.1"/><path d="M12 2.9v2.4M12 18.7v2.4M21.1 12h-2.4M5.3 12H2.9M18.4 5.6l-1.7 1.7M7.3 16.7l-1.7 1.7M18.4 18.4l-1.7-1.7M7.3 7.3 5.6 5.6"/></svg></span>Settings</div></div><div class="homebar"></div></div></div>
+            </div></div>
+          <div class="cap" style="max-width:180px;margin-top:22px">
+            <b>Screentone</b></div></div><div class="shot">
+          <div style="width:180px;height:391px;overflow:visible">
+            <div class="scaled" style="transform:scale(0.46)"
+                 data-theme="spectrum" data-mode="light">
+              <div class="frame" data-dest="library"><div class="statusbar"><span>9:41</span><span class="right"><span class="bars"><i></i><i></i><i></i><i></i></span><svg viewBox="0 0 20 15" width="17" height="13" fill="currentColor" aria-hidden="true"><path d="M10 12.6 7.4 10a3.7 3.7 0 0 1 5.2 0zM4.6 7.2A7.7 7.7 0 0 1 15.4 7.2l-1.5 1.5a5.6 5.6 0 0 0-7.8 0zM1.8 4.4a11.6 11.6 0 0 1 16.4 0l-1.5 1.5a9.5 9.5 0 0 0-13.4 0z"/></svg><span class="batt"></span></span></div><div class="screen"><div class="scroll">
+      <div class="seg" style="margin-top:6px"><span class="on">Series</span><span>Collections</span><span>Readlists</span></div>
+      <div class="libbar">
+        <div class="top"><span class="lbl"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.3" y="4.5" width="3.6" height="15" rx="1"/><rect x="8.4" y="4.5" width="3.6" height="15" rx="1"/><path d="M14.6 5.6l3.4-.9a1 1 0 0 1 1.2.7l3 11a1 1 0 0 1-.7 1.2l-2.6.7"/></svg></span>Kavita Library</span>
+          <span class="sel">Manga</span><span class="ref"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20.4 3.4v4.2h-4.2"/></svg></span></div>
+        <div class="chiprow"><div class="chip">All Libraries</div><div class="chip on">Manga</div><div class="chip">Light Novels</div><div class="chip">Comics</div></div>
+      </div>
+      <div class="grid"><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:radial-gradient(circle at center, rgba(0,0,0,.42) 2.1px, transparent 2.3px),linear-gradient(150deg, #F2CE00 0%, #161616 100%);background-size:9px 9px, auto"></div>
+      <div class="cap">Assassination Classroom<span class="vol">Vol. 12</span></div>
+      <div class="rule"></div>
+      <div class="badge">27</div>
+      
+    </div>
+      <div class="t">Assassination Classroom</div>
+    </div><div class="cardcol" data-kind="books">
+      <div class="cover " style="" data-kind="books">
+      <div class="art" style="background-image:radial-gradient(circle at 64% 27%, rgba(255,255,255,.88) 0 17%, transparent 17.6%),linear-gradient(150deg, #241A63 0%, #8A6BE0 100%)"></div>
+      <div class="cap">Sword Art Online 19<span class="vol">Moon Cradle</span></div>
+      <div class="rule"></div>
+      <div class="badge">2</div>
+      
+    </div>
+      <div class="t">Sword Art Online 19</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:radial-gradient(circle at center, rgba(0,0,0,.42) 2.1px, transparent 2.3px),linear-gradient(150deg, #472A7D 0%, #DEB247 100%);background-size:9px 9px, auto"></div>
+      <div class="cap">Witch Hat Atelier<span class="vol">Vol. 7</span></div>
+      <div class="rule"></div>
+      
+      
+    </div>
+      <div class="t">Witch Hat Atelier</div>
+    </div><div class="cardcol" data-kind="comics">
+      <div class="cover " style="" data-kind="comics">
+      <div class="art" style="background-image:repeating-linear-gradient(0deg, rgba(0,0,0,.24) 0 1.5px, transparent 1.5px 13px),repeating-linear-gradient(90deg, rgba(255,255,255,.18) 0 1.5px, transparent 1.5px 13px),linear-gradient(150deg, #374656 0%, #C4973A 100%)"></div>
+      <div class="cap">Vinland Saga<span class="vol">Vol. 4</span></div>
+      <div class="rule"></div>
+      <div class="badge">4</div>
+      
+    </div>
+      <div class="t">Vinland Saga</div>
+    </div><div class="cardcol" data-kind="comics">
+      <div class="cover " style="" data-kind="comics">
+      <div class="art" style="background-image:linear-gradient(112deg, transparent 0 36%, rgba(255,255,255,.30) 36% 46%, transparent 46% 56%, rgba(0,0,0,.24) 56% 64%, transparent 64%),linear-gradient(150deg, #741C48 0%, #F0A257 100%)"></div>
+      <div class="cap">Saga<span class="vol">Vol. 1</span></div>
+      <div class="rule"></div>
+      <div class="badge">1</div>
+      
+    </div>
+      <div class="t">Saga</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:radial-gradient(circle at 50% 122%, rgba(255,255,255,.34) 0 44%, transparent 44.6%),radial-gradient(circle at 50% 122%, rgba(0,0,0,.20) 0 62%, transparent 62.5%),linear-gradient(150deg, #875929 0%, #EDD696 100%)"></div>
+      <div class="cap">Delicious in Dungeon<span class="vol">Vol. 6</span></div>
+      <div class="rule"></div>
+      <div class="badge">6</div>
+      
+    </div>
+      <div class="t">Delicious in Dungeon</div>
+    </div></div>
+    </div><div class="tabbar"><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 11.2 12 4l8.8 7.2"/><path d="M5.4 12.6V19a1 1 0 0 0 1 1h11.2a1 1 0 0 0 1-1v-6.4"/></svg></span>Home</div><div class="tab on"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.3" y="4.5" width="3.6" height="15" rx="1"/><rect x="8.4" y="4.5" width="3.6" height="15" rx="1"/><path d="M14.6 5.6l3.4-.9a1 1 0 0 1 1.2.7l3 11a1 1 0 0 1-.7 1.2l-2.6.7"/></svg></span>Library</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.8" cy="10.8" r="6.3"/><path d="M15.4 15.4 20.5 20.5"/></svg></span>Search</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.3"/><path d="M12 8.1v7.4M8.9 12.4 12 15.5l3.1-3.1"/></svg><span class="dot">2</span></span>Downloads</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.1"/><path d="M12 2.9v2.4M12 18.7v2.4M21.1 12h-2.4M5.3 12H2.9M18.4 5.6l-1.7 1.7M7.3 16.7l-1.7 1.7M18.4 18.4l-1.7-1.7M7.3 7.3 5.6 5.6"/></svg></span>Settings</div></div><div class="homebar"></div></div></div>
+            </div></div>
+          <div class="cap" style="max-width:180px;margin-top:22px">
+            <b>Spectrum</b></div></div><div class="shot">
+          <div style="width:180px;height:391px;overflow:visible">
+            <div class="scaled" style="transform:scale(0.46)"
+                 data-theme="sumi" data-mode="dark">
+              <div class="frame" data-dest="library"><div class="statusbar"><span>9:41</span><span class="right"><span class="bars"><i></i><i></i><i></i><i></i></span><svg viewBox="0 0 20 15" width="17" height="13" fill="currentColor" aria-hidden="true"><path d="M10 12.6 7.4 10a3.7 3.7 0 0 1 5.2 0zM4.6 7.2A7.7 7.7 0 0 1 15.4 7.2l-1.5 1.5a5.6 5.6 0 0 0-7.8 0zM1.8 4.4a11.6 11.6 0 0 1 16.4 0l-1.5 1.5a9.5 9.5 0 0 0-13.4 0z"/></svg><span class="batt"></span></span></div><div class="screen"><div class="scroll">
+      <div class="seg" style="margin-top:6px"><span class="on">Series</span><span>Collections</span><span>Readlists</span></div>
+      <div class="libbar">
+        <div class="top"><span class="lbl"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.3" y="4.5" width="3.6" height="15" rx="1"/><rect x="8.4" y="4.5" width="3.6" height="15" rx="1"/><path d="M14.6 5.6l3.4-.9a1 1 0 0 1 1.2.7l3 11a1 1 0 0 1-.7 1.2l-2.6.7"/></svg></span>Kavita Library</span>
+          <span class="sel">Manga</span><span class="ref"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20.4 3.4v4.2h-4.2"/></svg></span></div>
+        <div class="chiprow"><div class="chip">All Libraries</div><div class="chip on">Manga</div><div class="chip">Light Novels</div><div class="chip">Comics</div></div>
+      </div>
+      <div class="grid"><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:radial-gradient(circle at center, rgba(0,0,0,.42) 2.1px, transparent 2.3px),linear-gradient(150deg, #F2CE00 0%, #161616 100%);background-size:9px 9px, auto"></div>
+      <div class="cap">Assassination Classroom<span class="vol">Vol. 12</span></div>
+      <div class="rule"></div>
+      <div class="badge">27</div>
+      
+    </div>
+      <div class="t">Assassination Classroom</div>
+    </div><div class="cardcol" data-kind="books">
+      <div class="cover " style="" data-kind="books">
+      <div class="art" style="background-image:radial-gradient(circle at 64% 27%, rgba(255,255,255,.88) 0 17%, transparent 17.6%),linear-gradient(150deg, #241A63 0%, #8A6BE0 100%)"></div>
+      <div class="cap">Sword Art Online 19<span class="vol">Moon Cradle</span></div>
+      <div class="rule"></div>
+      <div class="badge">2</div>
+      
+    </div>
+      <div class="t">Sword Art Online 19</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:radial-gradient(circle at center, rgba(0,0,0,.42) 2.1px, transparent 2.3px),linear-gradient(150deg, #472A7D 0%, #DEB247 100%);background-size:9px 9px, auto"></div>
+      <div class="cap">Witch Hat Atelier<span class="vol">Vol. 7</span></div>
+      <div class="rule"></div>
+      
+      
+    </div>
+      <div class="t">Witch Hat Atelier</div>
+    </div><div class="cardcol" data-kind="comics">
+      <div class="cover " style="" data-kind="comics">
+      <div class="art" style="background-image:repeating-linear-gradient(0deg, rgba(0,0,0,.24) 0 1.5px, transparent 1.5px 13px),repeating-linear-gradient(90deg, rgba(255,255,255,.18) 0 1.5px, transparent 1.5px 13px),linear-gradient(150deg, #374656 0%, #C4973A 100%)"></div>
+      <div class="cap">Vinland Saga<span class="vol">Vol. 4</span></div>
+      <div class="rule"></div>
+      <div class="badge">4</div>
+      
+    </div>
+      <div class="t">Vinland Saga</div>
+    </div><div class="cardcol" data-kind="comics">
+      <div class="cover " style="" data-kind="comics">
+      <div class="art" style="background-image:linear-gradient(112deg, transparent 0 36%, rgba(255,255,255,.30) 36% 46%, transparent 46% 56%, rgba(0,0,0,.24) 56% 64%, transparent 64%),linear-gradient(150deg, #741C48 0%, #F0A257 100%)"></div>
+      <div class="cap">Saga<span class="vol">Vol. 1</span></div>
+      <div class="rule"></div>
+      <div class="badge">1</div>
+      
+    </div>
+      <div class="t">Saga</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:radial-gradient(circle at 50% 122%, rgba(255,255,255,.34) 0 44%, transparent 44.6%),radial-gradient(circle at 50% 122%, rgba(0,0,0,.20) 0 62%, transparent 62.5%),linear-gradient(150deg, #875929 0%, #EDD696 100%)"></div>
+      <div class="cap">Delicious in Dungeon<span class="vol">Vol. 6</span></div>
+      <div class="rule"></div>
+      <div class="badge">6</div>
+      
+    </div>
+      <div class="t">Delicious in Dungeon</div>
+    </div></div>
+    </div><div class="tabbar"><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 11.2 12 4l8.8 7.2"/><path d="M5.4 12.6V19a1 1 0 0 0 1 1h11.2a1 1 0 0 0 1-1v-6.4"/></svg></span>Home</div><div class="tab on"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.3" y="4.5" width="3.6" height="15" rx="1"/><rect x="8.4" y="4.5" width="3.6" height="15" rx="1"/><path d="M14.6 5.6l3.4-.9a1 1 0 0 1 1.2.7l3 11a1 1 0 0 1-.7 1.2l-2.6.7"/></svg></span>Library</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.8" cy="10.8" r="6.3"/><path d="M15.4 15.4 20.5 20.5"/></svg></span>Search</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.3"/><path d="M12 8.1v7.4M8.9 12.4 12 15.5l3.1-3.1"/></svg><span class="dot">2</span></span>Downloads</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.1"/><path d="M12 2.9v2.4M12 18.7v2.4M21.1 12h-2.4M5.3 12H2.9M18.4 5.6l-1.7 1.7M7.3 16.7l-1.7 1.7M18.4 18.4l-1.7-1.7M7.3 7.3 5.6 5.6"/></svg></span>Settings</div></div><div class="homebar"></div></div></div>
+            </div></div>
+          <div class="cap" style="max-width:180px;margin-top:22px">
+            <b>Sumi</b></div></div><div class="shot">
+          <div style="width:180px;height:391px;overflow:visible">
+            <div class="scaled" style="transform:scale(0.46)"
+                 data-theme="kissa" data-mode="light">
+              <div class="frame" data-dest="library"><div class="statusbar"><span>9:41</span><span class="right"><span class="bars"><i></i><i></i><i></i><i></i></span><svg viewBox="0 0 20 15" width="17" height="13" fill="currentColor" aria-hidden="true"><path d="M10 12.6 7.4 10a3.7 3.7 0 0 1 5.2 0zM4.6 7.2A7.7 7.7 0 0 1 15.4 7.2l-1.5 1.5a5.6 5.6 0 0 0-7.8 0zM1.8 4.4a11.6 11.6 0 0 1 16.4 0l-1.5 1.5a9.5 9.5 0 0 0-13.4 0z"/></svg><span class="batt"></span></span></div><div class="screen"><div class="scroll">
+      <div class="seg" style="margin-top:6px"><span class="on">Series</span><span>Collections</span><span>Readlists</span></div>
+      <div class="libbar">
+        <div class="top"><span class="lbl"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.3" y="4.5" width="3.6" height="15" rx="1"/><rect x="8.4" y="4.5" width="3.6" height="15" rx="1"/><path d="M14.6 5.6l3.4-.9a1 1 0 0 1 1.2.7l3 11a1 1 0 0 1-.7 1.2l-2.6.7"/></svg></span>Kavita Library</span>
+          <span class="sel">Manga</span><span class="ref"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20.4 3.4v4.2h-4.2"/></svg></span></div>
+        <div class="chiprow"><div class="chip">All Libraries</div><div class="chip on">Manga</div><div class="chip">Light Novels</div><div class="chip">Comics</div></div>
+      </div>
+      <div class="grid"><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:radial-gradient(circle at center, rgba(0,0,0,.42) 2.1px, transparent 2.3px),linear-gradient(150deg, #F2CE00 0%, #161616 100%);background-size:9px 9px, auto"></div>
+      <div class="cap">Assassination Classroom<span class="vol">Vol. 12</span></div>
+      <div class="rule"></div>
+      <div class="badge">27</div>
+      
+    </div>
+      <div class="t">Assassination Classroom</div>
+    </div><div class="cardcol" data-kind="books">
+      <div class="cover " style="" data-kind="books">
+      <div class="art" style="background-image:radial-gradient(circle at 64% 27%, rgba(255,255,255,.88) 0 17%, transparent 17.6%),linear-gradient(150deg, #241A63 0%, #8A6BE0 100%)"></div>
+      <div class="cap">Sword Art Online 19<span class="vol">Moon Cradle</span></div>
+      <div class="rule"></div>
+      <div class="badge">2</div>
+      
+    </div>
+      <div class="t">Sword Art Online 19</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:radial-gradient(circle at center, rgba(0,0,0,.42) 2.1px, transparent 2.3px),linear-gradient(150deg, #472A7D 0%, #DEB247 100%);background-size:9px 9px, auto"></div>
+      <div class="cap">Witch Hat Atelier<span class="vol">Vol. 7</span></div>
+      <div class="rule"></div>
+      
+      
+    </div>
+      <div class="t">Witch Hat Atelier</div>
+    </div><div class="cardcol" data-kind="comics">
+      <div class="cover " style="" data-kind="comics">
+      <div class="art" style="background-image:repeating-linear-gradient(0deg, rgba(0,0,0,.24) 0 1.5px, transparent 1.5px 13px),repeating-linear-gradient(90deg, rgba(255,255,255,.18) 0 1.5px, transparent 1.5px 13px),linear-gradient(150deg, #374656 0%, #C4973A 100%)"></div>
+      <div class="cap">Vinland Saga<span class="vol">Vol. 4</span></div>
+      <div class="rule"></div>
+      <div class="badge">4</div>
+      
+    </div>
+      <div class="t">Vinland Saga</div>
+    </div><div class="cardcol" data-kind="comics">
+      <div class="cover " style="" data-kind="comics">
+      <div class="art" style="background-image:linear-gradient(112deg, transparent 0 36%, rgba(255,255,255,.30) 36% 46%, transparent 46% 56%, rgba(0,0,0,.24) 56% 64%, transparent 64%),linear-gradient(150deg, #741C48 0%, #F0A257 100%)"></div>
+      <div class="cap">Saga<span class="vol">Vol. 1</span></div>
+      <div class="rule"></div>
+      <div class="badge">1</div>
+      
+    </div>
+      <div class="t">Saga</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:radial-gradient(circle at 50% 122%, rgba(255,255,255,.34) 0 44%, transparent 44.6%),radial-gradient(circle at 50% 122%, rgba(0,0,0,.20) 0 62%, transparent 62.5%),linear-gradient(150deg, #875929 0%, #EDD696 100%)"></div>
+      <div class="cap">Delicious in Dungeon<span class="vol">Vol. 6</span></div>
+      <div class="rule"></div>
+      <div class="badge">6</div>
+      
+    </div>
+      <div class="t">Delicious in Dungeon</div>
+    </div></div>
+    </div><div class="tabbar"><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 11.2 12 4l8.8 7.2"/><path d="M5.4 12.6V19a1 1 0 0 0 1 1h11.2a1 1 0 0 0 1-1v-6.4"/></svg></span>Home</div><div class="tab on"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.3" y="4.5" width="3.6" height="15" rx="1"/><rect x="8.4" y="4.5" width="3.6" height="15" rx="1"/><path d="M14.6 5.6l3.4-.9a1 1 0 0 1 1.2.7l3 11a1 1 0 0 1-.7 1.2l-2.6.7"/></svg></span>Library</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.8" cy="10.8" r="6.3"/><path d="M15.4 15.4 20.5 20.5"/></svg></span>Search</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.3"/><path d="M12 8.1v7.4M8.9 12.4 12 15.5l3.1-3.1"/></svg><span class="dot">2</span></span>Downloads</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.1"/><path d="M12 2.9v2.4M12 18.7v2.4M21.1 12h-2.4M5.3 12H2.9M18.4 5.6l-1.7 1.7M7.3 16.7l-1.7 1.7M18.4 18.4l-1.7-1.7M7.3 7.3 5.6 5.6"/></svg></span>Settings</div></div><div class="homebar"></div></div></div>
+            </div></div>
+          <div class="cap" style="max-width:180px;margin-top:22px">
+            <b>Kissa</b></div></div><div class="shot">
+          <div style="width:180px;height:391px;overflow:visible">
+            <div class="scaled" style="transform:scale(0.46)"
+                 data-theme="clear" data-mode="light">
+              <div class="frame" data-dest="library"><div class="statusbar"><span>9:41</span><span class="right"><span class="bars"><i></i><i></i><i></i><i></i></span><svg viewBox="0 0 20 15" width="17" height="13" fill="currentColor" aria-hidden="true"><path d="M10 12.6 7.4 10a3.7 3.7 0 0 1 5.2 0zM4.6 7.2A7.7 7.7 0 0 1 15.4 7.2l-1.5 1.5a5.6 5.6 0 0 0-7.8 0zM1.8 4.4a11.6 11.6 0 0 1 16.4 0l-1.5 1.5a9.5 9.5 0 0 0-13.4 0z"/></svg><span class="batt"></span></span></div><div class="screen"><div class="scroll">
+      <div class="seg" style="margin-top:6px"><span class="on">Series</span><span>Collections</span><span>Readlists</span></div>
+      <div class="libbar">
+        <div class="top"><span class="lbl"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.3" y="4.5" width="3.6" height="15" rx="1"/><rect x="8.4" y="4.5" width="3.6" height="15" rx="1"/><path d="M14.6 5.6l3.4-.9a1 1 0 0 1 1.2.7l3 11a1 1 0 0 1-.7 1.2l-2.6.7"/></svg></span>Kavita Library</span>
+          <span class="sel">Manga</span><span class="ref"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20.4 3.4v4.2h-4.2"/></svg></span></div>
+        <div class="chiprow"><div class="chip">All Libraries</div><div class="chip on">Manga</div><div class="chip">Light Novels</div><div class="chip">Comics</div></div>
+      </div>
+      <div class="grid"><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:radial-gradient(circle at center, rgba(0,0,0,.42) 2.1px, transparent 2.3px),linear-gradient(150deg, #F2CE00 0%, #161616 100%);background-size:9px 9px, auto"></div>
+      <div class="cap">Assassination Classroom<span class="vol">Vol. 12</span></div>
+      <div class="rule"></div>
+      <div class="badge">27</div>
+      
+    </div>
+      <div class="t">Assassination Classroom</div>
+    </div><div class="cardcol" data-kind="books">
+      <div class="cover " style="" data-kind="books">
+      <div class="art" style="background-image:radial-gradient(circle at 64% 27%, rgba(255,255,255,.88) 0 17%, transparent 17.6%),linear-gradient(150deg, #241A63 0%, #8A6BE0 100%)"></div>
+      <div class="cap">Sword Art Online 19<span class="vol">Moon Cradle</span></div>
+      <div class="rule"></div>
+      <div class="badge">2</div>
+      
+    </div>
+      <div class="t">Sword Art Online 19</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:radial-gradient(circle at center, rgba(0,0,0,.42) 2.1px, transparent 2.3px),linear-gradient(150deg, #472A7D 0%, #DEB247 100%);background-size:9px 9px, auto"></div>
+      <div class="cap">Witch Hat Atelier<span class="vol">Vol. 7</span></div>
+      <div class="rule"></div>
+      
+      
+    </div>
+      <div class="t">Witch Hat Atelier</div>
+    </div><div class="cardcol" data-kind="comics">
+      <div class="cover " style="" data-kind="comics">
+      <div class="art" style="background-image:repeating-linear-gradient(0deg, rgba(0,0,0,.24) 0 1.5px, transparent 1.5px 13px),repeating-linear-gradient(90deg, rgba(255,255,255,.18) 0 1.5px, transparent 1.5px 13px),linear-gradient(150deg, #374656 0%, #C4973A 100%)"></div>
+      <div class="cap">Vinland Saga<span class="vol">Vol. 4</span></div>
+      <div class="rule"></div>
+      <div class="badge">4</div>
+      
+    </div>
+      <div class="t">Vinland Saga</div>
+    </div><div class="cardcol" data-kind="comics">
+      <div class="cover " style="" data-kind="comics">
+      <div class="art" style="background-image:linear-gradient(112deg, transparent 0 36%, rgba(255,255,255,.30) 36% 46%, transparent 46% 56%, rgba(0,0,0,.24) 56% 64%, transparent 64%),linear-gradient(150deg, #741C48 0%, #F0A257 100%)"></div>
+      <div class="cap">Saga<span class="vol">Vol. 1</span></div>
+      <div class="rule"></div>
+      <div class="badge">1</div>
+      
+    </div>
+      <div class="t">Saga</div>
+    </div><div class="cardcol" data-kind="manga">
+      <div class="cover " style="" data-kind="manga">
+      <div class="art" style="background-image:radial-gradient(circle at 50% 122%, rgba(255,255,255,.34) 0 44%, transparent 44.6%),radial-gradient(circle at 50% 122%, rgba(0,0,0,.20) 0 62%, transparent 62.5%),linear-gradient(150deg, #875929 0%, #EDD696 100%)"></div>
+      <div class="cap">Delicious in Dungeon<span class="vol">Vol. 6</span></div>
+      <div class="rule"></div>
+      <div class="badge">6</div>
+      
+    </div>
+      <div class="t">Delicious in Dungeon</div>
+    </div></div>
+    </div><div class="tabbar"><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 11.2 12 4l8.8 7.2"/><path d="M5.4 12.6V19a1 1 0 0 0 1 1h11.2a1 1 0 0 0 1-1v-6.4"/></svg></span>Home</div><div class="tab on"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.3" y="4.5" width="3.6" height="15" rx="1"/><rect x="8.4" y="4.5" width="3.6" height="15" rx="1"/><path d="M14.6 5.6l3.4-.9a1 1 0 0 1 1.2.7l3 11a1 1 0 0 1-.7 1.2l-2.6.7"/></svg></span>Library</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.8" cy="10.8" r="6.3"/><path d="M15.4 15.4 20.5 20.5"/></svg></span>Search</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.3"/><path d="M12 8.1v7.4M8.9 12.4 12 15.5l3.1-3.1"/></svg><span class="dot">2</span></span>Downloads</div><div class="tab"><span class="sym"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.1"/><path d="M12 2.9v2.4M12 18.7v2.4M21.1 12h-2.4M5.3 12H2.9M18.4 5.6l-1.7 1.7M7.3 16.7l-1.7 1.7M18.4 18.4l-1.7-1.7M7.3 7.3 5.6 5.6"/></svg></span>Settings</div></div><div class="homebar"></div></div></div>
+            </div></div>
+          <div class="cap" style="max-width:180px;margin-top:22px">
+            <b>Clear</b></div></div></div>
+
+  <h2 class="sec">What they share</h2>
+  <p class="note">Three rules hold across the set, because they come from decisions already made in
+  the codebase rather than from taste.</p>
+  <ul class="note" style="line-height:1.75">
+    <li><strong>Reader chrome stays dark.</strong> <code>AGENTS.md</code> fixes this: the panels float
+      over page artwork of unknown brightness, so they stay opaque near-black in every theme. Only the
+      tint inside them — the scrubber fill, the active bookmark — follows the theme.</li>
+    <li><strong>Page content stays neutral.</strong> A theme never colours a manga page or an EPUB body.
+      The EPUB reader keeps its own Dark / Black / Light / Sepia page themes; an app theme only proposes
+      which of those to pair with by default.</li>
+    <li><strong>Covers keep the 2:3 crop.</strong> <code>SeriesCardMetrics.coverAspectRatio</code> is
+      unchanged. Themes vary the corner radius and what sits on top of a cover, never its silhouette.</li>
+  </ul>
+
+  <h2 class="sec">How to read these files</h2>
+  <p class="note">Open <code>index.html</code> in a browser and click into a theme. On macOS the
+  mockups resolve to the real iOS typefaces — SF Pro, SF Rounded and New York — so the type is
+  accurate rather than approximated. Cover artwork is generated placeholder art; the series names are
+  from the real library so the screens read at true density.
+  <a href="SPEC.md">SPEC.md</a> has the implementation notes in one place.</p>
+</div>
+</body></html>

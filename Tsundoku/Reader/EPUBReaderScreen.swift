@@ -15,7 +15,11 @@ enum EPUBPreferenceReloadPolicy {
               oldValue.fontFamily == newValue.fontFamily,
               oldValue.fontSize == newValue.fontSize,
               oldValue.lineHeight == newValue.lineHeight,
-              oldValue.horizontalMargin == newValue.horizontalMargin else {
+              oldValue.horizontalMargin == newValue.horizontalMargin,
+              oldValue.textAlignment == newValue.textAlignment,
+              oldValue.paragraphStyle == newValue.paragraphStyle,
+              oldValue.characterSpacing == newValue.characterSpacing,
+              oldValue.wordSpacing == newValue.wordSpacing else {
             return nil
         }
         return max(1, currentRenderedPage)
@@ -25,7 +29,6 @@ enum EPUBPreferenceReloadPolicy {
 struct EPUBReaderScreen: View {
     private enum PresentedSheet: String, Identifiable {
         case tableOfContents
-        case settings
         var id: String { rawValue }
     }
 
@@ -34,10 +37,15 @@ struct EPUBReaderScreen: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
     let seriesTitle: String
+    let onBookChange: (Book) -> Void
+    let onClose: (() -> Void)?
     @State private var book: Book
     @State private var preferences = EPUBReaderPreferences()
+    @State private var showsSettings = false
+    @State private var settingsPreviewLocator: String?
     @State private var tableOfContents: [EPUBTableOfContentsItem] = []
     @State private var spineCount = 0
     @State private var currentSpine = 0
@@ -46,18 +54,13 @@ struct EPUBReaderScreen: View {
     @State private var currentRenderedPage = 1
     @State private var renderedPageCount = 1
     @State private var currentLocationIsBookmarked = false
-    @State private var preparedHTML = ""
-    @State private var resourceMap: [String: String] = [:]
     @State private var offlineManifest: EPUBPackageManifest?
     @State private var showsChrome = true
     @State private var presentedSheet: PresentedSheet?
     @State private var errorMessage: String?
-    @State private var loadID = 0
     @State private var didRestorePreferences = false
     @State private var pageNavigationRequest: EPUBPageNavigationRequest?
     @State private var pageNavigationSequence = 0
-    @State private var loadSpineAtEnd = false
-    @State private var loadSpineRenderedPage: Int?
     @State private var scrubSpine: Double?
     @State private var isLoadingSpine = false
     @State private var showsSpineLoadingPill = false
@@ -66,36 +69,131 @@ struct EPUBReaderScreen: View {
     @State private var lastStatisticsPosition: Int?
     @State private var spineLoadSequence = 0
     @State private var preferenceReloadTask: Task<Void, Never>?
+    @State private var spinePresentations: [EPUBSpinePresentation] = []
+    @State private var activeSpinePresentationID: Int?
+    @State private var pendingSpineTransition: EPUBSpineTransition?
+    @State private var revealedSpinePresentationID: Int?
+    @State private var spineTransitionCleanupTask: Task<Void, Never>?
+    @State private var prefetchedSpines: [Int: EPUBPrefetchedSpine] = [:]
+    @State private var spinePrefetchTasks: [Int: Task<Void, Never>] = [:]
+    @State private var resourceCache = EPUBResourceCache()
+    @State private var spinePrefetchTokens: [Int: UUID] = [:]
+    @State private var prefetchedSpinePresentationIDs: [Int: Int] = [:]
+    @State private var prefetchedSpineLocations: [Int: EPUBPrefetchedSpineLocation] = [:]
+    @State private var readySpinePresentationIDs: Set<Int> = []
+    @State private var spinePrefetchPresentationSequence = 0
 
-    init(book: Book, seriesTitle: String) {
+    init(
+        book: Book,
+        seriesTitle: String,
+        onBookChange: @escaping (Book) -> Void = { _ in },
+        onClose: (() -> Void)? = nil
+    ) {
         _book = State(initialValue: book)
         self.seriesTitle = seriesTitle
+        self.onBookChange = onBookChange
+        self.onClose = onClose
     }
 
     var body: some View {
+        readerWithFeedback
+            .sheet(item: $presentedSheet) { sheet in
+                switch sheet {
+                case .tableOfContents:
+                    EPUBTableOfContentsSheet(
+                        items: sectionItems,
+                        selectedSectionID: EPUBSectionSelection.selectedID(
+                            in: sectionItems,
+                            currentSpine: currentSpine,
+                            currentLocator: currentLocator
+                        )
+                    ) { item in
+                        tableOfContentsItemSelected(item)
+                    }
+                }
+            }
+            .alert("EPUB reader error", isPresented: isShowingError) {
+                if activeSpinePresentationID != nil {
+                    Button("Keep reading", role: .cancel) { errorMessage = nil }
+                }
+                Button("Close") { closeReader() }
+            } message: {
+                Text(errorMessage ?? "Unknown error")
+            }
+    }
+
+    private var readerWithTasks: some View {
+        displayedReader
+            .task(id: matchingClient?.profile.id) {
+                await prepareReader()
+            }
+            .task(id: spineLoadSequence) {
+                await updateSpineLoadingPill()
+            }
+    }
+
+    private var readerWithLifecycle: some View {
+        readerWithTasks
+            .onChange(of: preferences) { oldValue, value in
+                preferencesChanged(from: oldValue, to: value)
+            }
+            .onChange(of: book) { _, updated in
+                onBookChange(updated)
+            }
+            .onDisappear(perform: readerDidDisappear)
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                cancelSpinePrefetches()
+                Task { await resourceCache.removeAll() }
+            }
+    }
+
+    private var readerWithFeedback: some View {
+        readerWithLifecycle
+            .sensoryFeedback(.selection, trigger: scrubSectionIndex) { _, new in new != nil }
+            .sensoryFeedback(.impact(weight: .light), trigger: bookmarkFeedbackTrigger) { old, new in new > old }
+            .sensoryFeedback(.impact(weight: .medium), trigger: adjacentBookFeedbackTrigger) { old, new in new > old }
+    }
+
+    private var displayedReader: some View {
+        GeometryReader { geometry in
+            ZStack {
+                GeometryReader { fullScreenGeometry in
+                    readerSurface(size: fullScreenGeometry.size)
+                }
+                .ignoresSafeArea()
+
+                if showsChrome && !showsSettings {
+                    readerChrome
+                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                        .zIndex(10)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if showsSettings {
+                    EPUBSettingsPanel(preferences: $preferences) {
+                        showsSettings = false
+                        settingsPreviewLocator = nil
+                    }
+                    .frame(height: geometry.size.height * 0.55)
+                    .clipShape(.rect(topLeadingRadius: 20, topTrailingRadius: 20))
+                    .shadow(color: .black.opacity(0.35), radius: 12, y: -4)
+                }
+            }
+        }
+        .statusBarHidden(true)
+        .persistentSystemOverlays(showsChrome ? .automatic : .hidden)
+    }
+
+    @ViewBuilder
+    private func readerSurface(size: CGSize) -> some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if !preparedHTML.isEmpty {
-                EPUBWebView(
-                    html: preparedHTML,
-                    resourceMap: resourceMap,
-                    book: book,
-                    client: matchingClient,
-                    offlineManifest: offlineManifest,
-                    mode: preferences.mode,
-                    documentID: loadID,
-                    initialLocator: currentLocator,
-                    initialAtEnd: loadSpineAtEnd,
-                    initialRenderedPage: loadSpineRenderedPage,
-                    navigationRequest: pageNavigationRequest,
-                    onLocationChanged: locationChanged,
-                    onLocationSettled: locationSettled,
-                    onPageBoundary: pageBoundaryReached,
-                    onToggleChrome: { withAnimation(.snappy) { showsChrome.toggle() } }
-                )
-                .id("\(book.id):\(currentSpine):\(loadID):\(preferences.hashValue)")
-                .allowsHitTesting(!isLoadingSpine)
-            } else {
+            ForEach(spinePresentations) { presentation in
+                spinePresentationView(presentation, size: size)
+            }
+            .clipped()
+
+            if activeSpinePresentationID == nil {
                 ProgressView("Preparing book…").tint(.white).foregroundStyle(.white)
             }
 
@@ -103,78 +201,122 @@ struct EPUBReaderScreen: View {
                 spineLoadingPill.zIndex(5)
             }
 
-            if showsChrome {
-                readerChrome
-                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
-                    .zIndex(10)
+        }
+    }
+
+    private func spinePresentationView(
+        _ presentation: EPUBSpinePresentation,
+        size: CGSize
+    ) -> some View {
+        EPUBWebView(
+            html: presentation.html,
+            resourceMap: presentation.resourceMap,
+            resourceCache: resourceCache,
+            book: book,
+            client: matchingClient,
+            offlineManifest: offlineManifest,
+            mode: presentation.mode,
+            documentID: presentation.id,
+            initialLocator: presentation.initialLocator,
+            initialAtEnd: presentation.initialAtEnd,
+            initialRenderedPage: presentation.initialRenderedPage,
+            navigationRequest: activeSpinePresentationID == presentation.id
+                ? pageNavigationRequest
+                : nil,
+            onReady: { spinePresentationReady(presentation.id) },
+            onLocationChanged: { locator, percentage, page, pageCount in
+                locationChanged(
+                    presentationID: presentation.id,
+                    locator: locator,
+                    percentage: percentage,
+                    page: page,
+                    pageCount: pageCount
+                )
+            },
+            onLocationSettled: { locator, percentage, page, pageCount in
+                locationSettled(
+                    presentationID: presentation.id,
+                    locator: locator,
+                    percentage: percentage,
+                    page: page,
+                    pageCount: pageCount
+                )
+            },
+            onPageBoundary: { next in
+                guard activeSpinePresentationID == presentation.id else { return }
+                pageBoundaryReached(next: next)
+            },
+            onToggleChrome: {
+                guard activeSpinePresentationID == presentation.id else { return }
+                withAnimation(.snappy) { showsChrome.toggle() }
             }
-        }
-        .statusBarHidden(true)
-        .persistentSystemOverlays(showsChrome ? .automatic : .hidden)
-        .task {
-            restorePreferences()
-            await loadBook()
-        }
-        .task(id: isLoadingSpine) {
-            guard isLoadingSpine, !preparedHTML.isEmpty else {
-                showsSpineLoadingPill = false
-                return
-            }
-            try? await Task.sleep(for: .milliseconds(200))
-            guard !Task.isCancelled, isLoadingSpine else { return }
-            withAnimation(.snappy) { showsSpineLoadingPill = true }
-        }
-        .onChange(of: preferences) { oldValue, value in
-            guard didRestorePreferences else { return }
-            appState.setEPUBReaderPreferences(value)
-            preferenceReloadTask?.cancel()
-            let locator = currentLocator
-            let renderedPage = EPUBPreferenceReloadPolicy.renderedPage(
-                from: oldValue,
-                to: value,
-                currentRenderedPage: currentRenderedPage
-            )
-            preferenceReloadTask = Task {
-                try? await Task.sleep(for: .milliseconds(150))
-                guard !Task.isCancelled else { return }
-                await loadSpine(locator: locator, renderedPage: renderedPage)
-            }
-        }
-        .onDisappear {
-            preferenceReloadTask?.cancel()
-            spineLoadSequence &+= 1
-            flushCurrentLocation()
-        }
-        .sensoryFeedback(.selection, trigger: scrubSectionIndex) { _, new in new != nil }
-        .sensoryFeedback(.impact(weight: .light), trigger: bookmarkFeedbackTrigger) { old, new in new > old }
-        .sensoryFeedback(.impact(weight: .medium), trigger: adjacentBookFeedbackTrigger) { old, new in new > old }
-        .sheet(item: $presentedSheet) { sheet in
-            switch sheet {
-            case .tableOfContents:
-                EPUBTableOfContentsSheet(
-                    items: sectionItems,
-                    selectedSectionID: EPUBSectionSelection.selectedID(
-                        in: sectionItems,
-                        currentSpine: currentSpine,
-                        currentLocator: currentLocator
-                    )
-                ) { item in
-                    currentSpine = min(max(0, item.page), max(0, spineCount - 1))
-                    currentLocator = item.part?.nilIfEmpty
-                    Task { await loadSpine(locator: currentLocator) }
-                }
-            case .settings:
-                EPUBSettingsSheet(preferences: $preferences)
-            }
-        }
-        .alert("EPUB reader error", isPresented: Binding(
+        )
+        .id("\(book.id):\(presentation.id)")
+        .frame(width: size.width, height: size.height)
+        .offset(spinePresentationOffset(presentation, in: size))
+        .opacity(spinePresentationOpacity(presentation))
+        .zIndex(pendingSpineTransition?.presentationID == presentation.id ? 1 : 0)
+        .allowsHitTesting(activeSpinePresentationID == presentation.id && !showsSettings)
+    }
+
+    private var isShowingError: Binding<Bool> {
+        Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
-        )) {
-            Button("Close") { dismiss() }
-        } message: {
-            Text(errorMessage ?? "Unknown error")
+        )
+    }
+
+    private func tableOfContentsItemSelected(_ item: EPUBTableOfContentsItem) {
+        let target = min(max(0, item.page), max(0, spineCount - 1))
+        let locator = item.part?.nilIfEmpty
+        guard target != currentSpine || locator != currentLocator else { return }
+        Task {
+            await loadSpine(
+                spine: target,
+                locator: locator,
+                next: target == currentSpine ? nil : target > currentSpine,
+                resetsStatisticsBaseline: true
+            )
         }
+    }
+
+    private func readerDidDisappear() {
+        preferenceReloadTask?.cancel()
+        spineTransitionCleanupTask?.cancel()
+        cancelSpinePrefetches()
+        spineLoadSequence &+= 1
+        appState.flushEPUBReaderSettingsMirror()
+        flushCurrentLocation()
+    }
+
+    private func prepareReader() async {
+        restorePreferences()
+        let client = matchingClient
+        let local = EPUBOfflinePackage.loadManifest(for: book.key)
+        guard client != nil || local?.isComplete == true else { return }
+        await loadBook(using: client)
+    }
+
+    private func updateSpineLoadingPill() async {
+        guard isLoadingSpine, activeSpinePresentationID != nil else {
+            showsSpineLoadingPill = false
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(200))
+        guard !Task.isCancelled, isLoadingSpine else { return }
+        withAnimation(.snappy) { showsSpineLoadingPill = true }
+        let requestID = spineLoadSequence
+        try? await Task.sleep(for: .seconds(20))
+        guard !Task.isCancelled, isLoadingSpine, spineLoadSequence == requestID else { return }
+        // A stalled fetch or WebKit readiness callback must never strand the reader.
+        spineLoadSequence &+= 1
+        pendingSpineTransition = nil
+        revealedSpinePresentationID = nil
+        cancelSpinePrefetches()
+        spinePresentations.removeAll { $0.id != activeSpinePresentationID }
+        isLoadingSpine = false
+        showsSpineLoadingPill = false
+        errorMessage = "This section could not finish loading. You can keep reading and try the transition again."
     }
 
     private var readerChrome: some View {
@@ -184,7 +326,7 @@ struct EPUBReaderScreen: View {
 
         return VStack {
             HStack {
-                Button { dismiss() } label: {
+                Button { closeReader() } label: {
                     Image(systemName: "xmark")
                         .frame(width: topControlSize, height: topControlSize)
                         .contentShape(.rect)
@@ -209,7 +351,8 @@ struct EPUBReaderScreen: View {
                         presentedSheet = .tableOfContents
                     }
                     Button("Reader settings", systemImage: "textformat.size") {
-                        presentedSheet = .settings
+                        settingsPreviewLocator = currentLocator
+                        showsSettings = true
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -324,19 +467,56 @@ struct EPUBReaderScreen: View {
         let target = EPUBSectionScrub.commitTarget(value: value, spineCount: spineCount)
         scrubSpine = nil
         guard target != currentSpine else { return }
-        currentSpine = target
-        lastStatisticsPosition = target + 1
-        currentLocator = nil
-        Task { await loadSpine(locator: nil) }
+        Task {
+            await loadSpine(
+                spine: target,
+                locator: nil,
+                next: target > currentSpine,
+                resetsStatisticsBaseline: true
+            )
+        }
+    }
+
+    private func closeReader() {
+        if let onClose {
+            onClose()
+        } else {
+            dismiss()
+        }
     }
 
     private func restorePreferences() {
         guard !didRestorePreferences else { return }
+        appState.refreshEPUBReaderSettings()
         preferences = appState.epubReaderPreferences()
         didRestorePreferences = true
     }
 
-    private func loadBook() async {
+    private func preferencesChanged(
+        from oldValue: EPUBReaderPreferences,
+        to value: EPUBReaderPreferences
+    ) {
+        // Restoring saved preferences can itself emit onChange before the
+        // authenticated client and first spine presentation are ready.
+        // Only user-initiated changes on an open document need a reload.
+        guard didRestorePreferences, activeSpinePresentationID != nil else { return }
+        appState.setEPUBReaderPreferences(value)
+        cancelSpinePrefetches()
+        preferenceReloadTask?.cancel()
+        let locator = showsSettings ? settingsPreviewLocator : currentLocator
+        let renderedPage = EPUBPreferenceReloadPolicy.renderedPage(
+            from: oldValue,
+            to: value,
+            currentRenderedPage: currentRenderedPage
+        )
+        preferenceReloadTask = Task {
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            await loadSpine(locator: locator, renderedPage: renderedPage)
+        }
+    }
+
+    private func loadBook(using client: ServerClient?) async {
         let local = EPUBOfflinePackage.loadManifest(for: book.key)
         offlineManifest = local?.isComplete == true && local?.contentRevision == book.contentRevision ? local : nil
         do {
@@ -344,14 +524,16 @@ struct EPUBReaderScreen: View {
             // A completed local package must remain readable during a server
             // outage. Live progress improves resume selection when available,
             // but is not a prerequisite for opening downloaded content.
-            let remote = try? await matchingClient?.remoteProgress(for: book)
+            let remote = try? await client?.remoteProgress(for: book)
+            try Task.checkCancellation()
             if let offlineManifest {
                 spineCount = offlineManifest.spineCount
                 tableOfContents = offlineManifest.tableOfContents
-            } else if let client = matchingClient {
+            } else if let client {
                 async let infoTask = client.epubInfo(book: book)
                 async let tocTask = client.epubTableOfContents(book: book)
                 let (info, toc) = try await (infoTask, tocTask)
+                try Task.checkCancellation()
                 spineCount = max(1, info.pages)
                 tableOfContents = toc
             } else {
@@ -371,65 +553,400 @@ struct EPUBReaderScreen: View {
                 return checkpoint.observedAt > modified
             } ?? false
             currentLocator = pendingIsNewer ? pending?.epubLocator : (remote?.epubLocator ?? pending?.epubLocator)
-            await loadSpine(locator: currentLocator)
+            await loadSpine(locator: currentLocator, using: client)
+        } catch is CancellationError {
+            return
         } catch {
+            guard !Task.isCancelled else { return }
             errorMessage = error.localizedDescription
         }
     }
 
-    private func loadSpine(locator: String?, atEnd: Bool = false, renderedPage: Int? = nil) async {
-        // Within-book section turns keep the current page rendered while the
-        // next spine is fetched; only loadBook()/moveToAdjacent clear
-        // preparedHTML for the full-screen "Preparing book…" state.
+    private func loadSpine(
+        spine requestedSpine: Int? = nil,
+        locator: String?,
+        atEnd: Bool = false,
+        renderedPage: Int? = nil,
+        next: Bool? = nil,
+        resetsStatisticsBaseline: Bool = false,
+        using client: ServerClient? = nil
+    ) async {
+        // The outgoing section remains interactive while the incoming WebView
+        // fetches, lays out, and restores its position offscreen. The visual
+        // handoff does not begin until that new presentation reports ready.
         spineLoadSequence &+= 1
         let requestID = spineLoadSequence
         let targetBook = book
-        let targetSpine = currentSpine
+        let sourceSpine = currentSpine
+        let targetSpine = min(max(0, requestedSpine ?? sourceSpine), max(0, spineCount - 1))
         let targetPreferences = preferences
+        let targetOfflineManifest = offlineManifest
+        let targetClient = client ?? matchingClient
         isLoadingSpine = true
-        defer {
-            if spineLoadSequence == requestID { isLoadingSpine = false }
-        }
         do {
-            let fragment: String
-            if let offlineManifest, offlineManifest.isComplete {
-                fragment = try String(
-                    contentsOf: EPUBOfflinePackage.spineURL(for: targetBook.key, index: targetSpine),
-                    encoding: .utf8
-                )
-            } else if let client = matchingClient {
-                fragment = try await client.epubPage(book: targetBook, index: targetSpine)
-            } else {
-                throw ServerClientError.unsupported("This EPUB package is incomplete and the server is unavailable.")
+            if let prefetchTask = spinePrefetchTasks[targetSpine] {
+                await prefetchTask.value
             }
+            try Task.checkCancellation()
             guard spineLoadSequence == requestID,
                   book.id == targetBook.id,
-                  currentSpine == targetSpine else { return }
-            let baseURL = matchingClient?.profile.baseURL ?? URL(string: "https://offline.invalid")!
-            let prepared = EPUBDocumentBuilder.prepare(
-                fragment: fragment,
-                preferences: targetPreferences,
-                baseURL: baseURL
+                  currentSpine == sourceSpine else { return }
+            if locator == nil,
+               renderedPage == nil,
+               next != nil,
+               let prefetchedPresentationID = prefetchedSpinePresentationIDs[targetSpine],
+               spinePresentations.contains(where: { $0.id == prefetchedPresentationID }) {
+                let prefetchedLocation = prefetchedSpineLocations[targetSpine]
+                let isReady = readySpinePresentationIDs.remove(prefetchedPresentationID) != nil
+                prefetchedSpinePresentationIDs[targetSpine] = nil
+                prefetchedSpineLocations[targetSpine] = nil
+                configurePendingSpineTransition(
+                    presentationID: prefetchedPresentationID,
+                    sourceSpine: sourceSpine,
+                    targetSpine: targetSpine,
+                    locator: prefetchedLocation?.locator,
+                    atEnd: atEnd,
+                    percentage: prefetchedLocation?.percentage,
+                    renderedPage: prefetchedLocation?.renderedPage,
+                    renderedPageCount: prefetchedLocation?.renderedPageCount,
+                    next: next,
+                    resetsStatisticsBaseline: resetsStatisticsBaseline
+                )
+                if isReady {
+                    spinePresentationReady(prefetchedPresentationID)
+                }
+                return
+            }
+            let prepared: EPUBPreparedDocument
+            if let prefetched = prefetchedSpines[targetSpine],
+               prefetched.bookID == targetBook.id,
+               prefetched.preferences == targetPreferences {
+                prepared = prefetched.document
+            } else {
+                prepared = try await prepareSpineDocument(
+                    book: targetBook,
+                    spine: targetSpine,
+                    preferences: targetPreferences,
+                    offlineManifest: targetOfflineManifest,
+                    client: targetClient
+                )
+            }
+            try Task.checkCancellation()
+            guard spineLoadSequence == requestID,
+                  book.id == targetBook.id,
+                  currentSpine == sourceSpine else { return }
+            if next == nil { removePrefetchedSpinePresentations(except: []) }
+            spineTransitionCleanupTask?.cancel()
+            spinePresentations.removeAll {
+                $0.id != activeSpinePresentationID
+                    && !prefetchedSpinePresentationIDs.values.contains($0.id)
+            }
+            let presentation = EPUBSpinePresentation(
+                id: requestID,
+                mode: targetPreferences.mode,
+                html: prepared.html,
+                resourceMap: prepared.resources,
+                initialLocator: locator,
+                initialAtEnd: atEnd,
+                initialRenderedPage: renderedPage
             )
-            currentLocator = locator
-            currentPercentage = 0
-            currentRenderedPage = renderedPage ?? 1
-            renderedPageCount = max(1, renderedPage ?? 1)
-            refreshBookmarkState(locator: locator)
-            loadSpineAtEnd = atEnd
-            loadSpineRenderedPage = renderedPage
-            resourceMap = prepared.resources
-            preparedHTML = prepared.html
-            loadID &+= 1
+            spinePresentations.append(presentation)
+            configurePendingSpineTransition(
+                presentationID: presentation.id,
+                sourceSpine: sourceSpine,
+                targetSpine: targetSpine,
+                locator: locator,
+                atEnd: atEnd,
+                percentage: nil,
+                renderedPage: renderedPage,
+                renderedPageCount: nil,
+                next: next,
+                resetsStatisticsBaseline: resetsStatisticsBaseline
+            )
+        } catch is CancellationError {
+            guard spineLoadSequence == requestID else { return }
+            isLoadingSpine = false
+            withAnimation(.snappy) { showsSpineLoadingPill = false }
         } catch {
+            guard spineLoadSequence == requestID else { return }
+            isLoadingSpine = false
+            withAnimation(.snappy) { showsSpineLoadingPill = false }
             errorMessage = error.localizedDescription
         }
     }
 
-    private func locationChanged(locator: String?, percentage: Double, page: Int, pageCount: Int) {
-        // The outgoing webview stays alive during a spine transition; its late
-        // reports must not overwrite the next section's restored state.
-        guard !isLoadingSpine else { return }
+    private func prepareSpineDocument(
+        book: Book,
+        spine: Int,
+        preferences: EPUBReaderPreferences,
+        offlineManifest: EPUBPackageManifest?,
+        client: ServerClient?
+    ) async throws -> EPUBPreparedDocument {
+        let fragment: String
+        if let offlineManifest, offlineManifest.isComplete {
+            let url = EPUBOfflinePackage.spineURL(for: book.key, index: spine)
+            fragment = try await Task.detached(priority: .userInitiated) {
+                try String(contentsOf: url, encoding: .utf8)
+            }.value
+        } else if let client {
+            fragment = try await client.epubPage(book: book, index: spine)
+        } else {
+            throw ServerClientError.unsupported("This EPUB package is incomplete and the server is unavailable.")
+        }
+        try Task.checkCancellation()
+        let baseURL = client?.profile.baseURL ?? URL(string: "https://offline.invalid")!
+        return await Task.detached(priority: .userInitiated) {
+            EPUBDocumentBuilder.prepare(
+                fragment: fragment,
+                preferences: preferences,
+                baseURL: baseURL
+            )
+        }.value
+    }
+
+    private func scheduleSpinePrefetches() {
+        for target in EPUBSpinePrefetchPolicy.targets(currentSpine: currentSpine, spineCount: spineCount) {
+            if let cached = prefetchedSpines[target] {
+                stagePrefetchedSpinePresentation(cached.document, spine: target, preferences: cached.preferences)
+            } else {
+                prefetchSpineIfNeeded(target)
+            }
+        }
+    }
+
+    private func prefetchSpineIfNeeded(_ targetSpine: Int) {
+        guard targetSpine >= 0,
+              targetSpine < spineCount,
+              targetSpine != currentSpine,
+              prefetchedSpines[targetSpine] == nil,
+              spinePrefetchTasks[targetSpine] == nil,
+              prefetchedSpinePresentationIDs[targetSpine] == nil,
+              pendingSpineTransition?.sourceSpine != targetSpine else { return }
+        let targetBook = book
+        let targetPreferences = preferences
+        let targetOfflineManifest = offlineManifest
+        let targetClient = matchingClient
+        let token = UUID()
+        spinePrefetchTokens[targetSpine] = token
+        spinePrefetchTasks[targetSpine] = Task {
+            defer {
+                // A cancelled older task must not erase a newer retry's handle.
+                if spinePrefetchTokens[targetSpine] == token {
+                    spinePrefetchTasks[targetSpine] = nil
+                    spinePrefetchTokens[targetSpine] = nil
+                }
+            }
+            do {
+                let document = try await prepareSpineDocument(
+                    book: targetBook,
+                    spine: targetSpine,
+                    preferences: targetPreferences,
+                    offlineManifest: targetOfflineManifest,
+                    client: targetClient
+                )
+                guard !Task.isCancelled,
+                      book.id == targetBook.id,
+                      preferences == targetPreferences,
+                      abs(currentSpine - targetSpine) <= EPUBSpinePrefetchPolicy.documentRadius else { return }
+                prefetchedSpines[targetSpine] = EPUBPrefetchedSpine(
+                    bookID: targetBook.id,
+                    preferences: targetPreferences,
+                    document: document
+                )
+                stagePrefetchedSpinePresentation(
+                    document,
+                    spine: targetSpine,
+                    preferences: targetPreferences
+                )
+            } catch {
+                // Prefetch is speculative. Boundary navigation performs the
+                // visible retry and reports a real failure if one occurs.
+            }
+        }
+    }
+
+    private func stagePrefetchedSpinePresentation(
+        _ document: EPUBPreparedDocument,
+        spine: Int,
+        preferences: EPUBReaderPreferences
+    ) {
+        guard prefetchedSpinePresentationIDs[spine] == nil,
+              pendingSpineTransition?.sourceSpine != spine,
+              abs(currentSpine - spine) <= EPUBSpinePrefetchPolicy.renderRadius else { return }
+        spinePrefetchPresentationSequence &-= 1
+        let presentation = EPUBSpinePresentation(
+            id: spinePrefetchPresentationSequence,
+            mode: preferences.mode,
+            html: document.html,
+            resourceMap: document.resources,
+            initialLocator: nil,
+            initialAtEnd: spine < currentSpine,
+            initialRenderedPage: nil
+        )
+        prefetchedSpinePresentationIDs[spine] = presentation.id
+        spinePresentations.append(presentation)
+    }
+
+    private func removePrefetchedSpinePresentations(except retainedSpines: Set<Int>) {
+        let removedEntries = prefetchedSpinePresentationIDs.filter {
+            !retainedSpines.contains($0.key)
+        }
+        guard !removedEntries.isEmpty else { return }
+        let removedIDs = Set(removedEntries.values)
+        spinePresentations.removeAll { removedIDs.contains($0.id) }
+        readySpinePresentationIDs.subtract(removedIDs)
+        for spine in removedEntries.keys {
+            prefetchedSpinePresentationIDs[spine] = nil
+            prefetchedSpineLocations[spine] = nil
+        }
+    }
+
+    private func configurePendingSpineTransition(
+        presentationID: Int,
+        sourceSpine: Int,
+        targetSpine: Int,
+        locator: String?,
+        atEnd: Bool,
+        percentage: Double?,
+        renderedPage: Int?,
+        renderedPageCount: Int?,
+        next: Bool?,
+        resetsStatisticsBaseline: Bool
+    ) {
+        spineTransitionCleanupTask?.cancel()
+        spinePresentations.removeAll {
+            $0.id != activeSpinePresentationID && $0.id != presentationID
+                && !prefetchedSpinePresentationIDs.values.contains($0.id)
+        }
+        pendingSpineTransition = EPUBSpineTransition(
+            presentationID: presentationID,
+            sourceSpine: sourceSpine,
+            targetSpine: targetSpine,
+            locator: locator,
+            atEnd: atEnd,
+            percentage: percentage,
+            renderedPage: renderedPage,
+            renderedPageCount: renderedPageCount,
+            next: next,
+            resetsStatisticsBaseline: resetsStatisticsBaseline
+        )
+        revealedSpinePresentationID = nil
+    }
+
+    private func pruneSpinePrefetches(around activeSpine: Int) {
+        let retained = Set(EPUBSpinePrefetchPolicy.targets(currentSpine: activeSpine, spineCount: spineCount))
+        prefetchedSpines = prefetchedSpines.filter { retained.contains($0.key) }
+        let obsoleteTargets = spinePrefetchTasks.keys.filter { !retained.contains($0) }
+        for target in obsoleteTargets {
+            spinePrefetchTasks[target]?.cancel()
+            spinePrefetchTasks[target] = nil
+            spinePrefetchTokens[target] = nil
+        }
+        removePrefetchedSpinePresentations(except: Set(retained.filter {
+            abs($0 - activeSpine) <= EPUBSpinePrefetchPolicy.renderRadius
+        }))
+    }
+
+    private func cancelSpinePrefetches() {
+        for task in spinePrefetchTasks.values { task.cancel() }
+        spinePrefetchTasks = [:]
+        spinePrefetchTokens = [:]
+        prefetchedSpines = [:]
+        removePrefetchedSpinePresentations(except: [])
+    }
+
+    private func spinePresentationReady(_ presentationID: Int) {
+        if prefetchedSpinePresentationIDs.values.contains(presentationID) {
+            readySpinePresentationIDs.insert(presentationID)
+            return
+        }
+        guard pendingSpineTransition?.presentationID == presentationID else { return }
+        // Commit the offscreen starting position before animating a cached view.
+        DispatchQueue.main.async {
+            activateSpinePresentation(presentationID)
+        }
+    }
+
+    private func activateSpinePresentation(_ presentationID: Int) {
+        guard let transition = pendingSpineTransition,
+              transition.presentationID == presentationID,
+              spinePresentations.contains(where: { $0.id == presentationID }) else { return }
+        let outgoingPresentationID = activeSpinePresentationID
+        let outgoingLocation = EPUBPrefetchedSpineLocation(
+            locator: currentLocator,
+            percentage: currentPercentage,
+            renderedPage: currentRenderedPage,
+            renderedPageCount: renderedPageCount
+        )
+        currentSpine = transition.targetSpine
+        currentLocator = transition.locator
+        currentPercentage = transition.percentage ?? (transition.atEnd ? 1 : 0)
+        currentRenderedPage = transition.renderedPage ?? 1
+        renderedPageCount = max(
+            currentRenderedPage,
+            transition.renderedPageCount ?? transition.renderedPage ?? 1
+        )
+        if transition.resetsStatisticsBaseline {
+            lastStatisticsPosition = transition.targetSpine + 1
+        }
+        refreshBookmarkState(locator: transition.locator)
+        activeSpinePresentationID = presentationID
+        isLoadingSpine = false
+        withAnimation(.snappy) { showsSpineLoadingPill = false }
+        withAnimation(spineTransitionAnimation) {
+            revealedSpinePresentationID = presentationID
+        }
+        if transition.next != nil, outgoingPresentationID != nil {
+            bookmarkFeedbackTrigger &+= 1
+        }
+        prefetchedSpines[transition.targetSpine] = nil
+        pruneSpinePrefetches(around: transition.targetSpine)
+        scheduleSpinePrefetches()
+
+        spineTransitionCleanupTask?.cancel()
+        spineTransitionCleanupTask = Task {
+            try? await Task.sleep(for: .milliseconds(accessibilityReduceMotion ? 150 : 380))
+            guard !Task.isCancelled,
+                  activeSpinePresentationID == presentationID,
+                  pendingSpineTransition?.presentationID == presentationID else { return }
+            if let outgoingPresentationID {
+                if transition.next != nil,
+                   abs(transition.sourceSpine - transition.targetSpine) == 1 {
+                    prefetchedSpinePresentationIDs[transition.sourceSpine] = outgoingPresentationID
+                    prefetchedSpineLocations[transition.sourceSpine] = outgoingLocation
+                    readySpinePresentationIDs.insert(outgoingPresentationID)
+                } else {
+                    spinePresentations.removeAll { $0.id == outgoingPresentationID }
+                }
+            }
+            pendingSpineTransition = nil
+            revealedSpinePresentationID = nil
+            // Warm the next window as soon as the animation frees the outgoing view.
+            scheduleSpinePrefetches()
+        }
+    }
+
+    private func locationChanged(
+        presentationID: Int,
+        locator: String?,
+        percentage: Double,
+        page: Int,
+        pageCount: Int
+    ) {
+        // Late callbacks from the outgoing WebView cannot overwrite the newly
+        // activated section's restored position.
+        if let prefetchedSpine = prefetchedSpinePresentationIDs.first(where: {
+            $0.value == presentationID
+        })?.key {
+            prefetchedSpineLocations[prefetchedSpine] = EPUBPrefetchedSpineLocation(
+                locator: locator,
+                percentage: percentage,
+                renderedPage: max(1, min(page, pageCount)),
+                renderedPageCount: max(1, pageCount)
+            )
+            return
+        }
+        guard !isLoadingSpine, activeSpinePresentationID == presentationID else { return }
         let bookmarkLocationChanged = currentLocator != locator
         currentLocator = locator
         currentPercentage = percentage
@@ -438,11 +955,24 @@ struct EPUBReaderScreen: View {
         if bookmarkLocationChanged {
             refreshBookmarkState(locator: locator)
         }
+        // The window is started on activation, not on every scroll callback.
     }
 
-    private func locationSettled(locator: String?, percentage: Double, page: Int, pageCount: Int) {
-        guard !isLoadingSpine else { return }
-        locationChanged(locator: locator, percentage: percentage, page: page, pageCount: pageCount)
+    private func locationSettled(
+        presentationID: Int,
+        locator: String?,
+        percentage: Double,
+        page: Int,
+        pageCount: Int
+    ) {
+        guard !isLoadingSpine, activeSpinePresentationID == presentationID else { return }
+        locationChanged(
+            presentationID: presentationID,
+            locator: locator,
+            percentage: percentage,
+            page: page,
+            pageCount: pageCount
+        )
         let position = currentSpine + 1
         if let previous = lastStatisticsPosition {
             appState.recordReadingAdvance(
@@ -491,33 +1021,35 @@ struct EPUBReaderScreen: View {
     }
 
     private func requestPageTurn(next: Bool) {
+        guard !isLoadingSpine,
+              pendingSpineTransition == nil,
+              let activeSpinePresentationID else { return }
         pageNavigationSequence &+= 1
         pageNavigationRequest = EPUBPageNavigationRequest(
             id: pageNavigationSequence,
-            documentID: loadID,
+            documentID: activeSpinePresentationID,
             direction: next ? .next : .previous
         )
     }
 
     private func pageBoundaryReached(next: Bool) {
+        guard !isLoadingSpine, pendingSpineTransition == nil else { return }
+        isLoadingSpine = true
         Task { await moveToSpine(next: next) }
     }
 
     private func moveToSpine(next: Bool) async {
         if next, currentSpine < spineCount - 1 {
-            currentSpine += 1
-            currentLocator = nil
-            await loadSpine(locator: nil)
+            await loadSpine(spine: currentSpine + 1, locator: nil, next: true)
         } else if !next, currentSpine > 0 {
-            currentSpine -= 1
-            currentLocator = nil
-            await loadSpine(locator: nil, atEnd: true)
+            await loadSpine(spine: currentSpine - 1, locator: nil, atEnd: true, next: false)
         } else {
             await moveToAdjacent(next: next)
         }
     }
 
     private func moveToAdjacent(next: Bool) async {
+        defer { isLoadingSpine = false }
         guard let client = matchingClient else { return }
         flushCurrentLocation(noticePolicy: .silent, beginBackgroundExecution: false)
         do {
@@ -525,15 +1057,59 @@ struct EPUBReaderScreen: View {
             guard adjacent.contentKind == .epub else {
                 throw ServerClientError.unsupported("The adjacent item uses the image reader. Close this reader to open it.")
             }
+            resetSpinePresentations()
             book = adjacent
-            preparedHTML = ""
             currentSpine = 0
             currentLocator = nil
             adjacentBookFeedbackTrigger &+= 1
-            await loadBook()
+            await loadBook(using: matchingClient)
         } catch {
             errorMessage = next ? "There is no next EPUB in this sequence." : "There is no previous EPUB in this sequence."
         }
+    }
+
+    private func resetSpinePresentations() {
+        spineLoadSequence &+= 1
+        spineTransitionCleanupTask?.cancel()
+        spineTransitionCleanupTask = nil
+        cancelSpinePrefetches()
+        spinePresentations = []
+        activeSpinePresentationID = nil
+        pendingSpineTransition = nil
+        revealedSpinePresentationID = nil
+        isLoadingSpine = false
+        showsSpineLoadingPill = false
+        pageNavigationRequest = nil
+    }
+
+    private var spineTransitionAnimation: Animation {
+        accessibilityReduceMotion
+            ? .easeOut(duration: 0.12)
+            : .timingCurve(0.22, 0.7, 0.25, 1, duration: 0.34)
+    }
+
+    private func spinePresentationOffset(
+        _ presentation: EPUBSpinePresentation,
+        in size: CGSize
+    ) -> CGSize {
+        guard !accessibilityReduceMotion,
+              pendingSpineTransition?.presentationID == presentation.id,
+              revealedSpinePresentationID != presentation.id,
+              let next = pendingSpineTransition?.next else { return .zero }
+        switch EPUBSpineTransitionMotion.insertionEdge(mode: presentation.mode, next: next) {
+        case .top: return CGSize(width: 0, height: -size.height)
+        case .bottom: return CGSize(width: 0, height: size.height)
+        case .leading: return CGSize(width: -size.width, height: 0)
+        case .trailing: return CGSize(width: size.width, height: 0)
+        }
+    }
+
+    private func spinePresentationOpacity(_ presentation: EPUBSpinePresentation) -> Double {
+        if prefetchedSpinePresentationIDs.values.contains(presentation.id) { return 0 }
+        guard pendingSpineTransition?.presentationID == presentation.id,
+              revealedSpinePresentationID != presentation.id else { return 1 }
+        // Directional handoffs slide an opaque page; only Reduce Motion dissolves.
+        return accessibilityReduceMotion || pendingSpineTransition?.next == nil ? 0 : 1
     }
 
     private var localHistory: HistoryRecord? {
@@ -617,6 +1193,86 @@ enum EPUBSectionScrub {
     }
 }
 
+enum EPUBSectionBoundaryNavigation {
+    static let overscrollThreshold: CGFloat = 36
+
+    static func requestedNext(
+        offset: CGFloat,
+        minimumOffset: CGFloat,
+        maximumOffset: CGFloat,
+        threshold: CGFloat = overscrollThreshold
+    ) -> Bool? {
+        if offset <= minimumOffset - threshold { return false }
+        if offset >= maximumOffset + threshold { return true }
+        return nil
+    }
+
+    static func releaseFallback(
+        startOffset: CGFloat?,
+        translation: CGFloat,
+        minimumOffset: CGFloat,
+        maximumOffset: CGFloat
+    ) -> Bool? {
+        guard let startOffset else { return nil }
+        // Pan targets can run before UIScrollView applies its final offset.
+        // Require a deliberate outward drag at an edge, not inertial scrolling.
+        let distance = overscrollThreshold * 2
+        if startOffset <= minimumOffset + 2, translation >= distance { return false }
+        if startOffset >= maximumOffset - 2, translation <= -distance { return true }
+        return nil
+    }
+
+}
+
+/// One request per completed drag, never per retained WebView lifetime.
+struct EPUBBoundaryGestureState {
+    private var direction: Bool?
+
+    mutating func reset() { direction = nil }
+
+    mutating func observe(offset: CGFloat, minimumOffset: CGFloat, maximumOffset: CGFloat) {
+        if let next = EPUBSectionBoundaryNavigation.requestedNext(
+            offset: offset, minimumOffset: minimumOffset, maximumOffset: maximumOffset
+        ) {
+            direction = next
+        } else if offset > minimumOffset + 1 && offset < maximumOffset - 1 {
+            // Pulling back into the section withdraws the boundary request.
+            direction = nil
+        }
+    }
+
+    mutating func finish() -> Bool? {
+        defer { reset() }
+        return direction
+    }
+}
+
+enum EPUBSpineTransitionMotion {
+    static func insertionEdge(mode: EPUBReaderMode, next: Bool) -> ReaderBookTransitionEdge {
+        switch mode {
+        case .scrolling:
+            next ? .bottom : .top
+        case .paged:
+            next ? .trailing : .leading
+        }
+    }
+}
+
+enum EPUBSpinePrefetchPolicy {
+    static let renderRadius = 2
+    static let documentRadius = 3
+
+    static func targets(currentSpine: Int, spineCount: Int) -> [Int] {
+        guard spineCount > 1 else { return [] }
+        // Closest sections first, with forward reading preferred at each distance.
+        return (1...documentRadius).flatMap { distance in
+            [currentSpine + distance, currentSpine - distance].filter {
+                $0 >= 0 && $0 < spineCount
+            }
+        }
+    }
+}
+
 enum EPUBSectionSelection {
     static func selectedID(
         in items: [EPUBTableOfContentsItem],
@@ -647,9 +1303,46 @@ private struct EPUBPageNavigationRequest: Equatable {
     let direction: Direction
 }
 
+private struct EPUBSpinePresentation: Identifiable {
+    let id: Int
+    let mode: EPUBReaderMode
+    let html: String
+    let resourceMap: [String: String]
+    let initialLocator: String?
+    let initialAtEnd: Bool
+    let initialRenderedPage: Int?
+}
+
+private struct EPUBPrefetchedSpine {
+    let bookID: String
+    let preferences: EPUBReaderPreferences
+    let document: EPUBPreparedDocument
+}
+
+private struct EPUBPrefetchedSpineLocation {
+    let locator: String?
+    let percentage: Double
+    let renderedPage: Int
+    let renderedPageCount: Int
+}
+
+private struct EPUBSpineTransition {
+    let presentationID: Int
+    let sourceSpine: Int
+    let targetSpine: Int
+    let locator: String?
+    let atEnd: Bool
+    let percentage: Double?
+    let renderedPage: Int?
+    let renderedPageCount: Int?
+    let next: Bool?
+    let resetsStatisticsBaseline: Bool
+}
+
 private struct EPUBWebView: UIViewRepresentable {
     let html: String
     let resourceMap: [String: String]
+    let resourceCache: EPUBResourceCache
     let book: Book
     let client: ServerClient?
     let offlineManifest: EPUBPackageManifest?
@@ -659,6 +1352,7 @@ private struct EPUBWebView: UIViewRepresentable {
     let initialAtEnd: Bool
     let initialRenderedPage: Int?
     let navigationRequest: EPUBPageNavigationRequest?
+    let onReady: () -> Void
     let onLocationChanged: (String?, Double, Int, Int) -> Void
     let onLocationSettled: (String?, Double, Int, Int) -> Void
     let onPageBoundary: (Bool) -> Void
@@ -671,6 +1365,7 @@ private struct EPUBWebView: UIViewRepresentable {
             initialLocator: initialLocator,
             initialAtEnd: initialAtEnd,
             initialRenderedPage: initialRenderedPage,
+            onReady: onReady,
             onLocationChanged: onLocationChanged,
             onLocationSettled: onLocationSettled,
             onPageBoundary: onPageBoundary,
@@ -688,7 +1383,8 @@ private struct EPUBWebView: UIViewRepresentable {
             book: book,
             client: client,
             offlineManifest: offlineManifest,
-            resourceMap: resourceMap
+            resourceMap: resourceMap,
+            resourceCache: resourceCache
         )
         context.coordinator.resourceHandler = handler
         configuration.setURLSchemeHandler(handler, forURLScheme: "tsundoku-resource")
@@ -705,6 +1401,14 @@ private struct EPUBWebView: UIViewRepresentable {
         webView.scrollView.isPagingEnabled = false
         webView.scrollView.isScrollEnabled = mode == .scrolling
         webView.scrollView.bounces = mode == .scrolling
+        webView.scrollView.alwaysBounceVertical = mode == .scrolling
+        // The SwiftUI host already owns the full-screen safe-area policy. Letting
+        // UIScrollView adjust again leaves an empty home-indicator-height strip.
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.scrollView.contentInset = .zero
+        webView.scrollView.scrollIndicatorInsets = .zero
+        webView.insetsLayoutMarginsFromSafeArea = false
+        webView.scrollView.insetsLayoutMarginsFromSafeArea = false
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
         tap.cancelsTouchesInView = false
         tap.delegate = context.coordinator
@@ -720,6 +1424,11 @@ private struct EPUBWebView: UIViewRepresentable {
             tap.require(toFail: next)
             webView.addGestureRecognizer(previous)
             webView.addGestureRecognizer(next)
+        } else {
+            webView.scrollView.panGestureRecognizer.addTarget(
+                context.coordinator,
+                action: #selector(Coordinator.scrollViewPanned(_:))
+            )
         }
         context.coordinator.webView = webView
         webView.loadHTMLString(html, baseURL: URL(string: "about:blank"))
@@ -738,6 +1447,7 @@ private struct EPUBWebView: UIViewRepresentable {
         private let initialLocator: String?
         private let initialAtEnd: Bool
         private let initialRenderedPage: Int?
+        private let onReady: () -> Void
         private let onLocationChanged: (String?, Double, Int, Int) -> Void
         private let onLocationSettled: (String?, Double, Int, Int) -> Void
         private let onPageBoundary: (Bool) -> Void
@@ -745,6 +1455,8 @@ private struct EPUBWebView: UIViewRepresentable {
         private var didRestoreInitialLocation = false
         private var lastNavigationRequestID: Int?
         private var pendingNavigationRequest: EPUBPageNavigationRequest?
+        private var boundaryGesture = EPUBBoundaryGestureState()
+        private var panStartOffset: CGFloat?
 
         init(
             mode: EPUBReaderMode,
@@ -752,6 +1464,7 @@ private struct EPUBWebView: UIViewRepresentable {
             initialLocator: String?,
             initialAtEnd: Bool,
             initialRenderedPage: Int?,
+            onReady: @escaping () -> Void,
             onLocationChanged: @escaping (String?, Double, Int, Int) -> Void,
             onLocationSettled: @escaping (String?, Double, Int, Int) -> Void,
             onPageBoundary: @escaping (Bool) -> Void,
@@ -762,6 +1475,7 @@ private struct EPUBWebView: UIViewRepresentable {
             self.initialLocator = initialLocator
             self.initialAtEnd = initialAtEnd
             self.initialRenderedPage = initialRenderedPage
+            self.onReady = onReady
             self.onLocationChanged = onLocationChanged
             self.onLocationSettled = onLocationSettled
             self.onPageBoundary = onPageBoundary
@@ -773,20 +1487,23 @@ private struct EPUBWebView: UIViewRepresentable {
                 .flatMap { String(data: $0, encoding: .utf8) }
                 .map { String($0.dropFirst().dropLast()) }
                 ?? "null"
-            webView.evaluateJavaScript(Self.observationScript(
+            let script = Self.observationScript(
                 locatorJSON: locatorJSON,
                 initialAtEnd: initialAtEnd,
                 initialRenderedPage: initialRenderedPage,
                 isPaged: mode == .paged
-            )) { [weak self] _, _ in
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                    guard let self else { return }
-                    self.didRestoreInitialLocation = true
-                    self.webView?.evaluateJavaScript("window.tsundokuReport(false)")
-                    if let pending = self.pendingNavigationRequest {
-                        self.pendingNavigationRequest = nil
-                        self.handle(pending)
-                    }
+            )
+            webView.callAsyncJavaScript(
+                EPUBRenderReadiness.script(restoration: script),
+                arguments: [:], in: nil, in: .page
+            ) { [weak self] result in
+                guard let self, case .success = result else { return }
+                self.didRestoreInitialLocation = true
+                self.webView?.evaluateJavaScript("window.tsundokuReport(false)")
+                self.onReady()
+                if let pending = self.pendingNavigationRequest {
+                    self.pendingNavigationRequest = nil
+                    self.handle(pending)
                 }
             }
         }
@@ -818,6 +1535,45 @@ private struct EPUBWebView: UIViewRepresentable {
 
         @objc func swiped(_ gesture: UISwipeGestureRecognizer) {
             turnPage(next: gesture.direction == .left)
+        }
+
+        @objc func scrollViewPanned(_ gesture: UIPanGestureRecognizer) {
+            guard mode == .scrolling,
+                  didRestoreInitialLocation else { return }
+            if gesture.state == .began {
+                boundaryGesture.reset()
+                panStartOffset = webView?.scrollView.contentOffset.y
+            }
+            if gesture.state == .cancelled || gesture.state == .failed {
+                boundaryGesture.reset()
+                panStartOffset = nil
+                return
+            }
+            guard gesture.state == .changed || gesture.state == .ended,
+                  let scrollView = webView?.scrollView else { return }
+            let minimumOffset = -scrollView.adjustedContentInset.top
+            let maximumOffset = max(
+                minimumOffset,
+                scrollView.contentSize.height - scrollView.bounds.height
+                    + scrollView.adjustedContentInset.bottom
+            )
+            boundaryGesture.observe(
+                offset: scrollView.contentOffset.y,
+                minimumOffset: minimumOffset,
+                maximumOffset: maximumOffset
+            )
+            guard gesture.state == .ended else { return }
+            let next = boundaryGesture.finish() ?? EPUBSectionBoundaryNavigation.releaseFallback(
+                startOffset: panStartOffset,
+                translation: gesture.translation(in: scrollView).y,
+                minimumOffset: minimumOffset,
+                maximumOffset: maximumOffset
+            )
+            panStartOffset = nil
+            guard let next else { return }
+            // Let the outgoing rubber band settle naturally beneath the slide.
+            // Clamping here causes a visible one-frame jump before the handoff.
+            onPageBoundary(next)
         }
 
         func handle(_ request: EPUBPageNavigationRequest?) {
@@ -946,7 +1702,10 @@ private struct EPUBWebView: UIViewRepresentable {
                 const pageViewport = Math.max(1, horizontal ? viewport : root.clientHeight);
                 const extent = Math.max(pageViewport, horizontal ? root.scrollWidth : root.scrollHeight);
                 const pageCount = Math.max(1, Math.ceil(extent / pageViewport));
-                const pageIndex = horizontal ? Math.round(offset / pageViewport) : Math.floor(offset / pageViewport);
+                const atEnd = max <= 1 || offset >= max - 2;
+                const pageIndex = horizontal
+                  ? Math.round(offset / pageViewport)
+                  : (atEnd ? pageCount - 1 : Math.floor(offset / pageViewport));
                 const page = Math.max(1, Math.min(pageCount, pageIndex + 1));
                 window.webkit.messageHandlers.readerEvent.postMessage({locator:xpath(target), percentage:max > 0 ? offset/max : 0, page, pageCount, settled:!!settled});
               };
@@ -962,6 +1721,14 @@ private struct EPUBWebView: UIViewRepresentable {
                   : Math.max(0, Math.min(max, offset + direction * viewport));
                 if (Math.abs(target - offset) < 2) return false;
                 turnInProgress = true;
+                if (paged) {
+                  const cue = document.getElementById('tsundoku-page-cue');
+                  if (cue) {
+                    cue.className = '';
+                    void cue.offsetWidth;
+                    cue.className = direction > 0 ? 'next' : 'previous';
+                  }
+                }
                 root.scrollTo(horizontal ? {left:target,behavior:'smooth'} : {top:target,behavior:'smooth'});
                 clearTimeout(timer);
                 timer=setTimeout(() => {
@@ -999,10 +1766,8 @@ private struct EPUBWebView: UIViewRepresentable {
                 const root = document.scrollingElement;
                 root.scrollTo({left:root.scrollWidth,top:root.scrollHeight});
               }
-              requestAnimationFrame(() => requestAnimationFrame(() => {
-                snapHorizontalPage();
-                window.tsundokuReport(false);
-              }));
+              snapHorizontalPage();
+              window.tsundokuReport(false);
             })();
             """
         }
@@ -1028,19 +1793,84 @@ enum EPUBReaderScriptTesting {
 }
 #endif
 
+enum EPUBRenderReadiness {
+    static func script(restoration: String) -> String {
+        """
+        await document.fonts.ready;
+        // Build the scroll extent before applying a locator or page offset.
+        // Hidden prefetch WebViews may not otherwise lay out until after restoration.
+        void document.documentElement.offsetHeight;
+        \(restoration)
+        // Commit the restored position even when this WebView is still hidden.
+        // requestAnimationFrame is throttled/suspended for offscreen documents.
+        void document.documentElement.offsetHeight;
+        return true;
+        """
+    }
+}
+
+/// Shared only by this reader session; resources never cross a book revision or server.
+actor EPUBResourceCache {
+    struct Key: Hashable, Sendable {
+        let book: BookKey
+        let revision: String
+        let url: URL
+    }
+
+    private var values: [Key: Data] = [:]
+    private var recency: [Key] = []
+    private var bytes = 0
+    private let byteLimit: Int
+    private var inFlight: [Key: Task<Data, Error>] = [:]
+
+    init(byteLimit: Int = 48 * 1_024 * 1_024) { self.byteLimit = max(0, byteLimit) }
+
+    func removeAll() {
+        values.removeAll()
+        recency.removeAll()
+        bytes = 0
+    }
+
+    func data(for key: Key, load: @escaping @Sendable () async throws -> Data) async throws -> Data {
+        if let value = values[key] {
+            recency.removeAll { $0 == key }
+            recency.append(key)
+            return value
+        }
+        if let task = inFlight[key] { return try await task.value }
+        let task = Task.detached(priority: .userInitiated, operation: load)
+        inFlight[key] = task
+        defer { inFlight[key] = nil }
+        let value = try await task.value
+        if value.count <= byteLimit {
+            while bytes + value.count > byteLimit || recency.count >= 128 {
+                guard let oldest = recency.first else { break }
+                recency.removeFirst()
+                bytes -= values.removeValue(forKey: oldest)?.count ?? 0
+            }
+            values[key] = value
+            recency.append(key)
+            bytes += value.count
+        }
+        return value
+    }
+}
+
 private final class EPUBResourceSchemeHandler: NSObject, WKURLSchemeHandler, @unchecked Sendable {
     private let book: Book
     private let client: ServerClient?
     private let offlineManifest: EPUBPackageManifest?
     private let resourceMap: [String: String]
+    private let resourceCache: EPUBResourceCache
     private let taskLock = NSLock()
     private var activeTasks: Set<ObjectIdentifier> = []
 
-    init(book: Book, client: ServerClient?, offlineManifest: EPUBPackageManifest?, resourceMap: [String: String]) {
+    init(book: Book, client: ServerClient?, offlineManifest: EPUBPackageManifest?, resourceMap: [String: String], resourceCache: EPUBResourceCache) {
         self.book = book
         self.client = client
         self.offlineManifest = offlineManifest
         self.resourceMap = resourceMap
+        self.resourceCache = resourceCache
     }
 
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
@@ -1058,15 +1888,17 @@ private final class EPUBResourceSchemeHandler: NSObject, WKURLSchemeHandler, @un
                     ?? resourceMap[customURL.absoluteString].flatMap(URL.init(string:)) else {
                     throw KavitaClientError.invalidResponse
                 }
-                let data: Data
-                if let offlineManifest, offlineManifest.isComplete,
-                   offlineManifest.completedResourceURLs.contains(remoteURL.absoluteString) {
-                    data = try Data(contentsOf: EPUBOfflinePackage.resourceURL(for: book.key, remoteURL: remoteURL))
-                } else if let client {
-                    let request = try await client.epubResourceRequest(book: book, reference: remoteURL.absoluteString)
-                    data = try await client.data(for: request)
-                } else {
-                    throw ServerClientError.unsupported("The EPUB resource is unavailable offline.")
+                let key = EPUBResourceCache.Key(book: book.key, revision: book.contentRevision, url: remoteURL)
+                let data = try await resourceCache.data(for: key) { [book, client, offlineManifest] in
+                    if let offlineManifest, offlineManifest.isComplete,
+                       offlineManifest.completedResourceURLs.contains(remoteURL.absoluteString) {
+                        return try Data(contentsOf: EPUBOfflinePackage.resourceURL(for: book.key, remoteURL: remoteURL))
+                    } else if let client {
+                        let request = try await client.epubResourceRequest(book: book, reference: remoteURL.absoluteString)
+                        return try await client.data(for: request)
+                    } else {
+                        throw ServerClientError.unsupported("The EPUB resource is unavailable offline.")
+                    }
                 }
                 let type = EPUBDocumentBuilder.resourceMIMEType(for: remoteURL)
                 let response = URLResponse(url: customURL, mimeType: type, expectedContentLength: data.count, textEncodingName: nil)
@@ -1141,34 +1973,144 @@ private struct EPUBTableOfContentsSheet: View {
     }
 }
 
-private struct EPUBSettingsSheet: View {
-    @Environment(\.dismiss) private var dismiss
+private struct EPUBSettingsPanel: View {
+    @Environment(AppState.self) private var appState
     @Binding var preferences: EPUBReaderPreferences
+    @State private var showsAdvancedTypography = false
+    @State private var showsSavePresetPrompt = false
+    @State private var presetName = ""
+    let onDone: () -> Void
 
     var body: some View {
         NavigationStack {
             Form {
-                Picker("Mode", selection: $preferences.mode) {
-                    ForEach(EPUBReaderMode.allCases) { Text($0.title).tag($0) }
+                Section {
+                    if appState.epubReaderPresets.isEmpty {
+                        Text("Save the current reader settings to create your first preset.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(appState.epubReaderPresets) { preset in
+                            HStack(spacing: 8) {
+                                Button {
+                                    preferences = preset.preferences
+                                } label: {
+                                    HStack {
+                                        Text(preset.name)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        if preferences == preset.preferences {
+                                            Image(systemName: "checkmark")
+                                                .foregroundStyle(.tint)
+                                        }
+                                    }
+                                    .contentShape(.rect)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Apply \(preset.name) preset")
+
+                                Menu {
+                                    Button("Replace with Current Settings", systemImage: "arrow.triangle.2.circlepath") {
+                                        appState.saveEPUBReaderPreset(
+                                            named: preset.name,
+                                            preferences: preferences,
+                                            replacing: preset.id
+                                        )
+                                    }
+                                    Button("Delete Preset", systemImage: "trash", role: .destructive) {
+                                        appState.deleteEPUBReaderPreset(id: preset.id)
+                                    }
+                                } label: {
+                                    Image(systemName: "ellipsis.circle")
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(.rect)
+                                }
+                                .accessibilityLabel("Actions for \(preset.name)")
+                            }
+                        }
+                    }
+
+                    Button {
+                        presetName = ""
+                        showsSavePresetPrompt = true
+                    } label: {
+                        Label("Save Current Settings as Preset", systemImage: "plus.circle")
+                    }
+                    .accessibilityIdentifier("epub.preset.save")
+                } header: {
+                    Text("Presets")
+                } footer: {
+                    Text("Presets include every EPUB reader option and sync through iCloud to your other devices.")
                 }
-                Picker("Theme", selection: $preferences.theme) {
-                    ForEach(EPUBTheme.allCases) { Text($0.title).tag($0) }
-                }
-                Picker("Font", selection: $preferences.fontFamily) {
-                    ForEach(EPUBFontFamily.allCases) { Text($0.title).tag($0) }
+
+                Section("Reading") {
+                    Picker("Mode", selection: $preferences.mode) {
+                        ForEach(EPUBReaderMode.allCases) { Text($0.title).tag($0) }
+                    }
+                    Picker("Theme", selection: $preferences.theme) {
+                        ForEach(EPUBTheme.allCases) { Text($0.title).tag($0) }
+                    }
+                    Picker("Font", selection: $preferences.fontFamily) {
+                        ForEach(EPUBFontFamily.allCases) { Text($0.title).tag($0) }
+                    }
                 }
                 Section("Typography") {
                     LabeledContent("Font size", value: "\(Int(preferences.fontSize)) pt")
+                        .accessibilityIdentifier("epub.fontSize.value")
                     Slider(value: $preferences.fontSize, in: 13...32, step: 1)
+                        .accessibilityLabel("Font size")
+                        .accessibilityIdentifier("epub.fontSize")
                     LabeledContent("Line height", value: preferences.lineHeight.formatted(.number.precision(.fractionLength(2))))
                     Slider(value: $preferences.lineHeight, in: 1.1...2.1, step: 0.05)
+                        .accessibilityLabel("Line height")
+                        .accessibilityIdentifier("epub.lineHeight")
                     LabeledContent("Margins", value: "\(Int(preferences.horizontalMargin)) pt")
                     Slider(value: $preferences.horizontalMargin, in: 8...64, step: 2)
+                        .accessibilityLabel("Margins")
+                        .accessibilityIdentifier("epub.margins")
+                }
+                Section("Paragraphs") {
+                    Picker("Text alignment", selection: $preferences.textAlignment) {
+                        ForEach(EPUBTextAlignment.allCases) { Text($0.title).tag($0) }
+                    }
+                    Picker("Paragraph start", selection: $preferences.paragraphStyle) {
+                        ForEach(EPUBParagraphStyle.allCases) { Text($0.title).tag($0) }
+                    }
+                }
+                Section {
+                    DisclosureGroup("Advanced", isExpanded: $showsAdvancedTypography) {
+                        LabeledContent(
+                            "Character spacing",
+                            value: preferences.characterSpacing.formatted(.percent.precision(.fractionLength(0)))
+                        )
+                        Slider(value: $preferences.characterSpacing, in: -0.02...0.12, step: 0.01)
+                            .accessibilityLabel("Character spacing")
+                            .accessibilityIdentifier("epub.characterSpacing")
+                        LabeledContent(
+                            "Word spacing",
+                            value: preferences.wordSpacing.formatted(.percent.precision(.fractionLength(0)))
+                        )
+                        Slider(value: $preferences.wordSpacing, in: -0.05...0.3, step: 0.01)
+                            .accessibilityLabel("Word spacing")
+                            .accessibilityIdentifier("epub.wordSpacing")
+                    }
                 }
             }
-            .navigationTitle("EPUB Reader")
-            .toolbar { Button("Done") { dismiss() } }
+            .navigationTitle("Live Preview")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done", action: onDone) }
+            .alert("Save Reader Preset", isPresented: $showsSavePresetPrompt) {
+                TextField("Preset name", text: $presetName)
+                Button("Cancel", role: .cancel) {}
+                Button("Save") {
+                    appState.saveEPUBReaderPreset(named: presetName, preferences: preferences)
+                    presetName = ""
+                }
+                .disabled(EPUBReaderSettings.normalizedPresetName(presetName).isEmpty)
+            } message: {
+                Text("Using an existing name replaces that preset.")
+            }
         }
-        .presentationDetents([.medium, .large])
+        .preferredColorScheme(.dark)
+        .accessibilityIdentifier("epub.settings.livePreview")
     }
 }

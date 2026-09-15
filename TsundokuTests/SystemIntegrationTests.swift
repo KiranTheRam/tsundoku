@@ -49,6 +49,24 @@ struct SystemIntegrationTests {
         ).hasValidPayload)
     }
 
+    @Test("Cold widget launch activates a restored profile without a connected client")
+    func coldWidgetLaunchRequiresConnection() {
+        let serverID = ServerID()
+
+        #expect(SystemNavigationConnectionPolicy.requiresActivation(
+            connectedServerID: nil,
+            requestedServerID: serverID
+        ))
+        #expect(!SystemNavigationConnectionPolicy.requiresActivation(
+            connectedServerID: serverID,
+            requestedServerID: serverID
+        ))
+        #expect(SystemNavigationConnectionPolicy.requiresActivation(
+            connectedServerID: ServerID(),
+            requestedServerID: serverID
+        ))
+    }
+
     @Test("Malformed items are removed from shared widget snapshots")
     func widgetSnapshotValidation() {
         let validServerID = UUID().uuidString

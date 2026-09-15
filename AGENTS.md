@@ -38,21 +38,196 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-08-25.
+- Snapshot date: 2026-09-15.
 - Marketing version: `1.0`.
-- Current build number: `65` in both `project.yml` and the checked-in Xcode
+- Current build number: `76` in both `project.yml` and the checked-in Xcode
   project.
-- A post-build-65 code review is locally complete and intentionally has not
-  been uploaded to TestFlight. It rejects content operations when a retained
-  navigation item belongs to another server, prevents superseded Home,
+- Build 76 makes both image and EPUB reading surfaces truly full screen while
+  keeping their dark reader chrome inside the device safe areas. The UIKit
+  collection view and EPUB WebView opt out of automatic content-inset adjustment,
+  removing the home-indicator-height empty strip from vertical EPUBs. EPUB
+  settings now begin with a one-tap named-preset list; users can save all current
+  layout, theme, font, typography, paragraph, margin, and spacing options,
+  replace or delete presets, and reapply one without leaving the live preview.
+  Current EPUB preferences and presets share a timestamped, versioned settings
+  snapshot in the existing CloudKit-backed preference store. Build-75 local
+  preferences migrate automatically, local changes remain immediately durable,
+  and foreground reconciliation imports newer settings on another device.
+- Build 76 validation: the complete suite passed 184 tests with zero failures
+  and one credential-gated skip; all 38 EPUB tests and all 9 reader-preference
+  tests passed. New coverage verifies complete preset capture, normalized
+  duplicate-name replacement, preferences-only migration, and preset creation
+  and deletion across two simulated devices with independent local stores.
+  Live iPhone 17 Pro checks confirmed EPUB text and manga pages render through
+  the bottom system-safe-area region while reader chrome stays safely inset.
+  A temporary Vertical Night preset was saved, displayed, selected, and deleted;
+  no pages were turned and the reader was closed at its original checkpoint.
+  The 13-inch iPad simulator built and launched successfully but still has no
+  configured server, so live iPad reader validation remains outstanding; the
+  existing 1024-by-1366 EPUB WebKit coverage passed. Generic Release simulator
+  analysis completed without diagnostics. Build 76 is archived, signed, and its
+  local App Store export passes IPA integrity, app/widget Apple Distribution
+  signatures, matching build numbers and dSYM UUIDs, production push/CloudKit,
+  TestFlight and App Group entitlements, disabled debug entitlement, encryption
+  declaration, private-file checks, and raster-icon checks. App Store Connect
+  accepted build 76 on 2026-09-15 and reported "Upload succeeded" at 14:50 EDT.
+  The uploaded package is processing; TestFlight installation availability is
+  pending Apple.
+- Build 75 adds a live EPUB settings panel over the lower 55 percent of the
+  reader, leaving the current book visible above its scrollable controls. The
+  reader viewport stays fixed, reading gestures are disabled during editing,
+  and one captured locator anchors typography changes for the editing session.
+  Explicit font, text size, line height, and spacing rules now override publisher
+  paragraph styles; Book Default retains publisher font selection and inline
+  emphasis remains intact. Series details include a persistent ascending or
+  descending toggle and a separate Continue Reading row for the latest incomplete
+  provider checkpoint, with deterministic fallback when timestamps are absent.
+- Build 75 live iPhone checks confirmed System Sans and a 24-point size render
+  in the visible book preview; Book Default and 18 points were restored afterward.
+  The EPUB remained in Section 14. One Piece - Digital Colored Comics reversed
+  between Volumes 1 and 99 while Continue Reading remained on Volume 2, and its
+  resume action opened Page 2 of 209. No manga pages were turned. A fresh 13-inch
+  iPad simulator launched successfully but had no configured server, so live
+  iPad reader validation remains outstanding. Build 75 is archived and its local
+  App Store export passes IPA integrity, app/widget Apple Distribution signatures,
+  matching build numbers and dSYM UUIDs, production push/CloudKit, TestFlight and
+  App Group entitlements, disabled debug entitlement, encryption declaration, and
+  private-file and raster-icon checks. The final suite passed 181 tests with
+  zero failures and one credential-gated skip. App Store Connect accepted build
+  75 on 2026-09-15 and reported "Upload succeeded" at 14:20 EDT. The uploaded
+  package is processing; TestFlight installation availability is pending Apple.
+- Build 74 expands EPUB reading controls and gives paged navigation a restrained
+  physical-page cue without a curl animation. Successful in-section page turns
+  now briefly reveal a theme-aware directional edge highlight and depth shadow
+  over the existing exact-column slide; Reduce Motion shortens the cue. The
+  reader adds Athelas, Charter, Iowan Old Style, Baskerville, New York, and
+  System Sans alongside the publisher default, with persistent font size, line
+  height, and margin sliders. Text alignment supports book default, left, and
+  justified; paragraph starts support book default, margin, and indentation.
+  Character and word spacing live in a collapsed Advanced section. Older saved
+  EPUB preferences decode with compatible defaults instead of resetting, and
+  offscreen WebViews now force layout before as well as after restoration so a
+  typography reload cannot apply its saved position before the scroll extent
+  exists. PDF extraction remains available because it does not conflict with
+  these changes.
+- Build 74 validation: the complete suite passed 179 tests, failed zero, and
+  skipped one credential-gated live test; all 37 EPUB tests passed. Coverage
+  verifies old-preference migration, full preference persistence, reading-font
+  availability on iOS 26.5, generated typography CSS, the directional page cue,
+  and offscreen restoration ordering. Live iPhone 17 Pro checks opened the
+  full-height settings sheet, expanded Advanced, applied Athelas, and recorded
+  paged turns through Section 14. The original Book Default, Vertical Scroll,
+  Section 14 Page 3 state was restored and the reader closed with Page 14 in
+  recent history. A fresh 13-inch iPad simulator launched the build, but lacked
+  a content-server setup for a live reader pass. Generic Release simulator
+  analysis completed without diagnostics. Build 74 is signed and archived; the
+  uploaded App Store package passed IPA integrity, Apple Distribution app/widget
+  signatures, matching dSYM UUIDs/build numbers, raster icon, production push
+  and CloudKit entitlements, TestFlight entitlement, App Group, disabled debug
+  entitlement, encryption declaration, and private-file checks. App Store
+  Connect accepted build 74 on 2026-09-11 and reported “Upload succeeded” with
+  the package processing. TestFlight installation is pending Apple processing.
+- Build 73 reduces EPUB section loading during quick sequential navigation.
+  Each activation immediately starts a bounded window: two rendered sections in
+  each direction and prepared HTML three sections out, nearest first. Handoffs
+  preserve other staged WebViews rather than throwing the window away. Scroll
+  callbacks no longer reschedule prefetch work. A reader-session resource cache
+  coalesces shared font/image/style transfers and reuses bytes across sections;
+  its keys include server/book identity, content revision, and URL, and its
+  LRU budget is 48 MiB / 128 entries. Failures remain retryable and memory warnings
+  clear speculative views and cached resources. The fixed 350-ms post-load wait
+  is replaced with font readiness, synchronous restoration, and forced layout.
+  It deliberately does not await animation frames, which can be suspended in
+  offscreen WebViews. The section-load watchdog now follows each load sequence.
+- Build 73 validation: the complete suite passed 174 tests, failed zero, and
+  skipped one credential-gated live test; all 33 EPUB tests passed. Added coverage
+  checks eager/bounded prefetch windows, concurrent resource coalescing,
+  server/book/revision isolation, byte-budget eviction, memory purge, failed-load
+  retry, and offscreen layout readiness with a 1024-by-1366 viewport. Live iPhone
+  simulator pulls moved from Section 14 through 15, the single-page illustrated
+  Section 16, and the 23-page Section 17 without a visible Loading section pill,
+  then returned through the same sections. Video confirmed already-rendered
+  directional slides. The reader closed at the original Section 14 Page 3;
+  its toast confirmed "Progress saved to Kavita, Page 14." Physical-device
+  performance remains for TestFlight validation. Generic Release simulator
+  analysis completed without diagnostics. Build 73 is signed and archived; its
+  separate App Store export passed IPA integrity, Apple Distribution app/widget
+  signatures, matching dSYM UUIDs/build numbers, raster icons, production push
+  and CloudKit entitlements, TestFlight entitlement, App Group, disabled debug
+  entitlement, encryption declaration, and private-file checks. App Store Connect
+  accepted build 73 on 2026-09-11 and reported "Upload succeeded" with the
+  package processing. TestFlight installation is pending Apple processing.
+- Build 72 fixes vertical EPUB section lockups caused by a boundary latch that
+  survived for the entire lifetime of a cached WebView. Boundary intent now
+  belongs to one drag and is consumed only on release; cancelled/retracted pulls
+  reset it, short sections always permit vertical bounce, and a deliberate
+  outward release at an edge also handles missing final scroll-offset samples.
+  The centered Section transition card is removed. Directional handoffs use an
+  opaque 0.34-second eased slide with no text cross-fade or forced bounce snap;
+  Reduce Motion retains its short dissolve. The redundant cross-layer gesture
+  release latch and notice-dismissal task are gone. Document preparation and
+  offline reads run off the main actor, and prefetch task tokens prevent an
+  older cancelled task from deleting a newer retry's handle. A 20-second stalled
+  section-load recovery clears pending presentation state and lets the user
+  keep reading and retry without reopening the reader.
+- Build 72 validation: 170 tests passed, zero failed, and one credential-gated
+  live test skipped on stable Xcode 26.6 / iOS 26.5 iPhone 17 Pro. All 29 EPUB
+  tests passed, including 100 repeated forward/reverse gesture cycles,
+  cancellation/retraction, short sections, quick edge releases, and existing
+  WebKit rendering tests. Generic Release simulator static analysis completed
+  with no diagnostics. Live iPhone simulator checks repeatedly moved Sword Art
+  Online 19: Moon Cradle between Section 14 Page 3 and Section 15 Page 1,
+  including quick 0.3-second pulls. Frame inspection confirmed the directional
+  slide without the center card or text cross-fade. The reader was returned to
+  Section 14 Page 3 (32 percent) and explicitly closed after testing. iPad UI
+  and physical-device performance were not rerun in this validation.
+  Build 72 is signed and archived locally. Its separate App Store export passed
+  IPA integrity, Apple Distribution signature, app/widget build and dSYM UUID,
+  raster icon, production push/CloudKit, TestFlight entitlement, App Group,
+  disabled debug entitlement, encryption declaration, and private-file checks.
+  App Store Connect accepted the upload on 2026-09-11 and reported
+  "Upload succeeded" with the package processing. Build 72 is uploaded, but
+  TestFlight installation availability remains pending Apple processing.
+- Build 71 makes EPUB section handoffs fast, smooth, and unmistakable without
+  changing the deliberate vertical-overscroll gesture added in build 68. Near
+  either section edge, the reader now fetches and fully renders the adjacent
+  Section in an offscreen WebView. Releasing a boundary pull immediately glides
+  that ready Section over the current one in the reading direction; the Section
+  just left is retained for an equally immediate reverse pull. A short dark
+  reader-chrome card and light haptic identify the next or previous Section and
+  its position in the book. The outgoing page remains visible whenever an
+  uncached destination genuinely needs time, and Reduce Motion uses a dissolve.
+  Initial saved-preference restoration also no longer races authenticated-client
+  setup and presents a transient reader error after an app update.
+- Build 68 makes vertical-scroll EPUB sections continuous. A deliberate
+  36-point rubber-band pull past the bottom loads the next Section, while the
+  equivalent pull past the top loads the previous Section; the request is
+  latched so one gesture cannot skip multiple sections. Vertical rendered-page
+  math now identifies the final partial viewport as the last page, fixing the
+  misleading `Page 2 of 3` label at the true section bottom. Scrolling-mode
+  taps remain chrome-only and never move reading position.
+- Build 67 keeps both image and EPUB readers open across app switching and
+  background process eviction. Reader presentation is now owned at the app
+  root instead of by transient catalog/detail views, and the active book plus
+  its reader context is stored durably until the reader's explicit Close action.
+  Cold restoration waits for the matching authenticated client (or uses a
+  complete offline package), and adjacent chapter/volume transitions update the
+  saved restoration book without replacing the live full-screen cover.
+- Build 66 fixes Continue Reading widget links that could fail to open a Kavita
+  EPUB after Tsundoku was fully terminated. Cold launch restores the selected
+  server profile before its authenticated client is ready; system navigation
+  now activates the requested profile whenever the matching client is absent
+  and retries when concurrent setup reconciliation supersedes that activation.
+  Warm widget launches and manga routes retain their existing behavior.
+- Build 66 also publishes the post-build-65 code review. It rejects content
+  operations when a retained navigation item belongs to another server,
+  prevents superseded Home,
   Library, Search, collection, readlist, and series-detail loads from replacing
   current state, batches SwiftData catalog upserts, and coalesces reader-driven
   widget, Spotlight, App Shortcut, and synchronizable Keychain work. Poster
   downloads now throttle widget reloads, EPUB resources that differ only by a
   stripped credential no longer create duplicate-key crashes, and pending
-  cross-device mirrors flush when the app backgrounds. The marketing version
-  and build number remain `1.0` (`65`) until the user completes TestFlight
-  readiness testing.
+  cross-device mirrors flush when the app backgrounds.
 - Build 65 fixes EPUB progress that appeared to sync successfully but resumed
   at the locator from the start of the prior reading session. Kavita represents
   an EPUB checkpoint with both a section number and an XPath inside that
@@ -245,7 +420,45 @@ Important UX preferences established through testing:
   device reset. Settled forward page counts are aggregated across devices via
   CloudKit-backed per-device daily buckets and a synchronizable Keychain mirror,
   and appear in Settings and the statistics widget. Build 41 was successfully
-  archived and uploaded to App Store Connect on 2026-07-17. Build 65 is locally
+  archived and uploaded to App Store Connect on 2026-07-17. Build 71 is locally
+  complete, signed, archived, and uploaded to App Store Connect on 2026-09-05
+  using stable Xcode 26.6. App Store Connect accepted the upload and began
+  processing it; it is not ready for TestFlight installation until processing
+  completes. A separate App Store export verified the Apple Distribution
+  signature, IPA integrity and raster icon, production push and CloudKit
+  entitlements, TestFlight beta entitlement, the shared App Group on both the
+  app and widget, disabled `get-task-allow`, matching app/widget dSYM UUIDs,
+  version and deployment target, encryption declaration, and absence of private
+  local files. Build 69 was uploaded on 2026-09-03 and is superseded by build
+  71. Build 70 was signed and archived locally but was not uploaded and is also
+  superseded by build 71. Build 68 is locally
+  complete, signed, archived, and uploaded to App Store Connect on 2026-09-03
+  using stable Xcode 26.6. App Store Connect accepted the upload and began
+  processing it; it is not ready for TestFlight installation until processing
+  completes. A separate App Store export verified the Apple Distribution
+  signature, IPA integrity and raster icons, production push and CloudKit
+  entitlements, TestFlight beta entitlement, the shared App Group on both the
+  app and widget, disabled `get-task-allow`, matching app/widget dSYM UUIDs,
+  version and deployment target, encryption declaration, and absence of private
+  local files. Build 67 is locally
+  complete, signed, archived, and uploaded to App Store Connect on 2026-09-03
+  using stable Xcode 26.6. App Store Connect accepted the upload and began
+  processing it; it is not ready for TestFlight installation until processing
+  completes. A separate App Store export verified the Apple Distribution
+  signature, IPA integrity and raster icons, production push and CloudKit
+  entitlements, TestFlight beta entitlement, the shared App Group on both the
+  app and widget, disabled `get-task-allow`, matching app/widget dSYM UUIDs,
+  version and deployment target, encryption declaration, and absence of private
+  local files. Build 66 is locally
+  complete, signed, archived, and uploaded to App Store Connect on 2026-08-29
+  using stable Xcode 26.6. App Store Connect accepted the upload and began
+  processing it; it is not ready for TestFlight installation until processing
+  completes. A separate App Store export verified the Apple Distribution
+  signature, IPA integrity and raster icons, production push and CloudKit
+  entitlements, TestFlight beta entitlement, the shared App Group on both the
+  app and widget, disabled `get-task-allow`, matching app/dSYM UUIDs, version
+  and deployment target, encryption declaration, and absence of private local
+  files. Build 65 is locally
   complete, signed, archived, and uploaded to App Store Connect on 2026-08-24
   using stable Xcode 26.6. App Store Connect accepted the upload and began
   processing it; it is not ready for TestFlight installation until processing
@@ -357,6 +570,48 @@ Important UX preferences established through testing:
 - Bundle ID: `com.kramji12.KomgaReader`.
 - Apple team: `Y6MB8N45Y8`.
 - CloudKit container: `iCloud.com.kramji12.KomgaReader`.
+- Build 71's full suite passed 166, failed 0, and skipped one credential-gated
+  live test under stable Xcode 26.6 on the iOS 26.5 Tsundoku iPhone 17 Pro
+  simulator. The focused EPUB suite passed 25 of 25 tests, including adjacent
+  prefetch policy, directional transition labeling, overscroll boundaries,
+  page math, and WebKit rendering. A fresh generic Release simulator build and
+  static analyzer run completed with no diagnostics. Runtime validation used
+  Sword Art Online 19: Moon Cradle at `Page 3 of 3` in Section 14 of 44. A
+  60-fps recording confirmed that the pre-rendered Section 15 glided over
+  Section 14 immediately after release with the directional Section card, no
+  loading pill, blank frame, or flash. The reverse pull reused the retained
+  Section 14 view and restored `Page 3 of 3`. Update-install restoration also
+  opened without an error alert. The reader was explicitly closed from the
+  restored Section 14 bottom, retaining the original live Kavita 32-percent
+  checkpoint.
+- Build 68's full suite passed 163, failed 0, and skipped one credential-gated
+  live test under stable Xcode 26.6 on the iOS 26.5 Tsundoku iPhone 17 Pro
+  simulator. The focused EPUB suite passed 22 of 22 tests, including WebKit
+  coverage for final-partial-viewport page reporting and policy coverage for
+  forward, backward, and sub-threshold section overscrolls. A fresh generic
+  Release simulator build and static analyzer run completed with no diagnostics.
+  Runtime validation reproduced Sword Art Online 19: Moon Cradle at the bottom
+  of Section 14 of 44, confirmed its corrected `Page 3 of 3` label, pulled
+  forward to Section 15 Page 1, and pulled backward to Section 14 Page 3. The
+  reader was closed from the restored Section 14 bottom, retaining the original
+  live Kavita 32-percent checkpoint.
+- Build 67's full suite passed 161, failed 0, and skipped one credential-gated
+  live test under stable Xcode 26.6 on the iOS 26.5 Tsundoku iPhone 17 Pro
+  simulator. The focused reader-presentation suite passed 5 of 5 tests. A fresh
+  generic Release simulator build and static analyzer run completed with no
+  diagnostics. Runtime validation confirmed an EPUB and an image reader each
+  survived a normal switch to Safari and returned directly after a forced
+  process termination/cold launch. The explicit Close action removed the saved
+  session, and no pages were turned during validation.
+- Build 66's full suite passed 159, failed 0, and skipped one credential-gated
+  live test under stable Xcode 26.6 on the iOS 26.5 Tsundoku iPhone 17 Pro
+  simulator. The focused system-integration suite passed 11 of 11 tests. A
+  fresh generic Release simulator build and static analyzer run completed with
+  no diagnostics. Runtime validation first reproduced the cold-launch error on
+  a real Kavita EPUB route, then confirmed the fixed signed Debug build opened
+  Rascal Does Not Dream of Bunny Girl Senpai, Vol. 1 directly in the EPUB
+  reader after termination. No page was turned, so provider progress was not
+  changed.
 - The post-build-65 review suite passed 158, failed 0, and skipped one
   credential-gated live test under stable Xcode 26.6 on the iOS 26.5 iPhone 17
   Pro simulator. Focused EPUB, provider-ownership, and system-integration
@@ -635,6 +890,13 @@ Reader layout invariants:
   Paged/Vertical scroll picker. EPUB bookmarks use the current XPath with a body
   fallback before WebKit reports its first location and update the icon
   immediately after persistence.
+- Both reader content surfaces extend through every system safe area while
+  reader chrome remains inset and legible. UIKit/WebKit content inset adjustment
+  stays disabled so full-screen content is not shortened a second time.
+- EPUB presets capture the complete `EPUBReaderPreferences` value and live in a
+  versioned CloudKit-backed global settings snapshot. Preserve migration from the
+  build-75 preferences-only UserDefaults key and keep preset saves/deletes
+  immediately durable and synchronized.
 - Manga and EPUB bottom chrome share compact padding/spacing constants while
   preserving 44-point button hit targets.
 - `Tsundoku/UI/Shared/DesignSystem.swift` holds the shared visual tokens
@@ -693,8 +955,9 @@ Reader layout invariants:
 - AniList implicit OAuth and MAL PKCE scaffolding, Manga-only Kavita tracking,
   confidence-gated automatic matching, manual link overrides, one-time ambiguous
   match prompting, and queued outbound tracker updates.
-- Configure-once setup: CloudKit synchronizes server profiles, tracker Client
-  IDs, tracker links, pins, history, and reading-statistics buckets while iCloud
+- Configure-once setup: CloudKit synchronizes server profiles, EPUB settings and
+  presets, tracker Client IDs, tracker links, pins, history, and reading-statistics
+  buckets while iCloud
   Keychain synchronizes server credentials, OAuth tokens, and versioned mirrors
   of setup, home, tracker-link, and statistics state.
   Foreground reconciliation tolerates either store arriving first, and MAL

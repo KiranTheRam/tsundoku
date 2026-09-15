@@ -55,6 +55,13 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
         collectionView.showsHorizontalScrollIndicator = false
         collectionView.showsVerticalScrollIndicator = preferences.mode == .verticalContinuous
         collectionView.delaysContentTouches = false
+        // ReaderScreen expands this controller beneath the system safe areas.
+        // Prevent UIKit from adding a second inset around the page surface.
+        collectionView.contentInsetAdjustmentBehavior = .never
+        collectionView.contentInset = .zero
+        collectionView.scrollIndicatorInsets = .zero
+        view.insetsLayoutMarginsFromSafeArea = false
+        collectionView.insetsLayoutMarginsFromSafeArea = false
         collectionView.register(ReaderPageCell.self, forCellWithReuseIdentifier: ReaderPageCell.reuseIdentifier)
         let tapGesture = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
         tapGesture.cancelsTouchesInView = false

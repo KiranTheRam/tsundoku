@@ -1,5 +1,52 @@
 import Foundation
 
+struct ReaderPresentation: Codable, Hashable, Sendable, Identifiable {
+    let id: UUID
+    var book: Book
+    let seriesTitle: String
+    let seriesReadingDirection: String
+    let seriesTags: [String]
+    let opensDownloadedPackage: Bool
+
+    init(
+        id: UUID = UUID(),
+        book: Book,
+        seriesTitle: String,
+        seriesReadingDirection: String,
+        seriesTags: [String],
+        opensDownloadedPackage: Bool = false
+    ) {
+        self.id = id
+        self.book = book
+        self.seriesTitle = seriesTitle
+        self.seriesReadingDirection = seriesReadingDirection
+        self.seriesTags = seriesTags
+        self.opensDownloadedPackage = opensDownloadedPackage
+    }
+}
+
+enum ReaderPresentationPersistence {
+    static let key = "readerPresentation.active.v1"
+
+    static func load(from defaults: UserDefaults) -> ReaderPresentation? {
+        guard let data = defaults.data(forKey: key) else { return nil }
+        guard let presentation = try? JSONDecoder().decode(ReaderPresentation.self, from: data) else {
+            defaults.removeObject(forKey: key)
+            return nil
+        }
+        return presentation
+    }
+
+    static func save(_ presentation: ReaderPresentation?, to defaults: UserDefaults) {
+        guard let presentation,
+              let data = try? JSONEncoder().encode(presentation) else {
+            defaults.removeObject(forKey: key)
+            return
+        }
+        defaults.set(data, forKey: key)
+    }
+}
+
 enum PagedDirection: String, Codable, CaseIterable, Sendable, Identifiable {
     case leftToRight
     case rightToLeft
@@ -312,18 +359,174 @@ enum EPUBFontFamily: String, Codable, CaseIterable, Sendable, Identifiable {
     case publisher
     case system
     case serif
+    case athelas
+    case charter
+    case iowanOldStyle
+    case baskerville
 
     var id: String { rawValue }
-    var title: String { rawValue.capitalized }
+    var title: String {
+        switch self {
+        case .publisher: "Book default"
+        case .system: "System Sans"
+        case .serif: "New York"
+        case .athelas: "Athelas"
+        case .charter: "Charter"
+        case .iowanOldStyle: "Iowan Old Style"
+        case .baskerville: "Baskerville"
+        }
+    }
+
+    var cssFamily: String {
+        switch self {
+        case .publisher: "inherit"
+        case .system: "-apple-system, system-ui, sans-serif"
+        case .serif: "ui-serif, \"New York\", Georgia, serif"
+        case .athelas: "Athelas, Charter, Georgia, serif"
+        case .charter: "Charter, \"Iowan Old Style\", Georgia, serif"
+        case .iowanOldStyle: "\"Iowan Old Style\", Palatino, Georgia, serif"
+        case .baskerville: "Baskerville, Georgia, serif"
+        }
+    }
+}
+
+enum EPUBTextAlignment: String, Codable, CaseIterable, Sendable, Identifiable {
+    case publisher
+    case left
+    case justified
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .publisher: "Book default"
+        case .left: "Left"
+        case .justified: "Justified"
+        }
+    }
+}
+
+enum EPUBParagraphStyle: String, Codable, CaseIterable, Sendable, Identifiable {
+    case publisher
+    case margin
+    case indented
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .publisher: "Book default"
+        case .margin: "Start at margin"
+        case .indented: "Indented"
+        }
+    }
 }
 
 struct EPUBReaderPreferences: Codable, Hashable, Sendable {
-    var mode: EPUBReaderMode = .paged
-    var theme: EPUBTheme = .dark
-    var fontFamily: EPUBFontFamily = .publisher
-    var fontSize: Double = 18
-    var lineHeight: Double = 1.55
-    var horizontalMargin: Double = 24
+    var mode: EPUBReaderMode
+    var theme: EPUBTheme
+    var fontFamily: EPUBFontFamily
+    var fontSize: Double
+    var lineHeight: Double
+    var horizontalMargin: Double
+    var textAlignment: EPUBTextAlignment
+    var paragraphStyle: EPUBParagraphStyle
+    var characterSpacing: Double
+    var wordSpacing: Double
+
+    init(
+        mode: EPUBReaderMode = .paged,
+        theme: EPUBTheme = .dark,
+        fontFamily: EPUBFontFamily = .publisher,
+        fontSize: Double = 18,
+        lineHeight: Double = 1.55,
+        horizontalMargin: Double = 24,
+        textAlignment: EPUBTextAlignment = .publisher,
+        paragraphStyle: EPUBParagraphStyle = .publisher,
+        characterSpacing: Double = 0,
+        wordSpacing: Double = 0
+    ) {
+        self.mode = mode
+        self.theme = theme
+        self.fontFamily = fontFamily
+        self.fontSize = fontSize
+        self.lineHeight = lineHeight
+        self.horizontalMargin = horizontalMargin
+        self.textAlignment = textAlignment
+        self.paragraphStyle = paragraphStyle
+        self.characterSpacing = characterSpacing
+        self.wordSpacing = wordSpacing
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        mode = try values.decodeIfPresent(EPUBReaderMode.self, forKey: .mode) ?? .paged
+        theme = try values.decodeIfPresent(EPUBTheme.self, forKey: .theme) ?? .dark
+        fontFamily = try values.decodeIfPresent(EPUBFontFamily.self, forKey: .fontFamily) ?? .publisher
+        fontSize = try values.decodeIfPresent(Double.self, forKey: .fontSize) ?? 18
+        lineHeight = try values.decodeIfPresent(Double.self, forKey: .lineHeight) ?? 1.55
+        horizontalMargin = try values.decodeIfPresent(Double.self, forKey: .horizontalMargin) ?? 24
+        textAlignment = try values.decodeIfPresent(EPUBTextAlignment.self, forKey: .textAlignment) ?? .publisher
+        paragraphStyle = try values.decodeIfPresent(EPUBParagraphStyle.self, forKey: .paragraphStyle) ?? .publisher
+        characterSpacing = try values.decodeIfPresent(Double.self, forKey: .characterSpacing) ?? 0
+        wordSpacing = try values.decodeIfPresent(Double.self, forKey: .wordSpacing) ?? 0
+    }
+}
+
+struct EPUBReaderPreset: Codable, Hashable, Sendable, Identifiable {
+    let id: UUID
+    var name: String
+    var preferences: EPUBReaderPreferences
+
+    init(id: UUID = UUID(), name: String, preferences: EPUBReaderPreferences) {
+        self.id = id
+        self.name = name
+        self.preferences = preferences
+    }
+}
+
+struct EPUBReaderSettings: Codable, Hashable, Sendable {
+    var preferences: EPUBReaderPreferences
+    var presets: [EPUBReaderPreset]
+
+    init(
+        preferences: EPUBReaderPreferences = EPUBReaderPreferences(),
+        presets: [EPUBReaderPreset] = []
+    ) {
+        self.preferences = preferences
+        self.presets = presets
+    }
+
+    static func normalizedPresetName(_ value: String) -> String {
+        String(value.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
+    }
+
+    @discardableResult
+    mutating func savePreset(
+        named proposedName: String,
+        preferences: EPUBReaderPreferences,
+        replacing presetID: UUID? = nil
+    ) -> EPUBReaderPreset? {
+        let name = Self.normalizedPresetName(proposedName)
+        guard !name.isEmpty else { return nil }
+
+        let existingIndex = presets.firstIndex { preset in
+            preset.id == presetID || preset.name.caseInsensitiveCompare(name) == .orderedSame
+        }
+        let preset: EPUBReaderPreset
+        if let existingIndex {
+            preset = EPUBReaderPreset(id: presets[existingIndex].id, name: name, preferences: preferences)
+            presets[existingIndex] = preset
+        } else {
+            preset = EPUBReaderPreset(name: name, preferences: preferences)
+            presets.append(preset)
+        }
+        presets.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        self.preferences = preferences
+        return preset
+    }
+
+    mutating func deletePreset(id: UUID) {
+        presets.removeAll { $0.id == id }
+    }
 }
 
 enum ProgressConflictResolution: Equatable, Sendable {

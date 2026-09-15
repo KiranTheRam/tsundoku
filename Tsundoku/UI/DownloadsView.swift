@@ -6,7 +6,6 @@ struct DownloadsView: View {
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \DownloadRecord.updatedAt, order: .reverse) private var records: [DownloadRecord]
     @State private var errorMessage: String?
-    @State private var readerSelection: DownloadedReaderSelection?
 
     var body: some View {
         List {
@@ -59,19 +58,6 @@ struct DownloadsView: View {
             Button("OK", role: .cancel) {}
         } message: { Text(errorMessage ?? "") }
         .task { appState.downloads.reconnect() }
-        .fullScreenCover(item: $readerSelection) { selection in
-            if selection.book.contentKind == .epub {
-                EPUBReaderScreen(book: selection.book, seriesTitle: selection.seriesTitle)
-            } else {
-                ReaderScreen(
-                    book: selection.book,
-                    seriesTitle: selection.seriesTitle,
-                    seriesReadingDirection: selection.seriesReadingDirection,
-                    seriesTags: selection.seriesTags,
-                    opensDownloadedPackage: true
-                )
-            }
-        }
     }
 
     private var storageText: String {
@@ -101,11 +87,12 @@ struct DownloadsView: View {
             errorMessage = "This older download is missing its book metadata. Remove it and download it again while connected."
             return
         }
-        readerSelection = DownloadedReaderSelection(
+        appState.presentReader(
             book: book,
             seriesTitle: record.seriesTitle,
             seriesReadingDirection: record.seriesReadingDirection,
-            seriesTags: record.seriesTags
+            seriesTags: record.seriesTags,
+            opensDownloadedPackage: true
         )
     }
 }
@@ -147,13 +134,4 @@ private struct DownloadRow: View {
         }
     }
     private var color: Color { record.state == .failed ? .red : record.state == .complete ? .green : .blue }
-}
-
-private struct DownloadedReaderSelection: Identifiable {
-    let book: Book
-    let seriesTitle: String
-    let seriesReadingDirection: String
-    let seriesTags: [String]
-
-    var id: String { book.id }
 }

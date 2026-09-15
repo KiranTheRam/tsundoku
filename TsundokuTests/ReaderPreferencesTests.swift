@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 @testable import Tsundoku
 
@@ -40,5 +41,183 @@ struct ReaderPreferencesTests {
         let relaunchedState = AppState(modelContainer: container, credentials: CredentialStore(), defaults: defaults)
 
         #expect(relaunchedState.readerPreferences() == expected)
+    }
+
+    @MainActor
+    @Test func appStatePersistsEPUBTypographyPreferencesAcrossRelaunches() throws {
+        let suiteName = "EPUBReaderPreferencesTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let container = try AppModelContainer.make(inMemory: true)
+        let firstState = AppState(modelContainer: container, credentials: CredentialStore(), defaults: defaults)
+        let expected = EPUBReaderPreferences(
+            mode: .scrolling,
+            theme: .sepia,
+            fontFamily: .athelas,
+            fontSize: 22,
+            lineHeight: 1.75,
+            horizontalMargin: 38,
+            textAlignment: .justified,
+            paragraphStyle: .indented,
+            characterSpacing: 0.03,
+            wordSpacing: 0.14
+        )
+
+        firstState.setEPUBReaderPreferences(expected)
+        firstState.flushEPUBReaderSettingsMirror()
+        let relaunchedState = AppState(modelContainer: container, credentials: CredentialStore(), defaults: defaults)
+
+        #expect(relaunchedState.epubReaderPreferences() == expected)
+    }
+
+    @Test func epubPresetCapturesEveryOptionAndReplacesDuplicateNames() throws {
+        let first = EPUBReaderPreferences(
+            mode: .scrolling,
+            theme: .sepia,
+            fontFamily: .charter,
+            fontSize: 23,
+            lineHeight: 1.8,
+            horizontalMargin: 42,
+            textAlignment: .justified,
+            paragraphStyle: .indented,
+            characterSpacing: 0.04,
+            wordSpacing: 0.18
+        )
+        let replacement = EPUBReaderPreferences(theme: .black, fontFamily: .system, fontSize: 20)
+        var settings = EPUBReaderSettings()
+
+        let savedOriginal = settings.savePreset(named: "  Evening  ", preferences: first)
+        let original = try #require(savedOriginal)
+        let savedUpdate = settings.savePreset(named: "evening", preferences: replacement)
+        let updated = try #require(savedUpdate)
+
+        #expect(settings.presets.count == 1)
+        #expect(updated.id == original.id)
+        #expect(settings.presets[0].name == "evening")
+        #expect(settings.presets[0].preferences == replacement)
+        #expect(settings.preferences == replacement)
+    }
+
+    @MainActor
+    @Test func epubPresetsSyncThroughTheCloudBackedPreferenceStore() throws {
+        let firstSuiteName = "EPUBPresetFirstDeviceTests.\(UUID().uuidString)"
+        let secondSuiteName = "EPUBPresetSecondDeviceTests.\(UUID().uuidString)"
+        let firstDefaults = try #require(UserDefaults(suiteName: firstSuiteName))
+        let secondDefaults = try #require(UserDefaults(suiteName: secondSuiteName))
+        defer {
+            firstDefaults.removePersistentDomain(forName: firstSuiteName)
+            secondDefaults.removePersistentDomain(forName: secondSuiteName)
+        }
+        let container = try AppModelContainer.make(inMemory: true)
+        let firstDevice = AppState(modelContainer: container, credentials: CredentialStore(), defaults: firstDefaults)
+        let expected = EPUBReaderPreferences(
+            mode: .scrolling,
+            theme: .black,
+            fontFamily: .iowanOldStyle,
+            fontSize: 25,
+            lineHeight: 1.9,
+            horizontalMargin: 50,
+            textAlignment: .left,
+            paragraphStyle: .margin,
+            characterSpacing: 0.02,
+            wordSpacing: 0.11
+        )
+        let saved = try #require(firstDevice.saveEPUBReaderPreset(named: "Night", preferences: expected))
+
+        let secondDevice = AppState(modelContainer: container, credentials: CredentialStore(), defaults: secondDefaults)
+
+        #expect(secondDevice.epubReaderPresets == [saved])
+        #expect(secondDevice.epubReaderPreferences() == expected)
+
+        secondDevice.deleteEPUBReaderPreset(id: saved.id)
+        firstDevice.refreshEPUBReaderSettings()
+        #expect(firstDevice.epubReaderPresets.isEmpty)
+    }
+
+    @MainActor
+    @Test func olderEPUBPreferencesMigrateIntoTheSyncedSettingsLibrary() throws {
+        let suiteName = "EPUBPreferencesMigrationTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let expected = EPUBReaderPreferences(mode: .scrolling, theme: .light, fontFamily: .baskerville)
+        defaults.set(try JSONEncoder().encode(expected), forKey: "epubReaderPreferences.global.data")
+
+        let container = try AppModelContainer.make(inMemory: true)
+        let state = AppState(modelContainer: container, credentials: CredentialStore(), defaults: defaults)
+
+        #expect(state.epubReaderPreferences() == expected)
+        #expect(state.epubReaderPresets.isEmpty)
+        let records = try container.mainContext.fetch(FetchDescriptor<PreferenceRecord>())
+        #expect(records.contains { $0.id == "epubReaderSettings.global.v1" })
+    }
+
+    @MainActor
+    @Test func appStateRestoresAnOpenReaderAcrossRelaunchesUntilItIsClosed() throws {
+        let suiteName = "ReaderPresentationTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let container = try AppModelContainer.make(inMemory: true)
+        let book = readerBook(serverID: ServerID(), title: "Volume 1")
+        let firstState = AppState(modelContainer: container, credentials: CredentialStore(), defaults: defaults)
+
+        firstState.presentReader(
+            book: book,
+            seriesTitle: "Persistent series",
+            seriesReadingDirection: "RIGHT_TO_LEFT",
+            seriesTags: ["Manga"]
+        )
+
+        let relaunchedState = AppState(modelContainer: container, credentials: CredentialStore(), defaults: defaults)
+        let restored = try #require(relaunchedState.presentedReader)
+        #expect(restored.book == book)
+        #expect(restored.seriesTitle == "Persistent series")
+        #expect(restored.seriesReadingDirection == "RIGHT_TO_LEFT")
+        #expect(restored.seriesTags == ["Manga"])
+
+        relaunchedState.dismissReader()
+        let stateAfterClosing = AppState(modelContainer: container, credentials: CredentialStore(), defaults: defaults)
+        #expect(stateAfterClosing.presentedReader == nil)
+    }
+
+    @MainActor
+    @Test func adjacentBookChangesUpdateTheRestorableReaderSession() throws {
+        let suiteName = "ReaderBookTransitionPersistenceTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let container = try AppModelContainer.make(inMemory: true)
+        let state = AppState(modelContainer: container, credentials: CredentialStore(), defaults: defaults)
+        let serverID = ServerID()
+        let firstBook = readerBook(serverID: serverID, remoteID: "1", title: "Volume 1")
+        let secondBook = readerBook(serverID: serverID, remoteID: "2", title: "Volume 2")
+
+        state.presentReader(
+            book: firstBook,
+            seriesTitle: "Persistent series",
+            seriesReadingDirection: "RIGHT_TO_LEFT",
+            seriesTags: []
+        )
+        let presentationID = try #require(state.presentedReader?.id)
+        state.updatePresentedReaderBook(secondBook, presentationID: presentationID)
+
+        let relaunchedState = AppState(modelContainer: container, credentials: CredentialStore(), defaults: defaults)
+        #expect(relaunchedState.presentedReader?.book == secondBook)
+    }
+
+    private func readerBook(serverID: ServerID, remoteID: String = "book", title: String) -> Book {
+        return Book(
+            key: BookKey(serverID: serverID, remoteID: remoteID),
+            seriesKey: SeriesKey(serverID: serverID, remoteID: "series"),
+            title: title,
+            number: remoteID,
+            numberSort: Double(remoteID) ?? 1,
+            sizeBytes: 1_024,
+            fileHash: "revision-\(remoteID)",
+            mediaType: "application/zip",
+            pageCount: 20,
+            readPage: 5,
+            completed: false,
+            readProgressModifiedAt: .now,
+            lastModified: .now
+        )
     }
 }

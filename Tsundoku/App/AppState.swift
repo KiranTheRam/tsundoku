@@ -47,6 +47,7 @@ final class AppState {
     private let defaults: UserDefaults
     @ObservationIgnored private var activationRequestID = UUID()
     @ObservationIgnored private var setupReconciliationTask: Task<Void, Never>?
+    @ObservationIgnored private var epubReaderSettingsMirrorTask: Task<Void, Never>?
     @ObservationIgnored private var homeStateMirrorTask: Task<Void, Never>?
     @ObservationIgnored private var homeStateMirrorReplacesActivities = false
     @ObservationIgnored var readingStatisticsMirrorTask: Task<Void, Never>?
@@ -63,8 +64,11 @@ final class AppState {
     private(set) var cloudSyncStatus: CloudSyncStatus = .checking
     private(set) var setupSyncStatus: SetupSyncStatus = .checking
     private(set) var pinnedSeriesKeys: [SeriesKey] = []
+    private(set) var epubReaderSettings = EPUBReaderSettings()
     private(set) var continueReadingActivities: [HomeSeriesActivity] = []
     private(set) var recentBookActivities: [HomeBookActivity] = []
+    private(set) var presentedReader: ReaderPresentation?
+    private(set) var readerDismissalRevision = 0
     var readingStatisticsBuckets: [ReadingStatisticsBucket] = []
     var startupError: String?
     var isPresentingConnection = false
@@ -81,6 +85,7 @@ final class AppState {
         trackers = TrackerSyncEngine(modelContainer: modelContainer, credentials: credentials, defaults: defaults)
         progress = ProgressCoordinator(modelContainer: modelContainer)
         downloads = DownloadManager(modelContainer: modelContainer)
+        presentedReader = ReaderPresentationPersistence.load(from: defaults)
         progress.onAcknowledged = { [weak self, weak trackers] checkpoint in
             await trackers?.serverDidAcknowledge(checkpoint)
             if checkpoint.completed {
@@ -88,6 +93,7 @@ final class AppState {
             }
         }
         refreshPinnedSeries()
+        refreshEPUBReaderSettings()
         refreshContinueReadingActivities()
         refreshReadingStatisticsBuckets()
         loadProfiles(activateClient: false)
@@ -95,6 +101,40 @@ final class AppState {
             refreshSystemIntegrationSnapshot(reindexSeries: true)
             beginSetupReconciliation()
         }
+    }
+
+    func presentReader(
+        book: Book,
+        seriesTitle: String,
+        seriesReadingDirection: String,
+        seriesTags: [String],
+        opensDownloadedPackage: Bool = false
+    ) {
+        let presentation = ReaderPresentation(
+            book: book,
+            seriesTitle: seriesTitle,
+            seriesReadingDirection: seriesReadingDirection,
+            seriesTags: seriesTags,
+            opensDownloadedPackage: opensDownloadedPackage
+        )
+        presentedReader = presentation
+        ReaderPresentationPersistence.save(presentation, to: defaults)
+    }
+
+    func updatePresentedReaderBook(_ book: Book, presentationID: UUID) {
+        guard var presentation = presentedReader, presentation.id == presentationID else { return }
+        presentation.book = book
+        // Keep the live full-screen-cover item stable. Changing its data while
+        // it is presented can make SwiftUI replace the cover; only the durable
+        // restoration payload needs to follow an adjacent-book transition.
+        ReaderPresentationPersistence.save(presentation, to: defaults)
+    }
+
+    func dismissReader() {
+        guard presentedReader != nil else { return }
+        presentedReader = nil
+        ReaderPresentationPersistence.save(nil, to: defaults)
+        readerDismissalRevision &+= 1
     }
 
     func refreshCloudSyncStatus() async {
@@ -322,6 +362,26 @@ final class AppState {
         }
     }
 
+    /// Returns a client connected to `profile`, activating it when launch-time
+    /// profile restoration has completed before credential validation. A
+    /// concurrent setup reconciliation may supersede the first activation, so
+    /// retry that coordination outcome instead of treating it as a connection
+    /// failure for a system navigation request.
+    func ensureActiveClient(for profile: ServerProfile) async -> ServerClient? {
+        if let client = client(for: profile.id) { return client }
+
+        for _ in 0..<2 {
+            let result = await activate(profile, missingCredentialIsTransient: false)
+            if let client = client(for: profile.id) {
+                setupSyncStatus = .ready
+                return client
+            }
+            guard result == .superseded else { return nil }
+            await Task.yield()
+        }
+        return client(for: profile.id)
+    }
+
     private func activate(_ profile: ServerProfile, missingCredentialIsTransient: Bool) async -> ActivationResult {
         let requestID = UUID()
         activationRequestID = requestID
@@ -425,6 +485,7 @@ final class AppState {
             await reconcileHomeStateMirror()
             await reconcileReadingStatisticsMirror()
             refreshPinnedSeries()
+            refreshEPUBReaderSettings()
             trackers.refreshConfiguration()
             await trackers.reconcileKeychainConfiguration()
             await trackers.reconcileKeychainLinks()
@@ -490,6 +551,9 @@ final class AppState {
             activeClient = nil
             activeProfile = nil
         }
+        if presentedReader?.book.key.serverID == profile.id {
+            dismissReader()
+        }
         let remainingPins = pinnedSeriesKeys.filter { $0.serverID != profile.id }
         if remainingPins != pinnedSeriesKeys { persistPinnedSeries(remainingPins) }
         loadProfiles()
@@ -501,6 +565,7 @@ final class AppState {
         pauseSetupReconciliation()
         activationRequestID = UUID()
         activeClient = nil
+        dismissReader()
         progress.prepareForDeviceReset()
         await downloads.prepareForDeviceReset()
 
@@ -625,14 +690,85 @@ final class AppState {
     }
 
     func epubReaderPreferences() -> EPUBReaderPreferences {
-        defaults.data(forKey: epubReaderPreferencesKey)
-            .flatMap { try? JSONDecoder().decode(EPUBReaderPreferences.self, from: $0) }
-            ?? EPUBReaderPreferences()
+        epubReaderSettings.preferences
     }
 
     func setEPUBReaderPreferences(_ preferences: EPUBReaderPreferences) {
-        guard let data = try? JSONEncoder().encode(preferences) else { return }
-        defaults.set(data, forKey: epubReaderPreferencesKey)
+        guard epubReaderSettings.preferences != preferences else { return }
+        var settings = epubReaderSettings
+        settings.preferences = preferences
+        applyEPUBReaderSettings(settings, modifiedAt: .now)
+        scheduleEPUBReaderSettingsMirror()
+    }
+
+    var epubReaderPresets: [EPUBReaderPreset] {
+        epubReaderSettings.presets
+    }
+
+    @discardableResult
+    func saveEPUBReaderPreset(
+        named name: String,
+        preferences: EPUBReaderPreferences,
+        replacing presetID: UUID? = nil
+    ) -> EPUBReaderPreset? {
+        var settings = epubReaderSettings
+        guard let preset = settings.savePreset(
+            named: name,
+            preferences: preferences,
+            replacing: presetID
+        ) else { return nil }
+        applyEPUBReaderSettings(settings, modifiedAt: .now)
+        flushEPUBReaderSettingsMirror()
+        return preset
+    }
+
+    func deleteEPUBReaderPreset(id: UUID) {
+        guard epubReaderSettings.presets.contains(where: { $0.id == id }) else { return }
+        var settings = epubReaderSettings
+        settings.deletePreset(id: id)
+        applyEPUBReaderSettings(settings, modifiedAt: .now)
+        flushEPUBReaderSettingsMirror()
+    }
+
+    /// Refreshes the local fast mirror from the newest CloudKit-backed copy.
+    /// Older installs are migrated from their preferences-only UserDefaults value.
+    func refreshEPUBReaderSettings() {
+        let localSettings = defaults.data(forKey: epubReaderSettingsDataKey)
+            .flatMap { try? JSONDecoder().decode(EPUBReaderSettings.self, from: $0) }
+        let legacyPreferences = defaults.data(forKey: legacyEPUBReaderPreferencesKey)
+            .flatMap { try? JSONDecoder().decode(EPUBReaderPreferences.self, from: $0) }
+        let localModifiedAt = defaults.object(forKey: epubReaderSettingsModifiedAtKey) as? Date ?? .distantPast
+        let recordID = epubReaderSettingsRecordID
+        let descriptor = FetchDescriptor<PreferenceRecord>(
+            predicate: #Predicate { $0.id == recordID },
+            sortBy: [SortDescriptor(\.modifiedAt, order: .reverse)]
+        )
+        let cloudRecord = try? modelContainer.mainContext.fetch(descriptor).first
+        let cloudSettings = cloudRecord.flatMap {
+            try? JSONDecoder().decode(EPUBReaderSettings.self, from: $0.encodedPreferences)
+        }
+
+        if let cloudRecord, let cloudSettings, cloudRecord.modifiedAt > localModifiedAt {
+            applyEPUBReaderSettings(cloudSettings, modifiedAt: cloudRecord.modifiedAt)
+            return
+        }
+        if let localSettings {
+            epubReaderSettings = localSettings
+            if cloudRecord == nil || localModifiedAt > (cloudRecord?.modifiedAt ?? .distantPast) {
+                persistEPUBReaderSettings(localSettings, modifiedAt: localModifiedAt)
+            }
+            return
+        }
+        if let legacyPreferences {
+            let migrated = EPUBReaderSettings(preferences: legacyPreferences)
+            let modifiedAt = Date.now
+            applyEPUBReaderSettings(migrated, modifiedAt: modifiedAt)
+            persistEPUBReaderSettings(migrated, modifiedAt: modifiedAt)
+            return
+        }
+        if let cloudSettings {
+            applyEPUBReaderSettings(cloudSettings, modifiedAt: cloudRecord?.modifiedAt ?? .now)
+        }
     }
 
     func isPinned(_ series: Series) -> Bool {
@@ -927,7 +1063,10 @@ final class AppState {
 
     private var readerPreferencesDataKey: String { "readerPreferences.global.data" }
     private var readerPreferencesModifiedAtKey: String { "readerPreferences.global.modifiedAt" }
-    private var epubReaderPreferencesKey: String { "epubReaderPreferences.global.data" }
+    private var legacyEPUBReaderPreferencesKey: String { "epubReaderPreferences.global.data" }
+    private var epubReaderSettingsRecordID: String { "epubReaderSettings.global.v1" }
+    private var epubReaderSettingsDataKey: String { "epubReaderSettings.global.v1.data" }
+    private var epubReaderSettingsModifiedAtKey: String { "epubReaderSettings.global.v1.modifiedAt" }
     private var pinnedSeriesRecordID: String { "pinnedSeries.global.v1" }
     private var pinnedSeriesDataKey: String { "pinnedSeries.global.data" }
     private var pinnedSeriesModifiedAtKey: String { "pinnedSeries.global.modifiedAt" }
@@ -955,6 +1094,50 @@ final class AppState {
         guard let data = try? JSONEncoder().encode(preferences) else { return }
         defaults.set(data, forKey: readerPreferencesDataKey)
         defaults.set(modifiedAt, forKey: readerPreferencesModifiedAtKey)
+    }
+
+    private func applyEPUBReaderSettings(_ settings: EPUBReaderSettings, modifiedAt: Date) {
+        guard let data = try? JSONEncoder().encode(settings) else { return }
+        epubReaderSettings = settings
+        defaults.set(data, forKey: epubReaderSettingsDataKey)
+        defaults.set(modifiedAt, forKey: epubReaderSettingsModifiedAtKey)
+    }
+
+    private func scheduleEPUBReaderSettingsMirror() {
+        epubReaderSettingsMirrorTask?.cancel()
+        epubReaderSettingsMirrorTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled, let self else { return }
+            let modifiedAt = self.defaults.object(forKey: self.epubReaderSettingsModifiedAtKey) as? Date ?? .now
+            self.persistEPUBReaderSettings(self.epubReaderSettings, modifiedAt: modifiedAt)
+            self.epubReaderSettingsMirrorTask = nil
+        }
+    }
+
+    func flushEPUBReaderSettingsMirror() {
+        epubReaderSettingsMirrorTask?.cancel()
+        epubReaderSettingsMirrorTask = nil
+        let modifiedAt = defaults.object(forKey: epubReaderSettingsModifiedAtKey) as? Date ?? .now
+        persistEPUBReaderSettings(epubReaderSettings, modifiedAt: modifiedAt)
+    }
+
+    private func persistEPUBReaderSettings(_ settings: EPUBReaderSettings, modifiedAt: Date) {
+        guard let encoded = try? JSONEncoder().encode(settings) else { return }
+        let context = modelContainer.mainContext
+        let recordID = epubReaderSettingsRecordID
+        let descriptor = FetchDescriptor<PreferenceRecord>(
+            predicate: #Predicate { $0.id == recordID },
+            sortBy: [SortDescriptor(\.modifiedAt, order: .reverse)]
+        )
+        if let record = try? context.fetch(descriptor).first {
+            record.encodedPreferences = encoded
+            record.modifiedAt = modifiedAt
+        } else {
+            let record = PreferenceRecord(id: recordID, encodedValue: encoded)
+            record.modifiedAt = modifiedAt
+            context.insert(record)
+        }
+        try? context.save()
     }
 
     private func persistPinnedSeries(_ keys: [SeriesKey]) {
