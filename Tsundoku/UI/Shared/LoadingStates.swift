@@ -3,13 +3,15 @@ import SwiftUI
 /// A redacted stand-in matching SeriesCard's layout so grids keep their shape
 /// while the first load is in flight.
 struct SeriesCardPlaceholder: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
+        let design = appState.appAppearanceSettings.theme.design(for: colorScheme)
         VStack(alignment: .leading, spacing: 8) {
             GeometryReader { proxy in
-                Rectangle()
-                    .fill(.quaternary)
+                ThemedPlaceholder(cornerRadius: design.cardCornerRadius)
                     .frame(width: proxy.size.width, height: proxy.size.height)
-                    .clipShape(.rect(cornerRadius: DesignTokens.cardCornerRadius))
             }
             .aspectRatio(SeriesCardMetrics.coverAspectRatio, contentMode: .fit)
             Text("Series title")

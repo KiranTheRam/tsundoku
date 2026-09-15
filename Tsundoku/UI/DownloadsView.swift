@@ -11,6 +11,7 @@ struct DownloadsView: View {
         List {
             if records.isEmpty {
                 ContentUnavailableView("No downloads", systemImage: "arrow.down.circle", description: Text("Download books from a series to read without a connection."))
+                    .themedListRow()
             } else {
                 Section {
                     ForEach(records) { record in
@@ -40,8 +41,10 @@ struct DownloadsView: View {
                 } header: {
                     Text("\(storageText) stored on this device")
                 }
+                .themedListRow()
             }
         }
+        .themedScrollContent()
         .navigationTitle("Downloads")
         .toolbar {
             if !records.isEmpty {
@@ -107,7 +110,7 @@ private struct DownloadRow: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(record.seriesTitle).font(.headline)
                 Text(record.bookTitle).font(.subheadline).foregroundStyle(.secondary)
-                ProgressView(value: Double(record.completedPages), total: Double(max(1, record.pageCount)))
+                ThemedLinearProgress(value: Double(record.completedPages) / Double(max(1, record.pageCount)))
                 HStack {
                     Text(record.state.rawValue.capitalized)
                     Spacer()

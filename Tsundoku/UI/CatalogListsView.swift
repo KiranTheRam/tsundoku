@@ -110,6 +110,7 @@ private struct CollectionDetailView: View {
                 SeriesGrid(series: series, onLoadMore: nil).padding()
             }
         }
+        .appThemeBackground()
         .navigationTitle(collection.name)
         .task(id: loadTaskID) { await load() }
     }
@@ -238,6 +239,7 @@ private struct ReadListDetailView: View {
                     Task { await reloadBooks() }
                 }
                 .listRowSeparator(.hidden)
+                .themedListRow()
             }
             ForEach(books) { book in
                 Button {
@@ -256,9 +258,10 @@ private struct ReadListDetailView: View {
                         }
                     }
                 }
-                .foregroundStyle(.primary)
+                .themedListRow()
             }
         }
+        .themedScrollContent()
         .navigationTitle(readList.name)
         .task(id: loadTaskID) { await reloadBooks() }
         .onChange(of: appState.readerDismissalRevision) {

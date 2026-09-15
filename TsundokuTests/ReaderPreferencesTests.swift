@@ -4,6 +4,51 @@ import Testing
 @testable import Tsundoku
 
 struct ReaderPreferencesTests {
+    @Test func olderAppearanceSettingsDecodeWithCompatibleDefaults() throws {
+        let data = Data(#"{"theme":"screentone"}"#.utf8)
+        let settings = try JSONDecoder().decode(AppAppearanceSettings.self, from: data)
+
+        #expect(settings.theme == .screentone)
+        #expect(settings.appearance == .system)
+    }
+
+    @MainActor
+    @Test func appThemePersistsAcrossRelaunches() throws {
+        let suiteName = "AppThemePersistenceTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let container = try AppModelContainer.make(inMemory: true)
+        let firstState = AppState(modelContainer: container, credentials: CredentialStore(), defaults: defaults)
+
+        firstState.setAppTheme(.kissa)
+        firstState.setAppAppearance(.dark)
+
+        let relaunchedState = AppState(modelContainer: container, credentials: CredentialStore(), defaults: defaults)
+        #expect(relaunchedState.appAppearanceSettings == AppAppearanceSettings(theme: .kissa, appearance: .dark))
+    }
+
+    @MainActor
+    @Test func appThemeSyncsThroughCloudBackedPreferenceStore() throws {
+        let firstSuiteName = "AppThemeFirstDeviceTests.\(UUID().uuidString)"
+        let secondSuiteName = "AppThemeSecondDeviceTests.\(UUID().uuidString)"
+        let firstDefaults = try #require(UserDefaults(suiteName: firstSuiteName))
+        let secondDefaults = try #require(UserDefaults(suiteName: secondSuiteName))
+        defer {
+            firstDefaults.removePersistentDomain(forName: firstSuiteName)
+            secondDefaults.removePersistentDomain(forName: secondSuiteName)
+        }
+        let container = try AppModelContainer.make(inMemory: true)
+        let firstDevice = AppState(modelContainer: container, credentials: CredentialStore(), defaults: firstDefaults)
+
+        firstDevice.setAppTheme(.spectrum)
+        firstDevice.setAppAppearance(.light)
+        let secondDevice = AppState(modelContainer: container, credentials: CredentialStore(), defaults: secondDefaults)
+
+        #expect(secondDevice.appAppearanceSettings == AppAppearanceSettings(theme: .spectrum, appearance: .light))
+        let records = try container.mainContext.fetch(FetchDescriptor<PreferenceRecord>())
+        #expect(records.contains { $0.id == "appAppearance.global.v1" })
+    }
+
     @Test func decodesOlderPreferencesWithoutResettingSavedMode() throws {
         let data = Data(#"{"mode":"verticalContinuous","brightness":0.7}"#.utf8)
         let preferences = try JSONDecoder().decode(ReaderPreferences.self, from: data)

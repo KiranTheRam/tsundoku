@@ -19,10 +19,9 @@ struct TsundokuApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                // iOS 26.5 ignores NSAccentColorName at runtime, so the asset
-                // accent (with its dark variant) is applied explicitly.
-                .tint(Color(.accent))
+            AppThemeRoot {
+                RootView()
+            }
                 .environment(appState)
                 .environment(appState.progress)
                 .environment(appState.downloads)
@@ -41,6 +40,7 @@ struct TsundokuApp: App {
                     switch phase {
                     case .active:
                         appState.refreshSystemIntegrationSnapshot()
+                        appState.refreshAppAppearanceSettings()
                         appState.refreshEPUBReaderSettings()
                         SystemNavigationRouter.shared.consumeStoredRequest()
                         appState.beginSetupReconciliation()

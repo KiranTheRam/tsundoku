@@ -40,8 +40,31 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-09-15.
 - Marketing version: `1.0`.
-- Current build number: `76` in both `project.yml` and the checked-in Xcode
+- Current build number: `77` in both `project.yml` and the checked-in Xcode
   project.
+- Build 77 adds four selectable app appearances: the unchanged Default plus
+  Screentone, Spectrum, and Kissa. Each theme supplies light and dark palettes,
+  semantic surfaces, cover geometry and shadows, display typography, badges,
+  progress treatments, and navigation accents while preserving the native
+  iPhone tab bar and configurable iPad dock. Spectrum varies its accent by
+  destination and content type; Screentone uses hard registration shadows and
+  halftone loading/progress fills; Kissa uses warm paper surfaces, matcha
+  accents, serif display headings, and subtle grain. Manga/EPUB page content
+  remains neutral and reader chrome remains opaque near-black. Settings now
+  includes a live theme picker plus System, Light, and Dark appearance choices.
+  The selection is immediately durable locally and mirrors through the existing
+  CloudKit-backed preference store for cross-device restoration.
+- Build 77 validation: the complete suite passed 187 tests with zero failures
+  and one credential-gated skip. New coverage verifies backward-compatible
+  decoding, local relaunch durability, and cross-device appearance mirroring.
+  Live iPhone 17 Pro checks exercised every theme plus the light/dark controls
+  across Home, Library, Downloads, and Settings; Screentone's black unread
+  badges, Spectrum's destination/content accents, and Kissa's warm dark palette
+  all rendered as intended. The simulator and synchronized preference were
+  restored to Default and System afterward, and no reader pages were opened or
+  turned. The 13-inch iPad simulator built and launched successfully but still
+  has no configured server, so live custom-dock validation remains outstanding.
+  Generic Release simulator analysis completed without diagnostics.
 - Build 76 makes both image and EPUB reading surfaces truly full screen while
   keeping their dark reader chrome inside the device safe areas. The UIKit
   collection view and EPUB WebView opt out of automatic content-inset adjustment,

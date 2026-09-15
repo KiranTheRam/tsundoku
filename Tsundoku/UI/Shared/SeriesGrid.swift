@@ -25,21 +25,32 @@ enum SeriesGridMetrics {
 }
 
 struct SeriesCard: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.colorScheme) private var colorScheme
     let series: Series
 
     var body: some View {
+        let theme = appState.appAppearanceSettings.theme
+        let design = theme.design(for: colorScheme)
         VStack(alignment: .leading, spacing: 8) {
             GeometryReader { proxy in
                 RemotePosterView(series: series)
                     .frame(width: proxy.size.width, height: proxy.size.height)
-                    .clipShape(.rect(cornerRadius: DesignTokens.cardCornerRadius))
-                    .contentShape(.rect(cornerRadius: DesignTokens.cardCornerRadius))
+                    .clipShape(.rect(cornerRadius: design.cardCornerRadius))
+                    .contentShape(.rect(cornerRadius: design.cardCornerRadius))
                     .cardShadow()
                     .overlay(alignment: .topTrailing) {
                         if series.unreadCount > 0 {
                             Text("\(series.unreadCount)")
                                 .font(.caption.bold()).padding(.horizontal, 7).padding(.vertical, 4)
-                                .background(.tint, in: Capsule()).foregroundStyle(.white).padding(7)
+                                .background(
+                                    theme == .spectrum
+                                        ? theme.accent(for: series.libraryContentType, colorScheme: colorScheme)
+                                        : design.badgeBackground,
+                                    in: Capsule()
+                                )
+                                .foregroundStyle(design.badgeInk)
+                                .padding(7)
                         }
                     }
                 }

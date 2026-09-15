@@ -141,6 +141,7 @@ private struct AdaptiveAppShell: View {
 private struct TabShell: View {
     @Environment(AppState.self) private var appState
     @Environment(SystemNavigationRouter.self) private var systemNavigation
+    @Environment(\.colorScheme) private var colorScheme
     @State private var selection: AppDestination = .home
     @State private var libraryScope: LibraryCatalogScope = .series
     @State private var homePath = NavigationPath()
@@ -178,6 +179,7 @@ private struct TabShell: View {
             .badge(appState.downloads.activeCount)
             Tab("Settings", systemImage: "gearshape", value: .settings) { NavigationStack(path: $settingsPath) { SettingsView() } }
         }
+        .tint(appState.appAppearanceSettings.theme.accent(for: selection, colorScheme: colorScheme))
         .tabBarMinimizeBehavior(.onScrollDown)
         .task(id: systemNavigation.pendingRequest?.id) {
             await handleSystemNavigation()
@@ -253,6 +255,7 @@ private struct iPadBarShell: View {
 private struct iPadCustomBarShell: View {
     @Environment(AppState.self) private var appState
     @Environment(SystemNavigationRouter.self) private var systemNavigation
+    @Environment(\.colorScheme) private var colorScheme
     @Binding var selection: AppDestination
     @Binding var libraryScope: LibraryCatalogScope
     @Binding var searchActivationID: Int
@@ -284,13 +287,15 @@ private struct iPadCustomBarShell: View {
                 appDock(usesCompactLibraryLayout: AppDockLayout.usesCompactLibraryLayout(selection: selection, size: geometry.size))
             }
         }
+        .tint(appState.appAppearanceSettings.theme.accent(for: selection, colorScheme: colorScheme))
         .task(id: systemNavigation.pendingRequest?.id) {
             await handleSystemNavigation()
         }
     }
 
     private func appDock(usesCompactLibraryLayout: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: DesignTokens.dockCornerRadius, style: .continuous)
+        let design = appState.appAppearanceSettings.theme.design(for: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: design.dockCornerRadius, style: .continuous)
         return HStack(spacing: usesCompactLibraryLayout ? 5 : 7) {
             ForEach(destinations) { destination in
                 dockButton(destination, iconOnly: usesCompactLibraryLayout)
@@ -307,7 +312,9 @@ private struct iPadCustomBarShell: View {
                 Image(systemName: AppDestination.search.symbol)
                     .font((usesCompactLibraryLayout ? Font.title3 : .body).weight(.semibold))
                     .frame(width: usesCompactLibraryLayout ? 48 : 44, height: 40)
-                    .foregroundStyle(selection == .search ? .white : .accent)
+                    .foregroundStyle(selection == .search
+                        ? appState.appAppearanceSettings.theme.accentInk(for: .search, colorScheme: colorScheme)
+                        : design.accent)
                     .background(selection == .search ? Color.accentColor : Color.accentColor.opacity(0.12), in: Circle())
             }
             .buttonStyle(.plain)
@@ -316,17 +323,12 @@ private struct iPadCustomBarShell: View {
         }
         .padding(.horizontal, usesCompactLibraryLayout ? 9 : 12)
         .padding(.vertical, 7)
-        .background(.regularMaterial, in: shape)
-        .overlay {
-            shape
-                .stroke(Color.primary.opacity(DesignTokens.hairlineOpacity), lineWidth: 1)
-        }
         // The dock changes width while its contents morph. Clip the whole
         // animated composition so no label can render beyond the bar edge.
         .clipShape(shape)
         .contentShape(shape)
         .compositingGroup()
-        .shadow(color: .black.opacity(0.12), radius: 12, y: edge == .top ? 4 : -4)
+        .floatingSurface(cornerRadius: design.dockCornerRadius)
         .padding(.horizontal, usesCompactLibraryLayout ? 10 : 24)
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity)
@@ -337,7 +339,8 @@ private struct iPadCustomBarShell: View {
     }
 
     private func dockButton(_ destination: AppDestination, iconOnly: Bool) -> some View {
-        Button {
+        let design = appState.appAppearanceSettings.theme.design(for: colorScheme)
+        return Button {
             navigate(to: destination)
         } label: {
             HStack(spacing: iconOnly ? 0 : 6) {
@@ -362,7 +365,9 @@ private struct iPadCustomBarShell: View {
             }
             .padding(.horizontal, iconOnly ? 0 : 10)
             .frame(minHeight: 40)
-            .foregroundStyle(selection == destination ? .white : .primary)
+            .foregroundStyle(selection == destination
+                ? appState.appAppearanceSettings.theme.accentInk(for: destination, colorScheme: colorScheme)
+                : design.ink)
             .background(selection == destination ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .contentShape(Rectangle())
             .clipped()

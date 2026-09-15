@@ -133,6 +133,7 @@ struct ConnectionView: View {
                 .disabled(isConnecting || url.isEmpty || !hasAuthenticationInput)
             }
         }
+        .themedScrollContent()
         .navigationTitle("Add Server")
         .alert("Couldn’t connect", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}

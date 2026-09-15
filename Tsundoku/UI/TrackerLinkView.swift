@@ -43,7 +43,7 @@ struct TrackerLinkView: View {
                         Button { selected = media } label: {
                             HStack {
                                 VStack(alignment: .leading) {
-                                    Text(media.title).foregroundStyle(.primary)
+                                    Text(media.title)
                                     if let alternate = media.alternateTitle { Text(alternate).font(.caption).foregroundStyle(.secondary) }
                                 }
                                 Spacer()
@@ -72,6 +72,7 @@ struct TrackerLinkView: View {
                     }
                 }
             }
+            .themedScrollContent()
             .navigationTitle("Link Tracker")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }

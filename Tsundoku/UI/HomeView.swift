@@ -69,6 +69,7 @@ struct HomeView: View {
                 }
             }.padding(.vertical)
         }
+        .appThemeBackground()
         .navigationTitle("Home")
         .navigationDestination(for: Series.self) { SeriesDetailView(series: $0) }
         .navigationDestination(for: HomeResumeDestination.self) { destination in

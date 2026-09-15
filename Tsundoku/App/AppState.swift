@@ -64,6 +64,7 @@ final class AppState {
     private(set) var cloudSyncStatus: CloudSyncStatus = .checking
     private(set) var setupSyncStatus: SetupSyncStatus = .checking
     private(set) var pinnedSeriesKeys: [SeriesKey] = []
+    private(set) var appAppearanceSettings = AppAppearanceSettings()
     private(set) var epubReaderSettings = EPUBReaderSettings()
     private(set) var continueReadingActivities: [HomeSeriesActivity] = []
     private(set) var recentBookActivities: [HomeBookActivity] = []
@@ -93,6 +94,7 @@ final class AppState {
             }
         }
         refreshPinnedSeries()
+        refreshAppAppearanceSettings()
         refreshEPUBReaderSettings()
         refreshContinueReadingActivities()
         refreshReadingStatisticsBuckets()
@@ -485,6 +487,7 @@ final class AppState {
             await reconcileHomeStateMirror()
             await reconcileReadingStatisticsMirror()
             refreshPinnedSeries()
+            refreshAppAppearanceSettings()
             refreshEPUBReaderSettings()
             trackers.refreshConfiguration()
             await trackers.reconcileKeychainConfiguration()
@@ -589,6 +592,7 @@ final class AppState {
         pinnedSeriesKeys = []
         continueReadingActivities = []
         recentBookActivities = []
+        refreshAppAppearanceSettings()
         refreshReadingStatisticsBuckets()
         refreshSystemIntegrationSnapshot(reindexSeries: true)
         startupError = nil
@@ -687,6 +691,55 @@ final class AppState {
             context.insert(record)
         }
         try? context.save()
+    }
+
+    func setAppTheme(_ theme: AppThemeID) {
+        guard appAppearanceSettings.theme != theme else { return }
+        var settings = appAppearanceSettings
+        settings.theme = theme
+        saveAppAppearanceSettings(settings)
+    }
+
+    func setAppAppearance(_ appearance: AppAppearanceMode) {
+        guard appAppearanceSettings.appearance != appearance else { return }
+        var settings = appAppearanceSettings
+        settings.appearance = appearance
+        saveAppAppearanceSettings(settings)
+    }
+
+    /// Reconciles the fast local copy with the newest CloudKit-backed value.
+    /// The selected theme therefore survives reinstalls and follows the user
+    /// between devices without delaying launch on CloudKit availability.
+    func refreshAppAppearanceSettings() {
+        let localSettings = defaults.data(forKey: appAppearanceSettingsDataKey)
+            .flatMap { try? JSONDecoder().decode(AppAppearanceSettings.self, from: $0) }
+        let localModifiedAt = defaults.object(forKey: appAppearanceSettingsModifiedAtKey) as? Date ?? .distantPast
+        let recordID = appAppearanceSettingsRecordID
+        let descriptor = FetchDescriptor<PreferenceRecord>(
+            predicate: #Predicate { $0.id == recordID },
+            sortBy: [SortDescriptor(\.modifiedAt, order: .reverse)]
+        )
+        let cloudRecord = try? modelContainer.mainContext.fetch(descriptor).first
+        let cloudSettings = cloudRecord.flatMap {
+            try? JSONDecoder().decode(AppAppearanceSettings.self, from: $0.encodedPreferences)
+        }
+
+        if let cloudRecord, let cloudSettings, cloudRecord.modifiedAt > localModifiedAt {
+            applyAppAppearanceSettings(cloudSettings, modifiedAt: cloudRecord.modifiedAt)
+            return
+        }
+        if let localSettings {
+            appAppearanceSettings = localSettings
+            if cloudRecord == nil || localModifiedAt > (cloudRecord?.modifiedAt ?? .distantPast) {
+                persistAppAppearanceSettings(localSettings, modifiedAt: localModifiedAt)
+            }
+            return
+        }
+        if let cloudSettings {
+            applyAppAppearanceSettings(cloudSettings, modifiedAt: cloudRecord?.modifiedAt ?? .now)
+        } else {
+            appAppearanceSettings = AppAppearanceSettings()
+        }
     }
 
     func epubReaderPreferences() -> EPUBReaderPreferences {
@@ -1067,6 +1120,9 @@ final class AppState {
     private var epubReaderSettingsRecordID: String { "epubReaderSettings.global.v1" }
     private var epubReaderSettingsDataKey: String { "epubReaderSettings.global.v1.data" }
     private var epubReaderSettingsModifiedAtKey: String { "epubReaderSettings.global.v1.modifiedAt" }
+    private var appAppearanceSettingsRecordID: String { "appAppearance.global.v1" }
+    private var appAppearanceSettingsDataKey: String { "appAppearance.global.v1.data" }
+    private var appAppearanceSettingsModifiedAtKey: String { "appAppearance.global.v1.modifiedAt" }
     private var pinnedSeriesRecordID: String { "pinnedSeries.global.v1" }
     private var pinnedSeriesDataKey: String { "pinnedSeries.global.data" }
     private var pinnedSeriesModifiedAtKey: String { "pinnedSeries.global.modifiedAt" }
@@ -1094,6 +1150,38 @@ final class AppState {
         guard let data = try? JSONEncoder().encode(preferences) else { return }
         defaults.set(data, forKey: readerPreferencesDataKey)
         defaults.set(modifiedAt, forKey: readerPreferencesModifiedAtKey)
+    }
+
+    private func saveAppAppearanceSettings(_ settings: AppAppearanceSettings) {
+        let modifiedAt = Date.now
+        applyAppAppearanceSettings(settings, modifiedAt: modifiedAt)
+        persistAppAppearanceSettings(settings, modifiedAt: modifiedAt)
+    }
+
+    private func applyAppAppearanceSettings(_ settings: AppAppearanceSettings, modifiedAt: Date) {
+        guard let data = try? JSONEncoder().encode(settings) else { return }
+        appAppearanceSettings = settings
+        defaults.set(data, forKey: appAppearanceSettingsDataKey)
+        defaults.set(modifiedAt, forKey: appAppearanceSettingsModifiedAtKey)
+    }
+
+    private func persistAppAppearanceSettings(_ settings: AppAppearanceSettings, modifiedAt: Date) {
+        guard let encoded = try? JSONEncoder().encode(settings) else { return }
+        let context = modelContainer.mainContext
+        let recordID = appAppearanceSettingsRecordID
+        let descriptor = FetchDescriptor<PreferenceRecord>(
+            predicate: #Predicate { $0.id == recordID },
+            sortBy: [SortDescriptor(\.modifiedAt, order: .reverse)]
+        )
+        if let record = try? context.fetch(descriptor).first {
+            record.encodedPreferences = encoded
+            record.modifiedAt = modifiedAt
+        } else {
+            let record = PreferenceRecord(id: recordID, encodedValue: encoded)
+            record.modifiedAt = modifiedAt
+            context.insert(record)
+        }
+        try? context.save()
     }
 
     private func applyEPUBReaderSettings(_ settings: EPUBReaderSettings, modifiedAt: Date) {

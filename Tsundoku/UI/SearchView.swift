@@ -35,6 +35,7 @@ struct SearchView: View {
                 SeriesGrid(series: results, onLoadMore: nil).padding()
             }
         }
+        .appThemeBackground()
         .navigationTitle("Search")
         .searchable(
             text: $query,

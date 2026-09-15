@@ -42,6 +42,7 @@ struct TrackerSettingsView: View {
                 }
             }
         }
+        .themedScrollContent()
         .navigationTitle("Trackers")
         .task { await appState.trackers.refreshConnections() }
     }
@@ -132,6 +133,7 @@ private struct TrackerServiceSettingsView: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .themedScrollContent()
         .navigationTitle(service.title)
         .navigationBarTitleDisplayMode(.inline)
         .task {

@@ -19,13 +19,8 @@ struct ProgressSyncToast: View {
         .foregroundStyle(foregroundColor)
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(.regularMaterial, in: Capsule())
+        .floatingSurface(cornerRadius: 999)
         .overlay { Capsule().stroke(borderColor, lineWidth: 1) }
-        .shadow(
-            color: .black.opacity(DesignTokens.floatingShadowOpacity),
-            radius: DesignTokens.floatingShadowRadius,
-            y: DesignTokens.floatingShadowYOffset
-        )
         .padding(.horizontal, 16)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("progress.syncToast")

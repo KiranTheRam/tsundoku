@@ -10,6 +10,7 @@ enum LibraryCatalogScope: String, CaseIterable, Identifiable {
 struct LibraryView: View {
 
     @Environment(AppState.self) private var appState
+    @Environment(\.colorScheme) private var colorScheme
     @State private var libraries: [Library] = []
     @State private var selectedLibrary: String?
     @State private var items: [Series] = []
@@ -35,6 +36,7 @@ struct LibraryView: View {
                 libraryContent
             }
         }
+        .appThemeBackground()
         .navigationTitle("Library")
         .toolbar {
             if showsCatalogPicker {
@@ -102,7 +104,7 @@ struct LibraryView: View {
             }
         }
         .padding(.top, 10)
-        .background(.bar)
+        .background(appState.appAppearanceSettings.theme.design(for: colorScheme).surface)
     }
 
     private func libraryButton(title: String, id: String?) -> some View {
@@ -117,7 +119,9 @@ struct LibraryView: View {
             .font(.subheadline.weight(selected ? .semibold : .regular))
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .foregroundStyle(selected ? Color.white : Color.primary)
+            .foregroundStyle(selected
+                ? appState.appAppearanceSettings.theme.design(for: colorScheme).accentInk
+                : appState.appAppearanceSettings.theme.design(for: colorScheme).ink)
             .background(selected ? Color.accentColor : Color.secondary.opacity(0.12), in: Capsule())
             .contentShape(Capsule())
         }

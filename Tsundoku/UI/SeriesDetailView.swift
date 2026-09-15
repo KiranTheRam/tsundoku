@@ -4,6 +4,7 @@ import SwiftUI
 struct SeriesDetailView: View {
     @Environment(AppState.self) private var appState
     @Environment(ProgressCoordinator.self) private var progress
+    @Environment(\.colorScheme) private var colorScheme
     @Query private var downloadRecords: [DownloadRecord]
     @State private var series: Series
     @State private var books: [Book] = []
@@ -36,6 +37,8 @@ struct SeriesDetailView: View {
     }
 
     var body: some View {
+        let theme = appState.appAppearanceSettings.theme
+        let design = theme.design(for: colorScheme)
         let downloadStates = downloadRecords.reduce(into: [String: DownloadState]()) {
             $0[$1.id] = $1.state
         }
@@ -44,13 +47,13 @@ struct SeriesDetailView: View {
                 HStack(alignment: .top, spacing: 18) {
                     RemotePosterView(series: series)
                         .frame(width: 130, height: 195)
-                        .clipShape(.rect(cornerRadius: 14))
+                        .clipShape(.rect(cornerRadius: design.cardCornerRadius))
                     VStack(alignment: .leading, spacing: 10) {
                         Text(series.title).displayHeader()
                         if !series.status.isEmpty { Label(series.status.capitalized, systemImage: "books.vertical") }
                         Text("\(series.booksReadCount) of \(series.booksCount) books read")
                             .foregroundStyle(.secondary)
-                        ProgressView(value: series.progress)
+                        ThemedLinearProgress(value: series.progress)
                         if !series.genres.isEmpty {
                             Text(series.genres.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
                         }
@@ -58,6 +61,7 @@ struct SeriesDetailView: View {
                 }
                 if !series.summary.isEmpty { Text(series.summary) }
             }
+            .themedListRow()
 
             if let book = SeriesBookOrdering.inProgressBook(in: books) {
                 Section("Continue Reading") {
@@ -73,6 +77,7 @@ struct SeriesDetailView: View {
                     .accessibilityIdentifier("series.continueReading")
                     .accessibilityHint("Resume \(book.displayTitle) at your saved position")
                 }
+                .themedListRow()
             }
 
             Section {
@@ -134,7 +139,10 @@ struct SeriesDetailView: View {
                     }
                 }
             }
+            .themedListRow()
         }
+        .themedScrollContent()
+        .tint(theme.accent(for: series.libraryContentType, colorScheme: colorScheme))
         .navigationTitle(series.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -384,7 +392,7 @@ private struct BookRow: View {
             Image(systemName: book.completed ? "checkmark.circle.fill" : book.readPage == nil ? "circle" : "circle.lefthalf.filled")
                 .foregroundStyle(book.completed ? .green : .secondary)
             VStack(alignment: .leading, spacing: 4) {
-                Text(book.displayTitle).foregroundStyle(.primary)
+                Text(book.displayTitle)
                 HStack {
                     if book.number.caseInsensitiveCompare(book.displayTitle) != .orderedSame {
                         Text("#\(book.number)")
@@ -394,7 +402,7 @@ private struct BookRow: View {
                 }
                 .font(.caption).foregroundStyle(.secondary)
                 if let page = book.readPage, !book.completed {
-                    ProgressView(value: Double(page), total: Double(max(1, book.pageCount)))
+                    ThemedLinearProgress(value: Double(page) / Double(max(1, book.pageCount)))
                 }
             }
             Spacer()

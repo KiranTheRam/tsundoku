@@ -54,12 +54,25 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            Section("Appearance") {
+                AppThemePicker(selection: themeBinding)
+
+                Picker("Appearance", selection: appearanceBinding) {
+                    ForEach(AppAppearanceMode.allCases) { appearance in
+                        Text(appearance.title).tag(appearance)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("settings.appearance")
+            }
+            .themedListRow()
+
             Section("Content servers") {
                 ForEach(appState.profiles) { profile in
                     Button { Task { await appState.activate(profile) } } label: {
                         HStack {
                             VStack(alignment: .leading) {
-                                Text(profile.name).foregroundStyle(.primary)
+                                Text(profile.name)
                                 Text("\(profile.kind.title) · \(profile.baseURL.absoluteString)").font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
@@ -72,6 +85,7 @@ struct SettingsView: View {
                 }
                 Button("Add server", systemImage: "plus") { showsConnection = true }
             }
+            .themedListRow()
 
             Section("Library") {
                 Picker("Default library", selection: $defaultLibrarySelection) {
@@ -93,6 +107,7 @@ struct SettingsView: View {
                         .foregroundStyle(.orange)
                 }
             }
+            .themedListRow()
 
             Section("Synchronization") {
                 LabeledContent("\(appState.activeProfile?.kind.title ?? "Server") progress", value: "Source of truth")
@@ -111,6 +126,7 @@ struct SettingsView: View {
                     Label("AniList & MyAnimeList", systemImage: "arrow.triangle.2.circlepath")
                 }
             }
+            .themedListRow()
 
             Section("Reading Statistics") {
                 LabeledContent("Pages today", value: appState.readingStatistics().pagesToday.formatted())
@@ -119,6 +135,7 @@ struct SettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+            .themedListRow()
 
             Section("iPad Navigation") {
                 Picker("Navigation bar position", selection: $iPadNavigationPlacement) {
@@ -135,6 +152,7 @@ struct SettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+            .themedListRow()
 
             Section("Storage") {
                 Toggle("Downloads on Wi-Fi only", isOn: $downloadsWiFiOnly)
@@ -157,6 +175,7 @@ struct SettingsView: View {
                 Text("Downloaded pages use complete file protection, are excluded from backup, and remain on this device.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
+            .themedListRow()
 
             Section("Reset") {
                 Button("Reset This Device", systemImage: "iphone.slash", role: .destructive) {
@@ -182,6 +201,7 @@ struct SettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+            .themedListRow()
 
             Section("About") {
                 LabeledContent("App", value: "Tsundoku")
@@ -189,7 +209,9 @@ struct SettingsView: View {
                 Text("HTTP is allowed only for local addresses. Local HTTP exposes credentials and reading activity to the LAN; use HTTPS when possible.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
+            .themedListRow()
         }
+        .themedScrollContent()
         .navigationTitle("Settings")
         .task(id: libraryTaskID) {
             async let librariesTask: Void = loadLibraries()
@@ -232,6 +254,20 @@ struct SettingsView: View {
                 dismissButton: .default(Text("OK"))
             )
         }
+    }
+
+    private var themeBinding: Binding<AppThemeID> {
+        Binding(
+            get: { appState.appAppearanceSettings.theme },
+            set: { appState.setAppTheme($0) }
+        )
+    }
+
+    private var appearanceBinding: Binding<AppAppearanceMode> {
+        Binding(
+            get: { appState.appAppearanceSettings.appearance },
+            set: { appState.setAppAppearance($0) }
+        )
     }
 
     private var libraryTaskID: String {
@@ -340,6 +376,83 @@ struct SettingsView: View {
     }
 }
 
+private struct AppThemePicker: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.colorScheme) private var colorScheme
+    @Binding var selection: AppThemeID
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            ForEach(AppThemeID.allCases) { theme in
+                Button {
+                    selection = theme
+                } label: {
+                    VStack(spacing: 7) {
+                        ThemeChoicePreview(
+                            theme: theme,
+                            colorScheme: colorScheme,
+                            isSelected: selection == theme,
+                            selectionColor: appState.appAppearanceSettings.theme
+                                .accent(for: .settings, colorScheme: colorScheme)
+                        )
+                        Text(theme.title)
+                            .font(.caption2.weight(selection == theme ? .semibold : .regular))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(theme.title)
+                .accessibilityAddTraits(selection == theme ? .isSelected : [])
+                .accessibilityIdentifier("settings.theme.\(theme.rawValue)")
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("App theme")
+    }
+}
+
+private struct ThemeChoicePreview: View {
+    let theme: AppThemeID
+    let colorScheme: ColorScheme
+    let isSelected: Bool
+    let selectionColor: Color
+
+    var body: some View {
+        let design = theme.design(for: colorScheme)
+        RoundedRectangle(cornerRadius: 11, style: .continuous)
+            .fill(design.background)
+            .frame(height: 78)
+            .overlay(alignment: .topLeading) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Capsule().fill(design.ink.opacity(0.82)).frame(height: 6)
+                    Capsule().fill(design.secondaryInk.opacity(0.55)).frame(width: 24, height: 5)
+                    Spacer()
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(design.accent)
+                        .frame(height: 27)
+                }
+                .padding(8)
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .stroke(isSelected ? selectionColor : design.hairline, lineWidth: isSelected ? 3 : 1)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.title3)
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(design.accentInk, selectionColor)
+                        .padding(5)
+                }
+            }
+    }
+}
+
 private struct AppNavigationOrderView: View {
     @AppStorage("iPadNavigationOrder") private var storedOrder = AppNavigationPreferences.encodeOrder(AppNavigationPreferences.defaultOrder)
     @State private var order: [AppDestination] = AppNavigationPreferences.defaultOrder
@@ -358,6 +471,7 @@ private struct AppNavigationOrderView: View {
                 Text("Drag destinations into your preferred order. Search is always kept separate at the end of the bar.")
             }
         }
+        .themedScrollContent()
         .navigationTitle("Button Order")
         .toolbar { EditButton() }
         .onAppear { order = AppNavigationPreferences.decodeOrder(storedOrder) }
@@ -384,6 +498,7 @@ struct SyncProblemsView: View {
                 }
             }
         }
+        .themedScrollContent()
         .navigationTitle("Sync Problems")
         .toolbar {
             Button("Retry All") {
