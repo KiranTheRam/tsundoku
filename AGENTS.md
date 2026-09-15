@@ -64,7 +64,14 @@ Important UX preferences established through testing:
   restored to Default and System afterward, and no reader pages were opened or
   turned. The 13-inch iPad simulator built and launched successfully but still
   has no configured server, so live custom-dock validation remains outstanding.
-  Generic Release simulator analysis completed without diagnostics.
+  Generic Release simulator analysis completed without diagnostics. Build 77
+  is archived and signed; its separate App Store export passes IPA integrity,
+  app/widget Apple Distribution signatures, matching build numbers and dSYM
+  UUIDs, production push and CloudKit entitlements, TestFlight and App Group
+  entitlements, disabled debug entitlement, encryption declaration,
+  private-file checks, and raster-icon checks. App Store Connect accepted build
+  77 on 2026-09-15 and reported "Upload succeeded" at 19:43 EDT. The uploaded
+  package is processing; TestFlight installation availability is pending Apple.
 - Build 76 makes both image and EPUB reading surfaces truly full screen while
   keeping their dark reader chrome inside the device safe areas. The UIKit
   collection view and EPUB WebView opt out of automatic content-inset adjustment,
