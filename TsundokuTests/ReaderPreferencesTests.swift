@@ -4,6 +4,16 @@ import Testing
 @testable import Tsundoku
 
 struct ReaderPreferencesTests {
+    @Test func screentoneUsesStripedProgressAndAShadowlessSyncToast() {
+        #expect(AppThemeID.screentone.progressFillStyle == .striped)
+        #expect(!AppThemeID.screentone.showsProgressToastShadow)
+
+        for theme in AppThemeID.allCases where theme != .screentone {
+            #expect(theme.progressFillStyle == .solid)
+            #expect(theme.showsProgressToastShadow)
+        }
+    }
+
     @Test func olderAppearanceSettingsDecodeWithCompatibleDefaults() throws {
         let data = Data(#"{"theme":"screentone"}"#.utf8)
         let settings = try JSONDecoder().decode(AppAppearanceSettings.self, from: data)

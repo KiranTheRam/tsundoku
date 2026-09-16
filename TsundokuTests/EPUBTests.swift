@@ -5,6 +5,21 @@ import XCTest
 @testable import Tsundoku
 
 final class EPUBTests: XCTestCase {
+    func testEPUBAppDefaultsResetEveryReaderOption() {
+        let defaults = EPUBReaderPreferences.appDefault
+
+        XCTAssertEqual(defaults.mode, .paged)
+        XCTAssertEqual(defaults.theme, .dark)
+        XCTAssertEqual(defaults.fontFamily, .publisher)
+        XCTAssertEqual(defaults.fontSize, 18)
+        XCTAssertEqual(defaults.lineHeight, 1.55)
+        XCTAssertEqual(defaults.horizontalMargin, 24)
+        XCTAssertEqual(defaults.textAlignment, .publisher)
+        XCTAssertEqual(defaults.paragraphStyle, .publisher)
+        XCTAssertEqual(defaults.characterSpacing, 0)
+        XCTAssertEqual(defaults.wordSpacing, 0)
+    }
+
     func testOlderEPUBPreferencesPreserveExistingValuesAndDefaultNewTypographyOptions() throws {
         let data = Data(
             #"{"mode":"scrolling","theme":"sepia","fontFamily":"serif","fontSize":21,"lineHeight":1.7,"horizontalMargin":30}"#.utf8

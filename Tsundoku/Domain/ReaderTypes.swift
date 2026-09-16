@@ -432,6 +432,8 @@ struct EPUBReaderPreferences: Codable, Hashable, Sendable {
     var characterSpacing: Double
     var wordSpacing: Double
 
+    static var appDefault: Self { Self() }
+
     init(
         mode: EPUBReaderMode = .paged,
         theme: EPUBTheme = .dark,

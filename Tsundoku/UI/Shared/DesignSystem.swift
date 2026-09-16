@@ -16,6 +16,11 @@ enum AppSurfaceStyle {
     case solid
 }
 
+enum AppProgressFillStyle {
+    case solid
+    case striped
+}
+
 struct AppShadowStyle {
     let color: Color
     let opacity: Double
@@ -60,6 +65,14 @@ extension AppAppearanceMode {
 }
 
 extension AppThemeID {
+    var progressFillStyle: AppProgressFillStyle {
+        self == .screentone ? .striped : .solid
+    }
+
+    var showsProgressToastShadow: Bool {
+        self != .screentone
+    }
+
     func design(for colorScheme: ColorScheme) -> AppThemeDesign {
         let dark = colorScheme == .dark
         switch self {
@@ -361,6 +374,28 @@ struct HalftoneFill: View {
     }
 }
 
+struct StripedFill: View {
+    let color: Color
+
+    var body: some View {
+        Canvas { context, size in
+            let spacing: CGFloat = 7
+            let stripeWidth: CGFloat = 2
+            for offset in stride(
+                from: -size.height,
+                through: size.width + size.height,
+                by: spacing
+            ) {
+                var path = Path()
+                path.move(to: CGPoint(x: offset, y: size.height))
+                path.addLine(to: CGPoint(x: offset + size.height, y: 0))
+                context.stroke(path, with: .color(color), lineWidth: stripeWidth)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 struct ThemedLinearProgress: View {
     @Environment(AppState.self) private var appState
     @Environment(\.colorScheme) private var colorScheme
@@ -374,8 +409,8 @@ struct ThemedLinearProgress: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(design.progressTrack)
                 Group {
-                    if theme == .screentone {
-                        HalftoneFill(color: design.ink)
+                    if theme.progressFillStyle == .striped {
+                        StripedFill(color: design.ink)
                     } else {
                         design.accent
                     }
@@ -441,8 +476,8 @@ extension View {
         }
     }
 
-    func floatingSurface(cornerRadius: CGFloat? = nil) -> some View {
-        modifier(CardSurfaceModifier(requestedCornerRadius: cornerRadius, floating: true))
+    func floatingSurface(cornerRadius: CGFloat? = nil, showsShadow: Bool = true) -> some View {
+        modifier(CardSurfaceModifier(requestedCornerRadius: cornerRadius, floating: showsShadow))
     }
 
     func cardShadow() -> some View {

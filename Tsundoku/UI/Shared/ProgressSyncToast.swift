@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ProgressSyncToast: View {
+    @Environment(AppState.self) private var appState
     let notice: ProgressSyncNotice
 
     var body: some View {
@@ -19,7 +20,10 @@ struct ProgressSyncToast: View {
         .foregroundStyle(foregroundColor)
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .floatingSurface(cornerRadius: 999)
+        .floatingSurface(
+            cornerRadius: 999,
+            showsShadow: appState.appAppearanceSettings.theme.showsProgressToastShadow
+        )
         .overlay { Capsule().stroke(borderColor, lineWidth: 1) }
         .padding(.horizontal, 16)
         .accessibilityElement(children: .combine)

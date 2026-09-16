@@ -40,8 +40,23 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-09-15.
 - Marketing version: `1.0`.
-- Current build number: `77` in both `project.yml` and the checked-in Xcode
+- Current build number: `78` in both `project.yml` and the checked-in Xcode
   project.
+- Build 78 extends the EPUB live-preview panel through the bottom safe-area
+  region, adds a confirmation-gated reset to the complete app-default EPUB
+  configuration without deleting presets, removes Screentone's hard shadow
+  from progress-save toasts, and replaces Screentone's dotted progress fill
+  with diagonal stripes.
+- Build 78 validation: the complete suite passed 189 tests with zero failures
+  and one credential-gated skip; the focused 51-test EPUB/settings suite also
+  passed. New coverage locks the full reset target and the Screentone stripe and
+  shadow policies. Live iPhone 17 Pro checks confirmed the preview panel paints
+  through the physical bottom edge, the reset control presents its confirmation,
+  and progress bars use diagonal stripes. The confirmation was cancelled, the
+  theme was restored to Default/System, no pages were turned, and the existing
+  Kavita checkpoint remained unchanged. The 13-inch iPad simulator built and
+  launched successfully but still lacks a configured server for a live EPUB
+  panel check. Generic Release simulator analysis completed without diagnostics.
 - Build 77 adds four selectable app appearances: the unchanged Default plus
   Screentone, Spectrum, and Kissa. Each theme supplies light and dark palettes,
   semantic surfaces, cover geometry and shadows, display typography, badges,

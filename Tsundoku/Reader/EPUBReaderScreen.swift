@@ -176,6 +176,11 @@ struct EPUBReaderScreen: View {
                     }
                     .frame(height: geometry.size.height * 0.55)
                     .clipShape(.rect(topLeadingRadius: 20, topTrailingRadius: 20))
+                    .background(alignment: .bottom) {
+                        Color.black
+                            .frame(height: geometry.safeAreaInsets.bottom)
+                            .offset(y: geometry.safeAreaInsets.bottom)
+                    }
                     .shadow(color: .black.opacity(0.35), radius: 12, y: -4)
                 }
             }
@@ -1978,6 +1983,7 @@ private struct EPUBSettingsPanel: View {
     @Binding var preferences: EPUBReaderPreferences
     @State private var showsAdvancedTypography = false
     @State private var showsSavePresetPrompt = false
+    @State private var showsResetConfirmation = false
     @State private var presetName = ""
     let onDone: () -> Void
 
@@ -2094,6 +2100,14 @@ private struct EPUBSettingsPanel: View {
                             .accessibilityIdentifier("epub.wordSpacing")
                     }
                 }
+                Section {
+                    Button("Reset to App Defaults", systemImage: "arrow.counterclockwise", role: .destructive) {
+                        showsResetConfirmation = true
+                    }
+                    .accessibilityIdentifier("epub.settings.reset")
+                } footer: {
+                    Text("Restores every EPUB reader option. Your saved presets are kept.")
+                }
             }
             .navigationTitle("Live Preview")
             .navigationBarTitleDisplayMode(.inline)
@@ -2108,6 +2122,18 @@ private struct EPUBSettingsPanel: View {
                 .disabled(EPUBReaderSettings.normalizedPresetName(presetName).isEmpty)
             } message: {
                 Text("Using an existing name replaces that preset.")
+            }
+            .confirmationDialog(
+                "Reset EPUB Reader Settings?",
+                isPresented: $showsResetConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("Reset to App Defaults", role: .destructive) {
+                    preferences = .appDefault
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This resets the live preview and saved reader settings. Presets are not deleted.")
             }
         }
         .preferredColorScheme(.dark)
