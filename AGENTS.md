@@ -38,7 +38,7 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-09-15.
+- Snapshot date: 2026-09-16.
 - Marketing version: `1.0`.
 - Current build number: `78` in both `project.yml` and the checked-in Xcode
   project.
@@ -57,6 +57,13 @@ Important UX preferences established through testing:
   Kavita checkpoint remained unchanged. The 13-inch iPad simulator built and
   launched successfully but still lacks a configured server for a live EPUB
   panel check. Generic Release simulator analysis completed without diagnostics.
+  Build 78 is archived and signed; its separate App Store export passes IPA
+  integrity, app/widget Apple Distribution signatures, matching build numbers
+  and dSYM UUIDs, production push and CloudKit entitlements, TestFlight and App
+  Group entitlements, disabled debug entitlement, encryption declaration,
+  private-file checks, and raster-icon checks. App Store Connect accepted build
+  78 on 2026-09-16 and reported "Upload succeeded" at 07:25 EDT. The uploaded
+  package is processing; TestFlight installation availability is pending Apple.
 - Build 77 adds four selectable app appearances: the unchanged Default plus
   Screentone, Spectrum, and Kissa. Each theme supplies light and dark palettes,
   semantic surfaces, cover geometry and shadows, display typography, badges,
