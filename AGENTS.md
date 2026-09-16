@@ -60,7 +60,9 @@ Important UX preferences established through testing:
   Apple Distribution app/widget signatures, matching build/dSYM UUID checks,
   production push/CloudKit, TestFlight and App Group entitlements, disabled debug
   entitlement, encryption declaration, private-file and raster-icon checks.
-  Upload to App Store Connect is pending.
+  App Store Connect accepted build 79 on 2026-09-16 and reported "Upload
+  succeeded" at 15:16 EDT. The uploaded package is processing; TestFlight
+  installation availability is pending Apple. The branch remains unmerged.
 - Build 78 extends the EPUB live-preview panel through the bottom safe-area
   region, adds a confirmation-gated reset to the complete app-default EPUB
   configuration without deleting presets, removes Screentone's hard shadow

@@ -68,5 +68,11 @@ measured frame-rate or launch-time improvement on physical hardware.
 
 ## Distribution
 
-Archive created at `Build/Tsundoku-79.xcarchive`. Distribution export and upload
-verification are recorded in AGENTS.md after completion.
+Archive: `Build/Tsundoku-79.xcarchive`. The separate App Store export passed IPA
+integrity, Apple Distribution app/widget signatures, matching build and dSYM UUIDs,
+production push/CloudKit, TestFlight and App Group entitlements, disabled debug
+entitlement, encryption declaration, private-file and raster-icon checks.
+App Store Connect reported "Upload succeeded" at 15:16 EDT on 2026-09-16;
+the package is processing for TestFlight. Installation availability is pending
+Apple. Both the implementation and this record are pushed to the review branch;
+Forgejo `main` remains at `a5e0b3d`.
