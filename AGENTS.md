@@ -40,8 +40,27 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-09-16.
 - Marketing version: `1.0`.
-- Current build number: `78` in both `project.yml` and the checked-in Xcode
+- Current review-branch build number: `79` in both `project.yml` and the checked-in Xcode
   project.
+- Build 79 is an application-review build on `review/app-quality-build-79`,
+  branched from Forgejo `main` at `a5e0b3d`. Do not merge it without Ram's
+  instruction. It fixes truncated series/collection/readlist catalogs, HTTP
+  error bodies saved as downloads, paused/stale download callbacks, and stale
+  tracker-search results. It shares decoded/offline covers, avoids repeated
+  sorting and whole-library tracker-preview scans, honors reader memory purges,
+  and improves accessibility headers and book/readlist presentation. See
+  `Integration/REVIEW_BUILD_79.md` for scope and validation details.
+- Build 79 validation: 202 tests passed, zero failed, and one credential-gated
+  live test skipped on Xcode 27.0 (27A266a), iOS 26.5 iPhone 17 Pro. Release
+  simulator analysis completed without diagnostics. Live iPhone series/header,
+  metadata, cover and library checks passed, including the largest accessibility
+  text size (restored to Large). No pages were turned or provider progress
+  changed. The 13-inch iPad built and launched but still lacks server setup.
+  Build 79 is signed and archived. Its App Store export passes IPA integrity,
+  Apple Distribution app/widget signatures, matching build/dSYM UUID checks,
+  production push/CloudKit, TestFlight and App Group entitlements, disabled debug
+  entitlement, encryption declaration, private-file and raster-icon checks.
+  Upload to App Store Connect is pending.
 - Build 78 extends the EPUB live-preview panel through the bottom safe-area
   region, adds a confirmation-gated reset to the complete app-default EPUB
   configuration without deleting presets, removes Screentone's hard shadow

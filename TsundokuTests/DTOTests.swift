@@ -8,6 +8,36 @@ final class DTOTests: XCTestCase {
         KomgaMockURLProtocol.reset()
     }
 
+    func testCompleteKomgaSeriesAndReadlistsIncludeBooksBeyondFirstPage() async throws {
+        KomgaMockURLProtocol.handler = { request in
+            let page = Int(request.url?.queryValue(named: "page") ?? "0") ?? 0
+            let start = page * 200
+            let books = (start..<min(205, start + 200)).map { index in
+                ["id": "b\(index)", "seriesId": "s1", "seriesTitle": "Series", "name": "Book \(index)",
+                 "fileHash": "hash", "sizeBytes": 123,
+                 "metadata": ["title": "Book \(index)", "number": "\(index)", "numberSort": index],
+                 "media": ["mediaType": "application/zip", "pagesCount": 12, "status": "READY"]] as [String: Any]
+            }
+            let payload: [String: Any] = ["content": books, "number": page, "totalPages": 2,
+                                          "totalElements": 205, "last": page == 1]
+            let body = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
+            return KomgaMockURLProtocol.response(request, body: body)
+        }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [KomgaMockURLProtocol.self]
+        let profile = ServerProfile(id: ServerID(), name: "Komga", baseURL: URL(string: "https://komga.example.com")!,
+                                    userID: "reader", username: "reader", isActive: true)
+        let client = ServerClient(komga: KomgaClient(profile: profile, apiKey: "test",
+                                                    session: URLSession(configuration: configuration)), profile: profile)
+        let books = try await client.allBooks(seriesID: "s1")
+        XCTAssertEqual(books.count, 205)
+        XCTAssertEqual(books.last?.key.remoteID, "b204")
+        let readlist = try await client.allReadListBooks(readListID: "list")
+        XCTAssertEqual(readlist.count, 205)
+        XCTAssertEqual(readlist.last?.key.remoteID, "b204")
+        XCTAssertEqual(readlist.last?.remoteContext.sequence, .readingList(readingListID: "list"))
+    }
+
     func testKomgaServerMessagesRedactAPIKeys() {
         XCTAssertEqual(
             KomgaClient.redact("Rejected secret-key", secret: "secret-key"),

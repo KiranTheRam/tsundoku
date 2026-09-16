@@ -1,3 +1,4 @@
+import Observation
 import SwiftData
 import SwiftUI
 
@@ -7,11 +8,11 @@ struct TrackerLinkView: View {
     let series: Series
     @State private var service: TrackerService = .aniList
     @State private var query: String
-    @State private var results: [TrackerMedia] = []
+    @State private var searchState = TrackerSearchState()
+    @State private var searchTask: Task<Void, Never>?
     @State private var selected: TrackerMedia?
     @State private var ruleKind = 0
     @State private var offset = 0
-    @State private var isSearching = false
     @State private var errorMessage: String?
     @State private var savedMessage: String?
 
@@ -37,9 +38,9 @@ struct TrackerLinkView: View {
                 Section("Find entry") {
                     TextField("Title", text: $query)
                     Button("Search", systemImage: "magnifyingglass") { search() }
-                        .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty || isSearching)
-                    if isSearching { ProgressView() }
-                    ForEach(results) { media in
+                        .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty || searchState.isSearching)
+                    if searchState.isSearching { ProgressView() }
+                    ForEach(searchState.results) { media in
                         Button { selected = media } label: {
                             HStack {
                                 VStack(alignment: .leading) {
@@ -82,12 +83,17 @@ struct TrackerLinkView: View {
             }
             .onChange(of: service) {
                 selected = nil
-                results = []
+                cancelSearch()
                 savedMessage = nil
             }
-            .alert("Tracker link error", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
+            .onChange(of: query) {
+                selected = nil
+                cancelSearch()
+            }
+            .onDisappear { cancelSearch() }
+            .alert("Tracker link error", isPresented: Binding(get: { errorMessage != nil || searchState.errorMessage != nil }, set: { if !$0 { errorMessage = nil; searchState.errorMessage = nil } })) {
                 Button("OK", role: .cancel) {}
-            } message: { Text(errorMessage ?? "") }
+            } message: { Text(errorMessage ?? searchState.errorMessage ?? "") }
         }
         .presentationDetents([.large])
     }
@@ -97,7 +103,12 @@ struct TrackerLinkView: View {
     }
 
     private var previewProgress: Int {
-        let records = (try? appState.modelContainer.mainContext.fetch(FetchDescriptor<CachedBookRecord>())) ?? []
+        let serverID = series.key.serverID.description
+        let seriesID = series.key.remoteID
+        let descriptor = FetchDescriptor<CachedBookRecord>(predicate: #Predicate {
+            $0.serverID == serverID && $0.seriesID == seriesID
+        })
+        let records = (try? appState.modelContainer.mainContext.fetch(descriptor)) ?? []
         let books = records.compactMap { try? JSONDecoder().decode(Book.self, from: $0.payload) }
             .filter { $0.seriesKey == series.key }
             .map { TrackerBookProgress(bookID: $0.key.remoteID, numberSort: $0.numberSort, completed: $0.completed) }
@@ -109,12 +120,22 @@ struct TrackerLinkView: View {
             errorMessage = "Connect \(service.title) in Settings first."
             return
         }
-        isSearching = true
-        Task {
-            do { results = try await appState.trackers.search(service, title: query) }
-            catch { errorMessage = error.localizedDescription }
-            isSearching = false
+        selected = nil
+        savedMessage = nil
+        let requestedService = service
+        let requestedQuery = query
+        searchTask?.cancel()
+        searchTask = Task {
+            await searchState.search(service: requestedService, title: requestedQuery) { service, title in
+                try await appState.trackers.search(service, title: title)
+            }
         }
+    }
+
+    private func cancelSearch() {
+        searchTask?.cancel()
+        searchTask = nil
+        searchState.reset()
     }
 
     private func save() {
@@ -124,5 +145,43 @@ struct TrackerLinkView: View {
             savedMessage = "\(service.title) linked to \(selected.title). Existing completed volumes are syncing now."
             self.selected = nil
         } catch { errorMessage = error.localizedDescription }
+    }
+}
+
+
+@MainActor @Observable
+final class TrackerSearchState {
+    private(set) var results: [TrackerMedia] = []
+    private(set) var isSearching = false
+    var errorMessage: String?
+    @ObservationIgnored private var requestID: UUID?
+
+    func reset() {
+        requestID = nil
+        results = []
+        isSearching = false
+        errorMessage = nil
+    }
+
+    func search(
+        service: TrackerService,
+        title: String,
+        load: (TrackerService, String) async throws -> [TrackerMedia]
+    ) async {
+        guard !Task.isCancelled else { return }
+        let id = UUID()
+        requestID = id
+        results = []
+        errorMessage = nil
+        isSearching = true
+        defer { if requestID == id { isSearching = false } }
+        do {
+            let fetched = try await load(service, title)
+            guard requestID == id, !Task.isCancelled else { return }
+            results = fetched
+        } catch {
+            guard requestID == id, !Task.isCancelled, !(error is CancellationError) else { return }
+            errorMessage = error.localizedDescription
+        }
     }
 }

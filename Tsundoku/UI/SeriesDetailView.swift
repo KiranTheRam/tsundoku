@@ -5,6 +5,7 @@ struct SeriesDetailView: View {
     @Environment(AppState.self) private var appState
     @Environment(ProgressCoordinator.self) private var progress
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Query private var downloadRecords: [DownloadRecord]
     @State private var series: Series
     @State private var books: [Book] = []
@@ -44,7 +45,10 @@ struct SeriesDetailView: View {
         }
         List {
             Section {
-                HStack(alignment: .top, spacing: 18) {
+                let headerLayout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
+                    : AnyLayout(HStackLayout(alignment: .top, spacing: 18))
+                headerLayout {
                     RemotePosterView(series: series)
                         .frame(width: 130, height: 195)
                         .clipShape(.rect(cornerRadius: design.cardCornerRadius))
@@ -103,7 +107,7 @@ struct SeriesDetailView: View {
                     }
                     .listRowSeparator(.hidden)
                 }
-                ForEach(SeriesBookOrdering.sorted(books, descending: booksDescending)) { book in
+                ForEach(booksDescending ? Array(books.reversed()) : books) { book in
                     HStack(spacing: 4) {
                         Button { presentReader(book) } label: {
                             BookRow(book: book, downloadState: downloadStates[book.id])
@@ -210,7 +214,7 @@ struct SeriesDetailView: View {
         guard let client = matchingClient else { return }
         do {
             async let refreshed = client.series(id: seriesKey.remoteID)
-            async let page = client.books(seriesID: seriesKey.remoteID)
+            async let page = client.allBooks(seriesID: seriesKey.remoteID)
             let (refreshedSeries, refreshedPage) = try await (refreshed, page)
             guard activeLoadID == loadID,
                   !Task.isCancelled,
@@ -218,7 +222,7 @@ struct SeriesDetailView: View {
                 return
             }
             series = refreshedSeries
-            books = SeriesBookOrdering.sorted(refreshedPage.content)
+            books = SeriesBookOrdering.sorted(refreshedPage)
             cacheBooks()
             cacheSeries()
             resumeIfRequested()
@@ -361,25 +365,28 @@ struct SeriesDetailView: View {
 
 enum SeriesBookOrdering {
     static func inProgressBook(in books: [Book]) -> Book? {
-        // Start with canonical order so missing/equal provider timestamps have
-        // the same result regardless of the user's display order.
-        sorted(books).filter { !$0.completed && $0.readPage != nil }.reduce(nil) { latest, book in
+        books.reduce(nil) { latest, book in
+            guard !book.completed, book.readPage != nil else { return latest }
             guard let latest else { return book }
-            return (book.readProgressModifiedAt ?? .distantPast) >
-                (latest.readProgressModifiedAt ?? .distantPast) ? book : latest
+            let date = book.readProgressModifiedAt ?? .distantPast
+            let latestDate = latest.readProgressModifiedAt ?? .distantPast
+            if date != latestDate { return date > latestDate ? book : latest }
+            return precedes(book, latest) ? book : latest
         }
     }
 
     static func sorted(_ books: [Book], descending: Bool = false) -> [Book] {
-        let ascending = books.sorted { lhs, rhs in
-            if lhs.numberSort != rhs.numberSort { return lhs.numberSort < rhs.numberSort }
-            let numberOrder = lhs.number.localizedStandardCompare(rhs.number)
-            if numberOrder != .orderedSame { return numberOrder == .orderedAscending }
-            let titleOrder = lhs.displayTitle.localizedStandardCompare(rhs.displayTitle)
-            if titleOrder != .orderedSame { return titleOrder == .orderedAscending }
-            return lhs.key.remoteID.localizedStandardCompare(rhs.key.remoteID) == .orderedAscending
-        }
+        let ascending = books.sorted(by: precedes)
         return descending ? Array(ascending.reversed()) : ascending
+    }
+
+    private static func precedes(_ lhs: Book, _ rhs: Book) -> Bool {
+        if lhs.numberSort != rhs.numberSort { return lhs.numberSort < rhs.numberSort }
+        let numberOrder = lhs.number.localizedStandardCompare(rhs.number)
+        if numberOrder != .orderedSame { return numberOrder == .orderedAscending }
+        let titleOrder = lhs.displayTitle.localizedStandardCompare(rhs.displayTitle)
+        if titleOrder != .orderedSame { return titleOrder == .orderedAscending }
+        return lhs.key.remoteID.localizedStandardCompare(rhs.key.remoteID) == .orderedAscending
     }
 }
 
@@ -393,14 +400,9 @@ private struct BookRow: View {
                 .foregroundStyle(book.completed ? .green : .secondary)
             VStack(alignment: .leading, spacing: 4) {
                 Text(book.displayTitle)
-                HStack {
-                    if book.number.caseInsensitiveCompare(book.displayTitle) != .orderedSame {
-                        Text("#\(book.number)")
-                    }
-                    Text("\(book.pageCount) \(book.contentKind == .epub ? "spines" : "pages")")
-                    Text(ByteCountFormatter.string(fromByteCount: book.sizeBytes, countStyle: .file))
-                }
-                .font(.caption).foregroundStyle(.secondary)
+                Text(metadata)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let page = book.readPage, !book.completed {
                     ThemedLinearProgress(value: Double(page) / Double(max(1, book.pageCount)))
                 }
@@ -411,6 +413,17 @@ private struct BookRow: View {
         .contentShape(.rect)
         .padding(.vertical, 3)
     }
+
+    private var metadata: String {
+        var parts: [String] = []
+        if book.number.caseInsensitiveCompare(book.displayTitle) != .orderedSame {
+            parts.append("#\(book.number)")
+        }
+        parts.append("\(book.pageCount) \(book.contentKind == .epub ? "sections" : "pages")")
+        parts.append(ByteCountFormatter.string(fromByteCount: book.sizeBytes, countStyle: .file))
+        return parts.joined(separator: " · ")
+    }
+
 }
 
 private struct BookDownloadIndicator: View {

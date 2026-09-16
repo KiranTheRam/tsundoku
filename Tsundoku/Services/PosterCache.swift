@@ -1,10 +1,18 @@
 import Foundation
+import UIKit
 import WidgetKit
 
 actor PosterCache {
+    private struct Flight<Value: Sendable> {
+        let id = UUID()
+        let task: Task<Value, Error>
+    }
+
     private let memory = NSCache<NSString, NSData>()
+    private let images = NSCache<NSString, UIImage>()
     private let directory: URL
-    private var inFlight: [String: Task<Data, Error>] = [:]
+    private var inFlight: [String: Flight<Data>] = [:]
+    private var imageInFlight: [String: Flight<UIImage?>] = [:]
     private var widgetReloadTask: Task<Void, Never>?
     private var generation = 0
 
@@ -20,49 +28,92 @@ actor PosterCache {
         var cacheDirectory = self.directory
         try? cacheDirectory.setResourceValues(values)
         memory.countLimit = 240
-        memory.totalCostLimit = 80 * 1_024 * 1_024
+        memory.totalCostLimit = 20 * 1_024 * 1_024
+        images.countLimit = 120
+        images.totalCostLimit = 80 * 1_024 * 1_024
+    }
+
+    func image(for series: Series, client: ServerClient?) async throws -> UIImage? {
+        try await image(for: series.id) {
+            guard let client else {
+                throw ServerClientError.unsupported("This cover is not cached on this device.")
+            }
+            return try await client.posterData(for: series)
+        }
+    }
+
+    /// Share both downloaded bytes and prepared thumbnails between visible
+    /// cards, navigation destinations, and cells recreated while scrolling.
+    func image(for key: String, load: @escaping @Sendable () async throws -> Data) async throws -> UIImage? {
+        if let image = images.object(forKey: key as NSString) { return image }
+        let requestGeneration = generation
+        if let flight = imageInFlight[key] {
+            let image = try await flight.task.value
+            guard requestGeneration == generation else { throw CancellationError() }
+            return image
+        }
+        let flight = Flight(task: Task { [self] in
+            try Task.checkCancellation()
+            let bytes = try await data(for: key, load: load)
+            try Task.checkCancellation()
+            return await Task.detached(priority: .userInitiated) {
+                ImageProcessor.thumbnail(from: bytes, maxPixelSize: 640)
+            }.value
+        })
+        imageInFlight[key] = flight
+        defer {
+            if imageInFlight[key]?.id == flight.id { imageInFlight[key] = nil }
+        }
+        let image = try await flight.task.value
+        guard requestGeneration == generation else { throw CancellationError() }
+        if let image, let bitmap = image.cgImage {
+            images.setObject(image, forKey: key as NSString, cost: bitmap.bytesPerRow * bitmap.height)
+        }
+        return image
     }
 
     func data(for series: Series, client: ServerClient) async throws -> Data {
-        let key = series.id
-        if let cached = memory.object(forKey: key as NSString) {
-            return cached as Data
-        }
+        try await data(for: series.id) { try await client.posterData(for: series) }
+    }
 
+    func data(for key: String, load: @escaping @Sendable () async throws -> Data) async throws -> Data {
+        if let cached = memory.object(forKey: key as NSString) { return cached as Data }
         let fileURL = fileURL(for: key)
         if let data = try? Data(contentsOf: fileURL), !data.isEmpty {
             memory.setObject(data as NSData, forKey: key as NSString, cost: data.count)
             return data
         }
-
-        if let task = inFlight[key] {
-            return try await task.value
-        }
-
         let requestGeneration = generation
-        let task = Task { try await client.posterData(for: series) }
-        inFlight[key] = task
-        do {
-            let data = try await task.value
-            inFlight[key] = nil
+        if let flight = inFlight[key] {
+            let data = try await flight.task.value
             guard requestGeneration == generation else { throw CancellationError() }
-            memory.setObject(data as NSData, forKey: key as NSString, cost: data.count)
-            try? data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            scheduleWidgetReload()
             return data
-        } catch {
-            inFlight[key] = nil
-            throw error
         }
+        let flight = Flight(task: Task { try await load() })
+        inFlight[key] = flight
+        defer {
+            // A cancelled request may finish after refresh has started its
+            // replacement. It must not remove that replacement's shared task.
+            if inFlight[key]?.id == flight.id { inFlight[key] = nil }
+        }
+        let data = try await flight.task.value
+        guard requestGeneration == generation else { throw CancellationError() }
+        memory.setObject(data as NSData, forKey: key as NSString, cost: data.count)
+        try? data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        scheduleWidgetReload()
+        return data
     }
 
     func removeAll() {
         generation &+= 1
-        for task in inFlight.values { task.cancel() }
+        for flight in inFlight.values { flight.task.cancel() }
+        for flight in imageInFlight.values { flight.task.cancel() }
         inFlight.removeAll()
+        imageInFlight.removeAll()
         widgetReloadTask?.cancel()
         widgetReloadTask = nil
         memory.removeAllObjects()
+        images.removeAllObjects()
         try? FileManager.default.removeItem(at: directory)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
@@ -84,7 +135,5 @@ actor PosterCache {
         }
     }
 
-    private func finishWidgetReload() {
-        widgetReloadTask = nil
-    }
+    private func finishWidgetReload() { widgetReloadTask = nil }
 }

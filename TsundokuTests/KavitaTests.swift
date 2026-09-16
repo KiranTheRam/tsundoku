@@ -534,6 +534,30 @@ final class KavitaTests: XCTestCase {
         XCTAssertEqual(SeriesBookOrdering.inProgressBook(in: [firstSection, other])?.key, firstSection.key)
     }
 
+    func testCompleteKavitaSeriesUsesOneFullResponseBeyondTwoHundredBooks() async throws {
+        let chapters = (1...205).map { index in
+            "{\"id\":\(index),\"range\":\"\(index)\",\"minNumber\":\(index),\"sortOrder\":\(index),\"pages\":10,\"isSpecial\":false,\"pagesRead\":0,\"volumeId\":1,\"format\":3}"
+        }.joined(separator: ",")
+        KavitaMockURLProtocol.handler = { request in
+            switch request.url?.path {
+            case "/api/Series/9":
+                return KavitaMockURLProtocol.response(request, body: #"{"id":9,"libraryId":2,"name":"Long series","pages":2050,"pagesRead":0,"format":3}"#)
+            case "/api/Series/series-detail":
+                return KavitaMockURLProtocol.response(request, body: "{\"chapters\":[\(chapters)],\"unreadCount\":205,\"totalCount\":205}")
+            case "/api/Library/libraries":
+                return KavitaMockURLProtocol.response(request, body: #"[{"id":2,"name":"Manga","type":0}]"#)
+            default:
+                return KavitaMockURLProtocol.response(request, status: 404, body: "{}")
+            }
+        }
+        let backend = makeClient()
+        let client = ServerClient(kavita: backend, profile: await backend.profile)
+        let books = try await client.allBooks(seriesID: "9")
+        XCTAssertEqual(books.count, 205)
+        XCTAssertEqual(books.last?.key.remoteID, "205")
+        XCTAssertEqual(KavitaMockURLProtocol.requests.filter { $0.url?.path == "/api/Series/series-detail" }.count, 1)
+    }
+
     private func makeClient() -> KavitaClient {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [KavitaMockURLProtocol.self]

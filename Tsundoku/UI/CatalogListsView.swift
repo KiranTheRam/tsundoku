@@ -67,7 +67,7 @@ struct CollectionsCatalogView: View {
             return
         }
         do {
-            let fetched = try await client.collections(libraryID: libraryID).content
+            let fetched = try await client.allCollections(libraryID: libraryID)
             guard activeLoadID == loadID, loadSource == source else { return }
             values = fetched
             errorMessage = nil
@@ -94,6 +94,7 @@ private struct CollectionDetailView: View {
     let collection: CatalogCollection
     let serverID: ServerID?
     @State private var series: [Series] = []
+    @State private var activeLoadID: UUID?
     @State private var errorMessage: String?
     @State private var hasLoaded = false
 
@@ -116,17 +117,19 @@ private struct CollectionDetailView: View {
     }
 
     private func load() async {
+        let loadID = UUID()
+        activeLoadID = loadID
         guard let serverID, let client = appState.client(for: serverID) else { return }
         do {
-            let fetched = try await client.collectionSeries(collectionID: collection.id).content
-            guard appState.activeProfile?.id == serverID else { return }
+            let fetched = try await client.allCollectionSeries(collectionID: collection.id)
+            guard activeLoadID == loadID, !Task.isCancelled, appState.activeProfile?.id == serverID else { return }
             series = fetched
             errorMessage = nil
             hasLoaded = true
         } catch is CancellationError {
             return
         } catch {
-            guard appState.activeProfile?.id == serverID else { return }
+            guard activeLoadID == loadID, !Task.isCancelled, appState.activeProfile?.id == serverID else { return }
             errorMessage = error.localizedDescription
         }
     }
@@ -203,7 +206,7 @@ struct ReadListsCatalogView: View {
             return
         }
         do {
-            let fetched = try await client.readLists(libraryID: libraryID).content
+            let fetched = try await client.allReadLists(libraryID: libraryID)
             guard activeLoadID == loadID, loadSource == source else { return }
             values = fetched
             errorMessage = nil
@@ -230,11 +233,20 @@ private struct ReadListDetailView: View {
     let readList: CatalogReadingList
     let serverID: ServerID?
     @State private var books: [Book] = []
+    @State private var hasLoaded = false
+    @State private var isLoading = false
+    @State private var activeLoadID: UUID?
     @State private var errorMessage: String?
 
     var body: some View {
         List {
-            if let errorMessage, books.isEmpty {
+            if books.isEmpty && isLoading {
+                CatalogRowSkeleton().listRowSeparator(.hidden).themedListRow()
+            } else if books.isEmpty && hasLoaded && errorMessage == nil {
+                ContentUnavailableView("No books", systemImage: "books.vertical", description: Text("This reading list is empty."))
+                    .themedListRow()
+            }
+            if let errorMessage, books.isEmpty, !isLoading {
                 LoadFailureView(title: "Couldn't load the readlist", message: errorMessage) {
                     Task { await reloadBooks() }
                 }
@@ -264,22 +276,29 @@ private struct ReadListDetailView: View {
         .themedScrollContent()
         .navigationTitle(readList.name)
         .task(id: loadTaskID) { await reloadBooks() }
+        .refreshable { await reloadBooks() }
         .onChange(of: appState.readerDismissalRevision) {
             Task { await reloadBooks() }
         }
     }
 
     private func reloadBooks() async {
+        let loadID = UUID()
+        activeLoadID = loadID
+        isLoading = true
+        errorMessage = nil
+        defer { if activeLoadID == loadID { isLoading = false } }
         guard let serverID, let client = appState.client(for: serverID) else { return }
         do {
-            let fetched = try await client.readListBooks(readListID: readList.id).content
-            guard appState.activeProfile?.id == serverID else { return }
+            let fetched = try await client.allReadListBooks(readListID: readList.id)
+            guard activeLoadID == loadID, !Task.isCancelled, appState.activeProfile?.id == serverID else { return }
             books = fetched
+            hasLoaded = true
             errorMessage = nil
         } catch is CancellationError {
             return
         } catch {
-            guard appState.activeProfile?.id == serverID else { return }
+            guard activeLoadID == loadID, !Task.isCancelled, appState.activeProfile?.id == serverID else { return }
             errorMessage = error.localizedDescription
         }
     }

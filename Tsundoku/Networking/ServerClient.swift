@@ -151,6 +151,47 @@ struct ServerClient: Sendable {
         }
     }
 
+    /// Kavita already returns the complete series/readlist in one response;
+    /// avoid fetching and decoding that same response once per local slice.
+    func allBooks(seriesID: String) async throws -> [Book] {
+        if case .kavita(let client) = backend {
+            return try await client.books(seriesID: seriesID, pageSize: Int.max).content
+        }
+        return try await CatalogPagination.loadAll { page in
+            try await books(seriesID: seriesID, page: page)
+        }
+    }
+
+    func allCollections(libraryID: String?) async throws -> [CatalogCollection] {
+        if case .kavita(let client) = backend {
+            return try await client.collections(pageSize: Int.max).content
+        }
+        return try await CatalogPagination.loadAll { page in
+            try await collections(page: page, libraryID: libraryID)
+        }
+    }
+
+    func allCollectionSeries(collectionID: String) async throws -> [Series] {
+        try await CatalogPagination.loadAll { page in
+            try await collectionSeries(collectionID: collectionID, page: page)
+        }
+    }
+
+    func allReadLists(libraryID: String?) async throws -> [CatalogReadingList] {
+        try await CatalogPagination.loadAll { page in
+            try await readLists(page: page, libraryID: libraryID)
+        }
+    }
+
+    func allReadListBooks(readListID: String) async throws -> [Book] {
+        if case .kavita(let client) = backend {
+            return try await client.readListBooks(readListID: readListID, pageSize: Int.max).content
+        }
+        return try await CatalogPagination.loadAll { page in
+            try await readListBooks(readListID: readListID, page: page)
+        }
+    }
+
     func book(id: String) async throws -> Book {
         switch backend {
         case .komga(let client): try await client.book(id: id)
@@ -297,5 +338,27 @@ struct ServerClient: Sendable {
 
     private func validateServerOwnership(_ serverID: ServerID) throws {
         guard serverID == profile.id else { throw ServerClientError.mismatchedServer }
+    }
+}
+
+/// Follow provider pagination without silently truncating a catalog or looping
+/// forever when a server repeats a page or returns an empty non-final page.
+enum CatalogPagination {
+    static func loadAll<Element: Sendable>(
+        load: (Int) async throws -> PageResult<Element>
+    ) async throws -> [Element] {
+        var values: [Element] = []
+        var page = 0
+        while true {
+            try Task.checkCancellation()
+            let result = try await load(page)
+            try Task.checkCancellation()
+            guard result.page == page, result.isLast || !result.content.isEmpty else {
+                throw ServerClientError.unsupported("The server returned inconsistent catalog pages. Please refresh and try again.")
+            }
+            values.append(contentsOf: result.content)
+            if result.isLast { return values }
+            page += 1
+        }
     }
 }

@@ -58,6 +58,7 @@ actor PageLoader {
     private let transfer = PageTransferSession()
     private var inFlight: [String: Flight] = [:]
     private var imageInFlight: [String: ImageFlight] = [:]
+    private var memoryGeneration = 0
 
     init() {
         memory.totalCostLimit = PageMemoryCachePolicy.compressedByteLimit
@@ -140,6 +141,7 @@ actor PageLoader {
             progress(1)
             return cached
         }
+        let requestGeneration = memoryGeneration
         let bytes = try await data(
             for: book,
             zeroBasedPage: segment.pageIndex,
@@ -170,7 +172,7 @@ actor PageLoader {
         if imageInFlight[imageID]?.id == flightID {
             imageInFlight[imageID] = nil
         }
-        if let image, let cgImage = image.cgImage {
+        if requestGeneration == memoryGeneration, let image, let cgImage = image.cgImage {
             images.setObject(
                 image,
                 forKey: imageID as NSString,
@@ -181,6 +183,7 @@ actor PageLoader {
     }
 
     func purgeMemory() {
+        memoryGeneration &+= 1
         memory.removeAllObjects()
         images.removeAllObjects()
     }
@@ -193,6 +196,7 @@ actor PageLoader {
         resourceID: String,
         broadcaster: PageProgressBroadcaster
     ) async throws -> Data {
+        let requestGeneration = memoryGeneration
         var request = try await client.pageRequest(book: book, zeroBasedPage: zeroBasedPage)
         request.timeoutInterval = priority.requestTimeout
         var attempt = 1
@@ -205,7 +209,9 @@ actor PageLoader {
                 )
                 let disk = cacheURL(for: resourceID)
                 try? data.write(to: disk, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-                memory.setObject(data as NSData, forKey: resourceID as NSString, cost: data.count)
+                if requestGeneration == memoryGeneration {
+                    memory.setObject(data as NSData, forKey: resourceID as NSString, cost: data.count)
+                }
                 broadcaster.report(1)
                 return data
             } catch {

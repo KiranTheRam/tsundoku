@@ -1825,12 +1825,14 @@ actor EPUBResourceCache {
     private var values: [Key: Data] = [:]
     private var recency: [Key] = []
     private var bytes = 0
+    private var generation = 0
     private let byteLimit: Int
     private var inFlight: [Key: Task<Data, Error>] = [:]
 
     init(byteLimit: Int = 48 * 1_024 * 1_024) { self.byteLimit = max(0, byteLimit) }
 
     func removeAll() {
+        generation &+= 1
         values.removeAll()
         recency.removeAll()
         bytes = 0
@@ -1843,11 +1845,12 @@ actor EPUBResourceCache {
             return value
         }
         if let task = inFlight[key] { return try await task.value }
+        let requestGeneration = generation
         let task = Task.detached(priority: .userInitiated, operation: load)
         inFlight[key] = task
         defer { inFlight[key] = nil }
         let value = try await task.value
-        if value.count <= byteLimit {
+        if requestGeneration == generation, value.count <= byteLimit {
             while bytes + value.count > byteLimit || recency.count >= 128 {
                 guard let oldest = recency.first else { break }
                 recency.removeFirst()

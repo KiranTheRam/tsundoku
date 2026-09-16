@@ -3,44 +3,48 @@ import Foundation
 import Observation
 import SwiftData
 
-enum DownloadTaskKind: String, Codable, Sendable {
+enum DownloadTaskKind: String, Codable, Hashable, Sendable {
     case imagePage
     case epubSpine
     case epubResource
 }
 
-struct DownloadTaskDescriptor: Codable, Sendable {
+struct DownloadTaskDescriptor: Codable, Hashable, Sendable {
     let serverID: ServerID
     let bookID: String
     let page: Int
     let kind: DownloadTaskKind
     let resourceURL: String?
+    let contentRevision: String?
 
-    init(serverID: ServerID, bookID: String, page: Int) {
+    init(serverID: ServerID, bookID: String, page: Int, contentRevision: String? = nil) {
         self.serverID = serverID
+        self.contentRevision = contentRevision
         self.bookID = bookID
         self.page = page
         kind = .imagePage
         resourceURL = nil
     }
 
-    init(serverID: ServerID, bookID: String, spine: Int) {
+    init(serverID: ServerID, bookID: String, spine: Int, contentRevision: String? = nil) {
         self.serverID = serverID
+        self.contentRevision = contentRevision
         self.bookID = bookID
         page = spine
         kind = .epubSpine
         resourceURL = nil
     }
 
-    init(serverID: ServerID, bookID: String, resourceURL: String) {
+    init(serverID: ServerID, bookID: String, resourceURL: String, contentRevision: String? = nil) {
         self.serverID = serverID
+        self.contentRevision = contentRevision
         self.bookID = bookID
         page = -1
         kind = .epubResource
         self.resourceURL = resourceURL
     }
 
-    private enum CodingKeys: String, CodingKey { case serverID, bookID, page, kind, resourceURL }
+    private enum CodingKeys: String, CodingKey { case serverID, bookID, page, kind, resourceURL, contentRevision }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -49,6 +53,18 @@ struct DownloadTaskDescriptor: Codable, Sendable {
         page = try values.decodeIfPresent(Int.self, forKey: .page) ?? -1
         kind = try values.decodeIfPresent(DownloadTaskKind.self, forKey: .kind) ?? .imagePage
         resourceURL = try values.decodeIfPresent(String.self, forKey: .resourceURL)
+        contentRevision = try values.decodeIfPresent(String.self, forKey: .contentRevision)
+    }
+
+    func isSameResource(as other: Self) -> Bool {
+        serverID == other.serverID && bookID == other.bookID && page == other.page
+            && kind == other.kind && resourceURL == other.resourceURL
+            && (contentRevision == nil || other.contentRevision == nil || contentRevision == other.contentRevision)
+    }
+
+    static func decode(_ description: String?) -> Self? {
+        guard let description, let data = Data(base64Encoded: description) else { return nil }
+        return try? JSONDecoder().decode(Self.self, from: data)
     }
 
     func belongs(to book: BookKey) -> Bool {
@@ -186,10 +202,10 @@ final class BackgroundDownloadCoordinator: NSObject, URLSessionDownloadDelegate,
     /// app needs it or iOS invokes the URL-session background task.
     func reconnect() { _ = session }
 
-    func enqueue(_ request: URLRequest, descriptor: DownloadTaskDescriptor) {
+    func enqueue(_ request: URLRequest, descriptor: DownloadTaskDescriptor, startImmediately: Bool = true) {
         let task = session.downloadTask(with: request)
         task.taskDescription = (try? JSONEncoder().encode(descriptor).base64EncodedString())
-        task.resume()
+        if startImmediately { task.resume() }
     }
 
     func tasks() async -> [URLSessionTask] { await session.allTasks }
@@ -232,6 +248,7 @@ final class BackgroundDownloadCoordinator: NSObject, URLSessionDownloadDelegate,
         guard let descriptor = descriptor(from: downloadTask) else { return }
         let temporary = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         do {
+            try DownloadResponsePolicy.validate(downloadTask.response)
             try FileManager.default.moveItem(at: location, to: temporary)
             dispatch(.finished(descriptor, temporary))
         } catch {
@@ -240,7 +257,8 @@ final class BackgroundDownloadCoordinator: NSObject, URLSessionDownloadDelegate,
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let error, let descriptor = descriptor(from: task) else { return }
+        guard let error, (error as? URLError)?.code != .cancelled,
+              let descriptor = descriptor(from: task) else { return }
         dispatch(.failed(descriptor, error.localizedDescription))
     }
 
@@ -278,8 +296,7 @@ final class BackgroundDownloadCoordinator: NSObject, URLSessionDownloadDelegate,
     }
 
     private func descriptor(from task: URLSessionTask) -> DownloadTaskDescriptor? {
-        guard let description = task.taskDescription, let data = Data(base64Encoded: description) else { return nil }
-        return try? JSONDecoder().decode(DownloadTaskDescriptor.self, from: data)
+        DownloadTaskDescriptor.decode(task.taskDescription)
     }
 }
 
@@ -287,6 +304,8 @@ final class BackgroundDownloadCoordinator: NSObject, URLSessionDownloadDelegate,
 final class DownloadManager {
     private let container: ModelContainer
     private let coordinator: BackgroundDownloadCoordinator
+    @ObservationIgnored private var startingBooks: Set<String> = []
+    @ObservationIgnored private var enqueueingEPUBBooks: Set<String> = []
     @ObservationIgnored private var clients: [String: ServerClient] = [:]
     @ObservationIgnored private var pendingActivitySnapshots: [DownloadActivitySnapshot]?
     @ObservationIgnored private var liveActivityUpdateTask: Task<Void, Never>?
@@ -332,6 +351,8 @@ final class DownloadManager {
         seriesTags: [String] = [],
         client: ServerClient
     ) async throws {
+        guard startingBooks.insert(book.id).inserted else { return }
+        defer { startingBooks.remove(book.id) }
         if book.contentKind == .epub {
             try await startEPUB(
                 book: book,
@@ -410,12 +431,19 @@ final class DownloadManager {
         record.state = !pages.isEmpty && completedPages == pages.count ? .complete : .downloading
         try context.save()
 
+        let activeTasks = await coordinator.tasks()
+        let activeDescriptors = activeTasks.filter { $0.state != .canceling && $0.state != .completed }
+            .compactMap { DownloadTaskDescriptor.decode($0.taskDescription) }
         for index in pages.indices {
             let pageKey = PageKey(book: book.key, index: index)
             guard !FileManager.default.fileExists(atPath: DownloadPaths.page(pageKey).path) else { continue }
+            let descriptor = DownloadTaskDescriptor(serverID: book.key.serverID, bookID: book.key.remoteID, page: index, contentRevision: book.contentRevision)
+            if activeDescriptors.contains(where: { $0.isSameResource(as: descriptor) }) { continue }
             let request = try await client.pageRequest(book: book, zeroBasedPage: index)
-            coordinator.enqueue(request, descriptor: DownloadTaskDescriptor(serverID: book.key.serverID, bookID: book.key.remoteID, page: index))
+            guard downloadRecordMatches(descriptor) else { return }
+            coordinator.enqueue(request, descriptor: descriptor, startImmediately: record.state != .paused)
         }
+        if record.state == .downloading { await coordinator.resume(book: book.key) }
         refreshCount()
     }
 
@@ -484,6 +512,9 @@ final class DownloadManager {
         try EPUBOfflinePackage.saveManifest(manifest, for: book.key)
         try context.save()
         await enqueueMissingEPUBTasks(book: book, manifest: manifest, client: client)
+        if let current = EPUBOfflinePackage.loadManifest(for: book.key) {
+            updateEPUBRecord(key: book.key, manifest: current, error: nil)
+        }
         refreshCount()
     }
 
@@ -529,7 +560,14 @@ final class DownloadManager {
         try? container.mainContext.save()
         guard let serverID = ServerID(string: record.serverID) else { return }
         let key = BookKey(serverID: serverID, remoteID: record.bookID)
-        Task { await coordinator.resume(book: key) }
+        Task {
+            await coordinator.resume(book: key)
+            if record.contentKind == .epub,
+               let client = clients[record.serverID], let book = record.book,
+               let manifest = EPUBOfflinePackage.loadManifest(for: key) {
+                await enqueueMissingEPUBTasks(book: book, manifest: manifest, client: client)
+            }
+        }
         refreshCount()
     }
 
@@ -546,10 +584,10 @@ final class DownloadManager {
         }
     }
 
-    private func handle(_ event: BackgroundDownloadEvent) {
+    func handle(_ event: BackgroundDownloadEvent) {
         switch event {
         case .finished(let descriptor, let temporaryURL):
-            guard downloadRecordExists(for: descriptor) else {
+            guard downloadRecordMatches(descriptor) else {
                 try? FileManager.default.removeItem(at: temporaryURL)
                 return
             }
@@ -562,14 +600,16 @@ final class DownloadManager {
                 finishEPUBResource(descriptor: descriptor, temporaryURL: temporaryURL)
             }
         case .failed(let descriptor, let message):
+            guard downloadRecordMatches(descriptor) else { return }
             updateRecord(descriptor: descriptor, error: message)
         }
     }
 
-    private func downloadRecordExists(for descriptor: DownloadTaskDescriptor) -> Bool {
-        let id = BookKey(serverID: descriptor.serverID, remoteID: descriptor.bookID).id
-        let descriptor = FetchDescriptor<DownloadRecord>(predicate: #Predicate { $0.id == id })
-        return (try? container.mainContext.fetchCount(descriptor)) ?? 0 > 0
+    private func downloadRecordMatches(_ task: DownloadTaskDescriptor) -> Bool {
+        let id = BookKey(serverID: task.serverID, remoteID: task.bookID).id
+        let fetch = FetchDescriptor<DownloadRecord>(predicate: #Predicate { $0.id == id })
+        guard let record = try? container.mainContext.fetch(fetch).first else { return false }
+        return DownloadCompletionPolicy.matches(taskRevision: task.contentRevision, packageRevision: record.fileHash)
     }
 
     private func finishImagePage(descriptor: DownloadTaskDescriptor, temporaryURL: URL) {
@@ -629,9 +669,10 @@ final class DownloadManager {
                     do {
                         guard let book = cachedBook(key: key) else { continue }
                         let request = try await client.epubResourceRequest(book: book, reference: remoteValue)
+                        guard canEnqueueEPUB(book: book) else { return }
                         coordinator.enqueue(
                             request,
-                            descriptor: DownloadTaskDescriptor(serverID: key.serverID, bookID: key.remoteID, resourceURL: remoteValue)
+                            descriptor: DownloadTaskDescriptor(serverID: key.serverID, bookID: key.remoteID, resourceURL: remoteValue, contentRevision: book.contentRevision)
                         )
                     } catch {
                         if let current = EPUBOfflinePackage.loadManifest(for: key) {
@@ -685,27 +726,40 @@ final class DownloadManager {
     }
 
     private func enqueueMissingEPUBTasks(book: Book, manifest: EPUBPackageManifest, client: ServerClient) async {
-        let activeDescriptions = Set((await coordinator.tasks()).compactMap(\.taskDescription))
+        guard enqueueingEPUBBooks.insert(book.id).inserted else { return }
+        defer { enqueueingEPUBBooks.remove(book.id) }
+        let activeTasks = await coordinator.tasks()
+        let activeDescriptors = activeTasks.filter { $0.state != .canceling && $0.state != .completed }
+            .compactMap { DownloadTaskDescriptor.decode($0.taskDescription) }
         for index in 0..<manifest.spineCount where !manifest.completedSpineIndexes.contains(index) {
-            let descriptor = DownloadTaskDescriptor(serverID: book.key.serverID, bookID: book.key.remoteID, spine: index)
-            let encoded = try? JSONEncoder().encode(descriptor).base64EncodedString()
-            if let encoded, activeDescriptions.contains(encoded) { continue }
+            let descriptor = DownloadTaskDescriptor(serverID: book.key.serverID, bookID: book.key.remoteID, spine: index, contentRevision: book.contentRevision)
+            if activeDescriptors.contains(where: { $0.isSameResource(as: descriptor) }) { continue }
             if let request = try? await client.epubPageRequest(book: book, index: index) {
+                guard canEnqueueEPUB(book: book) else { return }
                 coordinator.enqueue(request, descriptor: descriptor)
             }
         }
         for remoteValue in manifest.resourceFiles.keys where !manifest.completedResourceURLs.contains(remoteValue) {
-            let descriptor = DownloadTaskDescriptor(serverID: book.key.serverID, bookID: book.key.remoteID, resourceURL: remoteValue)
-            let encoded = try? JSONEncoder().encode(descriptor).base64EncodedString()
-            if let encoded, activeDescriptions.contains(encoded) { continue }
+            let descriptor = DownloadTaskDescriptor(serverID: book.key.serverID, bookID: book.key.remoteID, resourceURL: remoteValue, contentRevision: book.contentRevision)
+            if activeDescriptors.contains(where: { $0.isSameResource(as: descriptor) }) { continue }
             if let request = try? await client.epubResourceRequest(book: book, reference: remoteValue) {
+                guard canEnqueueEPUB(book: book) else { return }
                 coordinator.enqueue(request, descriptor: descriptor)
             }
         }
     }
 
+    private func canEnqueueEPUB(book: Book) -> Bool {
+        let id = book.id
+        let fetch = FetchDescriptor<DownloadRecord>(predicate: #Predicate { $0.id == id })
+        guard let record = try? container.mainContext.fetch(fetch).first else { return false }
+        return record.fileHash == book.contentRevision && record.state == .downloading
+    }
+
     private func cachedBook(key: BookKey) -> Book? {
         let id = key.id
+        let download = FetchDescriptor<DownloadRecord>(predicate: #Predicate { $0.id == id })
+        if let book = (try? container.mainContext.fetch(download).first)?.book { return book }
         let descriptor = FetchDescriptor<CachedBookRecord>(predicate: #Predicate { $0.id == id })
         guard let record = try? container.mainContext.fetch(descriptor).first else { return nil }
         return try? JSONDecoder().decode(Book.self, from: record.payload)
@@ -728,7 +782,7 @@ final class DownloadManager {
         } else if record.lastError != nil {
             record.state = .failed
         } else {
-            record.state = .downloading
+            record.state = DownloadCompletionPolicy.incompleteState(current: record.state)
         }
         if !wasComplete && record.state == .complete { completedDownloadEventCount &+= 1 }
         record.updatedAt = .now
@@ -755,7 +809,7 @@ final class DownloadManager {
             } else if record.lastError != nil {
                 record.state = .failed
             } else {
-                record.state = .downloading
+                record.state = DownloadCompletionPolicy.incompleteState(current: record.state)
             }
             if !wasComplete && record.state == .complete { completedDownloadEventCount &+= 1 }
         }
@@ -794,7 +848,7 @@ final class DownloadManager {
         } else if record.lastError != nil {
             record.state = .failed
         } else {
-            record.state = .downloading
+            record.state = DownloadCompletionPolicy.incompleteState(current: record.state)
         }
         if !wasComplete && record.state == .complete { completedDownloadEventCount &+= 1 }
         record.updatedAt = .now
@@ -830,5 +884,29 @@ private extension NSLock {
     func withLock<T>(_ action: () -> T) -> T {
         lock(); defer { unlock() }
         return action()
+    }
+}
+
+enum DownloadResponsePolicy {
+    static func validate(_ response: URLResponse?) throws {
+        guard let response = response as? HTTPURLResponse else {
+            throw ServerClientError.unsupported("The download server returned an invalid response.")
+        }
+        guard (200..<300).contains(response.statusCode) else {
+            throw ServerClientError.unsupported(
+                "Download failed (\(response.statusCode)): \(HTTPURLResponse.localizedString(forStatusCode: response.statusCode))"
+            )
+        }
+    }
+}
+
+enum DownloadCompletionPolicy {
+    static func incompleteState(current: DownloadState) -> DownloadState {
+        current == .paused ? .paused : .downloading
+    }
+
+    static func matches(taskRevision: String?, packageRevision: String) -> Bool {
+        // Tasks created before revision tagging remain resumable after update.
+        taskRevision == nil || taskRevision == packageRevision
     }
 }
