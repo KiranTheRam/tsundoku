@@ -213,9 +213,7 @@ struct SeriesDetailView: View {
         let seriesKey = series.key
         guard let client = matchingClient else { return }
         do {
-            async let refreshed = client.series(id: seriesKey.remoteID)
-            async let page = client.allBooks(seriesID: seriesKey.remoteID)
-            let (refreshedSeries, refreshedPage) = try await (refreshed, page)
+            let (refreshedSeries, refreshedPage) = try await client.seriesDetails(id: seriesKey.remoteID)
             guard activeLoadID == loadID,
                   !Task.isCancelled,
                   appState.client(for: seriesKey.serverID) != nil else {

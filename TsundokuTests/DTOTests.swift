@@ -38,6 +38,34 @@ final class DTOTests: XCTestCase {
         XCTAssertEqual(readlist.last?.remoteContext.sequence, .readingList(readingListID: "list"))
     }
 
+    func testKomgaCombinedDetailsStillLoadsEveryBookPage() async throws {
+        KomgaMockURLProtocol.handler = { request in
+            if request.url?.path == "/api/v1/series/s1" {
+                return KomgaMockURLProtocol.response(request, body: #"{"id":"s1","libraryId":"lib","name":"Series","metadata":{"title":"Series","summary":"Summary","status":"ONGOING","readingDirection":"RIGHT_TO_LEFT","genres":[],"tags":[],"links":[]},"booksCount":201,"booksReadCount":0,"booksInProgressCount":0}"#)
+            }
+            let page = Int(request.url?.queryValue(named: "page") ?? "0") ?? 0
+            let books = (page * 200..<min(201, (page + 1) * 200)).map { index in
+                ["id": "b\(index)", "seriesId": "s1", "seriesTitle": "Series", "name": "Book",
+                 "fileHash": "hash", "sizeBytes": 123,
+                 "metadata": ["title": "Book", "number": "\(index)", "numberSort": index],
+                 "media": ["mediaType": "application/zip", "pagesCount": 12, "status": "READY"]] as [String: Any]
+            }
+            let payload: [String: Any] = ["content": books, "number": page, "totalPages": 2,
+                                          "totalElements": 201, "last": page == 1]
+            return KomgaMockURLProtocol.response(request, body: String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self))
+        }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [KomgaMockURLProtocol.self]
+        let profile = ServerProfile(id: ServerID(), name: "Komga", baseURL: URL(string: "https://komga.example.com")!,
+                                    userID: "reader", username: "reader", isActive: true)
+        let client = ServerClient(komga: KomgaClient(profile: profile, apiKey: "test",
+                                                    session: URLSession(configuration: configuration)), profile: profile)
+        let value = try await client.seriesDetails(id: "s1")
+        XCTAssertEqual(value.series.summary, "Summary")
+        XCTAssertEqual(value.books.count, 201)
+        XCTAssertEqual(value.books.last?.key.remoteID, "b200")
+    }
+
     func testKomgaServerMessagesRedactAPIKeys() {
         XCTAssertEqual(
             KomgaClient.redact("Rejected secret-key", secret: "secret-key"),

@@ -558,6 +558,100 @@ final class KavitaTests: XCTestCase {
         XCTAssertEqual(KavitaMockURLProtocol.requests.filter { $0.url?.path == "/api/Series/series-detail" }.count, 1)
     }
 
+    func testSeriesDetailsSharesResponsesAndReloadsProgress() async throws {
+        func installHandler(rawPage: Int) {
+            KavitaMockURLProtocol.handler = { request in
+                switch request.url?.path {
+                case "/api/Series/9":
+                    return KavitaMockURLProtocol.response(request, body: #"{"id":9,"libraryId":2,"name":"Long series","pages":2050,"pagesRead":1}"#)
+                case "/api/Series/metadata":
+                    return KavitaMockURLProtocol.response(request, body: #"{"summary":"Full metadata","publicationStatus":2,"genres":[{"title":"Fantasy"}]}"#)
+                case "/api/Series/series-detail":
+                    let chapters = (1...205).reversed().map { index in
+                        "{\"id\":\(index),\"range\":\"\(index)\",\"minNumber\":\(index),\"sortOrder\":\(index),\"pages\":10,\"isSpecial\":false,\"pagesRead\":\(rawPage),\"volumeId\":1,\"format\":3}"
+                    }.joined(separator: ",")
+                    return KavitaMockURLProtocol.response(request, body: "{\"chapters\":[\(chapters)],\"unreadCount\":205,\"totalCount\":205}")
+                case "/api/Library/libraries":
+                    return KavitaMockURLProtocol.response(request, body: #"[{"id":2,"name":"Manga","type":0}]"#)
+                default:
+                    return KavitaMockURLProtocol.response(request, status: 404, body: "{}")
+                }
+            }
+        }
+        installHandler(rawPage: 3)
+        let backend = makeClient()
+        let client = ServerClient(kavita: backend, profile: await backend.profile)
+        let first = try await client.seriesDetails(id: "9")
+        XCTAssertEqual(first.series.summary, "Full metadata")
+        XCTAssertEqual(first.series.genres, ["Fantasy"])
+        XCTAssertEqual(first.series.booksCount, 205)
+        XCTAssertEqual(first.books.count, 205)
+        XCTAssertEqual(first.books.first?.key.remoteID, "1")
+        XCTAssertEqual(first.books.last?.key.remoteID, "205")
+        XCTAssertEqual(first.books.first?.readPage, 4)
+        XCTAssertEqual(first.books.first?.contentKind, .epub)
+        XCTAssertEqual(first.books.first?.remoteContext.readingDirection, "RIGHT_TO_LEFT")
+        for path in ["/api/Series/9", "/api/Series/metadata", "/api/Series/series-detail", "/api/Library/libraries"] {
+            XCTAssertEqual(KavitaMockURLProtocol.requests.filter { $0.url?.path == path }.count, 1)
+        }
+        installHandler(rawPage: 6)
+        let second = try await client.seriesDetails(id: "9")
+        XCTAssertEqual(second.books.first?.readPage, 7)
+        XCTAssertEqual(KavitaMockURLProtocol.requests.filter { $0.url?.path == "/api/Series/series-detail" }.count, 2)
+    }
+
+    func testSeriesDetailsPropagatesFailureAndCanRetry() async throws {
+        KavitaMockURLProtocol.handler = { request in
+            KavitaMockURLProtocol.response(request, status: 403, body: "{}")
+        }
+        let client = makeClient()
+        do {
+            _ = try await client.seriesDetails(id: "9")
+            XCTFail("Expected failed detail load")
+        } catch let error as KavitaClientError {
+            XCTAssertEqual(error, .forbidden)
+        }
+        // No failed-response cache may poison a subsequent request.
+        KavitaMockURLProtocol.handler = { request in
+            switch request.url?.path {
+            case "/api/Series/9": return KavitaMockURLProtocol.response(request, body: #"{"id":9,"libraryId":2,"pages":0,"pagesRead":0}"#)
+            case "/api/Series/metadata": return KavitaMockURLProtocol.response(request, body: #"{"publicationStatus":0}"#)
+            case "/api/Series/series-detail": return KavitaMockURLProtocol.response(request, body: #"{"chapters":[],"unreadCount":0,"totalCount":0}"#)
+            default: return KavitaMockURLProtocol.response(request, body: "[]")
+            }
+        }
+        let value = try await client.seriesDetails(id: "9")
+        XCTAssertTrue(value.books.isEmpty)
+        XCTAssertEqual(value.series.booksCount, 0)
+    }
+
+    func testReusedDateFormattersPreserveWireDateCompatibility() throws {
+        let decoder = JSONDecoder.kavita
+        let samples = ["2026-09-16T12:34:56Z", "2026-09-16T12:34:56.1234567Z",
+                       "2026-09-16T08:34:56-04:00", "2026-09-16T12:34:56.1234567",
+                       "2026-09-16T12:34:56", "0001-01-01T00:00:00"]
+        for _ in 0..<3 {
+            for value in samples {
+                let decoded = try decoder.decode(Date.self, from: JSONEncoder().encode(value))
+                let expected: Date?
+                if let iso = APIWireDateParser.iso8601(value) {
+                    expected = iso
+                } else {
+                    expected = ["yyyy-MM-dd'T'HH:mm:ss.SSSSSSS", "yyyy-MM-dd'T'HH:mm:ss"].compactMap { format in
+                        let formatter = DateFormatter()
+                        formatter.locale = Locale(identifier: "en_US_POSIX")
+                        formatter.calendar = Calendar(identifier: .gregorian)
+                        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+                        formatter.dateFormat = format
+                        return formatter.date(from: value)
+                    }.first
+                }
+                XCTAssertEqual(decoded, expected, value)
+            }
+        }
+        XCTAssertThrowsError(try decoder.decode(Date.self, from: Data(#""invalid-date""#.utf8)))
+    }
+
     private func makeClient() -> KavitaClient {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [KavitaMockURLProtocol.self]

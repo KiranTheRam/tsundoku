@@ -1432,26 +1432,45 @@ final class AppState {
         let records = (try? context.fetch(
             FetchDescriptor<HistoryRecord>(sortBy: [SortDescriptor(\.readAt, order: .reverse)])
         )) ?? []
-        let cachedBooks = (try? context.fetch(FetchDescriptor<CachedBookRecord>())) ?? []
-        let booksByID = Dictionary(
-            cachedBooks.compactMap { record in
-                (try? JSONDecoder().decode(Book.self, from: record.payload)).map { ($0.key.id, $0) }
-            },
-            uniquingKeysWith: { first, _ in first }
-        )
-        return HomeSyncPolicy.mergeBookActivities([], records.map { record in
-            let cached = booksByID["\(record.serverID):book:\(record.bookID)"]
-            return HomeBookActivity(
+        // Select the same recent activities before touching book payloads.
+        // Only their page counts are needed; unrelated catalog entries can be
+        // numerous and must not be decoded on the main actor at every restore.
+        let activities = HomeSyncPolicy.mergeBookActivities([], records.map { record in
+            HomeBookActivity(
                 serverID: record.serverID,
                 seriesID: record.seriesID,
                 bookID: record.bookID,
                 seriesTitle: record.seriesTitle,
                 bookTitle: record.bookTitle,
                 page: record.page,
-                pageCount: cached?.pageCount ?? max(1, record.page),
+                pageCount: max(1, record.page),
                 readAt: record.readAt
             )
         })
+        guard !activities.isEmpty else { return [] }
+        let bookIDs = activities.map { "\($0.serverID):book:\($0.bookID)" }
+        let descriptor = FetchDescriptor<CachedBookRecord>(predicate: #Predicate { bookIDs.contains($0.id) })
+        let cachedBooks = (try? context.fetch(descriptor)) ?? []
+        let decoder = JSONDecoder()
+        let booksByID = Dictionary(
+            cachedBooks.compactMap { record in
+                (try? decoder.decode(Book.self, from: record.payload)).map { ($0.key.id, $0) }
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return activities.map { activity in
+            let cached = booksByID["\(activity.serverID):book:\(activity.bookID)"]
+            return HomeBookActivity(
+                serverID: activity.serverID,
+                seriesID: activity.seriesID,
+                bookID: activity.bookID,
+                seriesTitle: activity.seriesTitle,
+                bookTitle: activity.bookTitle,
+                page: activity.page,
+                pageCount: cached?.pageCount ?? activity.pageCount,
+                readAt: activity.readAt
+            )
+        }
     }
 
     private func mirrorContinueReadingLocally(_ activities: [HomeSeriesActivity]) {

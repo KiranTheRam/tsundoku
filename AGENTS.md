@@ -40,8 +40,22 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-09-16.
 - Marketing version: `1.0`.
-- Current review-branch build number: `79` in both `project.yml` and the checked-in Xcode
+- Current review-branch build number: `80` in both `project.yml` and the checked-in Xcode
   project.
+- Build 80 continues the same unmerged `review/app-quality-build-79` branch.
+  It reduces Kavita detail-screen requests from five to three, reuses UTC date
+  parsers, and limits recent-history book-cache reads/decodes to the selected
+  20 book identities. Progress remains freshly fetched and no storage migration
+  is introduced. See `Integration/OPTIMIZATION_BUILD_80.md` for details.
+- Build 80 validation: 207 tests passed, zero failed, one credential-gated skip;
+  45 focused tests passed. Release simulator analysis was clean. Signed iPhone
+  checks verified 99-volume ordering, stable Continue Reading, EPUB metadata,
+  and Home covers without opening a reader or changing provider progress. The
+  iPad launches but still lacks server setup. The local App Store export passes
+  signature, entitlement, IPA integrity, symbols, icon and private-file checks.
+  App Store Connect accepted build 80 on 2026-09-16 and reported "Upload
+  succeeded" at 20:11 EDT. The package is processing for TestFlight; installation
+  availability remains pending Apple. The review branch remains unmerged.
 - Build 79 is an application-review build on `review/app-quality-build-79`,
   branched from Forgejo `main` at `a5e0b3d`. Do not merge it without Ram's
   instruction. It fixes truncated series/collection/readlist catalogs, HTTP

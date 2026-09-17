@@ -144,6 +144,17 @@ struct ServerClient: Sendable {
         }
     }
 
+    func seriesDetails(id: String) async throws -> (series: Series, books: [Book]) {
+        switch backend {
+        case .kavita(let client):
+            return try await client.seriesDetails(id: id)
+        case .komga:
+            async let series = series(id: id)
+            async let books = allBooks(seriesID: id)
+            return try await (series, books)
+        }
+    }
+
     func books(seriesID: String, page: Int = 0, pageSize: Int = 200) async throws -> PageResult<Book> {
         switch backend {
         case .komga(let client): try await client.books(seriesID: seriesID, page: page, pageSize: pageSize)

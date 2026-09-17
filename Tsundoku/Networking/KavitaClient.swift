@@ -250,7 +250,33 @@ actor KavitaClient {
         let series = try decoder.decode(KavitaSeriesDTO.self, from: seriesResponse.data)
         let detail = try decoder.decode(KavitaSeriesDetailDTO.self, from: detailResponse.data)
         try await ensureLibraryTypes()
-        let values = detail.allChapterEntries.map { entry in
+        let values = books(from: detail, series: series)
+        let start = min(values.count, page * pageSize)
+        let end = min(values.count, start + pageSize)
+        let content = start < end ? Array(values[start..<end]) : []
+        let totalPages = max(1, Int(ceil(Double(values.count) / Double(max(1, pageSize)))))
+        return PageResult(content: content, page: page, totalPages: totalPages, totalElements: values.count, isLast: page + 1 >= totalPages)
+    }
+
+    /// A detail screen needs both the header and every book. Reuse the two
+    /// shared responses within this load; never retain progress across loads.
+    func seriesDetails(id: String) async throws -> (series: Series, books: [Book]) {
+        async let valueTask = request(path: "api/Series/\(id)")
+        async let metadataTask = request(path: "api/Series/metadata", queryItems: [.init(name: "seriesId", value: id)])
+        async let detailTask = request(path: "api/Series/series-detail", queryItems: [.init(name: "seriesId", value: id)])
+        let (valueResponse, metadataResponse, detailResponse) = try await (valueTask, metadataTask, detailTask)
+        let value = try decoder.decode(KavitaSeriesDTO.self, from: valueResponse.data)
+        let metadata = try decoder.decode(KavitaSeriesMetadataDTO.self, from: metadataResponse.data)
+        let detail = try decoder.decode(KavitaSeriesDetailDTO.self, from: detailResponse.data)
+        try await ensureLibraryTypes()
+        return (
+            value.domain(serverID: profile.id, libraryType: libraryTypes[value.libraryId], metadata: metadata, detail: detail),
+            books(from: detail, series: value)
+        )
+    }
+
+    private func books(from detail: KavitaSeriesDetailDTO, series: KavitaSeriesDTO) -> [Book] {
+        detail.allChapterEntries.map { entry in
             entry.chapter.domain(
                 serverID: profile.id,
                 seriesID: series.id,
@@ -260,11 +286,6 @@ actor KavitaClient {
                 parentVolumeNumber: entry.volumeNumber
             )
         }
-        let start = min(values.count, page * pageSize)
-        let end = min(values.count, start + pageSize)
-        let content = start < end ? Array(values[start..<end]) : []
-        let totalPages = max(1, Int(ceil(Double(values.count) / Double(max(1, pageSize)))))
-        return PageResult(content: content, page: page, totalPages: totalPages, totalElements: values.count, isLast: page + 1 >= totalPages)
     }
 
     func book(id: String) async throws -> Book {

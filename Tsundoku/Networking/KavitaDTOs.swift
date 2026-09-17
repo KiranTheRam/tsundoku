@@ -621,15 +621,20 @@ extension Date {
 extension JSONDecoder {
     static var kavita: JSONDecoder {
         let decoder = JSONDecoder()
+        // Kavita also emits UTC dates without a zone. Keep the same fallback
+        // formats, but build them once per decoder instead of once per field.
+        let utcFormatters = ["yyyy-MM-dd'T'HH:mm:ss.SSSSSSS", "yyyy-MM-dd'T'HH:mm:ss"].map { format in
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.calendar = Calendar(identifier: .gregorian)
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            formatter.dateFormat = format
+            return formatter
+        }
         decoder.dateDecodingStrategy = .custom { decoder in
             let value = try decoder.singleValueContainer().decode(String.self)
             if let date = APIWireDateParser.iso8601(value) { return date }
-            for format in ["yyyy-MM-dd'T'HH:mm:ss.SSSSSSS", "yyyy-MM-dd'T'HH:mm:ss"] {
-                let formatter = DateFormatter()
-                formatter.locale = Locale(identifier: "en_US_POSIX")
-                formatter.calendar = Calendar(identifier: .gregorian)
-                formatter.timeZone = TimeZone(secondsFromGMT: 0)
-                formatter.dateFormat = format
+            for formatter in utcFormatters {
                 if let date = formatter.date(from: value) { return date }
             }
             throw DecodingError.dataCorruptedError(

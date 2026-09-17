@@ -293,6 +293,47 @@ struct PinnedSeriesTests {
         #expect(try container.mainContext.fetch(FetchDescriptor<HistoryRecord>()).isEmpty)
     }
 
+    @MainActor
+    @Test func recentHistoryRestoresOnlySelectedBooksWithServerIsolationAndFallbacks() throws {
+        let suiteName = "HistorySelectionTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let container = try AppModelContainer.make(inMemory: true)
+        let server = ServerID()
+        let otherServer = ServerID()
+        let value = series(id: "series", title: "Series", serverID: server)
+        var expected: [HomeBookActivity] = []
+        for index in 0..<25 {
+            let item = book(id: "b\(index)", series: value, serverID: server)
+            let record = HistoryRecord(book: item, seriesTitle: "Series", page: 3)
+            record.readAt = Date(timeIntervalSince1970: Double(1_000 + index))
+            container.mainContext.insert(record)
+            if index != 24 { // Missing cache falls back to the history page.
+                let cached = CachedBookRecord(book: item)
+                if index == 23 { cached.payload = Data("invalid".utf8) }
+                container.mainContext.insert(cached)
+            }
+            expected.append(HomeBookActivity(serverID: server.description, seriesID: "series", bookID: item.key.remoteID,
+                                             seriesTitle: "Series", bookTitle: item.displayTitle, page: 3,
+                                             pageCount: index >= 23 ? 3 : 10, readAt: record.readAt))
+        }
+        // Same remote ID on a different server must not supply the missing count.
+        container.mainContext.insert(CachedBookRecord(book: book(id: "b24", series: value, serverID: otherServer)))
+        for index in 0..<200 {
+            container.mainContext.insert(CachedBookRecord(book: book(id: "unrelated\(index)", series: value, serverID: server)))
+        }
+        let duplicate = HistoryRecord(book: book(id: "b24", series: value, serverID: server), seriesTitle: "Old", page: 1)
+        duplicate.readAt = Date(timeIntervalSince1970: 1)
+        container.mainContext.insert(duplicate)
+        try container.mainContext.save()
+        let state = AppState(modelContainer: container, defaults: defaults)
+        state.refreshContinueReadingActivities()
+        #expect(state.recentBookActivities == HomeSyncPolicy.mergeBookActivities([], expected))
+        #expect(state.recentBookActivities.count == 20)
+        #expect(state.recentBookActivities.first?.bookID == "b24")
+        #expect(state.recentBookActivities.first?.pageCount == 3)
+    }
+
     private func series(id: String, title: String, serverID: ServerID) -> Series {
         Series(
             key: SeriesKey(serverID: serverID, remoteID: id),
