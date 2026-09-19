@@ -125,14 +125,6 @@ private struct TabShell: View {
         AppTabLayout.usesPadTabLayout(userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
     }
 
-    private var showsLibraryScopeAccessory: Bool {
-        AppTabLayout.showsLibraryScopeAccessory(
-            selection: selection,
-            libraryPathIsEmpty: libraryPath.isEmpty,
-            usesPadTabLayout: usesPadTabLayout
-        )
-    }
-
     var body: some View {
         TabView(selection: directSelection) {
             Tab("Home", systemImage: "house", value: .home) {
@@ -151,10 +143,7 @@ private struct TabShell: View {
             }
             Tab("Library", systemImage: "books.vertical", value: .library) {
                 NavigationStack(path: $libraryPath) {
-                    LibraryView(
-                        scope: $libraryScope,
-                        showsCatalogPicker: !usesPadTabLayout
-                    )
+                    LibraryView(scope: $libraryScope)
                 }
                 .environment(\.horizontalSizeClass, horizontalSizeClass)
             }
@@ -184,10 +173,6 @@ private struct TabShell: View {
         .tabViewStyle(.tabBarOnly)
         .tint(appState.appAppearanceSettings.theme.accent(for: selection, colorScheme: colorScheme))
         .tabBarMinimizeBehavior(usesPadTabLayout ? .never : .onScrollDown)
-        .libraryScopeBottomAccessory(
-            isEnabled: showsLibraryScopeAccessory,
-            scope: $libraryScope
-        )
         .task(id: systemNavigation.pendingRequest?.id) {
             await handleSystemNavigation()
         }
@@ -237,55 +222,9 @@ private struct TabShell: View {
     }
 }
 
-private extension View {
-    @ViewBuilder
-    func libraryScopeBottomAccessory(
-        isEnabled: Bool,
-        scope: Binding<LibraryCatalogScope>
-    ) -> some View {
-        if #available(iOS 26.1, *) {
-            tabViewBottomAccessory(isEnabled: isEnabled) {
-                LibraryScopeAccessory(scope: scope)
-            }
-        } else {
-            safeAreaInset(edge: .bottom, spacing: 0) {
-                if isEnabled {
-                    LibraryScopeAccessory(scope: scope)
-                        .background(.bar)
-                }
-            }
-        }
-    }
-}
-
-private struct LibraryScopeAccessory: View {
-    @Binding var scope: LibraryCatalogScope
-
-    var body: some View {
-        Picker("Catalog", selection: $scope) {
-            ForEach(LibraryCatalogScope.allCases) { catalogScope in
-                Text(catalogScope.title).tag(catalogScope)
-            }
-        }
-        .pickerStyle(.segmented)
-        .frame(maxWidth: 420)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .accessibilityIdentifier("library.scopePicker")
-    }
-}
-
 enum AppTabLayout {
     static func usesPadTabLayout(userInterfaceIdiom: UIUserInterfaceIdiom) -> Bool {
         userInterfaceIdiom == .pad
-    }
-
-    static func showsLibraryScopeAccessory(
-        selection: AppDestination,
-        libraryPathIsEmpty: Bool,
-        usesPadTabLayout: Bool
-    ) -> Bool {
-        usesPadTabLayout && selection == .library && libraryPathIsEmpty
     }
 
     static func tabBarHorizontalSizeClass(
