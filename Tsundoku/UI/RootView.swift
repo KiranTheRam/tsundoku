@@ -1,20 +1,8 @@
 import SwiftUI
 import UIKit
 
-enum AppDestination: String, CaseIterable, Identifiable, Codable {
+enum AppDestination: Hashable {
     case home, library, search, downloads, settings
-    var id: String { rawValue }
-    var title: String { rawValue.capitalized }
-    var symbol: String {
-        switch self {
-        case .home: "house"
-        case .library: "books.vertical"
-        case .search: "magnifyingglass"
-        case .downloads: "arrow.down.circle"
-        case .settings: "gearshape"
-        }
-    }
-
 }
 
 struct RootView: View {
@@ -26,7 +14,7 @@ struct RootView: View {
             if appState.profiles.isEmpty {
                 NavigationStack { ConnectionView() }
             } else {
-                AdaptiveAppShell()
+                TabShell()
             }
         }
         .fullScreenCover(item: presentedReaderBinding) { presentation in
@@ -97,12 +85,6 @@ struct RootView: View {
                 guard proposed != nil else { return }
             }
         )
-    }
-}
-
-private struct AdaptiveAppShell: View {
-    var body: some View {
-        TabShell()
     }
 }
 

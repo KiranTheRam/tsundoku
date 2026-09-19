@@ -63,6 +63,13 @@ Important UX preferences established through testing:
   build 83 and reported "Upload succeeded" at 11:45 EDT on 2026-09-19; the
   package is processing for TestFlight. The branch is pushed to Forgejo and
   remains separate from `main` for testing.
+- After the build 83 upload, `nav-bar-test` received a behavior-neutral source
+  cleanup before review: the obsolete custom-dock theme token, redundant
+  adaptive-shell wrapper, destination metadata formerly used for custom button
+  ordering, and old dock/preferences test names were removed. The 3 focused
+  navigation tests and the complete 208-test suite still pass with zero
+  failures and the same credential-gated skip. This cleanup retains build number
+  83 and was not uploaded as a separate TestFlight package.
 - Build 82 introduced the fixed native iPad bottom tab bar and initially placed
   the Library picker in a bottom accessory. Build 83 supersedes that picker
   placement because SwiftUI's native tab-view bottom accessory begins on iOS

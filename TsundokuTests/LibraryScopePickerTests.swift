@@ -1,8 +1,8 @@
 import Testing
 @testable import Tsundoku
 
-struct AppNavigationPreferencesTests {
-    @Test func libraryScopePickerKeepsTheSharedPhoneAndPadOrder() {
+struct LibraryScopePickerTests {
+    @Test func keepsTheSharedPhoneAndPadOrder() {
         #expect(LibraryCatalogScope.allCases.map(\.title) == [
             "Series",
             "Collections",

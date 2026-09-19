@@ -61,6 +61,19 @@ App Store Connect accepted internal-TestFlight-only build 83 and reported
 `Upload succeeded` at 11:45 EDT on 2026-09-19. The package is processing for
 TestFlight; installation availability remains pending Apple processing.
 
+## Post-upload source cleanup
+
+Before opening the merge proposal, the branch removed the remaining unused
+custom-dock scaffolding: the dock-specific theme radius, redundant adaptive shell
+wrapper, destination metadata formerly used for custom button ordering, and the
+old dock/preferences test names. The cleanup does not change the native tab bar
+or Library picker behavior. All 3 focused navigation tests and the complete
+suite still pass: 208 passed, 0 failed, and 1 credential-gated test skipped.
+
+This source-only cleanup retains build number 83 and was not uploaded as another
+TestFlight package; the accepted build 83 binary predates it but has the same
+user-visible navigation behavior.
+
 ## Suggested TestFlight check
 
 On an iPad, open Library and select Series, Collections, and Readlists from the

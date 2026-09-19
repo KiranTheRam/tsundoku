@@ -1,7 +1,7 @@
 import Testing
 @testable import Tsundoku
 
-struct AppDockLayoutTests {
+struct AppTabLayoutTests {
     @Test func identifiesPadTabLayoutByDeviceIdiom() {
         #expect(AppTabLayout.usesPadTabLayout(userInterfaceIdiom: .pad))
         #expect(!AppTabLayout.usesPadTabLayout(userInterfaceIdiom: .phone))
