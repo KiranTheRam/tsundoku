@@ -50,7 +50,6 @@ struct SettingsView: View {
     @State private var resetNotice: ResetNotice?
     @State private var isResetting = false
     @AppStorage("downloadsWiFiOnly") private var downloadsWiFiOnly = false
-    @AppStorage("iPadNavigationPlacement") private var iPadNavigationPlacement = AppNavigationPlacement.bottom.rawValue
 
     var body: some View {
         Form {
@@ -132,23 +131,6 @@ struct SettingsView: View {
                 LabeledContent("Pages today", value: appState.readingStatistics().pagesToday.formatted())
                 LabeledContent("Pages this week", value: appState.readingStatistics().pagesThisWeek.formatted())
                 Text("Counts settled forward reading across your devices. Restores, scrubbing, and moving backward do not add pages; EPUBs use normalized sections because rendered pages vary by device and typography.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            .themedListRow()
-
-            Section("iPad Navigation") {
-                Picker("Navigation bar position", selection: $iPadNavigationPlacement) {
-                    ForEach(AppNavigationPlacement.allCases) { placement in
-                        Text(placement.title).tag(placement.rawValue)
-                    }
-                }
-                NavigationLink {
-                    AppNavigationOrderView()
-                } label: {
-                    Label("Customize button order", systemImage: "arrow.up.arrow.down")
-                }
-                Text("The same Reader Dock is used at the top or bottom. Library catalog options join the dock while Library is selected, and Search remains a separate action.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -450,31 +432,6 @@ private struct ThemeChoicePreview: View {
                         .padding(5)
                 }
             }
-    }
-}
-
-private struct AppNavigationOrderView: View {
-    @AppStorage("iPadNavigationOrder") private var storedOrder = AppNavigationPreferences.encodeOrder(AppNavigationPreferences.defaultOrder)
-    @State private var order: [AppDestination] = AppNavigationPreferences.defaultOrder
-
-    var body: some View {
-        List {
-            Section {
-                ForEach(order) { destination in
-                    Label(destination.title, systemImage: destination.symbol)
-                }
-                .onMove { indices, destination in
-                    order.move(fromOffsets: indices, toOffset: destination)
-                    storedOrder = AppNavigationPreferences.encodeOrder(order)
-                }
-            } footer: {
-                Text("Drag destinations into your preferred order. Search is always kept separate at the end of the bar.")
-            }
-        }
-        .themedScrollContent()
-        .navigationTitle("Button Order")
-        .toolbar { EditButton() }
-        .onAppear { order = AppNavigationPreferences.decodeOrder(storedOrder) }
     }
 }
 
