@@ -1,5 +1,8 @@
 # Navigation bar test — build 82
 
+> Superseded by build 83, which retains the fixed iPad bottom app tab bar but
+> restores the Library scope picker to the top navigation bar.
+
 ## Build
 
 - Date: 2026-09-19

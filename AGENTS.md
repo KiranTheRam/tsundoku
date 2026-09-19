@@ -33,24 +33,41 @@ Important UX preferences established through testing:
 - iPad uses the same native tab-bar design as iPhone, fixed at the bottom and
   never adapted into the system's top tab bar or leading sidebar. Search remains
   a separate tab.
-- On iPad, Library's Series, Collections, and Readlists control appears in a
-  bottom accessory directly above the tab bar, similar to Apple Music's playing
-  bar. It is visible only at the Library root.
+- On iPad, Library's Series, Collections, and Readlists use the same segmented
+  control as iPhone, centered in the Library navigation bar at the top.
 
 ## Current snapshot
 
 - Snapshot date: 2026-09-19.
 - Marketing version: `1.0`.
-- Current `nav-bar-test` build number: `82` in both `project.yml` and the
+- Current `nav-bar-test` build number: `83` in both `project.yml` and the
   checked-in Xcode project.
 - On 2026-09-19, `review/app-quality-build-79` was fast-forwarded into Forgejo
   `main` at `a5dafdc` on Ram's instruction. `nav-bar-test` was then created from
-  that updated main. Build 82 removes the custom iPad dock and uses the same
-  native bottom tab bar as iPhone. The iPad bar is fixed rather than minimizing
-  or adapting into a top tab bar/sidebar. Library's Series, Collections, and
-  Readlists picker is presented as a bottom accessory immediately above it and
-  disappears away from the Library root. Search remains separate. See
-  `Integration/NAV_BAR_TEST_BUILD_82.md` for details.
+  that updated main. Build 83 keeps build 82's native iPhone-style bottom tab
+  bar on iPad, fixed rather than minimizing or adapting into a top tab bar or
+  leading sidebar. It restores Library's Series, Collections, and Readlists
+  segmented picker to the top navigation bar, using the same implementation as
+  iPhone. Search remains separate. See `Integration/NAV_BAR_TEST_BUILD_83.md`
+  for details.
+- Build 83 validation: 208 tests passed, zero failed, and one credential-gated
+  live test skipped; all 3 focused navigation tests passed. Generic Release
+  simulator analysis completed without diagnostics. Live iPadOS 26.5 checks on
+  the 13-inch iPad simulator confirmed the centered top picker, all three
+  Library scopes, the fixed bottom app tab bar, and removal of the picker outside
+  Library. The temporary Debug-only route used for the check was removed, and
+  the final production-source build launched at onboarding. The signed archive
+  and local App Store export passed IPA integrity, Apple Distribution app/widget
+  signatures, production entitlements, build and dSYM matching, icons,
+  encryption, and private-file checks. App Store Connect accepted internal-only
+  build 83 and reported "Upload succeeded" at 11:45 EDT on 2026-09-19; the
+  package is processing for TestFlight. The branch is pushed to Forgejo and
+  remains separate from `main` for testing.
+- Build 82 introduced the fixed native iPad bottom tab bar and initially placed
+  the Library picker in a bottom accessory. Build 83 supersedes that picker
+  placement because SwiftUI's native tab-view bottom accessory begins on iOS
+  26.1 rather than the app's full iOS 26.0 deployment range, and it belongs to
+  the root tab view rather than Library's navigation bar.
 - Build 82 validation: 208 tests passed, zero failed, and one credential-gated
   live test skipped; all 3 focused navigation tests passed. Generic Release
   simulator analysis completed without diagnostics. Live iPadOS 26.5 checks on
