@@ -79,6 +79,46 @@ struct ReaderPreloadTests {
         #expect(!PageLoadRetryPolicy.shouldRetry(URLError(.cancelled), attempt: 1, priority: .visible))
     }
 
+    @Test("A transfer cancelled before URLSession starts resumes its caller")
+    func cancellationBeforeTransferStart() async {
+        let gate = ReaderTransferGate()
+        let transfer = PageTransferSession()
+        let task = Task {
+            await gate.wait()
+            return try await transfer.data(
+                for: URLRequest(url: URL(string: "https://example.invalid/page")!),
+                priority: URLSessionTask.highPriority,
+                progress: { _ in }
+            )
+        }
+
+        task.cancel()
+        await gate.open()
+
+        await #expect(throws: CancellationError.self) {
+            try await task.value
+        }
+    }
+
+    @Test("Concurrent transfers share one URLSession task namespace")
+    func concurrentTransferIdentifiersAreUnique() async {
+        let transfer = PageTransferSession()
+        let request = URLRequest(url: URL(string: "https://example.invalid/page")!)
+        let identifiers = await withTaskGroup(of: Int.self, returning: [Int].self) { group in
+            for _ in 0..<24 {
+                group.addTask {
+                    transfer.taskIdentifierForTesting(request: request)
+                }
+            }
+            var values: [Int] = []
+            for await value in group { values.append(value) }
+            return values
+        }
+
+        #expect(identifiers.count == 24)
+        #expect(Set(identifiers).count == identifiers.count)
+    }
+
     @Test("Late progress cannot replace a finished page")
     func terminalPagePresentation() {
         var loadedPage = ReaderPagePresentationGate()
@@ -89,5 +129,21 @@ struct ReaderPreloadTests {
         var failedPage = ReaderPagePresentationGate()
         failedPage.finish()
         #expect(!failedPage.acceptsProgress)
+    }
+}
+
+private actor ReaderTransferGate {
+    private var isOpen = false
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    func wait() async {
+        guard !isOpen else { return }
+        await withCheckedContinuation { continuation = $0 }
+    }
+
+    func open() {
+        isOpen = true
+        continuation?.resume()
+        continuation = nil
     }
 }

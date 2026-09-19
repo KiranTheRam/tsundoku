@@ -340,7 +340,7 @@ enum PageLoadingProgress {
     }
 }
 
-private final class PageTransferSession: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+final class PageTransferSession: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     typealias ProgressHandler = @Sendable (Double?) -> Void
 
     private struct Job {
@@ -353,13 +353,16 @@ private final class PageTransferSession: NSObject, URLSessionDownloadDelegate, @
         private var task: URLSessionDownloadTask?
         private var cancelled = false
 
-        func setTask(_ task: URLSessionDownloadTask) -> Bool {
-            let shouldCancel = lock.withLock {
+        /// Starts the task while holding the same lock used by cancellation.
+        /// Once this returns `true`, cancellation can only observe a resumed
+        /// task, for which URLSession will deliver the delegate completion.
+        func start(_ task: URLSessionDownloadTask) -> Bool {
+            lock.withLock {
                 self.task = task
-                return cancelled
+                guard !cancelled else { return false }
+                task.resume()
+                return true
             }
-            if shouldCancel { task.cancel() }
-            return !shouldCancel
         }
 
         func cancel() {
@@ -373,15 +376,18 @@ private final class PageTransferSession: NSObject, URLSessionDownloadDelegate, @
 
     private let lock = NSLock()
     private var jobs: [Int: Job] = [:]
-    private lazy var session: URLSession = {
+    private var session: URLSession!
+
+    override init() {
+        super.init()
         let configuration = URLSessionConfiguration.default
         configuration.waitsForConnectivity = true
         configuration.timeoutIntervalForRequest = 90
         configuration.timeoutIntervalForResource = 180
         configuration.httpMaximumConnectionsPerHost = 6
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
-    }()
+        session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+    }
 
     func data(for request: URLRequest, priority: Float, progress: @escaping ProgressHandler) async throws -> Data {
         let cancellationToken = CancellationToken()
@@ -396,13 +402,30 @@ private final class PageTransferSession: NSObject, URLSessionDownloadDelegate, @
                     jobs[task.taskIdentifier] = Job(continuation: continuation, progress: progress)
                 }
                 progress(0)
-                _ = cancellationToken.setTask(task)
-                task.resume()
+                guard cancellationToken.start(task) else {
+                    // A task cancelled before URLSession starts does not
+                    // reliably receive a delegate completion. Finish its job
+                    // here so the checked continuation cannot remain suspended.
+                    task.cancel()
+                    removeJob(for: task.taskIdentifier)?.continuation.resume(throwing: CancellationError())
+                    return
+                }
             }
         } onCancel: {
             cancellationToken.cancel()
         }
     }
+
+#if DEBUG
+    /// Reserves an unstarted task identifier for deterministic coverage of the
+    /// session's single identifier namespace. The task owns no continuation.
+    func taskIdentifierForTesting(request: URLRequest) -> Int {
+        let task = session.downloadTask(with: request)
+        let identifier = task.taskIdentifier
+        task.cancel()
+        return identifier
+    }
+#endif
 
     func urlSession(
         _ session: URLSession,

@@ -38,10 +38,30 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-09-16.
+- Snapshot date: 2026-09-17.
 - Marketing version: `1.0`.
-- Current review-branch build number: `80` in both `project.yml` and the checked-in Xcode
+- Current review-branch build number: `81` in both `project.yml` and the checked-in Xcode
   project.
+- Build 81 continues the same unmerged `review/app-quality-build-79` branch. It
+  fixes an in-progress vertical manga opening with an initially visible page
+  permanently stuck at `Loading page… 0%`. The page transfer delegate now owns
+  one eagerly constructed URLSession, preventing concurrent first requests from
+  creating separate task-identifier namespaces and overwriting one another's
+  continuations. Cancellation before a URLSession task starts also completes its
+  continuation directly. See `Integration/READER_FIX_BUILD_81.md` for details.
+- Build 81 validation: 209 tests passed, zero failed, and one credential-gated
+  live test skipped; 11 focused reader-transfer tests passed. One documented
+  offscreen WebKit test failed in an initial complete run, then passed alone and
+  in the subsequent complete run without a code change. Release simulator
+  analysis was clean. A cold-cache iPhone check reproduced and then fixed We
+  Never Learn Volume 11 at Page 166 of 197; the restored page and its neighbor
+  rendered without scrolling, continuation warnings disappeared, and provider
+  progress remained unchanged. The 13-inch iPad build launched at onboarding.
+  The signed archive and local App Store export passed integrity, signature,
+  entitlement, build, dSYM, icon, encryption, and private-file checks. App Store
+  Connect accepted build 81 and reported "Upload succeeded" at 10:13 EDT on
+  2026-09-17; the package is processing for TestFlight. The review branch
+  remains unmerged.
 - Build 80 continues the same unmerged `review/app-quality-build-79` branch.
   It reduces Kavita detail-screen requests from five to three, reuses UTC date
   parsers, and limits recent-history book-cache reads/decodes to the selected
