@@ -20,13 +20,11 @@ struct LibraryView: View {
     @State private var activeLoadID: UUID?
     @State private var errorMessage: String?
     @Binding private var scope: LibraryCatalogScope
-    private let showsCatalogPicker: Bool
     @State private var configuredServerID: String?
     @State private var isRefreshingFromServer = false
 
-    init(scope: Binding<LibraryCatalogScope>, showsCatalogPicker: Bool = true) {
+    init(scope: Binding<LibraryCatalogScope>) {
         _scope = scope
-        self.showsCatalogPicker = showsCatalogPicker
     }
 
     var body: some View {
@@ -39,14 +37,13 @@ struct LibraryView: View {
         .appThemeBackground()
         .navigationTitle("Library")
         .toolbar {
-            if showsCatalogPicker {
-                ToolbarItem(placement: .principal) {
-                    Picker("Catalog", selection: $scope) {
-                        ForEach(LibraryCatalogScope.allCases) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: 360)
+            ToolbarItem(placement: .principal) {
+                Picker("Catalog", selection: $scope) {
+                    ForEach(LibraryCatalogScope.allCases) { Text($0.title).tag($0) }
                 }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 360)
+                .accessibilityIdentifier("library.scopePicker")
             }
         }
         .refreshable { await refreshFromServer() }

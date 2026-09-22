@@ -46,7 +46,6 @@ struct AppThemeDesign {
     let surfaceStyle: AppSurfaceStyle
     let cardCornerRadius: CGFloat
     let panelCornerRadius: CGFloat
-    let dockCornerRadius: CGFloat
     let displayDesign: Font.Design
     let displayWeight: Font.Weight
     let displayTracking: CGFloat
@@ -94,7 +93,6 @@ extension AppThemeID {
                 surfaceStyle: .material,
                 cardCornerRadius: 12,
                 panelCornerRadius: 16,
-                dockCornerRadius: 22,
                 displayDesign: .rounded,
                 displayWeight: .bold,
                 displayTracking: 0,
@@ -119,7 +117,6 @@ extension AppThemeID {
                 surfaceStyle: .solid,
                 cardCornerRadius: 8,
                 panelCornerRadius: 10,
-                dockCornerRadius: 14,
                 displayDesign: .default,
                 displayWeight: .heavy,
                 displayTracking: -0.5,
@@ -144,7 +141,6 @@ extension AppThemeID {
                 surfaceStyle: .solid,
                 cardCornerRadius: 16,
                 panelCornerRadius: 20,
-                dockCornerRadius: 26,
                 displayDesign: .rounded,
                 displayWeight: .heavy,
                 displayTracking: -0.4,
@@ -169,7 +165,6 @@ extension AppThemeID {
                 surfaceStyle: .solid,
                 cardCornerRadius: 6,
                 panelCornerRadius: 10,
-                dockCornerRadius: 16,
                 displayDesign: .serif,
                 displayWeight: .semibold,
                 displayTracking: 0,

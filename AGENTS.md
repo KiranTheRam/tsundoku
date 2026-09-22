@@ -30,19 +30,64 @@ Important UX preferences established through testing:
 - Manual Mark Read/Mark Unread actions always show completion or error toasts.
 - Library/catalog data should remain visible from cache during refreshes.
 - Covers use a consistent manga-cover aspect ratio and crop to fill.
-- iPad uses the same custom navigation bar design at the configurable top or
-  bottom. Search is separate. Library scopes join the custom bar rather than
-  appearing in a second navigation bar.
-- On compact devices, expanding Library collapses the primary button labels to
-  icons to make room for Series, Collections, and Readlists.
+- iPad uses the same native tab-bar design as iPhone, fixed at the bottom and
+  never adapted into the system's top tab bar or leading sidebar. Search remains
+  a separate tab.
+- On iPad, Library's Series, Collections, and Readlists use the same segmented
+  control as iPhone, centered in the Library navigation bar at the top.
 
 ## Current snapshot
 
-- Snapshot date: 2026-09-17.
+- Snapshot date: 2026-09-19.
 - Marketing version: `1.0`.
-- Current review-branch build number: `81` in both `project.yml` and the checked-in Xcode
-  project.
-- Build 81 continues the same unmerged `review/app-quality-build-79` branch. It
+- Current `nav-bar-test` build number: `83` in both `project.yml` and the
+  checked-in Xcode project.
+- On 2026-09-19, `review/app-quality-build-79` was fast-forwarded into Forgejo
+  `main` at `a5dafdc` on Ram's instruction. `nav-bar-test` was then created from
+  that updated main. Build 83 keeps build 82's native iPhone-style bottom tab
+  bar on iPad, fixed rather than minimizing or adapting into a top tab bar or
+  leading sidebar. It restores Library's Series, Collections, and Readlists
+  segmented picker to the top navigation bar, using the same implementation as
+  iPhone. Search remains separate. See `Integration/NAV_BAR_TEST_BUILD_83.md`
+  for details.
+- Build 83 validation: 208 tests passed, zero failed, and one credential-gated
+  live test skipped; all 3 focused navigation tests passed. Generic Release
+  simulator analysis completed without diagnostics. Live iPadOS 26.5 checks on
+  the 13-inch iPad simulator confirmed the centered top picker, all three
+  Library scopes, the fixed bottom app tab bar, and removal of the picker outside
+  Library. The temporary Debug-only route used for the check was removed, and
+  the final production-source build launched at onboarding. The signed archive
+  and local App Store export passed IPA integrity, Apple Distribution app/widget
+  signatures, production entitlements, build and dSYM matching, icons,
+  encryption, and private-file checks. App Store Connect accepted internal-only
+  build 83 and reported "Upload succeeded" at 11:45 EDT on 2026-09-19; the
+  package is processing for TestFlight. The branch is pushed to Forgejo and
+  remains separate from `main` for testing.
+- After the build 83 upload, `nav-bar-test` received a behavior-neutral source
+  cleanup before review: the obsolete custom-dock theme token, redundant
+  adaptive-shell wrapper, destination metadata formerly used for custom button
+  ordering, and old dock/preferences test names were removed. The 3 focused
+  navigation tests and the complete 208-test suite still pass with zero
+  failures and the same credential-gated skip. This cleanup retains build number
+  83 and was not uploaded as a separate TestFlight package.
+- Build 82 introduced the fixed native iPad bottom tab bar and initially placed
+  the Library picker in a bottom accessory. Build 83 supersedes that picker
+  placement because SwiftUI's native tab-view bottom accessory begins on iOS
+  26.1 rather than the app's full iOS 26.0 deployment range, and it belongs to
+  the root tab view rather than Library's navigation bar.
+- Build 82 validation: 208 tests passed, zero failed, and one credential-gated
+  live test skipped; all 3 focused navigation tests passed. Generic Release
+  simulator analysis completed without diagnostics. Live iPadOS 26.5 checks on
+  the 13-inch iPad simulator confirmed the fixed bottom bar, all three Library
+  scopes, accessory removal outside Library, and persistence of the bar after a
+  deep Settings scroll. The final production-only build launched at onboarding.
+  The signed archive and local App Store export passed IPA integrity, Apple
+  Distribution app/widget signatures, production entitlements, build and dSYM
+  matching, icons, encryption, and private-file checks. App Store Connect
+  accepted internal-only build 82 and reported "Upload succeeded" at 11:26 EDT
+  on 2026-09-19; the package is processing for TestFlight. The branch is pushed
+  to Forgejo and remains separate from `main` for testing.
+- Build 81 continued the then-unmerged `review/app-quality-build-79` branch. It
   fixes an in-progress vertical manga opening with an initially visible page
   permanently stuck at `Loading page… 0%`. The page transfer delegate now owns
   one eagerly constructed URLSession, preventing concurrent first requests from
@@ -60,9 +105,9 @@ Important UX preferences established through testing:
   The signed archive and local App Store export passed integrity, signature,
   entitlement, build, dSYM, icon, encryption, and private-file checks. App Store
   Connect accepted build 81 and reported "Upload succeeded" at 10:13 EDT on
-  2026-09-17; the package is processing for TestFlight. The review branch
-  remains unmerged.
-- Build 80 continues the same unmerged `review/app-quality-build-79` branch.
+  2026-09-17; the package is processing for TestFlight. This branch was merged
+  into `main` by fast-forward on 2026-09-19.
+- Build 80 continued the then-unmerged `review/app-quality-build-79` branch.
   It reduces Kavita detail-screen requests from five to three, reuses UTC date
   parsers, and limits recent-history book-cache reads/decodes to the selected
   20 book identities. Progress remains freshly fetched and no storage migration
@@ -75,15 +120,17 @@ Important UX preferences established through testing:
   signature, entitlement, IPA integrity, symbols, icon and private-file checks.
   App Store Connect accepted build 80 on 2026-09-16 and reported "Upload
   succeeded" at 20:11 EDT. The package is processing for TestFlight; installation
-  availability remains pending Apple. The review branch remains unmerged.
+  availability remains pending Apple. This branch was later merged into `main`
+  through build 81 on 2026-09-19.
 - Build 79 is an application-review build on `review/app-quality-build-79`,
-  branched from Forgejo `main` at `a5e0b3d`. Do not merge it without Ram's
-  instruction. It fixes truncated series/collection/readlist catalogs, HTTP
-  error bodies saved as downloads, paused/stale download callbacks, and stale
-  tracker-search results. It shares decoded/offline covers, avoids repeated
-  sorting and whole-library tracker-preview scans, honors reader memory purges,
-  and improves accessibility headers and book/readlist presentation. See
-  `Integration/REVIEW_BUILD_79.md` for scope and validation details.
+  branched from Forgejo `main` at `a5e0b3d` and merged through build 81 on Ram's
+  instruction on 2026-09-19. It fixes truncated series/collection/readlist
+  catalogs, HTTP error bodies saved as downloads, paused/stale download
+  callbacks, and stale tracker-search results. It shares decoded/offline covers,
+  avoids repeated sorting and whole-library tracker-preview scans, honors reader
+  memory purges, and improves accessibility headers and book/readlist
+  presentation. See `Integration/REVIEW_BUILD_79.md` for scope and validation
+  details.
 - Build 79 validation: 202 tests passed, zero failed, and one credential-gated
   live test skipped on Xcode 27.0 (27A266a), iOS 26.5 iPhone 17 Pro. Release
   simulator analysis completed without diagnostics. Live iPhone series/header,
@@ -96,7 +143,7 @@ Important UX preferences established through testing:
   entitlement, encryption declaration, private-file and raster-icon checks.
   App Store Connect accepted build 79 on 2026-09-16 and reported "Upload
   succeeded" at 15:16 EDT. The uploaded package is processing; TestFlight
-  installation availability is pending Apple. The branch remains unmerged.
+  installation availability is pending Apple.
 - Build 78 extends the EPUB live-preview panel through the bottom safe-area
   region, adds a confirmation-gated reset to the complete app-default EPUB
   configuration without deleting presets, removes Screentone's hard shadow
