@@ -262,3 +262,19 @@ enum DownloadState: String, Codable, CaseIterable {
 extension PendingProgressRecord: Identifiable {}
 extension DownloadRecord: Identifiable {}
 extension TrackerMutationRecord: Identifiable {}
+
+
+/// Device-local resume state survives acknowledgement of the outbound queue.
+@Model final class ResumeCheckpointRecord {
+    var id: String = ""
+    var serverID: String = ""
+    var seriesID: String = ""
+    var payload: Data = Data()
+
+    init(checkpoint: ReadingCheckpoint) {
+        id = checkpoint.book.id
+        serverID = checkpoint.book.serverID.description
+        seriesID = checkpoint.remoteContext?.seriesID ?? ""
+        payload = (try? JSONEncoder().encode(checkpoint)) ?? Data()
+    }
+}

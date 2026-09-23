@@ -22,6 +22,7 @@ struct LibraryView: View {
     @Binding private var scope: LibraryCatalogScope
     @State private var configuredServerID: String?
     @State private var isRefreshingFromServer = false
+    @State private var catalogRefreshRevision = 0
 
     init(scope: Binding<LibraryCatalogScope>) {
         _scope = scope
@@ -129,9 +130,9 @@ struct LibraryView: View {
 
     @ViewBuilder private var libraryContent: some View {
         if scope == .collections {
-            CollectionsCatalogView(libraryID: isServerWideScope ? nil : selectedLibrary)
+            CollectionsCatalogView(libraryID: isServerWideScope ? nil : selectedLibrary, refreshRevision: catalogRefreshRevision)
         } else if scope == .readLists {
-            ReadListsCatalogView(libraryID: isServerWideScope ? nil : selectedLibrary)
+            ReadListsCatalogView(libraryID: isServerWideScope ? nil : selectedLibrary, refreshRevision: catalogRefreshRevision)
         } else if isLoading && items.isEmpty {
             SeriesGridSkeleton().padding()
         } else if let errorMessage, items.isEmpty {
@@ -223,6 +224,7 @@ struct LibraryView: View {
         await appState.refreshPosterArtwork()
         await loadLibraries()
         if scope == .series { await reload() }
+        else { catalogRefreshRevision &+= 1 }
     }
 
     private func loadMore() {

@@ -38,10 +38,27 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-09-19.
+- Snapshot date: 2026-09-23.
 - Marketing version: `1.0`.
-- Current `nav-bar-test` build number: `83` in both `project.yml` and the
-  checked-in Xcode project.
+- Current `fix/offline-resume-build-84` build number: `84` in both `project.yml`
+  and the checked-in Xcode project.
+- Build 84 branches from main at `5115530` and fixes download-time image resume,
+  obsolete downloaded-page reuse after content changes, loss of acknowledged
+  EPUB XPath checkpoints offline, and Collections/Readlists refresh. A new
+  device-local `ResumeCheckpointRecord` survives queue acknowledgement; live
+  provider progress remains authoritative. Image packages gain a revision sidecar
+  migrated from their download records, and local-package lookups fall back
+  after two seconds. See `Integration/OFFLINE_READER_FIX_BUILD_84.md`.
+- Build 84 final suite: 214 passed, zero failed, one credential-gated skip.
+  The documented offscreen WebKit test failed in an earlier run, then passed
+  alone and in the final suite without a code change. Release analysis is clean.
+  The signed iPhone launched with existing setup and exercised catalog refresh
+  and manga resume; the signed iPad launched at onboarding. The final live Kavita
+  integration test passed with its original checkpoint restored. The signed
+  archive and local App Store export passed integrity, signature, entitlement,
+  build/dSYM, icon, encryption, and private-file checks. App Store Connect
+  accepted internal-only build 84 and reported "Upload succeeded" at 07:34 EDT
+  on 2026-09-23. The package is processing for TestFlight.
 - On 2026-09-19, `review/app-quality-build-79` was fast-forwarded into Forgejo
   `main` at `a5dafdc` on Ram's instruction. `nav-bar-test` was then created from
   that updated main. Build 83 keeps build 82's native iPhone-style bottom tab
@@ -959,8 +976,8 @@ There are two SwiftData configurations:
 
 - CloudKit-backed (`cloudKitDatabase: .automatic`): server profiles without
   secrets, preferences, bookmarks, history metadata, and tracker links.
-- Device-local: catalog cache, pending content-server progress, downloads, and
-  tracker mutations.
+- Device-local: catalog cache, pending content-server progress, retained resume
+  checkpoints (including EPUB XPath), downloads, and tracker mutations.
 
 Do not reintroduce the removed local-only fallback for the CloudKit store. The
 app now exposes iCloud availability in Settings instead of silently disabling

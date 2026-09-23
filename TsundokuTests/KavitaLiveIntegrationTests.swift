@@ -4,6 +4,7 @@ import XCTest
 @testable import Tsundoku
 
 final class KavitaLiveIntegrationTests: XCTestCase {
+    @MainActor
     func testLiveCatalogEPUBAndProgressRoundTrip() async throws {
         let environment = ProcessInfo.processInfo.environment
         let bundled = Self.bundledCredentials()
@@ -166,6 +167,19 @@ final class KavitaLiveIntegrationTests: XCTestCase {
             let forward = try await client.remoteProgress(for: book)
             XCTAssertEqual(forward.position, forwardPosition)
             XCTAssertEqual(forward.epubLocator, locator)
+
+            let localContainer = try AppModelContainer.make(inMemory: true)
+            let coordinator = ProgressCoordinator(modelContainer: localContainer)
+            let facade = ServerClient(kavita: client, profile: profile)
+            coordinator.recordOffline(ReadingCheckpoint(
+                book: book, zeroBasedPage: forwardPosition - 1, completed: false, epubLocator: locator
+            ))
+            await coordinator.retryAll(client: facade)
+            XCTAssertNil(coordinator.pendingCheckpoint(for: book.key))
+            let reopened = ProgressCoordinator(modelContainer: localContainer)
+            let offlineResume = reopened.resumeLocation(book: book, remote: nil, history: nil)
+            XCTAssertEqual(offlineResume.page, forwardPosition)
+            XCTAssertEqual(offlineResume.locator, locator)
 
             try await client.markProgress(book: book, position: 1, completed: false, locator: "//body/main[1]")
             let backward = try await client.remoteProgress(for: book)

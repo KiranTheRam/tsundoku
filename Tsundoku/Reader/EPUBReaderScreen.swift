@@ -525,11 +525,15 @@ struct EPUBReaderScreen: View {
         let local = EPUBOfflinePackage.loadManifest(for: book.key)
         offlineManifest = local?.isComplete == true && local?.contentRevision == book.contentRevision ? local : nil
         do {
-            let pending = progress.pendingCheckpoint(for: book.key)
             // A completed local package must remain readable during a server
             // outage. Live progress improves resume selection when available,
             // but is not a prerequisite for opening downloaded content.
-            let remote = try? await client?.remoteProgress(for: book)
+            let remote: RemoteProgress?
+            if offlineManifest != nil {
+                remote = await client?.downloadedBookProgress(for: book)
+            } else {
+                remote = try? await client?.remoteProgress(for: book)
+            }
             try Task.checkCancellation()
             if let offlineManifest {
                 spineCount = offlineManifest.spineCount
@@ -544,20 +548,10 @@ struct EPUBReaderScreen: View {
             } else {
                 throw ServerClientError.unsupported("This EPUB is not fully downloaded and the server is offline.")
             }
-            currentSpine = ReaderResumePosition.zeroBasedPage(
-                remoteOneBasedPage: remote?.position,
-                remoteModifiedAt: remote?.modifiedAt,
-                pendingOneBasedPage: pending?.page,
-                pendingObservedAt: pending?.observedAt,
-                historyOneBasedPage: localHistory?.page,
-                pageCount: spineCount
-            )
+            let location = progress.resumeLocation(book: book, remote: remote, history: localHistory)
+            currentSpine = location.zeroBasedPage(pageCount: spineCount)
             lastStatisticsPosition = currentSpine + 1
-            let pendingIsNewer = pending.map { checkpoint in
-                guard let modified = remote?.modifiedAt else { return true }
-                return checkpoint.observedAt > modified
-            } ?? false
-            currentLocator = pendingIsNewer ? pending?.epubLocator : (remote?.epubLocator ?? pending?.epubLocator)
+            currentLocator = location.locator
             await loadSpine(locator: currentLocator, using: client)
         } catch is CancellationError {
             return

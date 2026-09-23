@@ -564,3 +564,37 @@ struct ProgressMergePolicy: Sendable {
         return .pushLocal
     }
 }
+
+
+struct ReaderResumeLocation: Equatable {
+    let page: Int
+    let locator: String?
+
+    static func resolve(
+        remote: RemoteProgress?, pending: ReadingCheckpoint?, saved: ReadingCheckpoint?,
+        historyPage: Int?, historyDate: Date?
+    ) -> Self {
+        if let pending, pendingWins(pending, over: remote) {
+            return Self(page: pending.page, locator: pending.epubLocator)
+        }
+        if let remote {
+            return Self(page: remote.position ?? 1, locator: remote.position == nil ? nil : remote.epubLocator)
+        }
+        if let saved {
+            if let historyPage, let historyDate, historyDate > saved.observedAt, historyPage != saved.page {
+                return Self(page: historyPage, locator: nil)
+            }
+            return Self(page: saved.page, locator: saved.epubLocator)
+        }
+        return Self(page: historyPage ?? 1, locator: nil)
+    }
+
+    static func pendingWins(_ pending: ReadingCheckpoint, over remote: RemoteProgress?) -> Bool {
+        guard let modifiedAt = remote?.modifiedAt else { return true }
+        return pending.observedAt > modifiedAt
+    }
+
+    func zeroBasedPage(pageCount: Int) -> Int {
+        min(max(0, page - 1), max(0, pageCount - 1))
+    }
+}

@@ -217,3 +217,92 @@ private actor ReviewGate<Value: Sendable> {
         continuation = nil
     }
 }
+
+
+extension ReviewRegressionTests {
+    @Test func downloadedBytesRequireMatchingRevision() async throws {
+        let book = reviewBook()
+        defer { try? FileManager.default.removeItem(at: DownloadPaths.book(book.key)) }
+        let oldBytes = Data("old page".utf8)
+        try oldBytes.write(to: DownloadPaths.page(PageKey(book: book.key, index: 0)))
+        try DownloadPaths.saveImageRevision("old", for: book.key)
+        #expect(!DownloadPaths.imagePackageMatches(book))
+        await #expect(throws: ServerClientError.self) {
+            _ = try await PageLoader().data(for: book, zeroBasedPage: 0, client: nil)
+        }
+        try DownloadPaths.saveImageRevision(book.contentRevision, for: book.key)
+        #expect(try await PageLoader().data(for: book, zeroBasedPage: 0, client: nil) == oldBytes)
+    }
+
+    @MainActor @Test func legacyDownloadsMigrateFromStoredRevisionOnly() throws {
+        let book = reviewBook()
+        defer { try? FileManager.default.removeItem(at: DownloadPaths.book(book.key)) }
+        let pages = [BookPage(number: 1, fileName: "1", mediaType: "image/png", width: 10, height: 20, sizeBytes: nil)]
+        try JSONEncoder().encode(pages).write(to: DownloadPaths.book(book.key).appending(path: "manifest.json"))
+        let container = try AppModelContainer.make(inMemory: true)
+        let record = DownloadRecord(book: book, seriesTitle: "Test")
+        container.mainContext.insert(record)
+        try container.mainContext.save()
+        #expect(DownloadPaths.imageManifest(for: book) == nil)
+        _ = DownloadManager(modelContainer: container, coordinator: BackgroundDownloadCoordinator())
+        #expect(DownloadPaths.imageManifest(for: book) == pages)
+        try DownloadPaths.saveImageRevision("other", for: book.key)
+        try DownloadPaths.migrateImageRevision(book.contentRevision, for: book.key)
+        #expect(DownloadPaths.imageManifest(for: book) == nil)
+    }
+
+    @MainActor @Test func durableResumeSurvivesStoreReopenAndDeviceReset() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "resume.store")
+        let schema = Schema(AppModelContainer.cloudTypes + AppModelContainer.localTypes)
+        let configuration = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
+        let book = reviewBook()
+        do {
+            let container = try ModelContainer(for: schema, configurations: configuration)
+            let coordinator = ProgressCoordinator(modelContainer: container)
+            coordinator.rememberRemoteProgress(RemoteProgress(position: 2, completed: false, modifiedAt: nil, epubLocator: "//body/p[8]"), for: book)
+        }
+        let reopened = try ModelContainer(for: schema, configurations: configuration)
+        let coordinator = ProgressCoordinator(modelContainer: reopened)
+        #expect(coordinator.resumeLocation(book: book, remote: nil, history: nil) == ReaderResumeLocation(page: 2, locator: "//body/p[8]"))
+        #expect(coordinator.pendingCheckpoint(for: book.key) == nil)
+        try DeviceResetPolicy.deleteLocalRecords(in: reopened.mainContext)
+        try reopened.mainContext.save()
+        #expect(coordinator.savedCheckpoint(for: book.key) == nil)
+    }
+
+    @MainActor @Test func downloadedResumeUsesHistoryUntilLiveProgressIsAvailable() throws {
+        let container = try AppModelContainer.make(inMemory: true)
+        let book = reviewBook()
+        let coordinator = ProgressCoordinator(modelContainer: container)
+        let history = HistoryRecord(book: book, seriesTitle: "Test", page: 2)
+        #expect(coordinator.resumeLocation(book: book, remote: nil, history: history).page == 2)
+        let unread = RemoteProgress(position: nil, completed: false, modifiedAt: nil, epubLocator: "stale")
+        let live = coordinator.resumeLocation(book: book, remote: unread, history: history)
+        #expect(live.page == 1)
+        #expect(live.locator == nil)
+        #expect(coordinator.resumeLocation(book: book, remote: nil, history: history).page == 1)
+    }
+
+    @Test func resumeKeepsPageAndLocatorFromTheSameCheckpoint() {
+        let book = reviewBook()
+        let old = Date(timeIntervalSince1970: 1_000)
+        let new = Date(timeIntervalSince1970: 2_000)
+        let pending = ReadingCheckpoint(book: book, zeroBasedPage: 1, observedAt: new, epubLocator: "pending")
+        let remote = RemoteProgress(position: 3, completed: false, modifiedAt: old, epubLocator: "remote")
+        #expect(ReaderResumeLocation.resolve(remote: remote, pending: pending, saved: nil, historyPage: 1, historyDate: nil) == ReaderResumeLocation(page: 2, locator: "pending"))
+        let newer = RemoteProgress(position: 3, completed: false, modifiedAt: new.addingTimeInterval(1), epubLocator: "remote")
+        #expect(ReaderResumeLocation.resolve(remote: newer, pending: pending, saved: nil, historyPage: nil, historyDate: nil) == ReaderResumeLocation(page: 3, locator: "remote"))
+        #expect(ReaderResumeLocation(page: 999, locator: nil).zeroBasedPage(pageCount: 3) == 2)
+    }
+
+    @Test func catalogRefreshChangesTaskIdentityWithoutChangingCatalogIdentity() {
+        let server = ServerID()
+        let original = CatalogLoadSource(serverID: server, clientServerID: server, libraryID: "library", refreshRevision: 0)
+        let refreshed = CatalogLoadSource(serverID: server, clientServerID: server, libraryID: "library", refreshRevision: 1)
+        #expect(original != refreshed)
+        #expect(original.serverID == refreshed.serverID && original.libraryID == refreshed.libraryID)
+    }
+}

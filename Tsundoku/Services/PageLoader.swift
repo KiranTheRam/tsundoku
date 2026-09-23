@@ -83,7 +83,7 @@ actor PageLoader {
             return cached as Data
         }
         let downloaded = DownloadPaths.page(key)
-        if fileManager.fileExists(atPath: downloaded.path) {
+        if DownloadPaths.imagePackageMatches(book), fileManager.fileExists(atPath: downloaded.path) {
             let data = try Data(contentsOf: downloaded, options: .mappedIfSafe)
             memory.setObject(data as NSData, forKey: cacheKey, cost: data.count)
             progress(1)
@@ -498,8 +498,31 @@ enum DownloadPaths {
 
     static func page(_ key: PageKey) -> URL { book(key.book).appending(path: String(format: "%06d.page", key.index)) }
 
-    static func imageManifest(for key: BookKey) -> [BookPage]? {
-        let url = book(key).appending(path: "manifest.json")
+    static func imagePackageMatches(_ value: Book) -> Bool {
+        let url = book(value.key).appending(path: "image-revision.json")
+        guard let data = try? Data(contentsOf: url),
+              let revision = try? JSONDecoder().decode(String.self, from: data) else { return false }
+        return revision == value.contentRevision
+    }
+
+    static func saveImageRevision(_ revision: String, for key: BookKey) throws {
+        try JSONEncoder().encode(revision).write(
+            to: book(key).appending(path: "image-revision.json"),
+            options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+        )
+    }
+
+    /// Upgrade old manifests only using the revision owned by their download record.
+    static func migrateImageRevision(_ revision: String, for key: BookKey) throws {
+        let package = book(key)
+        guard FileManager.default.fileExists(atPath: package.appending(path: "manifest.json").path),
+              !FileManager.default.fileExists(atPath: package.appending(path: "image-revision.json").path) else { return }
+        try saveImageRevision(revision, for: key)
+    }
+
+    static func imageManifest(for value: Book) -> [BookPage]? {
+        guard imagePackageMatches(value) else { return nil }
+        let url = book(value.key).appending(path: "manifest.json")
         guard let data = try? Data(contentsOf: url),
               let pages = try? JSONDecoder().decode([BookPage].self, from: data),
               !pages.isEmpty else { return nil }

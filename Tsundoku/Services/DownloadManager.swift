@@ -317,6 +317,11 @@ final class DownloadManager {
     init(modelContainer: ModelContainer, coordinator: BackgroundDownloadCoordinator = .shared) {
         container = modelContainer
         self.coordinator = coordinator
+        let records = (try? modelContainer.mainContext.fetch(FetchDescriptor<DownloadRecord>())) ?? []
+        for record in records where record.contentKind != .epub {
+            guard let serverID = ServerID(string: record.serverID) else { continue }
+            try? DownloadPaths.migrateImageRevision(record.fileHash, for: BookKey(serverID: serverID, remoteID: record.bookID))
+        }
         coordinator.setHandler { [weak self] event in
             await self?.handle(event)
         }
@@ -421,6 +426,7 @@ final class DownloadManager {
             try? FileManager.default.removeItem(at: DownloadPaths.book(book.key))
         }
         let package = DownloadPaths.book(book.key)
+        try DownloadPaths.saveImageRevision(book.contentRevision, for: book.key)
         let manifest = try JSONEncoder().encode(pages)
         try manifest.write(to: package.appending(path: "manifest.json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         let completedPages = pages.indices.filter { index in

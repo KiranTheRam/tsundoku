@@ -281,6 +281,22 @@ final class KavitaTests: XCTestCase {
         XCTAssertEqual(written.pageNum, 3)
         XCTAssertEqual(written.bookScrollId, locator)
         XCTAssertNil(coordinator.pendingCheckpoint(for: book.key))
+        let reopened = ProgressCoordinator(modelContainer: container)
+        let offline = reopened.resumeLocation(book: book, remote: nil, history: nil)
+        XCTAssertEqual(offline.page, 4)
+        XCTAssertEqual(offline.locator, locator)
+        XCTAssertEqual(reopened.syncProblemCount, 0)
+        XCTAssertNil(reopened.syncNotice)
+
+        // A manual reset must clear the retained XPath too, not only the queue.
+        KavitaMockURLProtocol.handler = { request in
+            KavitaMockURLProtocol.response(request, body: "{}")
+        }
+        let reset = await reopened.setReadStatus(book: book, read: false, client: client)
+        XCTAssertTrue(reset)
+        let afterReset = reopened.resumeLocation(book: book, remote: nil, history: nil)
+        XCTAssertEqual(afterReset.page, 1)
+        XCTAssertNil(afterReset.locator)
     }
 
     func testMarkUnreadRemovesExactChapterProgress() async throws {

@@ -251,6 +251,15 @@ struct ServerClient: Sendable {
         }
     }
 
+    /// A server outage must not hold a local package behind long transport retries.
+    func downloadedBookProgress(for book: Book) async -> RemoteProgress? {
+        await OfflineResumeLookup.value { try await remoteProgress(for: book) }
+    }
+
+    func downloadedBookMetadata(for book: Book) async -> Book? {
+        await OfflineResumeLookup.value { try await self.book(id: book.key.remoteID) }
+    }
+
     func remoteProgress(for book: Book) async throws -> RemoteProgress {
         try validateServerOwnership(book.key.serverID)
         switch backend {
@@ -370,6 +379,21 @@ enum CatalogPagination {
             values.append(contentsOf: result.content)
             if result.isLast { return values }
             page += 1
+        }
+    }
+}
+
+
+private enum OfflineResumeLookup {
+    static func value<Value: Sendable>(_ operation: @escaping @Sendable () async throws -> Value) async -> Value? {
+        try? await withThrowingTaskGroup(of: Value.self) { group in
+            group.addTask { try await operation() }
+            group.addTask {
+                try await Task.sleep(for: .seconds(2))
+                throw URLError(.timedOut)
+            }
+            defer { group.cancelAll() }
+            return try await group.next()
         }
     }
 }

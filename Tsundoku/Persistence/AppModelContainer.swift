@@ -18,6 +18,7 @@ enum AppModelContainer {
         CachedSeriesRecord.self,
         CachedBookRecord.self,
         PendingProgressRecord.self,
+        ResumeCheckpointRecord.self,
         DownloadRecord.self,
         TrackerMutationRecord.self
     ]

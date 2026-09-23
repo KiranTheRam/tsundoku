@@ -1496,6 +1496,7 @@ enum DeviceResetPolicy {
         try context.fetch(FetchDescriptor<CachedSeriesRecord>()).forEach(context.delete)
         try context.fetch(FetchDescriptor<CachedBookRecord>()).forEach(context.delete)
         try context.fetch(FetchDescriptor<PendingProgressRecord>()).forEach(context.delete)
+        try context.fetch(FetchDescriptor<ResumeCheckpointRecord>()).forEach(context.delete)
         try context.fetch(FetchDescriptor<DownloadRecord>()).forEach(context.delete)
         try context.fetch(FetchDescriptor<TrackerMutationRecord>()).forEach(context.delete)
     }

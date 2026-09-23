@@ -134,9 +134,12 @@ final class ProgressCoordinator {
                     zeroBasedPage: max(0, book.pageCount - 1),
                     completed: true
                 )
+                saveResumeCheckpoint(checkpoint, replacing: true)
+                try? container.mainContext.save()
                 await onAcknowledged?(checkpoint)
             } else {
                 try await client.markUnread(book: book)
+                rememberRemoteProgress(RemoteProgress(position: nil, completed: false, modifiedAt: .now, epubLocator: nil), for: book)
             }
             showNotice(.init(state: .succeeded, operation: operation, providerName: client.providerName), dismissAfter: .seconds(3.5))
             return true
@@ -156,6 +159,7 @@ final class ProgressCoordinator {
         showNotice(.init(state: .syncing, operation: operation, providerName: client.providerName))
         do {
             try await client.setReadStatus(series: series, read: read)
+            rememberSeriesStatus(series, read: read)
             showNotice(
                 .init(state: .succeeded, operation: operation, providerName: client.providerName),
                 dismissAfter: .seconds(3.5)
@@ -180,6 +184,65 @@ final class ProgressCoordinator {
         let descriptor = FetchDescriptor<PendingProgressRecord>(predicate: #Predicate { $0.id == id })
         guard let record = try? container.mainContext.fetch(descriptor).first else { return nil }
         return try? JSONDecoder().decode(ReadingCheckpoint.self, from: record.payload)
+    }
+
+    func savedCheckpoint(for book: BookKey) -> ReadingCheckpoint? {
+        let id = book.id
+        let descriptor = FetchDescriptor<ResumeCheckpointRecord>(predicate: #Predicate { $0.id == id })
+        guard let record = try? container.mainContext.fetch(descriptor).first else { return nil }
+        return try? JSONDecoder().decode(ReadingCheckpoint.self, from: record.payload)
+    }
+
+    /// A live unread response is authoritative too; nil position is not a failed fetch.
+    func resumeLocation(book: Book, remote: RemoteProgress?, history: HistoryRecord?) -> ReaderResumeLocation {
+        let pending = pendingCheckpoint(for: book.key)
+        if let remote { rememberRemoteProgress(remote, for: book) }
+        return ReaderResumeLocation.resolve(
+            remote: remote, pending: pending, saved: savedCheckpoint(for: book.key),
+            historyPage: history?.page, historyDate: history?.readAt
+        )
+    }
+
+    func rememberRemoteProgress(_ remote: RemoteProgress, for book: Book) {
+        if let pending = pendingCheckpoint(for: book.key),
+           ReaderResumeLocation.pendingWins(pending, over: remote) { return }
+        var checkpoint = ReadingCheckpoint(
+            book: book, zeroBasedPage: max(0, (remote.position ?? 1) - 1),
+            observedAt: .now, epubLocator: remote.position == nil ? nil : remote.epubLocator
+        )
+        checkpoint.completed = remote.completed
+        saveResumeCheckpoint(checkpoint, replacing: true)
+        try? container.mainContext.save()
+    }
+
+    private func saveResumeCheckpoint(_ checkpoint: ReadingCheckpoint, replacing: Bool = false) {
+        let id = checkpoint.book.id
+        let descriptor = FetchDescriptor<ResumeCheckpointRecord>(predicate: #Predicate { $0.id == id })
+        if let record = try? container.mainContext.fetch(descriptor).first {
+            if !replacing, let prior = try? JSONDecoder().decode(ReadingCheckpoint.self, from: record.payload),
+               prior.observedAt > checkpoint.observedAt { return }
+            record.payload = (try? JSONEncoder().encode(checkpoint)) ?? record.payload
+            record.seriesID = checkpoint.remoteContext?.seriesID ?? record.seriesID
+        } else {
+            container.mainContext.insert(ResumeCheckpointRecord(checkpoint: checkpoint))
+        }
+    }
+
+    private func rememberSeriesStatus(_ series: Series, read: Bool) {
+        let serverID = series.key.serverID.description
+        let seriesID = series.key.remoteID
+        let records = (try? container.mainContext.fetch(FetchDescriptor<ResumeCheckpointRecord>(
+            predicate: #Predicate { $0.serverID == serverID && $0.seriesID == seriesID }
+        ))) ?? []
+        for record in records {
+            guard var checkpoint = try? JSONDecoder().decode(ReadingCheckpoint.self, from: record.payload) else { continue }
+            checkpoint.page = read ? max(1, checkpoint.pageCount) : 1
+            checkpoint.completed = read
+            checkpoint.epubLocator = nil
+            checkpoint.observedAt = .now
+            saveResumeCheckpoint(checkpoint, replacing: true)
+        }
+        try? container.mainContext.save()
     }
 
     /// Gives the final checkpoint a finite iOS background-execution window.
@@ -230,6 +293,7 @@ final class ProgressCoordinator {
         } else {
             context.insert(PendingProgressRecord(checkpoint: checkpoint))
         }
+        saveResumeCheckpoint(checkpoint)
         try? context.save()
         refreshProblemCount()
     }
@@ -298,6 +362,13 @@ final class ProgressCoordinator {
             guard isCurrent(checkpoint) else { return }
             retryTasks[checkpoint.book.id]?.cancel()
             retryTasks[checkpoint.book.id] = nil
+            if resolution == .keepRemote, !ReaderResumeLocation.pendingWins(checkpoint, over: remote) {
+                rememberRemoteProgress(remote, for: book)
+            } else {
+                // Also retain pending mutations restored from builds that did
+                // not yet have the independent resume store.
+                saveResumeCheckpoint(checkpoint)
+            }
             deleteRecord(matching: checkpoint)
             // Tracker updates are downstream of an acknowledged local write.
             // A newer server checkpoint merely resolves the queue and must not

@@ -69,7 +69,7 @@ struct ReaderScreen: View {
                                 units: displayUnits,
                                 pages: pages,
                                 book: book,
-                                client: matchingClient,
+                                client: opensDownloadedPackage ? nil : matchingClient,
                                 loader: loader,
                                 preferences: preferences,
                                 initialPage: currentPage,
@@ -120,7 +120,7 @@ struct ReaderScreen: View {
         .persistentSystemOverlays(showsChrome ? .automatic : .hidden)
         .task(id: matchingClient?.profile.id) {
             restorePreferences()
-            guard matchingClient != nil || DownloadPaths.imageManifest(for: book.key) != nil else { return }
+            guard matchingClient != nil || DownloadPaths.imageManifest(for: book) != nil else { return }
             await load()
         }
         .task(id: nextBookPrefetchKey) {
@@ -277,32 +277,66 @@ struct ReaderScreen: View {
     }
 
     private func load() async {
-        if let downloadedPages = DownloadPaths.imageManifest(for: book.key) {
-            pages = downloadedPages
-            rebuildDisplayUnits()
-            restorePosition(for: book)
-        }
+        // Install the controller only after resume selection, so its initial
+        // position cannot race a late progress response or overwrite user input.
+        guard pages.isEmpty else { return }
+        let downloadedPages = DownloadPaths.imageManifest(for: book)
         if opensDownloadedPackage {
-            if pages.isEmpty {
+            guard let downloadedPages else {
                 errorMessage = "The downloaded package is incomplete or unavailable."
+                return
+            }
+            let remote = await matchingClient?.downloadedBookProgress(for: book)
+            guard !Task.isCancelled else { return }
+            installPages(downloadedPages, book: book, remote: remote)
+            return
+        }
+        if let downloadedPages {
+            let refreshed = await matchingClient?.downloadedBookMetadata(for: book)
+            guard !Task.isCancelled else { return }
+            if let refreshed, refreshed.contentRevision != book.contentRevision,
+               let client = matchingClient {
+                do {
+                    let freshPages = try await client.pages(book: refreshed)
+                    try Task.checkCancellation()
+                    installPages(freshPages, book: refreshed, remote: imageProgress(for: refreshed))
+                } catch {
+                    if !Task.isCancelled { errorMessage = error.localizedDescription }
+                }
+            } else {
+                installPages(downloadedPages, book: refreshed ?? book, remote: refreshed.map(imageProgress))
             }
             return
         }
-        guard let client = matchingClient else {
-            if pages.isEmpty { errorMessage = "This book is not available offline." }
-            return
+        if let client = matchingClient {
+            do {
+                let remoteBook = try await client.book(id: book.key.remoteID)
+                let remotePages = try await client.pages(book: remoteBook)
+                try Task.checkCancellation()
+                installPages(remotePages, book: remoteBook, remote: imageProgress(for: remoteBook))
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                errorMessage = error.localizedDescription
+            }
         }
-        do {
-            async let loadedPages = client.pages(book: book)
-            async let refreshedBook = client.book(id: book.key.remoteID)
-            let (remotePages, remoteBook) = try await (loadedPages, refreshedBook)
-            pages = remotePages
-            book = remoteBook
-            rebuildDisplayUnits()
-            restorePosition(for: remoteBook)
-        } catch {
-            if pages.isEmpty { errorMessage = error.localizedDescription }
+        if errorMessage == nil {
+            errorMessage = "This book is not available offline."
         }
+    }
+
+    private func imageProgress(for value: Book) -> RemoteProgress {
+        RemoteProgress(position: value.readPage, completed: value.completed,
+                       modifiedAt: value.readProgressModifiedAt, epubLocator: nil)
+    }
+
+    private func installPages(_ loadedPages: [BookPage], book loadedBook: Book, remote: RemoteProgress?) {
+        let location = progress.resumeLocation(book: loadedBook, remote: remote, history: localHistory(for: loadedBook.key))
+        book = loadedBook
+        currentPage = location.zeroBasedPage(pageCount: loadedPages.count)
+        lastStatisticsPosition = currentPage + 1
+        pages = loadedPages
+        rebuildDisplayUnits()
     }
 
     private func closeReader() {
@@ -311,23 +345,6 @@ struct ReaderScreen: View {
         } else {
             dismiss()
         }
-    }
-
-    private func restorePosition(for sourceBook: Book) {
-        currentPage = resumePosition(for: sourceBook, pageCount: pages.count)
-        lastStatisticsPosition = currentPage + 1
-    }
-
-    private func resumePosition(for sourceBook: Book, pageCount: Int) -> Int {
-        let pending = progress.pendingCheckpoint(for: sourceBook.key)
-        return ReaderResumePosition.zeroBasedPage(
-            remoteOneBasedPage: sourceBook.readPage,
-            remoteModifiedAt: sourceBook.readProgressModifiedAt,
-            pendingOneBasedPage: pending?.page,
-            pendingObservedAt: pending?.observedAt,
-            historyOneBasedPage: localHistory(for: sourceBook.key)?.page,
-            pageCount: pageCount
-        )
     }
 
     private func restorePreferences() {

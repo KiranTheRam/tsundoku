@@ -3,6 +3,7 @@ import SwiftUI
 struct CollectionsCatalogView: View {
     @Environment(AppState.self) private var appState
     let libraryID: String?
+    var refreshRevision = 0
     @State private var values: [CatalogCollection] = []
     @State private var errorMessage: String?
     @State private var hasLoaded = false
@@ -84,7 +85,8 @@ struct CollectionsCatalogView: View {
         CatalogLoadSource(
             serverID: appState.activeProfile?.id,
             clientServerID: appState.activeClient?.profile.id,
-            libraryID: libraryID
+            libraryID: libraryID,
+            refreshRevision: refreshRevision
         )
     }
 }
@@ -142,6 +144,7 @@ private struct CollectionDetailView: View {
 struct ReadListsCatalogView: View {
     @Environment(AppState.self) private var appState
     let libraryID: String?
+    var refreshRevision = 0
     @State private var values: [CatalogReadingList] = []
     @State private var errorMessage: String?
     @State private var hasLoaded = false
@@ -223,7 +226,8 @@ struct ReadListsCatalogView: View {
         CatalogLoadSource(
             serverID: appState.activeProfile?.id,
             clientServerID: appState.activeClient?.profile.id,
-            libraryID: libraryID
+            libraryID: libraryID,
+            refreshRevision: refreshRevision
         )
     }
 }
@@ -308,10 +312,11 @@ private struct ReadListDetailView: View {
     }
 }
 
-private struct CatalogLoadSource: Hashable {
+struct CatalogLoadSource: Hashable {
     let serverID: ServerID?
     let clientServerID: ServerID?
     let libraryID: String?
+    var refreshRevision = 0
 }
 
 private struct CatalogCollectionRoute: Hashable {
