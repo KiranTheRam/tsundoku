@@ -15,8 +15,9 @@ comparable to Tachimanga's core reader, without third-party source extensions.
 The user is actively testing through TestFlight and normally expects a requested
 fix to be implemented, verified, assigned a new build number, signed, and
 uploaded. State clearly when a build is merely local versus uploaded. Do not
-make the app publicly available; TestFlight distribution is intended only for
-the user/internal tester.
+make the app publicly available on the App Store. Since build 86 the user also
+distributes builds to an external TestFlight group, so do not export with
+`testFlightInternalTestingOnly`.
 
 Important UX preferences established through testing:
 
@@ -38,10 +39,18 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-09-24.
+- Snapshot date: 2026-09-25.
 - Marketing version: `1.0`.
-- Current `codex/progress-conflict-preview` build number: `85` in both
-  `project.yml` and the checked-in Xcode project.
+- Current `main` build number: `86` in both `project.yml` and the checked-in
+  Xcode project.
+- Build 86 is a source-identical re-upload of build 85 for external TestFlight
+  testing. Builds 77, 84, and 85 were exported with
+  `testFlightInternalTestingOnly`, which permanently prevents App Store Connect
+  from offering them to external groups. Build 86 used the checked-in
+  `Build/ExportOptions.plist` without that key; App Store Connect reported
+  "Upload succeeded" at 18:49 EDT on 2026-09-25. On 2026-09-25,
+  `codex/progress-conflict-preview` was fast-forwarded into Forgejo `main` at
+  `24db894` on Ram's instruction, and Ram approved external TestFlight testing.
 - Build 85 presents a two-column manga progress comparison before installing
   the interactive reader whenever Tsundoku's device-local checkpoint differs
   from live Kavita/Komga progress or, offline, the downloaded copy's checkpoint.
