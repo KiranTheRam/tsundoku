@@ -38,10 +38,33 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-09-23.
+- Snapshot date: 2026-09-24.
 - Marketing version: `1.0`.
-- Current `fix/offline-resume-build-84` build number: `84` in both `project.yml`
-  and the checked-in Xcode project.
+- Current `codex/progress-conflict-preview` build number: `85` in both
+  `project.yml` and the checked-in Xcode project.
+- Build 85 presents a two-column manga progress comparison before installing
+  the interactive reader whenever Tsundoku's device-local checkpoint differs
+  from live Kavita/Komga progress or, offline, the downloaded copy's checkpoint.
+  Each labeled card renders its exact page. Tapping a card opens an unrestricted
+  read-only preview with Back navigation; preview browsing never records history,
+  statistics, or progress. Explicit `Use Page` actions either discard the stale
+  local mutation in favor of the provider or durably force the selected local
+  page through timestamp conflict arbitration. Build 85 carries build 84's
+  offline-resume and catalog-refresh fixes forward. See
+  `Integration/PROGRESS_CONFLICT_BUILD_85.md`.
+- Build 85 validation: 223 tests passed, zero failed, and one credential-gated
+  skip in the complete suite; the separately enabled live Kavita integration
+  test passed and restored its original checkpoint. Generic Release simulator
+  analysis completed without diagnostics. Live iPhone checks exercised both
+  chooser cards, exact-page previews, unrestricted preview navigation, Back,
+  safe-area placement, and closing without a save; the temporary Debug-only
+  mismatch route was removed. The final production-source build launched on the
+  configured iPhone and on the onboarding-only 13-inch iPad simulator. The
+  signed archive and local App Store export passed integrity, Apple Distribution
+  app/widget signatures, production entitlements, build/dSYM matching, icons,
+  encryption, and private-file checks. App Store Connect accepted internal-only
+  build 85 and reported "Upload succeeded" at 20:37 EDT on 2026-09-24. The
+  package is processing for TestFlight.
 - Build 84 branches from main at `5115530` and fixes download-time image resume,
   obsolete downloaded-page reuse after content changes, loss of acknowledged
   EPUB XPath checkpoints offline, and Collections/Readlists refresh. A new
