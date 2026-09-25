@@ -63,6 +63,113 @@ struct ProgressCoordinatorTests {
         #expect(coordinator.pendingCheckpoint(for: book)?.page == 25)
     }
 
+    @Test("Choosing provider progress removes the superseded local checkpoint")
+    func providerChoiceDiscardsPendingProgress() throws {
+        let container = try AppModelContainer.make(inMemory: true)
+        let coordinator = ProgressCoordinator(modelContainer: container)
+        let serverID = ServerID(UUID(uuidString: "66666666-6666-6666-6666-666666666666")!)
+        let key = BookKey(serverID: serverID, remoteID: "conflicted-book")
+        let book = Book(
+            key: key,
+            seriesKey: SeriesKey(serverID: serverID, remoteID: "series"),
+            title: "Volume 1",
+            number: "1",
+            numberSort: 1,
+            sizeBytes: 0,
+            fileHash: "hash",
+            mediaType: "application/zip",
+            pageCount: 40,
+            readPage: 8,
+            completed: false,
+            readProgressModifiedAt: nil,
+            lastModified: nil
+        )
+        coordinator.recordOffline(
+            ReadingCheckpoint(book: key, zeroBasedPage: 19, pageCount: 40)
+        )
+
+        coordinator.acceptProviderProgress(
+            RemoteProgress(position: 8, completed: false, modifiedAt: .now, epubLocator: nil),
+            for: book
+        )
+
+        #expect(coordinator.pendingCheckpoint(for: key) == nil)
+        #expect(coordinator.savedCheckpoint(for: key)?.page == 8)
+    }
+
+    @Test("Choosing downloaded progress creates an authoritative offline checkpoint")
+    func downloadedChoicePersistsExplicitProgress() throws {
+        let container = try AppModelContainer.make(inMemory: true)
+        let coordinator = ProgressCoordinator(modelContainer: container)
+        let serverID = ServerID(UUID(uuidString: "77777777-7777-7777-7777-777777777777")!)
+        let key = BookKey(serverID: serverID, remoteID: "downloaded-conflict")
+        let seriesKey = SeriesKey(serverID: serverID, remoteID: "series")
+        let book = Book(
+            key: key,
+            seriesKey: seriesKey,
+            title: "Volume 1",
+            number: "1",
+            numberSort: 1,
+            sizeBytes: 0,
+            fileHash: "hash",
+            mediaType: "application/zip",
+            pageCount: 50,
+            readPage: 30,
+            completed: false,
+            readProgressModifiedAt: nil,
+            lastModified: nil
+        )
+
+        coordinator.recordExplicitSelection(
+            book: book,
+            oneBasedPage: 12,
+            pageCount: 50,
+            client: nil
+        )
+
+        let selected = try #require(coordinator.pendingCheckpoint(for: key))
+        #expect(selected.page == 12)
+        #expect(selected.forceWrite == true)
+        #expect(!selected.intentionalRegression)
+        #expect(!selected.completed)
+    }
+
+    @Test("Choosing the final page preserves completion semantics")
+    func finalPageChoiceIsACompletion() throws {
+        let container = try AppModelContainer.make(inMemory: true)
+        let coordinator = ProgressCoordinator(modelContainer: container)
+        let serverID = ServerID(UUID(uuidString: "88888888-8888-8888-8888-888888888888")!)
+        let key = BookKey(serverID: serverID, remoteID: "completed-conflict")
+        let seriesKey = SeriesKey(serverID: serverID, remoteID: "series")
+        let book = Book(
+            key: key,
+            seriesKey: seriesKey,
+            title: "Volume 2",
+            number: "2",
+            numberSort: 2,
+            sizeBytes: 0,
+            fileHash: "hash",
+            mediaType: "application/zip",
+            pageCount: 50,
+            readPage: 12,
+            completed: false,
+            readProgressModifiedAt: nil,
+            lastModified: nil
+        )
+
+        coordinator.recordExplicitSelection(
+            book: book,
+            oneBasedPage: 50,
+            pageCount: 50,
+            client: nil
+        )
+
+        let selected = try #require(coordinator.pendingCheckpoint(for: key))
+        #expect(selected.completed)
+        #expect(selected.forceWrite == true)
+        #expect(!selected.intentionalRegression)
+    }
+
     @Test("Cross-book reading keeps independent durable checkpoints")
     func crossBookCheckpointsRemainIndependent() throws {
         let container = try AppModelContainer.make(inMemory: true)

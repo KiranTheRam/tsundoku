@@ -39,6 +39,44 @@ final class ProgressMergeTests: XCTestCase {
         )
     }
 
+    func testExplicitChoiceOverridesRemoteTimestampsInEitherDirection() {
+        let observedAt = Date(timeIntervalSince1970: 2_000)
+        let forward = ReadingCheckpoint(
+            book: book,
+            zeroBasedPage: 7,
+            pageCount: 10,
+            observedAt: observedAt,
+            forceWrite: true
+        )
+        let backward = ReadingCheckpoint(
+            book: book,
+            zeroBasedPage: 2,
+            pageCount: 10,
+            observedAt: observedAt,
+            forceWrite: true
+        )
+        let remoteTimestamp = observedAt.addingTimeInterval(60)
+
+        XCTAssertEqual(
+            ProgressMergePolicy().resolve(
+                local: forward,
+                remotePage: 4,
+                remoteCompleted: false,
+                remoteObservedAt: remoteTimestamp
+            ),
+            .pushLocal
+        )
+        XCTAssertEqual(
+            ProgressMergePolicy().resolve(
+                local: backward,
+                remotePage: 7,
+                remoteCompleted: false,
+                remoteObservedAt: remoteTimestamp
+            ),
+            .pushRegression
+        )
+    }
+
     func testNewerEPUBLocatorIsPushedWithinTheSameSection() {
         let observedAt = Date(timeIntervalSince1970: 2_000)
         let local = ReadingCheckpoint(

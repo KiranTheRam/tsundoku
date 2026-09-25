@@ -280,6 +280,7 @@ struct ReadingCheckpoint: Hashable, Codable, Sendable {
     var completed: Bool
     var observedAt: Date
     var intentionalRegression: Bool
+    var forceWrite: Bool?
     var remoteContext: RemoteBookContext?
     var epubLocator: String?
 
@@ -290,6 +291,7 @@ struct ReadingCheckpoint: Hashable, Codable, Sendable {
         completed: Bool = false,
         observedAt: Date = .now,
         intentionalRegression: Bool = false,
+        forceWrite: Bool = false,
         remoteContext: RemoteBookContext? = nil,
         epubLocator: String? = nil
     ) {
@@ -299,6 +301,7 @@ struct ReadingCheckpoint: Hashable, Codable, Sendable {
         self.completed = completed || page >= pageCount
         self.observedAt = observedAt
         self.intentionalRegression = intentionalRegression
+        self.forceWrite = forceWrite ? true : nil
         self.remoteContext = remoteContext
         self.epubLocator = epubLocator
     }
@@ -310,6 +313,7 @@ struct ReadingCheckpoint: Hashable, Codable, Sendable {
         completed: Bool = false,
         observedAt: Date = .now,
         intentionalRegression: Bool = false,
+        forceWrite: Bool = false,
         epubLocator: String? = nil
     ) {
         self.init(
@@ -319,6 +323,7 @@ struct ReadingCheckpoint: Hashable, Codable, Sendable {
             completed: completed,
             observedAt: observedAt,
             intentionalRegression: intentionalRegression,
+            forceWrite: forceWrite,
             remoteContext: book.remoteContext,
             epubLocator: epubLocator
         )
@@ -531,6 +536,85 @@ struct EPUBReaderSettings: Codable, Hashable, Sendable {
     }
 }
 
+enum ReaderProgressChoiceOrigin: Hashable, Sendable {
+    case tsundoku
+    case provider(String)
+    case downloadedCopy
+
+    var label: String {
+        switch self {
+        case .tsundoku: "Tsundoku"
+        case .provider(let name): name
+        case .downloadedCopy: "Downloaded copy"
+        }
+    }
+}
+
+struct ReaderProgressChoice: Hashable, Sendable, Identifiable {
+    let origin: ReaderProgressChoiceOrigin
+    let oneBasedPage: Int
+
+    var id: String {
+        switch origin {
+        case .tsundoku: "tsundoku"
+        case .provider(let name): "provider:\(name)"
+        case .downloadedCopy: "downloaded-copy"
+        }
+    }
+
+    var label: String { origin.label }
+    var zeroBasedPage: Int { max(0, oneBasedPage - 1) }
+}
+
+struct ReaderProgressConflict: Hashable, Sendable {
+    let local: ReaderProgressChoice
+    let source: ReaderProgressChoice
+    let pageCount: Int
+
+    var choices: [ReaderProgressChoice] { [local, source] }
+}
+
+enum ReaderProgressConflictPolicy {
+    static func conflict(
+        localOneBasedPage: Int?,
+        sourceOneBasedPage: Int?,
+        sourceCompleted: Bool,
+        sourceOrigin: ReaderProgressChoiceOrigin,
+        pageCount: Int
+    ) -> ReaderProgressConflict? {
+        guard pageCount > 0 else { return nil }
+        guard let localPage = localOneBasedPage else { return nil }
+        let normalizedLocal = clamp(localPage, pageCount: pageCount)
+        let normalizedSource = clamp(
+            sourceCompleted ? pageCount : sourceOneBasedPage ?? 1,
+            pageCount: pageCount
+        )
+        guard normalizedLocal != normalizedSource else { return nil }
+        return ReaderProgressConflict(
+            local: ReaderProgressChoice(origin: .tsundoku, oneBasedPage: normalizedLocal),
+            source: ReaderProgressChoice(origin: sourceOrigin, oneBasedPage: normalizedSource),
+            pageCount: pageCount
+        )
+    }
+
+    static func defaultPage(
+        localOneBasedPage: Int?,
+        sourceOneBasedPage: Int?,
+        sourceCompleted: Bool,
+        pageCount: Int
+    ) -> Int {
+        guard pageCount > 0 else { return 0 }
+        let oneBasedPage = localOneBasedPage
+            ?? (sourceCompleted ? pageCount : sourceOneBasedPage)
+            ?? 1
+        return clamp(oneBasedPage, pageCount: pageCount) - 1
+    }
+
+    private static func clamp(_ oneBasedPage: Int, pageCount: Int) -> Int {
+        min(max(1, oneBasedPage), pageCount)
+    }
+}
+
 enum ProgressConflictResolution: Equatable, Sendable {
     case keepRemote
     case pushLocal
@@ -546,6 +630,15 @@ struct ProgressMergePolicy: Sendable {
         remoteObservedAt: Date?,
         remoteEPUBLocator: String? = nil
     ) -> ProgressConflictResolution {
+        if local.forceWrite == true {
+            if local.completed { return .pushCompletion }
+            guard let remotePage else { return .pushLocal }
+            if remoteCompleted || local.page < remotePage { return .pushRegression }
+            if local.page > remotePage { return .pushLocal }
+            return local.epubLocator?.nilIfEmpty == remoteEPUBLocator?.nilIfEmpty
+                ? .keepRemote
+                : .pushLocal
+        }
         if local.intentionalRegression { return .pushRegression }
         if let remoteObservedAt, remoteObservedAt > local.observedAt { return .keepRemote }
         if local.completed { return .pushCompletion }

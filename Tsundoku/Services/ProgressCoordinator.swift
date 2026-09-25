@@ -245,6 +245,50 @@ final class ProgressCoordinator {
         try? container.mainContext.save()
     }
 
+    func localResumeLocation(book: Book, history: HistoryRecord?) -> ReaderResumeLocation? {
+        let pending = pendingCheckpoint(for: book.key)
+        let saved = savedCheckpoint(for: book.key)
+        guard pending != nil || saved != nil || history != nil else { return nil }
+        return ReaderResumeLocation.resolve(
+            remote: nil,
+            pending: pending,
+            saved: saved,
+            historyPage: history?.page,
+            historyDate: history?.readAt
+        )
+    }
+
+    /// Accepts the provider's checkpoint as authoritative and prevents an
+    /// older device-local mutation from overwriting the user's choice later.
+    func acceptProviderProgress(_ remote: RemoteProgress?, for book: Book) {
+        cancelPendingProgress(for: book.key)
+        if let remote { rememberRemoteProgress(remote, for: book) }
+        try? container.mainContext.save()
+    }
+
+    /// Persists an explicit choice from the progress comparison. The force-write
+    /// marker bypasses timestamp arbitration, while the merge policy still
+    /// chooses the correct forward, regression, or completion provider call.
+    func recordExplicitSelection(
+        book: Book,
+        oneBasedPage: Int,
+        pageCount: Int,
+        client: ServerClient?
+    ) {
+        cancelPendingProgress(for: book.key)
+        let checkpoint = ReadingCheckpoint(
+            book: book,
+            zeroBasedPage: max(0, oneBasedPage - 1),
+            pageCount: pageCount,
+            forceWrite: true
+        )
+        if let client {
+            record(checkpoint, client: client, immediate: true, noticePolicy: .silent)
+        } else {
+            recordOffline(checkpoint)
+        }
+    }
+
     /// Gives the final checkpoint a finite iOS background-execution window.
     /// The pending SwiftData record remains durable if the request cannot finish.
     func beginBackgroundFlush(client: ServerClient) {

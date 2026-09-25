@@ -37,6 +37,10 @@ struct ReaderScreen: View {
     @State private var showsAdjacentLoadingPill = false
     @State private var completedTransitionNotice: ReaderBookTransitionNotice?
     @State private var readerTransitionDirection = true
+    @State private var progressConflict: ReaderProgressConflict?
+    @State private var isResumePositionReady = false
+    @State private var forcesProgressOverride = false
+    @State private var conflictSourceRemoteProgress: RemoteProgress?
 
     init(
         book: Book,
@@ -64,7 +68,7 @@ struct ReaderScreen: View {
                 GeometryReader { fullScreenGeometry in
                     ZStack {
                         Color.black
-                        if !pages.isEmpty {
+                        if progressConflict == nil, !pages.isEmpty, isResumePositionReady {
                             ReaderHost(
                                 units: displayUnits,
                                 pages: pages,
@@ -82,19 +86,35 @@ struct ReaderScreen: View {
                             .id("\(book.id)-\(preferences.mode.rawValue)-\(preferences.spreadMode.rawValue)-\(landscape)")
                             .transition(readerContentTransition)
                             .zIndex(0)
-                        } else {
+                        } else if progressConflict == nil {
                             ProgressView().tint(.white)
                         }
-                        Color.black.opacity(max(0, 1 - preferences.brightness) * 0.8)
-                            .allowsHitTesting(false)
-                            .zIndex(1)
+                        if progressConflict == nil {
+                            Color.black.opacity(max(0, 1 - preferences.brightness) * 0.8)
+                                .allowsHitTesting(false)
+                                .zIndex(1)
+                        }
                     }
                     .onAppear { updateLayout(for: fullScreenGeometry.size) }
                     .onChange(of: fullScreenGeometry.size) { _, size in updateLayout(for: size) }
                 }
                 .ignoresSafeArea()
 
-                if showsChrome {
+                if let progressConflict {
+                    ReaderProgressConflictView(
+                        conflict: progressConflict,
+                        book: book,
+                        pages: pages,
+                        client: opensDownloadedPackage ? nil : matchingClient,
+                        loader: loader,
+                        preferences: preferences,
+                        onChoose: chooseProgress,
+                        onClose: closeReader
+                    )
+                    .zIndex(30)
+                }
+
+                if showsChrome, progressConflict == nil {
                     readerChrome
                         .transition(.opacity.combined(with: .scale(scale: 0.98)))
                         .zIndex(10)
@@ -156,7 +176,9 @@ struct ReaderScreen: View {
         }
         .onDisappear {
             appState.setReaderPreferences(preferences)
-            flushCurrentPage()
+            if isResumePositionReady, progressConflict == nil {
+                flushCurrentPage()
+            }
         }
         .overlay(alignment: .top) {
             if let notice = progress.syncNotice {
@@ -331,12 +353,44 @@ struct ReaderScreen: View {
     }
 
     private func installPages(_ loadedPages: [BookPage], book loadedBook: Book, remote: RemoteProgress?) {
-        let location = progress.resumeLocation(book: loadedBook, remote: remote, history: localHistory(for: loadedBook.key))
+        let history = localHistory(for: loadedBook.key)
+        let local = progress.localResumeLocation(book: loadedBook, history: history)
+        let source = remote ?? imageProgress(for: loadedBook)
+        let sourceOrigin: ReaderProgressChoiceOrigin = if remote != nil {
+            .provider(matchingClient?.providerName ?? "Content server")
+        } else {
+            .downloadedCopy
+        }
         book = loadedBook
-        currentPage = location.zeroBasedPage(pageCount: loadedPages.count)
-        lastStatisticsPosition = currentPage + 1
         pages = loadedPages
         rebuildDisplayUnits()
+        if let conflict = ReaderProgressConflictPolicy.conflict(
+            localOneBasedPage: local?.page,
+            sourceOneBasedPage: source.position,
+            sourceCompleted: source.completed,
+            sourceOrigin: sourceOrigin,
+            pageCount: loadedPages.count
+        ) {
+            progressConflict = conflict
+            conflictSourceRemoteProgress = remote
+            isResumePositionReady = false
+            return
+        }
+
+        currentPage = ReaderProgressConflictPolicy.defaultPage(
+            localOneBasedPage: local?.page,
+            sourceOneBasedPage: source.position,
+            sourceCompleted: source.completed,
+            pageCount: loadedPages.count
+        )
+        if let remote {
+            let location = progress.resumeLocation(book: loadedBook, remote: remote, history: history)
+            currentPage = location.zeroBasedPage(pageCount: loadedPages.count)
+        }
+        lastStatisticsPosition = currentPage + 1
+        progressConflict = nil
+        conflictSourceRemoteProgress = nil
+        isResumePositionReady = true
     }
 
     private func closeReader() {
@@ -345,6 +399,30 @@ struct ReaderScreen: View {
         } else {
             dismiss()
         }
+    }
+
+    private func chooseProgress(_ choice: ReaderProgressChoice) {
+        currentPage = choice.zeroBasedPage
+        lastStatisticsPosition = choice.oneBasedPage
+        switch choice.origin {
+        case .provider:
+            forcesProgressOverride = false
+            progress.acceptProviderProgress(conflictSourceRemoteProgress, for: book)
+        case .tsundoku, .downloadedCopy:
+            // Keep the explicit choice authoritative for the rest of this
+            // reader session, including pages reached after the chooser.
+            forcesProgressOverride = true
+            progress.recordExplicitSelection(
+                book: book,
+                oneBasedPage: choice.oneBasedPage,
+                pageCount: pages.count,
+                client: matchingClient
+            )
+        }
+        recordHistory(page: choice.oneBasedPage)
+        progressConflict = nil
+        conflictSourceRemoteProgress = nil
+        isResumePositionReady = true
     }
 
     private func restorePreferences() {
@@ -393,6 +471,7 @@ struct ReaderScreen: View {
                 book = prepared.book
                 pages = prepared.pages
                 currentPage = destinationPage
+                forcesProgressOverride = false
                 lastStatisticsPosition = destinationPage + 1
                 if next {
                     preparedNextBook = nil
@@ -559,7 +638,13 @@ struct ReaderScreen: View {
             )
         }
         lastStatisticsPosition = position
-        let checkpoint = ReadingCheckpoint(book: book, zeroBasedPage: page, pageCount: pages.count, completed: page == pages.count - 1)
+        let checkpoint = ReadingCheckpoint(
+            book: book,
+            zeroBasedPage: page,
+            pageCount: pages.count,
+            completed: page == pages.count - 1,
+            forceWrite: forcesProgressOverride
+        )
         if let client = matchingClient {
             progress.record(checkpoint, client: client, immediate: checkpoint.completed, noticePolicy: .silent)
         } else {
@@ -573,11 +658,12 @@ struct ReaderScreen: View {
         beginBackgroundExecution: Bool = true
     ) {
         guard !pages.isEmpty else { return }
-        let checkpoint = ReaderBookTransitionPolicy.outgoingCheckpoint(
+        var checkpoint = ReaderBookTransitionPolicy.outgoingCheckpoint(
             book: book,
             currentPage: currentPage,
             pageCount: pages.count
         )
+        checkpoint.forceWrite = forcesProgressOverride ? true : nil
         if let client = matchingClient {
             progress.record(checkpoint, client: client, immediate: true, noticePolicy: noticePolicy)
             if beginBackgroundExecution { progress.beginBackgroundFlush(client: client) }
