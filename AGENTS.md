@@ -48,7 +48,9 @@ Important UX preferences established through testing:
   `testFlightInternalTestingOnly`, which permanently prevents App Store Connect
   from offering them to external groups. Build 86 used the checked-in
   `Build/ExportOptions.plist` without that key; App Store Connect reported
-  "Upload succeeded" at 18:49 EDT on 2026-09-25. On 2026-09-25,
+  "Upload succeeded" at 18:49 EDT on 2026-09-25; after processing it was added
+  to the external `dokusha` group (5 testers) with What to Test notes and
+  reached TestFlight status "Testing" immediately. On 2026-09-25,
   `codex/progress-conflict-preview` was fast-forwarded into Forgejo `main` at
   `24db894` on Ram's instruction, and Ram approved external TestFlight testing.
 - Build 85 presents a two-column manga progress comparison before installing
