@@ -15,8 +15,9 @@ comparable to Tachimanga's core reader, without third-party source extensions.
 The user is actively testing through TestFlight and normally expects a requested
 fix to be implemented, verified, assigned a new build number, signed, and
 uploaded. State clearly when a build is merely local versus uploaded. Do not
-make the app publicly available on the App Store. Since build 86 the user also
-distributes builds to an external TestFlight group, so do not export with
+release App Store versions without Ram's instruction; version 1.0 was submitted
+for public release on his instruction on 2026-09-26. Since build 86 the user
+also distributes builds to an external TestFlight group, so do not export with
 `testFlightInternalTestingOnly`.
 
 Important UX preferences established through testing:
@@ -50,7 +51,14 @@ Important UX preferences established through testing:
   `Build/ExportOptions.plist` without that key; App Store Connect reported
   "Upload succeeded" at 18:49 EDT on 2026-09-25; after processing it was added
   to the external `dokusha` group (5 testers) with What to Test notes and
-  reached TestFlight status "Testing" immediately. On 2026-09-25,
+  reached TestFlight status "Testing" immediately. On 2026-09-26, build 86 was
+  resubmitted to App Review for public App Store release of version 1.0
+  (status "Waiting for Review", automatic release after approval), replacing
+  rejected build 52. China mainland was removed from availability (174 regions)
+  because book apps there need an NPPA permit. The review notes walk reviewers
+  through adding the demo Kavita server with a non-admin, non-expiring Auth Key
+  kept only in App Store Connect's sign-in field. Content Rights intentionally
+  remains "does not contain third-party content" at Ram's direction. On 2026-09-25,
   `codex/progress-conflict-preview` was fast-forwarded into Forgejo `main` at
   `24db894` on Ram's instruction, and Ram approved external TestFlight testing.
 - Build 85 presents a two-column manga progress comparison before installing
