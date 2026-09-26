@@ -16,7 +16,7 @@ The user is actively testing through TestFlight and normally expects a requested
 fix to be implemented, verified, assigned a new build number, signed, and
 uploaded. State clearly when a build is merely local versus uploaded. Do not
 release App Store versions without Ram's instruction; version 1.0 was submitted
-for public release on his instruction on 2026-09-26. Since build 86 the user
+for public release on Ram's instruction on 2026-09-26. Since build 86 the user
 also distributes builds to an external TestFlight group, so do not export with
 `testFlightInternalTestingOnly`.
 
