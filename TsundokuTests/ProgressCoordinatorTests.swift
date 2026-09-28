@@ -193,6 +193,49 @@ struct ProgressCoordinatorTests {
         #expect(!incoming.completed)
     }
 
+    @Test("A partial Komga bulk failure retains untouched progress and records confirmed books")
+    func partialBulkReadKeepsUnchangedBooksPending() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [BulkReadMockURLProtocol.self]
+        let profile = ServerProfile(
+            id: ServerID(), name: "Komga", baseURL: URL(string: "https://komga.example.com")!,
+            userID: "reader", username: "reader", isActive: true
+        )
+        let client = ServerClient(
+            komga: KomgaClient(profile: profile, apiKey: "test", session: URLSession(configuration: configuration)),
+            profile: profile
+        )
+        let books = (1...3).map { number in
+            Book(
+                key: BookKey(serverID: profile.id, remoteID: "book-\(number)"),
+                seriesKey: SeriesKey(serverID: profile.id, remoteID: "series"),
+                title: "Volume \(number)", number: String(number), numberSort: Double(number),
+                sizeBytes: 0, fileHash: "hash-\(number)", mediaType: "application/zip",
+                pageCount: 20, readPage: 3, completed: false,
+                readProgressModifiedAt: nil, lastModified: nil
+            )
+        }
+        let coordinator = ProgressCoordinator(modelContainer: try AppModelContainer.make(inMemory: true))
+        for book in books {
+            coordinator.recordOffline(ReadingCheckpoint(book: book, zeroBasedPage: 2))
+        }
+
+        let result = await coordinator.setReadStatus(books: books, read: true, client: client)
+
+        #expect(!result.succeeded)
+        #expect(result.appliedBooks.map(\.id) == [books[0].id])
+        #expect(coordinator.pendingCheckpoint(for: books[0].key) == nil)
+        #expect(coordinator.savedCheckpoint(for: books[0].key)?.completed == true)
+        #expect(coordinator.pendingCheckpoint(for: books[1].key)?.page == 3)
+        #expect(coordinator.pendingCheckpoint(for: books[2].key)?.page == 3)
+        #expect(coordinator.savedCheckpoint(for: books[1].key)?.completed == false)
+        if case .failed(let message) = coordinator.syncNotice?.state {
+            #expect(message.contains("1 of 3 books updated"))
+        } else {
+            Issue.record("A partial failure must show an error toast")
+        }
+    }
+
     @Test("Progress retries use bounded exponential backoff")
     func retryBackoffIsBounded() {
         #expect(ProgressRetryPolicy.delay(attempts: 0) == 5)
@@ -200,4 +243,19 @@ struct ProgressCoordinatorTests {
         #expect(ProgressRetryPolicy.delay(attempts: 4) == 80)
         #expect(ProgressRetryPolicy.delay(attempts: 20) == 3_600)
     }
+}
+
+private final class BulkReadMockURLProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let status = request.url?.path.contains("book-2") == true ? 403 : 204
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data())
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

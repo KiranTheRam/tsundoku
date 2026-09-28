@@ -32,6 +32,15 @@ struct ProgressSyncNotice: Identifiable, Equatable, Sendable {
         self.operation = operation
         self.providerName = providerName
     }
+
+    static func bulkSubject(bookCount: Int) -> String {
+        bookCount == 1 ? "1 book" : "\(bookCount) books"
+    }
+}
+
+struct BulkReadStatusResult: Sendable {
+    let succeeded: Bool
+    let appliedBooks: [Book]
 }
 
 enum ProgressNoticePolicy: Equatable, Sendable {
@@ -49,6 +58,7 @@ final class ProgressCoordinator {
     @ObservationIgnored private var backgroundFlushTask: Task<Void, Never>?
     @ObservationIgnored private var backgroundTaskIdentifier: UIBackgroundTaskIdentifier = .invalid
     @ObservationIgnored private var noticeCheckpoints: [String: ReadingCheckpoint] = [:]
+    @ObservationIgnored private var suspendedBulkBookIDs: Set<String> = []
     @ObservationIgnored var onAcknowledged: ((ReadingCheckpoint) async -> Void)?
     private(set) var syncProblemCount = 0
     private(set) var syncNotice: ProgressSyncNotice?
@@ -147,6 +157,64 @@ final class ProgressCoordinator {
             guard ProgressSyncFailurePolicy.shouldReport(error) else { return false }
             showNotice(.init(state: .failed(error.localizedDescription), operation: operation, providerName: client.providerName), dismissAfter: .seconds(6))
             return false
+        }
+    }
+
+    /// Marks several books with one toast. Each provider-confirmed subset is
+    /// saved before the next request; untouched pending checkpoints remain
+    /// durable if a later request fails. The caller reloads the series to
+    /// synchronize linked trackers from the provider's complete state.
+    @discardableResult
+    func setReadStatus(books: [Book], read: Bool, client: ServerClient) async -> BulkReadStatusResult {
+        guard !books.isEmpty else { return BulkReadStatusResult(succeeded: true, appliedBooks: []) }
+        let subject = ProgressSyncNotice.bulkSubject(bookCount: books.count)
+        let operation: ProgressSyncNotice.Operation = read
+            ? .markRead(title: subject)
+            : .markUnread(title: subject)
+        let selectedIDs = Set(books.map(\.id))
+        for book in books {
+            suspendedBulkBookIDs.insert(book.id)
+            suspendPendingProgress(for: book.key)
+        }
+        defer {
+            suspendedBulkBookIDs.subtract(selectedIDs)
+            for book in books { resumePendingProgress(for: book.key, client: client) }
+        }
+        showNotice(.init(state: .syncing, operation: operation, providerName: client.providerName))
+        var appliedBooks: [Book] = []
+        do {
+            try await client.setReadStatus(books: books, read: read) { confirmed in
+                for book in confirmed {
+                    self.cancelPendingProgress(for: book.key)
+                    if read {
+                        self.saveResumeCheckpoint(
+                            ReadingCheckpoint(book: book, zeroBasedPage: max(0, book.pageCount - 1), completed: true),
+                            replacing: true
+                        )
+                    } else {
+                        self.rememberRemoteProgress(
+                            RemoteProgress(position: nil, completed: false, modifiedAt: .now, epubLocator: nil),
+                            for: book
+                        )
+                    }
+                    appliedBooks.append(book)
+                }
+                try? self.container.mainContext.save()
+            }
+            showNotice(.init(state: .succeeded, operation: operation, providerName: client.providerName), dismissAfter: .seconds(3.5))
+            return BulkReadStatusResult(succeeded: true, appliedBooks: appliedBooks)
+        } catch {
+            guard ProgressSyncFailurePolicy.shouldReport(error) else {
+                return BulkReadStatusResult(succeeded: false, appliedBooks: appliedBooks)
+            }
+            let message = appliedBooks.isEmpty
+                ? error.localizedDescription
+                : "\(appliedBooks.count) of \(books.count) books updated. \(error.localizedDescription)"
+            showNotice(
+                .init(state: .failed(message), operation: operation, providerName: client.providerName),
+                dismissAfter: .seconds(6)
+            )
+            return BulkReadStatusResult(succeeded: false, appliedBooks: appliedBooks)
         }
     }
 
@@ -342,12 +410,26 @@ final class ProgressCoordinator {
         refreshProblemCount()
     }
 
-    private func cancelPendingProgress(for book: BookKey) {
+    private func suspendPendingProgress(for book: BookKey) {
         debounceTasks[book.id]?.cancel()
         debounceTasks[book.id] = nil
         retryTasks[book.id]?.cancel()
         retryTasks[book.id] = nil
         noticeCheckpoints[book.id] = nil
+    }
+
+    private func resumePendingProgress(for book: BookKey, client: ServerClient) {
+        let id = book.id
+        let descriptor = FetchDescriptor<PendingProgressRecord>(predicate: #Predicate { $0.id == id })
+        guard let record = try? container.mainContext.fetch(descriptor).first,
+              let checkpoint = try? JSONDecoder().decode(ReadingCheckpoint.self, from: record.payload) else { return }
+        // Give the failed manual operation time to finish presenting its result
+        // before retrying the older durable reading checkpoint.
+        scheduleRetry(checkpoint, client: client, at: max(record.nextAttemptAt, .now.addingTimeInterval(5)))
+    }
+
+    private func cancelPendingProgress(for book: BookKey) {
+        suspendPendingProgress(for: book)
         let context = container.mainContext
         let id = book.id
         let descriptor = FetchDescriptor<PendingProgressRecord>(predicate: #Predicate { $0.id == id })
@@ -372,13 +454,13 @@ final class ProgressCoordinator {
 
     private func flush(_ checkpoint: ReadingCheckpoint, client: ServerClient) async {
         do {
-            guard isCurrent(checkpoint) else { return }
+            guard isCurrent(checkpoint), !suspendedBulkBookIDs.contains(checkpoint.book.id) else { return }
             if shouldShowNotice(for: checkpoint) {
                 showNotice(.init(state: .syncing, page: checkpoint.page, providerName: client.providerName))
             }
             let book = resolvedBook(for: checkpoint)
             let remote = try await client.remoteProgress(for: book)
-            guard isCurrent(checkpoint) else { return }
+            guard isCurrent(checkpoint), !suspendedBulkBookIDs.contains(checkpoint.book.id) else { return }
             let resolution = mergePolicy.resolve(
                 local: checkpoint,
                 remotePage: remote.position,

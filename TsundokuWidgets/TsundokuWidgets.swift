@@ -1,4 +1,5 @@
 import ActivityKit
+import AppIntents
 import SwiftUI
 import UIKit
 import WidgetKit
@@ -211,6 +212,109 @@ private struct WidgetCover: View {
     }
 }
 
+/// Lock Screen Continue Reading. Accessory widgets render in the system's
+/// monochrome vibrant style, so they show text and progress rather than covers.
+struct ContinueReadingAccessoryWidget: Widget {
+    let kind = "com.kramji12.KomgaReader.continue-reading-accessory"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: TsundokuWidgetProvider()) { entry in
+            ContinueReadingAccessoryView(entry: entry)
+                .containerBackground(for: .widget) { Color.clear }
+        }
+        .configurationDisplayName("Continue Reading")
+        .description("Resume your most recent book from the Lock Screen.")
+        .supportedFamilies([.accessoryRectangular, .accessoryCircular, .accessoryInline])
+    }
+}
+
+private struct ContinueReadingAccessoryView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: TsundokuWidgetEntry
+
+    var body: some View {
+        if let item = entry.snapshot.recentItems.first {
+            content(item)
+                .widgetURL(entry.isPlaceholder ? TsundokuSharedStore.widgetRefreshURL : item.resumeURL)
+        } else {
+            emptyState
+                .widgetURL(TsundokuSharedStore.widgetRefreshURL)
+        }
+    }
+
+    @ViewBuilder private func content(_ item: SystemResumeItem) -> some View {
+        switch family {
+        case .accessoryCircular:
+            Gauge(value: item.progress) {
+                Image(systemName: "book.fill")
+            } currentValueLabel: {
+                Text(item.progress, format: .percent.precision(.fractionLength(0)))
+            }
+            .gaugeStyle(.accessoryCircular)
+            .widgetAccentable()
+            .accessibilityLabel("Resume \(item.seriesTitle), \(progressLabel(item))")
+        case .accessoryInline:
+            Label("\(item.seriesTitle) · \(compactProgressLabel(item))", systemImage: "book.fill")
+        default:
+            VStack(alignment: .leading, spacing: 2) {
+                Label("Continue Reading", systemImage: "book.fill")
+                    .font(.caption2.weight(.semibold))
+                    .widgetAccentable()
+                Text(item.seriesTitle)
+                    .font(.headline)
+                    .lineLimit(1)
+                Text("\(item.bookTitle) · \(compactProgressLabel(item))")
+                    .font(.caption)
+                    .lineLimit(1)
+                Gauge(value: item.progress) { EmptyView() }
+                    .gaugeStyle(.accessoryLinearCapacity)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Resume \(item.seriesTitle), \(item.bookTitle), \(progressLabel(item))")
+        }
+    }
+
+    @ViewBuilder private var emptyState: some View {
+        switch family {
+        case .accessoryCircular:
+            ZStack {
+                AccessoryWidgetBackground()
+                Image(systemName: "book.closed.fill").font(.title3)
+            }
+            .accessibilityLabel("Nothing to resume")
+        case .accessoryInline:
+            Label("Nothing to resume", systemImage: "book.closed.fill")
+        default:
+            VStack(alignment: .leading, spacing: 2) {
+                Label("Continue Reading", systemImage: "book.closed.fill")
+                    .font(.caption2.weight(.semibold))
+                Text("Nothing to resume")
+                    .font(.headline)
+                Text("Start reading in Tsundoku")
+                    .font(.caption)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// Control Center, Lock Screen, and Action button control that opens the most
+/// recently read book at its saved page.
+struct ContinueReadingControl: ControlWidget {
+    static let kind = "com.kramji12.KomgaReader.continue-reading-control"
+
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: Self.kind) {
+            ControlWidgetButton(action: ContinueReadingIntent()) {
+                Label("Continue Reading", systemImage: "book.fill")
+            }
+        }
+        .displayName("Continue Reading")
+        .description("Open the book you read most recently at your saved page.")
+    }
+}
+
 struct ReadingStatisticsWidget: Widget {
     let kind = "com.kramji12.KomgaReader.reading-statistics"
 
@@ -382,6 +486,10 @@ private func progressLabel(_ item: SystemResumeItem) -> String {
     item.pageCount > 0 ? "Page \(item.page) of \(item.pageCount)" : "Page \(item.page)"
 }
 
+private func compactProgressLabel(_ item: SystemResumeItem) -> String {
+    item.pageCount > 0 ? "p. \(item.page)/\(item.pageCount)" : "p. \(item.page)"
+}
+
 private extension TsundokuSystemSnapshot {
     static let preview: Self = {
         let item = SystemResumeItem(
@@ -415,6 +523,8 @@ private extension TsundokuSystemSnapshot {
 struct TsundokuWidgetBundle: WidgetBundle {
     var body: some Widget {
         ContinueReadingWidget()
+        ContinueReadingAccessoryWidget()
+        ContinueReadingControl()
         ReadingStatisticsWidget()
         DownloadLiveActivity()
     }

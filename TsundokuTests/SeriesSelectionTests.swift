@@ -1,0 +1,78 @@
+import Foundation
+import Testing
+@testable import Tsundoku
+
+struct SeriesSelectionTests {
+    private let serverID = ServerID()
+
+    @Test("Mark previous as read targets earlier incomplete books in reading order")
+    func previousUnreadBooksFollowReadingOrder() {
+        let books = [
+            book("3", sort: 3),
+            book("1", sort: 1, completed: true),
+            book("2", sort: 2, page: 5),
+            book("10", sort: 10),
+            book("4", sort: 4)
+        ]
+        let target = books.first { $0.key.remoteID == "4" }!
+
+        let previous = SeriesBookOrdering.unreadBooks(before: target, in: books)
+
+        #expect(previous.map(\.key.remoteID) == ["2", "3"])
+        #expect(SeriesBookOrdering.unreadBooks(before: books[1], in: books).isEmpty)
+    }
+
+    @Test("Selection titles and bulk toasts count books")
+    func selectionCopy() {
+        #expect(SeriesSelectionPolicy.title(selectedCount: 0) == "Select Books")
+        #expect(SeriesSelectionPolicy.title(selectedCount: 1) == "1 Selected")
+        #expect(SeriesSelectionPolicy.title(selectedCount: 12) == "12 Selected")
+        #expect(ProgressSyncNotice.bulkSubject(bookCount: 1) == "1 book")
+        #expect(ProgressSyncNotice.bulkSubject(bookCount: 3) == "3 books")
+    }
+
+    @Test("Confirmed Want to Read changes update the cached list without duplicates")
+    func wantToReadCacheUpdates() {
+        #expect(WantToReadPolicy.updatedIDs(["1", "2"], seriesID: "3", included: true) == ["3", "1", "2"])
+        #expect(WantToReadPolicy.updatedIDs(["1", "2"], seriesID: "2", included: true) == ["2", "1"])
+        #expect(WantToReadPolicy.updatedIDs(["1", "2"], seriesID: "1", included: false) == ["2"])
+        #expect(WantToReadPolicy.updatedIDs([], seriesID: "1", included: false) == [])
+    }
+
+    @MainActor
+    @Test("Want to Read IDs are cached per server")
+    func wantToReadCacheIsServerScoped() throws {
+        let suiteName = "SeriesSelectionTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let appState = AppState(
+            modelContainer: try AppModelContainer.make(inMemory: true),
+            defaults: defaults
+        )
+        let other = ServerID()
+
+        appState.cacheWantToReadSeriesIDs(["286", "12"], for: serverID)
+
+        #expect(appState.cachedWantToReadSeriesIDs(for: serverID) == ["286", "12"])
+        #expect(appState.cachedWantToReadSeriesIDs(for: other).isEmpty)
+    }
+
+    private func book(_ id: String, sort: Double, page: Int? = nil, completed: Bool = false) -> Book {
+        Book(
+            key: BookKey(serverID: serverID, remoteID: id),
+            seriesKey: SeriesKey(serverID: serverID, remoteID: "series"),
+            title: "Volume \(id)",
+            number: id,
+            numberSort: sort,
+            sizeBytes: 0,
+            fileHash: id,
+            mediaType: "application/zip",
+            pageCount: 20,
+            readPage: page,
+            completed: completed,
+            readProgressModifiedAt: nil,
+            lastModified: nil,
+            contentKind: .images
+        )
+    }
+}

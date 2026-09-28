@@ -36,6 +36,14 @@ enum PageMemoryCachePolicy {
     static let decodedCountLimit = 24
 }
 
+enum PageThumbnailPolicy {
+    /// Slightly larger than the servers' 300-320 px thumbnails so on-device
+    /// downsampling of already-cached pages stays sharp in a three-column grid.
+    static let maxPixelSize = 360
+    static let memoryCountLimit = 400
+    static let memoryByteLimit = 48 * 1024 * 1024
+}
+
 actor PageLoader {
     typealias ProgressHandler = @Sendable (Double?) -> Void
 
@@ -53,8 +61,12 @@ actor PageLoader {
 
     private let memory = NSCache<NSString, NSData>()
     private let images = NSCache<NSString, UIImage>()
+    private let thumbnails = NSCache<NSString, UIImage>()
     private let fileManager = FileManager.default
     private let root: URL
+    private let thumbnailRoot: URL
+    private var thumbnailWarmups: [String: Task<Data?, Never>] = [:]
+    private var warmedThumbnailBooks: Set<String> = []
     private let transfer = PageTransferSession()
     private var inFlight: [String: Flight] = [:]
     private var imageInFlight: [String: ImageFlight] = [:]
@@ -64,8 +76,13 @@ actor PageLoader {
         memory.totalCostLimit = PageMemoryCachePolicy.compressedByteLimit
         images.countLimit = PageMemoryCachePolicy.decodedCountLimit
         images.totalCostLimit = PageMemoryCachePolicy.decodedByteLimit
-        root = fileManager.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "PageCache", directoryHint: .isDirectory)
+        thumbnails.countLimit = PageThumbnailPolicy.memoryCountLimit
+        thumbnails.totalCostLimit = PageThumbnailPolicy.memoryByteLimit
+        let caches = fileManager.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        root = caches.appending(path: "PageCache", directoryHint: .isDirectory)
+        thumbnailRoot = caches.appending(path: "PageThumbnails", directoryHint: .isDirectory)
         try? fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+        try? fileManager.createDirectory(at: thumbnailRoot, withIntermediateDirectories: true)
     }
 
     func data(
@@ -182,10 +199,115 @@ actor PageLoader {
         return image
     }
 
+    /// A small page preview for navigation. Bytes already on the device are
+    /// downsampled locally; otherwise the provider's page-thumbnail route is
+    /// used so browsing a grid never downloads full-resolution pages.
+    func thumbnail(for book: Book, zeroBasedPage: Int, client: ServerClient?) async -> UIImage? {
+        let page = PageKey(book: book.key, index: zeroBasedPage)
+        let resourceID = resourceID(for: book, page: page)
+        let cacheKey = "thumbnail:\(resourceID)" as NSString
+        if let cached = thumbnails.object(forKey: cacheKey) { return cached }
+
+        let thumbnailFile = thumbnailCacheURL(for: resourceID)
+        let source: Data?
+        if let local = localPageData(for: book, page: page, resourceID: resourceID) {
+            source = local
+        } else if let stored = try? Data(contentsOf: thumbnailFile) {
+            source = stored
+        } else if let client {
+            source = await remoteThumbnailData(
+                for: book,
+                zeroBasedPage: zeroBasedPage,
+                client: client,
+                destination: thumbnailFile
+            )
+        } else {
+            source = nil
+        }
+        guard let source, !Task.isCancelled else { return nil }
+        let image = await Task.detached(priority: .utility) {
+            ImageProcessor.thumbnail(from: source, maxPixelSize: PageThumbnailPolicy.maxPixelSize)
+        }.value
+        if let image, let cgImage = image.cgImage {
+            thumbnails.setObject(image, forKey: cacheKey, cost: cgImage.bytesPerRow * cgImage.height)
+        }
+        return image
+    }
+
     func purgeMemory() {
         memoryGeneration &+= 1
         memory.removeAllObjects()
         images.removeAllObjects()
+        thumbnails.removeAllObjects()
+    }
+
+    /// Full-resolution bytes that are already present on this device. Unlike
+    /// `data(for:)`, this never promotes them into the reading memory cache.
+    private func localPageData(for book: Book, page: PageKey, resourceID: String) -> Data? {
+        if let cached = memory.object(forKey: resourceID as NSString) { return cached as Data }
+        let downloaded = DownloadPaths.page(page)
+        if DownloadPaths.imagePackageMatches(book), fileManager.fileExists(atPath: downloaded.path) {
+            return try? Data(contentsOf: downloaded, options: .mappedIfSafe)
+        }
+        let disk = cacheURL(for: resourceID)
+        guard fileManager.fileExists(atPath: disk.path) else { return nil }
+        return try? Data(contentsOf: disk, options: .mappedIfSafe)
+    }
+
+    private func remoteThumbnailData(
+        for book: Book,
+        zeroBasedPage: Int,
+        client: ServerClient,
+        destination: URL
+    ) async -> Data? {
+        let bookResource = "\(book.key.id):\(book.contentRevision)"
+        if client.capabilities.pageThumbnailsNeedWarmup, !warmedThumbnailBooks.contains(bookResource) {
+            if let warmup = thumbnailWarmups[bookResource] {
+                _ = await warmup.value
+            } else {
+                // The first request makes the server render the complete set;
+                // concurrent first requests would each start that render.
+                let warmup = Task { [weak self] () -> Data? in
+                    await self?.fetchThumbnailData(
+                        for: book,
+                        zeroBasedPage: zeroBasedPage,
+                        client: client,
+                        destination: destination
+                    )
+                }
+                thumbnailWarmups[bookResource] = warmup
+                let data = await warmup.value
+                thumbnailWarmups[bookResource] = nil
+                if data != nil { warmedThumbnailBooks.insert(bookResource) }
+                return data
+            }
+        }
+        guard !Task.isCancelled else { return nil }
+        return await fetchThumbnailData(
+            for: book,
+            zeroBasedPage: zeroBasedPage,
+            client: client,
+            destination: destination
+        )
+    }
+
+    private func fetchThumbnailData(
+        for book: Book,
+        zeroBasedPage: Int,
+        client: ServerClient,
+        destination: URL
+    ) async -> Data? {
+        guard var request = try? await client.pageThumbnailRequest(book: book, zeroBasedPage: zeroBasedPage) else {
+            return nil
+        }
+        request.timeoutInterval = PageLoadPriority.prefetch.requestTimeout
+        guard let data = try? await transferData(
+            for: request,
+            priority: .prefetch,
+            progress: { _ in }
+        ), !data.isEmpty else { return nil }
+        try? data.write(to: destination, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        return data
     }
 
     private func fetchAndCache(
@@ -286,10 +408,17 @@ actor PageLoader {
     }
 
     private func cacheURL(for resourceID: String) -> URL {
-        let safeName = resourceID.map { character in
+        root.appending(path: Self.safeFileName(resourceID) + ".page")
+    }
+
+    private func thumbnailCacheURL(for resourceID: String) -> URL {
+        thumbnailRoot.appending(path: Self.safeFileName(resourceID) + ".thumb")
+    }
+
+    private static func safeFileName(_ resourceID: String) -> String {
+        String(resourceID.map { character in
             character.isLetter || character.isNumber || character == "-" ? character : "_"
-        }
-        return root.appending(path: String(safeName) + ".page")
+        })
     }
 }
 
