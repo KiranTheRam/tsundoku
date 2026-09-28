@@ -126,29 +126,30 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
         ]
     }
 
-    func navigate(toPage page: Int, animated: Bool) {
+    func navigate(toPage page: Int, animated: Bool, centerInVerticalMode: Bool = false) {
         guard let index = units.firstIndex(where: { $0.segments.contains(where: { $0.pageIndex == page }) }) else { return }
-        // In vertical mode the next page can already peek into the viewport
-        // while the reading line still belongs to the previous page. A jump
-        // must align that target at the top instead of treating it as reached.
+        let centerVertically = centerInVerticalMode && preferences.mode == .verticalContinuous
+        // A grid selection should center even when the selected page already
+        // crosses the reading line. Other jumps keep their reading-line check.
         let reference = ReaderVisiblePageReference.point(
             bounds: collectionView.bounds,
             contentOffset: collectionView.contentOffset,
             mode: preferences.mode
         )
         let readingIndex = collectionView.indexPathForItem(at: reference)?.item
-        guard readingIndex != index else { return }
+        guard centerVertically || readingIndex != index else { return }
         collectionView.scrollToItem(
             at: IndexPath(item: index, section: 0),
-            at: preferences.mode == .verticalContinuous ? .top : .centeredHorizontally,
+            at: centerVertically ? .centeredVertically
+                : (preferences.mode == .verticalContinuous ? .top : .centeredHorizontally),
             animated: animated
         )
     }
 
-    func handleNavigationRequest(id: Int, page: Int) {
+    func handleNavigationRequest(id: Int, page: Int, centerInVerticalMode: Bool) {
         guard id != lastNavigationRequestID else { return }
         lastNavigationRequestID = id
-        navigate(toPage: page, animated: true)
+        navigate(toPage: page, animated: true, centerInVerticalMode: centerInVerticalMode)
     }
 
     override func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { units.count }

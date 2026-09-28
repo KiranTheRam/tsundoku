@@ -42,8 +42,19 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-09-28.
 - Marketing version on `main`: `1.0` (build 86, submitted for review). Branch
-  `claude/1.1-features` is marketing version `1.1`, build `88`, in both
+  `claude/1.1-features` is marketing version `1.1`, build `89`, in both
   `project.yml` and the checked-in Xcode project.
+- Build 89 centers a page selected from the image-reader grid in vertical
+  scrolling, including when that page already crosses the reading line. Slider
+  jumps and initial resume positioning keep their prior alignment, and paged
+  modes are unchanged. The complete suite passed 243 tests with zero failures
+  and one credential-gated skip, including iPhone and iPad sized UIKit layout
+  checks. Generic Release simulator analysis completed without diagnostics.
+  The signed archive and local App Store export passed integrity, production
+  entitlements, app/widget signatures and versions, dSYM matching, raster
+  icons, encryption, and private-file checks. App Store Connect reported
+  "Upload succeeded" at 09:53 EDT on 2026-09-28 and began processing build 89.
+  See `Integration/GRID_CENTER_BUILD_89.md`.
 - Build 88 fixes a partial bulk Mark read/unread failure leaving acknowledged
   books with stale local resume checkpoints and discarding untouched books'
   pending progress. It also makes image-reader grid jumps align a page that is

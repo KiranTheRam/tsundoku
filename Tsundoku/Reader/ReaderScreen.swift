@@ -26,6 +26,7 @@ struct ReaderScreen: View {
     @State private var errorMessage: String?
     @State private var loader = PageLoader()
     @State private var navigationRequestID = 0
+    @State private var centersVerticalNavigation = false
     @State private var didRestorePreferences = false
     @State private var isScrubbing = false
     @State private var scrubPage: Int?
@@ -85,6 +86,7 @@ struct ReaderScreen: View {
                                 preferences: preferences,
                                 initialPage: currentPage,
                                 navigationRequestID: navigationRequestID,
+                                centersVerticalNavigation: centersVerticalNavigation,
                                 onPageChanged: { page in visiblePageChanged(page, hostedBookID: hostedBookID) },
                                 onPageSettled: { page in pageSettled(page, hostedBookID: hostedBookID) },
                                 onBoundaryReached: moveToAdjacent,
@@ -317,6 +319,7 @@ struct ReaderScreen: View {
                                 scrubPage = nil
                                 lastScrubEndedAt = .now
                                 lastStatisticsPosition = currentPage + 1
+                                centersVerticalNavigation = false
                                 navigationRequestID &+= 1
                             }
                         }
@@ -407,6 +410,7 @@ struct ReaderScreen: View {
         // so statistics resume counting from the destination page.
         currentPage = destination
         lastStatisticsPosition = destination + 1
+        centersVerticalNavigation = true
         navigationRequestID &+= 1
         withAnimation(.easeOut(duration: 0.2)) { showsPageGrid = false }
     }

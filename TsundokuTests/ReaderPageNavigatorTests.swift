@@ -96,6 +96,48 @@ struct ReaderPageNavigatorTests {
         #expect(controller.collectionView.contentOffset.y > 500)
     }
 
+    @MainActor
+    @Test("Vertical grid jumps center their target on iPhone and iPad")
+    func verticalGridJumpCentersPage() throws {
+        let book = makeBook(serverID: ServerID())
+        let pages = (1...5).map { number in
+            BookPage(number: number, fileName: "\(number).jpg", mediaType: "image/jpeg",
+                     width: 1_000, height: 1_000, sizeBytes: nil)
+        }
+        let preferences = ReaderPreferences(mode: .verticalContinuous)
+        for size in [CGSize(width: 400, height: 600), CGSize(width: 1_024, height: 1_366)] {
+            let controller = ReaderCollectionController(
+                units: ReaderPagePlanner.units(pages: pages, preferences: preferences, landscape: false),
+                pages: pages, book: book, client: nil, loader: PageLoader(),
+                preferences: preferences, initialPage: 0, initialNavigationRequestID: 0
+            )
+            controller.loadViewIfNeeded()
+            controller.view.frame = CGRect(origin: .zero, size: size)
+            controller.view.layoutIfNeeded()
+
+            // Page two already crosses the reading line, but a grid selection
+            // must still move its center to the middle of the screen.
+            controller.collectionView.contentOffset.y = size.width + 40
+            controller.collectionView.layoutIfNeeded()
+            controller.navigate(toPage: 1, animated: false, centerInVerticalMode: true)
+            controller.collectionView.layoutIfNeeded()
+
+            let attributes = try #require(controller.collectionView.layoutAttributesForItem(
+                at: IndexPath(item: 1, section: 0)
+            ))
+            let pageCenterOnScreen = attributes.center.y - controller.collectionView.contentOffset.y
+            #expect(abs(pageCenterOnScreen - controller.collectionView.bounds.height / 2) < 2)
+
+            // The same alignment applies when the next page only peeks in.
+            controller.collectionView.contentOffset.y = 100
+            controller.collectionView.layoutIfNeeded()
+            controller.navigate(toPage: 1, animated: false, centerInVerticalMode: true)
+            controller.collectionView.layoutIfNeeded()
+            let partlyVisibleJumpCenter = attributes.center.y - controller.collectionView.contentOffset.y
+            #expect(abs(partlyVisibleJumpCenter - controller.collectionView.bounds.height / 2) < 2)
+        }
+    }
+
     private func makeBook(serverID: ServerID) -> Book {
         Book(
             key: BookKey(serverID: serverID, remoteID: "book-1"),

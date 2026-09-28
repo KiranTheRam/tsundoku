@@ -235,6 +235,7 @@ private struct ReaderProgressFullPreview: View {
                     preferences: preferences,
                     initialPage: choice.zeroBasedPage,
                     navigationRequestID: 0,
+                    centersVerticalNavigation: false,
                     onPageChanged: { currentPage = $0 },
                     onPageSettled: { currentPage = $0 },
                     onBoundaryReached: { _ in false },

@@ -9,6 +9,7 @@ struct ReaderHost: UIViewControllerRepresentable {
     let preferences: ReaderPreferences
     let initialPage: Int
     let navigationRequestID: Int
+    let centersVerticalNavigation: Bool
     let onPageChanged: (Int) -> Void
     let onPageSettled: (Int) -> Void
     let onBoundaryReached: (Bool) async -> Bool
@@ -43,6 +44,10 @@ struct ReaderHost: UIViewControllerRepresentable {
         controller.onToggleChrome = onToggleChrome
         controller.onLiveTextRequested = onLiveTextRequested
         controller.setLiveTextActive(liveTextActive)
-        controller.handleNavigationRequest(id: navigationRequestID, page: initialPage)
+        controller.handleNavigationRequest(
+            id: navigationRequestID,
+            page: initialPage,
+            centerInVerticalMode: centersVerticalNavigation
+        )
     }
 }
