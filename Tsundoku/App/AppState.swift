@@ -70,6 +70,7 @@ final class AppState {
     private(set) var recentBookActivities: [HomeBookActivity] = []
     private(set) var presentedReader: ReaderPresentation?
     private(set) var readerDismissalRevision = 0
+    private(set) var wantToReadRevision = 0
     var readingStatisticsBuckets: [ReadingStatisticsBucket] = []
     var startupError: String?
     var isPresentingConnection = false
@@ -581,10 +582,12 @@ final class AppState {
             ?? defaults.dictionaryRepresentation()
         for key in storedDefaults.keys { defaults.removeObject(forKey: key) }
         try DownloadPaths.removeAll()
-        let pageCache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appending(path: "PageCache", directoryHint: .isDirectory)
-        if FileManager.default.fileExists(atPath: pageCache.path) {
-            try FileManager.default.removeItem(at: pageCache)
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        for folder in ["PageCache", "PageThumbnails"] {
+            let cache = caches.appending(path: folder, directoryHint: .isDirectory)
+            if FileManager.default.fileExists(atPath: cache.path) {
+                try FileManager.default.removeItem(at: cache)
+            }
         }
         URLCache.shared.removeAllCachedResponses()
         await posters.removeAll()
@@ -643,6 +646,28 @@ final class AppState {
     func cacheLibraries(_ libraries: [Library], for serverID: ServerID) {
         guard let data = try? JSONEncoder().encode(libraries) else { return }
         defaults.set(data, forKey: cachedLibrariesKey(serverID: serverID.description))
+    }
+
+    /// Kavita owns the Want to Read list. This device keeps only the last
+    /// fetched series order so Home can render it from cache while refreshing.
+    func cachedWantToReadSeriesIDs(for serverID: ServerID) -> [String] {
+        defaults.stringArray(forKey: wantToReadKey(serverID: serverID.description)) ?? []
+    }
+
+    func cacheWantToReadSeriesIDs(_ seriesIDs: [String], for serverID: ServerID) {
+        defaults.set(seriesIDs, forKey: wantToReadKey(serverID: serverID.description))
+    }
+
+    func setWantToRead(_ included: Bool, series: Series, client: ServerClient) async throws {
+        try await client.setWantToRead(included, series: series)
+        let serverID = series.key.serverID
+        let cachedIDs = cachedWantToReadSeriesIDs(for: serverID)
+        cacheWantToReadSeriesIDs(
+            WantToReadPolicy.updatedIDs(cachedIDs, seriesID: series.key.remoteID, included: included),
+            for: serverID
+        )
+        if included { cacheSeriesForSystemIntegration([series]) }
+        wantToReadRevision &+= 1
     }
 
     /// Removes only cached cover artwork. Downloads, catalog fallback data,
@@ -1112,6 +1137,10 @@ final class AppState {
 
     private func cachedLibrariesKey(serverID: String) -> String {
         "cachedLibraries.\(serverID)"
+    }
+
+    private func wantToReadKey(serverID: String) -> String {
+        "wantToRead.\(serverID)"
     }
 
     private var readerPreferencesDataKey: String { "readerPreferences.global.data" }
@@ -1688,5 +1717,14 @@ enum HomeSyncPolicy {
     ) -> [Series] {
         var seen = Set<String>()
         return Array((locallyActive + providerActive).filter { seen.insert($0.id).inserted }.prefix(limit))
+    }
+}
+
+enum WantToReadPolicy {
+    /// Applies a confirmed add or removal to the cached list without waiting
+    /// for the next full refresh. New additions appear first.
+    static func updatedIDs(_ ids: [String], seriesID: String, included: Bool) -> [String] {
+        let remaining = ids.filter { $0 != seriesID }
+        return included ? [seriesID] + remaining : remaining
     }
 }

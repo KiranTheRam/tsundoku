@@ -18,6 +18,11 @@ struct SeriesDetailView: View {
     @State private var didAttemptAutomaticResume = false
     @State private var isChangingSeriesReadStatus = false
     @State private var activeLoadID: UUID?
+    @State private var isSelecting = false
+    @State private var selectedBookIDs: Set<String> = []
+    @State private var isApplyingBulkAction = false
+    @State private var isInWantToRead: Bool?
+    @State private var isChangingWantToRead = false
     private let preferredBookID: String?
     private let resumesReading: Bool
 
@@ -67,7 +72,7 @@ struct SeriesDetailView: View {
             }
             .themedListRow()
 
-            if let book = SeriesBookOrdering.inProgressBook(in: books) {
+            if !isSelecting, let book = SeriesBookOrdering.inProgressBook(in: books) {
                 Section("Continue Reading") {
                     Button { presentReader(book) } label: {
                         HStack(spacing: 12) {
@@ -108,38 +113,10 @@ struct SeriesDetailView: View {
                     .listRowSeparator(.hidden)
                 }
                 ForEach(booksDescending ? Array(books.reversed()) : books) { book in
-                    HStack(spacing: 4) {
-                        Button { presentReader(book) } label: {
-                            BookRow(book: book, downloadState: downloadStates[book.id])
-                        }
-                        .buttonStyle(.plain)
-
-                        Menu {
-                            bookActions(book)
-                        } label: {
-                            Image(systemName: "ellipsis.circle")
-                                .font(.title3)
-                                .frame(width: 44, height: 44)
-                                .contentShape(.rect)
-                        }
-                        .accessibilityLabel("Actions for \(book.displayTitle)")
-                        .accessibilityIdentifier("book.actions.\(book.key.remoteID)")
-                    }
-                    .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                        if book.completed || book.readPage != nil {
-                            Button { Task { await markUnread(book) } } label: { Label("Mark unread", systemImage: "circle") }
-                                .tint(.orange)
-                        } else {
-                            Button { Task { await markRead(book) } } label: { Label("Mark read", systemImage: "checkmark.circle") }
-                                .tint(.green)
-                        }
-                    }
-                    .swipeActions(edge: .trailing) {
-                        Button { Task { await download(book) } } label: { Label("Download", systemImage: "arrow.down.circle") }
-                            .tint(.blue)
-                    }
-                    .contextMenu {
-                        bookActions(book)
+                    if isSelecting {
+                        selectableRow(book, downloadState: downloadStates[book.id])
+                    } else {
+                        bookRow(book, downloadState: downloadStates[book.id])
                     }
                 }
             }
@@ -147,42 +124,35 @@ struct SeriesDetailView: View {
         }
         .themedScrollContent()
         .tint(theme.accent(for: series.libraryContentType, colorScheme: colorScheme))
-        .navigationTitle(series.title)
+        .navigationTitle(isSelecting ? SeriesSelectionPolicy.title(selectedCount: selectedBookIDs.count) : series.title)
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(isSelecting)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    appState.setPinned(!appState.isPinned(series), series: series)
-                } label: {
-                    Image(systemName: appState.isPinned(series) ? "pin.fill" : "pin")
+            if isSelecting {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(allBooksSelected ? "Deselect all" : "Select all") {
+                        selectedBookIDs = allBooksSelected ? [] : Set(books.map(\.id))
+                    }
+                    .accessibilityIdentifier("series.selectAll")
                 }
-                .accessibilityLabel(appState.isPinned(series) ? "Unpin series" : "Pin series")
-                .accessibilityIdentifier("series.togglePin")
-
-                Menu {
-                    if matchingClient?.capabilities.supportsSeriesReadStatus == true {
-                        Button("Mark series read", systemImage: "checkmark.circle") {
-                            Task { await setSeriesReadStatus(read: true) }
-                        }
-                        .disabled(isChangingSeriesReadStatus)
-                        Button("Mark series unread", systemImage: "circle") {
-                            Task { await setSeriesReadStatus(read: false) }
-                        }
-                        .disabled(isChangingSeriesReadStatus)
-                        Divider()
-                    }
-                    if series.libraryContentType != .other {
-                        Button("Tracker settings", systemImage: "link") { showsTrackerLink = true }
-                    }
-                    Button("Download unread books", systemImage: "arrow.down.circle") {
-                        Task { for book in books where !book.completed { await download(book) } }
-                    }
-                    Button("Refresh", systemImage: "arrow.clockwise") { Task { await load() } }
-                } label: { Image(systemName: "ellipsis.circle") }
-                    .accessibilityLabel("Series actions")
-                    .accessibilityIdentifier("series.actions")
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { endSelection() }
+                        .fontWeight(.semibold)
+                        .accessibilityIdentifier("series.selectDone")
+                }
+            } else {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    seriesToolbarItems
+                }
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            if isSelecting {
+                selectionActionBar
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy(duration: 0.25), value: isSelecting)
         .task(id: detailLoadTaskID) { await load() }
         .onChange(of: appState.readerDismissalRevision) {
             Task { await load() }
@@ -202,6 +172,167 @@ struct SeriesDetailView: View {
         }
     }
 
+    @ViewBuilder private var seriesToolbarItems: some View {
+        if matchingClient?.capabilities.supportsWantToRead == true, let isInWantToRead {
+            Button {
+                Task { await setWantToRead(!isInWantToRead) }
+            } label: {
+                Image(systemName: isInWantToRead ? "star.fill" : "star")
+            }
+            .disabled(isChangingWantToRead)
+            .accessibilityLabel(isInWantToRead ? "Remove from Want to Read" : "Add to Want to Read")
+            .accessibilityIdentifier("series.toggleWantToRead")
+        }
+
+        Button {
+            appState.setPinned(!appState.isPinned(series), series: series)
+        } label: {
+            Image(systemName: appState.isPinned(series) ? "pin.fill" : "pin")
+        }
+        .accessibilityLabel(appState.isPinned(series) ? "Unpin series" : "Pin series")
+        .accessibilityIdentifier("series.togglePin")
+
+        Menu {
+            if !books.isEmpty {
+                Button("Select books", systemImage: "checklist") { beginSelection() }
+                    .accessibilityIdentifier("series.selectBooks")
+                Divider()
+            }
+            if matchingClient?.capabilities.supportsSeriesReadStatus == true {
+                Button("Mark series read", systemImage: "checkmark.circle") {
+                    Task { await setSeriesReadStatus(read: true) }
+                }
+                .disabled(isChangingSeriesReadStatus)
+                Button("Mark series unread", systemImage: "circle") {
+                    Task { await setSeriesReadStatus(read: false) }
+                }
+                .disabled(isChangingSeriesReadStatus)
+                Divider()
+            }
+            if series.libraryContentType != .other {
+                Button("Tracker settings", systemImage: "link") { showsTrackerLink = true }
+            }
+            Button("Download unread books", systemImage: "arrow.down.circle") {
+                Task { for book in books where !book.completed { await download(book) } }
+            }
+            Button("Refresh", systemImage: "arrow.clockwise") { Task { await load() } }
+        } label: { Image(systemName: "ellipsis.circle") }
+            .accessibilityLabel("Series actions")
+            .accessibilityIdentifier("series.actions")
+    }
+
+    private func bookRow(_ book: Book, downloadState: DownloadState?) -> some View {
+        HStack(spacing: 4) {
+            Button { presentReader(book) } label: {
+                BookRow(book: book, downloadState: downloadState)
+            }
+            .buttonStyle(.plain)
+
+            Menu {
+                bookActions(book)
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.title3)
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
+            }
+            .accessibilityLabel("Actions for \(book.displayTitle)")
+            .accessibilityIdentifier("book.actions.\(book.key.remoteID)")
+        }
+        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+            if book.completed || book.readPage != nil {
+                Button { Task { await markUnread(book) } } label: { Label("Mark unread", systemImage: "circle") }
+                    .tint(.orange)
+            } else {
+                Button { Task { await markRead(book) } } label: { Label("Mark read", systemImage: "checkmark.circle") }
+                    .tint(.green)
+            }
+        }
+        .swipeActions(edge: .trailing) {
+            Button { Task { await download(book) } } label: { Label("Download", systemImage: "arrow.down.circle") }
+                .tint(.blue)
+        }
+        .contextMenu {
+            bookActions(book)
+        }
+    }
+
+    private func selectableRow(_ book: Book, downloadState: DownloadState?) -> some View {
+        let isSelected = selectedBookIDs.contains(book.id)
+        return Button {
+            if isSelected { selectedBookIDs.remove(book.id) } else { selectedBookIDs.insert(book.id) }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.title2)
+                    .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                    .accessibilityHidden(true)
+                BookRow(book: book, downloadState: downloadState)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("book.select.\(book.key.remoteID)")
+    }
+
+    private var selectionActionBar: some View {
+        let selected = selectedBooks
+        let disabled = selected.isEmpty || isApplyingBulkAction
+        return HStack(spacing: 0) {
+            selectionActionButton("Mark read", systemImage: "checkmark.circle", identifier: "series.bulk.markRead") {
+                Task { await setReadStatus(selected, read: true) }
+            }
+            selectionActionButton("Mark unread", systemImage: "circle", identifier: "series.bulk.markUnread") {
+                Task { await setReadStatus(selected, read: false) }
+            }
+            selectionActionButton("Download", systemImage: "arrow.down.circle", identifier: "series.bulk.download") {
+                Task { await download(selected) }
+            }
+        }
+        .disabled(disabled)
+        .padding(.vertical, 6)
+        .padding(.horizontal, 8)
+        .floatingSurface(cornerRadius: 22)
+        .padding(.horizontal)
+        .padding(.bottom, 8)
+    }
+
+    private func selectionActionButton(
+        _ title: String,
+        systemImage: String,
+        identifier: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: systemImage).font(.title3)
+                Text(title).font(.caption.weight(.semibold))
+            }
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityIdentifier(identifier)
+    }
+
+    private var selectedBooks: [Book] {
+        books.filter { selectedBookIDs.contains($0.id) }
+    }
+
+    private var allBooksSelected: Bool {
+        !books.isEmpty && books.allSatisfy { selectedBookIDs.contains($0.id) }
+    }
+
+    private func beginSelection(with book: Book? = nil) {
+        selectedBookIDs = book.map { [$0.id] } ?? []
+        isSelecting = true
+    }
+
+    private func endSelection() {
+        isSelecting = false
+        selectedBookIDs = []
+    }
+
     private func load() async {
         let loadID = UUID()
         activeLoadID = loadID
@@ -212,12 +343,20 @@ struct SeriesDetailView: View {
         }
         let seriesKey = series.key
         guard let client = matchingClient else { return }
+        let supportsWantToRead = client.capabilities.supportsWantToRead
+        if supportsWantToRead, isInWantToRead == nil {
+            isInWantToRead = appState.cachedWantToReadSeriesIDs(for: seriesKey.serverID).contains(seriesKey.remoteID)
+        }
+        async let wantToReadState = supportsWantToRead ? try? await client.isInWantToRead(series) : nil
         do {
             let (refreshedSeries, refreshedPage) = try await client.seriesDetails(id: seriesKey.remoteID)
             guard activeLoadID == loadID,
                   !Task.isCancelled,
                   appState.client(for: seriesKey.serverID) != nil else {
                 return
+            }
+            if let liveWantToRead = await wantToReadState, activeLoadID == loadID, !isChangingWantToRead {
+                isInWantToRead = liveWantToRead
             }
             series = refreshedSeries
             books = SeriesBookOrdering.sorted(refreshedPage)
@@ -282,6 +421,57 @@ struct SeriesDetailView: View {
         } catch { errorMessage = error.localizedDescription }
     }
 
+    private func download(_ selected: [Book]) async {
+        let downloaded = Set(downloadRecords.filter { $0.state == .complete }.map(\.id))
+        endSelection()
+        for book in selected where !downloaded.contains(book.id) {
+            await download(book)
+        }
+    }
+
+    private func setReadStatus(_ selected: [Book], read: Bool) async {
+        guard !selected.isEmpty, !isApplyingBulkAction, let client = matchingClient else { return }
+        isApplyingBulkAction = true
+        defer { isApplyingBulkAction = false }
+        let result: BulkReadStatusResult
+        if selected.count == 1 {
+            let succeeded = await progress.setReadStatus(book: selected[0], read: read, client: client)
+            result = BulkReadStatusResult(succeeded: succeeded, appliedBooks: succeeded ? selected : [])
+        } else {
+            result = await progress.setReadStatus(books: selected, read: read, client: client)
+        }
+        result.appliedBooks.forEach(appState.clearReadingProgress(for:))
+        if result.succeeded {
+            endSelection()
+        } else {
+            selectedBookIDs.subtract(result.appliedBooks.map(\.id))
+        }
+        // Reload after a failure too: Komga applies books one at a time, so
+        // an error can follow several books that were already updated.
+        await load()
+    }
+
+    private func markPreviousRead(before book: Book) async {
+        await setReadStatus(SeriesBookOrdering.unreadBooks(before: book, in: books), read: true)
+    }
+
+    private func setWantToRead(_ included: Bool) async {
+        guard !isChangingWantToRead, let client = matchingClient else { return }
+        isChangingWantToRead = true
+        defer { isChangingWantToRead = false }
+        let previous = isInWantToRead
+        isInWantToRead = included
+        do {
+            try await appState.setWantToRead(included, series: series, client: client)
+        } catch {
+            guard ProgressSyncFailurePolicy.shouldReport(error) else { return }
+            isInWantToRead = previous
+            errorMessage = included
+                ? "Couldn't add \(series.title) to Want to Read. \(error.localizedDescription)"
+                : "Couldn't remove \(series.title) from Want to Read. \(error.localizedDescription)"
+        }
+    }
+
     private func markRead(_ book: Book) async {
         guard let client = appState.client(for: book.key.serverID) else { return }
         if await progress.setReadStatus(book: book, read: true, client: client) {
@@ -315,8 +505,15 @@ struct SeriesDetailView: View {
     @ViewBuilder private func bookActions(_ book: Book) -> some View {
         Button("Mark read", systemImage: "checkmark.circle") { Task { await markRead(book) } }
         Button("Mark unread", systemImage: "circle") { Task { await markUnread(book) } }
+        if !SeriesBookOrdering.unreadBooks(before: book, in: books).isEmpty {
+            Button("Mark previous as read", systemImage: "text.badge.checkmark") {
+                Task { await markPreviousRead(before: book) }
+            }
+            .disabled(isApplyingBulkAction)
+        }
         Divider()
         Button("Download", systemImage: "arrow.down.circle") { Task { await download(book) } }
+        Button("Select", systemImage: "checklist") { beginSelection(with: book) }
     }
 
     private func cacheBooks() {
@@ -373,6 +570,12 @@ enum SeriesBookOrdering {
         }
     }
 
+    /// Books that come before `book` in reading order and are not complete,
+    /// regardless of the display order currently chosen on the series page.
+    static func unreadBooks(before book: Book, in books: [Book]) -> [Book] {
+        sorted(books).filter { !$0.completed && $0.id != book.id && precedes($0, book) }
+    }
+
     static func sorted(_ books: [Book], descending: Bool = false) -> [Book] {
         let ascending = books.sorted(by: precedes)
         return descending ? Array(ascending.reversed()) : ascending
@@ -385,6 +588,16 @@ enum SeriesBookOrdering {
         let titleOrder = lhs.displayTitle.localizedStandardCompare(rhs.displayTitle)
         if titleOrder != .orderedSame { return titleOrder == .orderedAscending }
         return lhs.key.remoteID.localizedStandardCompare(rhs.key.remoteID) == .orderedAscending
+    }
+}
+
+enum SeriesSelectionPolicy {
+    static func title(selectedCount: Int) -> String {
+        switch selectedCount {
+        case 0: "Select Books"
+        case 1: "1 Selected"
+        default: "\(selectedCount) Selected"
+        }
     }
 }
 

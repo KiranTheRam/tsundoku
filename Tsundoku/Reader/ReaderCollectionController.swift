@@ -1,4 +1,5 @@
 import UIKit
+import VisionKit
 
 @MainActor
 final class ReaderCollectionController: UICollectionViewController, UICollectionViewDelegateFlowLayout, UIGestureRecognizerDelegate {
@@ -17,10 +18,13 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     private var hasPositionedInitially = false
     private var boundaryRequestState = ReaderBoundaryRequestState()
     private var boundaryTask: Task<Void, Never>?
+    private var isLiveTextActive = false
+    private var liveTextLongPress: UILongPressGestureRecognizer?
     var onPageChanged: ((Int) -> Void)?
     var onPageSettled: ((Int) -> Void)?
     var onBoundaryReached: ((Bool) async -> Bool)?
     var onToggleChrome: (() -> Void)?
+    var onLiveTextRequested: (() -> Void)?
 
     init(
         units: [ReaderDisplayUnit],
@@ -67,6 +71,21 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
         tapGesture.cancelsTouchesInView = false
         tapGesture.delegate = self
         collectionView.addGestureRecognizer(tapGesture)
+        if ReaderLiveText.isSupported {
+            let longPress = UILongPressGestureRecognizer(target: self, action: #selector(longPressed(_:)))
+            longPress.delegate = self
+            collectionView.addGestureRecognizer(longPress)
+            liveTextLongPress = longPress
+        }
+    }
+
+    func setLiveTextActive(_ active: Bool) {
+        guard active != isLiveTextActive else { return }
+        isLiveTextActive = active
+        guard isViewLoaded else { return }
+        collectionView.visibleCells
+            .compactMap { $0 as? ReaderPageCell }
+            .forEach { $0.setLiveTextActive(active) }
     }
 
     override func viewDidLayoutSubviews() {
@@ -109,8 +128,16 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
 
     func navigate(toPage page: Int, animated: Bool) {
         guard let index = units.firstIndex(where: { $0.segments.contains(where: { $0.pageIndex == page }) }) else { return }
-        let visible = collectionView.indexPathsForVisibleItems.contains(IndexPath(item: index, section: 0))
-        guard !visible else { return }
+        // In vertical mode the next page can already peek into the viewport
+        // while the reading line still belongs to the previous page. A jump
+        // must align that target at the top instead of treating it as reached.
+        let reference = ReaderVisiblePageReference.point(
+            bounds: collectionView.bounds,
+            contentOffset: collectionView.contentOffset,
+            mode: preferences.mode
+        )
+        let readingIndex = collectionView.indexPathForItem(at: reference)?.item
+        guard readingIndex != index else { return }
         collectionView.scrollToItem(
             at: IndexPath(item: index, section: 0),
             at: preferences.mode == .verticalContinuous ? .top : .centeredHorizontally,
@@ -128,7 +155,14 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
 
     override func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: ReaderPageCell.reuseIdentifier, for: indexPath) as! ReaderPageCell
-        cell.configure(unit: units[indexPath.item], book: book, client: client, loader: loader, preferences: preferences)
+        cell.configure(
+            unit: units[indexPath.item],
+            book: book,
+            client: client,
+            loader: loader,
+            preferences: preferences,
+            liveTextActive: isLiveTextActive
+        )
         return cell
     }
 
@@ -256,12 +290,33 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
         var view = touch.view
         while let current = view {
             if current is UIControl { return false }
+            if let pageView = current as? ReaderPageImageView, pageView.liveTextOwnsTouch(touch) { return false }
             view = current.superview
         }
         return true
     }
 
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        // Once Live Text is on, press-and-hold selects text through the system
+        // interaction instead of re-requesting Live Text.
+        guard gestureRecognizer === liveTextLongPress else { return true }
+        return !isLiveTextActive
+    }
+
+    @objc private func longPressed(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, !isLiveTextActive else { return }
+        onLiveTextRequested?()
+    }
+
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
+        // Like Photos, the first tap away from a Live Text selection only
+        // clears it; the next tap turns pages or toggles chrome as usual.
+        if isLiveTextActive {
+            let cleared = collectionView.visibleCells
+                .compactMap { $0 as? ReaderPageCell }
+                .map { $0.clearLiveTextSelection() }
+            if cleared.contains(true) { return }
+        }
         let contentX = gesture.location(in: collectionView).x
         let action = ReaderTapNavigation.action(
             mode: preferences.mode,
@@ -524,7 +579,14 @@ private final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
         scrollView.zoomScale = 1
     }
 
-    func configure(unit: ReaderDisplayUnit, book: Book, client: ServerClient?, loader: PageLoader, preferences: ReaderPreferences) {
+    func configure(
+        unit: ReaderDisplayUnit,
+        book: Book,
+        client: ServerClient?,
+        loader: PageLoader,
+        preferences: ReaderPreferences,
+        liveTextActive: Bool
+    ) {
         loadTasks.forEach { $0.cancel() }
         loadTasks.removeAll()
         let configurationID = UUID()
@@ -532,6 +594,7 @@ private final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let pageViews = unit.segments.map { _ -> ReaderPageImageView in
             let view = ReaderPageImageView()
+            view.setLiveTextActive(liveTextActive)
             stack.addArrangedSubview(view)
             return view
         }
@@ -558,6 +621,19 @@ private final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
                 }
             }
         }
+    }
+
+    func clearLiveTextSelection() -> Bool {
+        stack.arrangedSubviews
+            .compactMap { $0 as? ReaderPageImageView }
+            .map { $0.clearLiveTextSelection() }
+            .contains(true)
+    }
+
+    func setLiveTextActive(_ active: Bool) {
+        stack.arrangedSubviews
+            .compactMap { $0 as? ReaderPageImageView }
+            .forEach { $0.setLiveTextActive(active) }
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { stack }
@@ -607,6 +683,9 @@ private final class ReaderPageImageView: UIView {
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let label = UILabel()
     private var presentationGate = ReaderPagePresentationGate()
+    private var liveTextInteraction: ImageAnalysisInteraction?
+    private var liveTextTask: Task<Void, Never>?
+    private var isLiveTextActive = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -671,6 +750,69 @@ private final class ReaderPageImageView: UIView {
         spinner.stopAnimating()
         label.isHidden = true
         isAccessibilityElement = false
+        if isLiveTextActive { analyzeLiveText() }
+    }
+
+    func setLiveTextActive(_ active: Bool) {
+        guard active != isLiveTextActive else { return }
+        isLiveTextActive = active
+        if active {
+            analyzeLiveText()
+        } else {
+            removeLiveText()
+        }
+    }
+
+    func clearLiveTextSelection() -> Bool {
+        guard let interaction = liveTextInteraction, interaction.hasActiveTextSelection else { return false }
+        interaction.resetTextSelection()
+        return true
+    }
+
+    func liveTextOwnsTouch(_ touch: UITouch) -> Bool {
+        guard let interaction = liveTextInteraction else { return false }
+        return ReaderLiveTextTouchPolicy.interactionOwnsTouch(
+            isActive: isLiveTextActive,
+            hasActiveSelection: interaction.hasActiveTextSelection,
+            hitsInteractiveItem: interaction.hasInteractiveItem(at: touch.location(in: imageView))
+        )
+    }
+
+    private func analyzeLiveText() {
+        guard ReaderLiveText.isSupported, let image = imageView.image else { return }
+        let interaction: ImageAnalysisInteraction
+        if let existing = liveTextInteraction {
+            interaction = existing
+        } else {
+            interaction = ImageAnalysisInteraction()
+            // The reader's own Live Text control owns this mode; VisionKit's
+            // per-image Live Text and Copy All buttons would sit over artwork.
+            interaction.isSupplementaryInterfaceHidden = true
+            imageView.addInteraction(interaction)
+            imageView.isUserInteractionEnabled = true
+            liveTextInteraction = interaction
+        }
+        liveTextTask?.cancel()
+        liveTextTask = Task { [weak self] in
+            let analysis = try? await ReaderLiveText.analyze(image, using: ReaderLiveText.analyzer)
+            guard let self, let analysis, !Task.isCancelled,
+                  self.isLiveTextActive, self.imageView.image === image else { return }
+            interaction.analysis = analysis
+            interaction.preferredInteractionTypes = ReaderLiveText.interactionTypes
+            interaction.selectableItemsHighlighted = true
+        }
+    }
+
+    private func removeLiveText() {
+        liveTextTask?.cancel()
+        liveTextTask = nil
+        if let interaction = liveTextInteraction {
+            interaction.preferredInteractionTypes = []
+            interaction.analysis = nil
+            imageView.removeInteraction(interaction)
+            liveTextInteraction = nil
+        }
+        imageView.isUserInteractionEnabled = false
     }
 
     func showFailure() {

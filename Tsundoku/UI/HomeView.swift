@@ -7,6 +7,8 @@ struct HomeView: View {
     @State private var pinnedSeries: [Series] = []
     @State private var recentlyUpdated: [Series] = []
     @State private var continueReading: [Series] = []
+    @State private var wantToRead: [Series] = []
+    @State private var wantToReadError: String?
     @State private var isLoadingUpdates = false
     @State private var updateError: String?
 
@@ -14,9 +16,14 @@ struct HomeView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 28) {
                 if !pinnedSeries.isEmpty {
-                    HomeSeriesRail(title: "Pinned", symbol: "pin.fill", series: pinnedSeries) { item in
-                        appState.setPinned(false, series: item)
-                    }
+                    HomeSeriesRail(
+                        title: "Pinned",
+                        symbol: "pin.fill",
+                        series: pinnedSeries,
+                        removal: HomeRailRemoval(title: "Unpin", systemImage: "pin.slash") { item in
+                            appState.setPinned(false, series: item)
+                        }
+                    )
                 }
 
                 if !continueReading.isEmpty {
@@ -25,6 +32,17 @@ struct HomeView: View {
                         symbol: "play.circle.fill",
                         series: continueReading,
                         resumeBookIDs: preferredResumeBookIDs
+                    )
+                }
+
+                if !wantToRead.isEmpty {
+                    HomeSeriesRail(
+                        title: "Want to Read",
+                        symbol: "star.fill",
+                        series: wantToRead,
+                        removal: HomeRailRemoval(title: "Remove from Want to Read", systemImage: "star.slash") { item in
+                            Task { await removeFromWantToRead(item) }
+                        }
                     )
                 }
 
@@ -62,7 +80,7 @@ struct HomeView: View {
                     .padding(.horizontal)
                 }
 
-                if pinnedSeries.isEmpty && continueReading.isEmpty && recentlyUpdated.isEmpty
+                if pinnedSeries.isEmpty && continueReading.isEmpty && wantToRead.isEmpty && recentlyUpdated.isEmpty
                     && history.isEmpty && !isLoadingUpdates && updateError == nil {
                     ContentUnavailableView("Your reading home", systemImage: "books.vertical", description: Text("Connect a content server and start reading to fill this page."))
                         .frame(maxWidth: .infinity, minHeight: 400)
@@ -83,6 +101,15 @@ struct HomeView: View {
         .task(id: pinnedSeriesTaskID) { await loadPinnedSeries() }
         .task(id: homeLoadTaskID) { await loadRecentlyUpdated() }
         .task(id: continueReadingTaskID) { await loadContinueReading() }
+        .task(id: wantToReadTaskID) { await loadWantToRead() }
+        .alert("Want to Read", isPresented: Binding(
+            get: { wantToReadError != nil },
+            set: { if !$0 { wantToReadError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(wantToReadError ?? "")
+        }
     }
 
     private func sectionHeader(_ title: String, symbol: String) -> some View {
@@ -115,6 +142,12 @@ struct HomeView: View {
         let seriesIDs = history.prefix(30).map(\.seriesID).joined(separator: ",")
         let syncedIDs = appState.continueReadingActivities.map { "\($0.id):\($0.readAt.timeIntervalSince1970)" }.joined(separator: ",")
         return "\(profile):\(connection):\(seriesIDs):\(syncedIDs)"
+    }
+
+    private var wantToReadTaskID: String {
+        let profile = appState.activeProfile?.id.description ?? "none"
+        let connection = appState.activeClient == nil ? "pending" : "ready"
+        return "\(profile):\(connection):\(appState.wantToReadRevision)"
     }
 
     private var pinnedSeriesTaskID: String {
@@ -164,6 +197,42 @@ struct HomeView: View {
         await loadPinnedSeries()
         await loadRecentlyUpdated()
         await loadContinueReading()
+        await loadWantToRead()
+    }
+
+    /// Kavita-only. The last fetched list renders from cache while the live
+    /// list refreshes, and a failed refresh keeps the cached rail visible.
+    private func loadWantToRead() async {
+        guard let profile = appState.activeProfile, profile.kind == .kavita else {
+            wantToRead = []
+            return
+        }
+        let serverID = profile.id
+        let cachedByRemoteID = Dictionary(
+            cachedSeries(libraryID: nil).map { ($0.key.remoteID, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        wantToRead = appState.cachedWantToReadSeriesIDs(for: serverID).compactMap { cachedByRemoteID[$0] }
+        guard let client = appState.client(for: serverID), client.capabilities.supportsWantToRead else { return }
+        do {
+            let values = try await client.wantToReadSeries()
+            guard !Task.isCancelled, appState.activeProfile?.id == serverID else { return }
+            wantToRead = values
+            appState.cacheWantToReadSeriesIDs(values.map(\.key.remoteID), for: serverID)
+            cache(values)
+        } catch {
+            // Keep the cached rail; Want to Read is secondary to reading.
+        }
+    }
+
+    private func removeFromWantToRead(_ series: Series) async {
+        guard let client = appState.client(for: series.key.serverID) else { return }
+        do {
+            try await appState.setWantToRead(false, series: series, client: client)
+        } catch {
+            guard ProgressSyncFailurePolicy.shouldReport(error) else { return }
+            wantToReadError = "Couldn't remove \(series.title) from Want to Read. \(error.localizedDescription)"
+        }
     }
 
     private func loadPinnedSeries() async {
@@ -294,24 +363,30 @@ private struct HomeResumeDestination: Hashable {
     let preferredBookID: String?
 }
 
+private struct HomeRailRemoval {
+    let title: String
+    let systemImage: String
+    let action: (Series) -> Void
+}
+
 private struct HomeSeriesRail: View {
     let title: String
     let symbol: String
     let series: [Series]
-    let onUnpin: ((Series) -> Void)?
+    let removal: HomeRailRemoval?
     let resumeBookIDs: [String: String]?
 
     init(
         title: String,
         symbol: String,
         series: [Series],
-        onUnpin: ((Series) -> Void)? = nil,
+        removal: HomeRailRemoval? = nil,
         resumeBookIDs: [String: String]? = nil
     ) {
         self.title = title
         self.symbol = symbol
         self.series = series
-        self.onUnpin = onUnpin
+        self.removal = removal
         self.resumeBookIDs = resumeBookIDs
     }
 
@@ -326,8 +401,8 @@ private struct HomeSeriesRail: View {
                         }
                         .buttonStyle(PressableCardButtonStyle())
                         .contextMenu {
-                            if let onUnpin {
-                                Button("Unpin", systemImage: "pin.slash") { onUnpin(item) }
+                            if let removal {
+                                Button(removal.title, systemImage: removal.systemImage) { removal.action(item) }
                             }
                         }
 

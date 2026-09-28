@@ -1,0 +1,118 @@
+import Foundation
+import Testing
+import UIKit
+@testable import Tsundoku
+
+struct ReaderPageNavigatorTests {
+    @Test("Grid and scrub jumps stay inside the book")
+    func pageJumpsAreClamped() {
+        #expect(ReaderPageThumbnailMetrics.clampedPage(-3, pageCount: 10) == 0)
+        #expect(ReaderPageThumbnailMetrics.clampedPage(4, pageCount: 10) == 4)
+        #expect(ReaderPageThumbnailMetrics.clampedPage(12, pageCount: 10) == 9)
+        #expect(ReaderPageThumbnailMetrics.clampedPage(0, pageCount: 0) == nil)
+    }
+
+    @Test("iPad grids use larger thumbnails than iPhone grids")
+    func gridCellWidthFollowsSizeClass() {
+        #expect(ReaderPageThumbnailMetrics.minimumCellWidth(isRegularWidth: true)
+            > ReaderPageThumbnailMetrics.minimumCellWidth(isRegularWidth: false))
+    }
+
+    @Test("A slider editing session reported in the same instant as a release is ignored")
+    func spuriousScrubBeginIsIgnored() {
+        let released = Date(timeIntervalSinceReferenceDate: 1_000)
+        #expect(!ReaderScrubPolicy.acceptsEditingBegan(at: released.addingTimeInterval(0.001), lastEndedAt: released))
+        #expect(ReaderScrubPolicy.acceptsEditingBegan(at: released.addingTimeInterval(0.4), lastEndedAt: released))
+        #expect(ReaderScrubPolicy.acceptsEditingBegan(at: released, lastEndedAt: .distantPast))
+    }
+
+    @Test("Live Text claims touches only while it is on and over text or a selection")
+    func liveTextTouchOwnership() {
+        #expect(!ReaderLiveTextTouchPolicy.interactionOwnsTouch(isActive: false, hasActiveSelection: true, hitsInteractiveItem: true))
+        #expect(!ReaderLiveTextTouchPolicy.interactionOwnsTouch(isActive: true, hasActiveSelection: false, hitsInteractiveItem: false))
+        #expect(ReaderLiveTextTouchPolicy.interactionOwnsTouch(isActive: true, hasActiveSelection: false, hitsInteractiveItem: true))
+        #expect(ReaderLiveTextTouchPolicy.interactionOwnsTouch(isActive: true, hasActiveSelection: true, hitsInteractiveItem: false))
+    }
+
+    @Test("Komga page thumbnails use its one-based thumbnail route")
+    func komgaThumbnailRequestIsOneBased() async throws {
+        let profile = ServerProfile(
+            id: ServerID(),
+            name: "Komga",
+            baseURL: URL(string: "https://komga.example.com")!,
+            userID: "reader",
+            username: "reader",
+            isActive: true
+        )
+        let client = ServerClient(komga: KomgaClient(profile: profile, apiKey: "test"), profile: profile)
+
+        let request = try await client.pageThumbnailRequest(book: makeBook(serverID: profile.id), zeroBasedPage: 0)
+
+        #expect(request.url?.path == "/api/v1/books/book-1/pages/1/thumbnail")
+        #expect(client.capabilities.pageThumbnailsNeedWarmup == false)
+        #expect(client.capabilities.supportsWantToRead == false)
+    }
+
+    @Test("Downloaded pages become thumbnails locally without a server")
+    func downloadedPagesAreDownsampledLocally() async throws {
+        let book = makeBook(serverID: ServerID())
+        let key = PageKey(book: book.key, index: 0)
+        defer { try? FileManager.default.removeItem(at: DownloadPaths.book(book.key)) }
+        let page = UIGraphicsImageRenderer(size: CGSize(width: 1_200, height: 1_800)).pngData { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 1_200, height: 1_800))
+        }
+        try page.write(to: DownloadPaths.page(key))
+        try DownloadPaths.saveImageRevision(book.contentRevision, for: book.key)
+
+        let thumbnail = try #require(await PageLoader().thumbnail(for: book, zeroBasedPage: 0, client: nil))
+
+        #expect(max(thumbnail.size.width, thumbnail.size.height) * thumbnail.scale
+            <= CGFloat(PageThumbnailPolicy.maxPixelSize))
+    }
+
+    @MainActor
+    @Test("A vertical jump aligns a page that is only partly visible")
+    func verticalJumpAlignsPartlyVisiblePage() {
+        let book = makeBook(serverID: ServerID())
+        let pages = (1...3).map { number in
+            BookPage(number: number, fileName: "\(number).jpg", mediaType: "image/jpeg",
+                     width: 700, height: 1_000, sizeBytes: nil)
+        }
+        let preferences = ReaderPreferences(mode: .verticalContinuous)
+        let controller = ReaderCollectionController(
+            units: ReaderPagePlanner.units(pages: pages, preferences: preferences, landscape: false),
+            pages: pages, book: book, client: nil, loader: PageLoader(),
+            preferences: preferences, initialPage: 0, initialNavigationRequestID: 0
+        )
+        controller.loadViewIfNeeded()
+        controller.view.frame = CGRect(x: 0, y: 0, width: 400, height: 600)
+        controller.view.layoutIfNeeded()
+        controller.collectionView.contentOffset.y = 250
+        controller.collectionView.layoutIfNeeded()
+
+        #expect(controller.collectionView.indexPathsForVisibleItems.contains(IndexPath(item: 1, section: 0)))
+        controller.navigate(toPage: 1, animated: false)
+        #expect(controller.collectionView.contentOffset.y > 500)
+    }
+
+    private func makeBook(serverID: ServerID) -> Book {
+        Book(
+            key: BookKey(serverID: serverID, remoteID: "book-1"),
+            seriesKey: SeriesKey(serverID: serverID, remoteID: "series-1"),
+            title: "Volume 1",
+            number: "1",
+            numberSort: 1,
+            sizeBytes: 0,
+            fileHash: "thumbnail-test-\(UUID().uuidString)",
+            mediaType: "application/zip",
+            pageCount: 1,
+            readPage: nil,
+            completed: false,
+            readProgressModifiedAt: nil,
+            lastModified: nil,
+            contentKind: .images,
+            remoteContext: RemoteBookContext(seriesID: "series-1", chapterID: "book-1")
+        )
+    }
+}

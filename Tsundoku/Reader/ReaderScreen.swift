@@ -28,6 +28,8 @@ struct ReaderScreen: View {
     @State private var navigationRequestID = 0
     @State private var didRestorePreferences = false
     @State private var isScrubbing = false
+    @State private var scrubPage: Int?
+    @State private var lastScrubEndedAt = Date.distantPast
     @State private var bookmarkFeedbackTrigger = 0
     @State private var adjacentBookFeedbackTrigger = 0
     @State private var lastStatisticsPosition: Int?
@@ -41,6 +43,11 @@ struct ReaderScreen: View {
     @State private var isResumePositionReady = false
     @State private var forcesProgressOverride = false
     @State private var conflictSourceRemoteProgress: RemoteProgress?
+    @State private var showsPageGrid = false
+    @State private var gridBookmarkedPages: Set<Int> = []
+    @State private var isLiveTextActive = false
+    @State private var showsLiveTextNotice = false
+    @State private var liveTextFeedbackTrigger = 0
 
     init(
         book: Book,
@@ -81,7 +88,15 @@ struct ReaderScreen: View {
                                 onPageChanged: { page in visiblePageChanged(page, hostedBookID: hostedBookID) },
                                 onPageSettled: { page in pageSettled(page, hostedBookID: hostedBookID) },
                                 onBoundaryReached: moveToAdjacent,
-                                onToggleChrome: { withAnimation(.snappy) { showsChrome.toggle() } }
+                                onToggleChrome: { withAnimation(.snappy) { showsChrome.toggle() } },
+                                liveTextActive: isLiveTextActive,
+                                onLiveTextRequested: {
+                                    // Reveal chrome so the lit Live Text button
+                                    // shows how to leave the mode; taps on text
+                                    // no longer toggle chrome while it is on.
+                                    withAnimation(.snappy) { showsChrome = true }
+                                    setLiveTextActive(true)
+                                }
                             )
                             .id("\(book.id)-\(preferences.mode.rawValue)-\(preferences.spreadMode.rawValue)-\(landscape)")
                             .transition(readerContentTransition)
@@ -134,6 +149,29 @@ struct ReaderScreen: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.96)))
                         .zIndex(21)
                 }
+                if showsLiveTextNotice {
+                    VStack {
+                        ReaderLiveTextBanner()
+                            .padding(.top, showsChrome ? 76 : 12)
+                        Spacer()
+                    }
+                    .transition(.opacity)
+                    .zIndex(22)
+                }
+                if showsPageGrid, progressConflict == nil, !pages.isEmpty {
+                    ReaderPageGridView(
+                        book: book,
+                        pageCount: pages.count,
+                        currentPage: currentPage,
+                        bookmarkedPages: gridBookmarkedPages,
+                        client: opensDownloadedPackage ? nil : matchingClient,
+                        loader: loader,
+                        onSelect: jumpToPage,
+                        onClose: { withAnimation(.easeOut(duration: 0.2)) { showsPageGrid = false } }
+                    )
+                    .transition(.opacity)
+                    .zIndex(25)
+                }
             }
         }
         .statusBarHidden(!preferences.showsStatusBar)
@@ -159,6 +197,12 @@ struct ReaderScreen: View {
             try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled, adjacentTransitionDirection != nil else { return }
             withAnimation(.snappy) { showsAdjacentLoadingPill = true }
+        }
+        .task(id: showsLiveTextNotice) {
+            guard showsLiveTextNotice else { return }
+            try? await Task.sleep(for: .milliseconds(2_600))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.2)) { showsLiveTextNotice = false }
         }
         .task(id: completedTransitionNotice) {
             guard let notice = completedTransitionNotice else { return }
@@ -188,9 +232,10 @@ struct ReaderScreen: View {
             }
         }
         .animation(.snappy(duration: 0.3), value: progress.syncNotice)
-        .sensoryFeedback(.selection, trigger: currentPage) { _, _ in isScrubbing }
+        .sensoryFeedback(.selection, trigger: currentPage) { _, _ in scrubPage != nil }
         .sensoryFeedback(.impact(weight: .light), trigger: bookmarkFeedbackTrigger) { old, new in new > old }
         .sensoryFeedback(.impact(weight: .medium), trigger: adjacentBookFeedbackTrigger) { old, new in new > old }
+        .sensoryFeedback(.impact(weight: .light), trigger: liveTextFeedbackTrigger) { old, new in new > old }
         .sheet(isPresented: $showsSettings) { ReaderSettingsView(preferences: $preferences) }
         .alert("Reader error", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) { Button("OK", role: .cancel) {} } message: { Text(errorMessage ?? "") }
     }
@@ -242,15 +287,35 @@ struct ReaderScreen: View {
             .padding(.horizontal)
             .padding(.top, 8)
             Spacer()
+            if let scrubPage, !pages.isEmpty {
+                ReaderScrubPreview(
+                    book: book,
+                    page: scrubPage,
+                    client: opensDownloadedPackage ? nil : matchingClient,
+                    loader: loader
+                )
+                .padding(.bottom, 8)
+                .transition(.opacity)
+            }
             VStack(spacing: ReaderChromeMetrics.bottomPanelSpacing) {
                 if let sliderRange = ReaderChromeMetrics.pageSliderRange(pageCount: pages.count) {
                     Slider(
-                        value: Binding(get: { Double(currentPage) }, set: { currentPage = Int($0) }),
+                        value: Binding(get: { Double(currentPage) }, set: { value in
+                            currentPage = Int(value)
+                            // Only a drag inside an editing session scrubs; the
+                            // preview and ticks never follow programmatic moves.
+                            if isScrubbing { scrubPage = Int(value) }
+                        }),
                         in: sliderRange,
                         step: 1,
                         onEditingChanged: { isEditing in
-                            isScrubbing = isEditing
-                            if !isEditing {
+                            if isEditing {
+                                guard ReaderScrubPolicy.acceptsEditingBegan(at: .now, lastEndedAt: lastScrubEndedAt) else { return }
+                                isScrubbing = true
+                            } else {
+                                isScrubbing = false
+                                scrubPage = nil
+                                lastScrubEndedAt = .now
                                 lastStatisticsPosition = currentPage + 1
                                 navigationRequestID &+= 1
                             }
@@ -260,7 +325,7 @@ struct ReaderScreen: View {
                     ProgressView()
                         .tint(.white)
                 }
-                HStack {
+                HStack(spacing: 0) {
                     Button { Task { _ = await moveToAdjacent(next: false) } } label: {
                         Label("Previous book", systemImage: "backward.end")
                             .labelStyle(.iconOnly)
@@ -270,13 +335,45 @@ struct ReaderScreen: View {
                     .accessibilityIdentifier("reader.previousBook")
                     .disabled(opensDownloadedPackage || matchingClient == nil)
 
-                    Spacer()
+                    Button { openPageGrid() } label: {
+                        Label("Pages", systemImage: "square.grid.2x2")
+                            .labelStyle(.iconOnly)
+                            .frame(width: 44, height: 44)
+                            .contentShape(.rect)
+                    }
+                    .accessibilityHint("Shows every page so you can jump to one")
+                    .accessibilityIdentifier("reader.pageGrid.open")
+                    .disabled(pages.isEmpty)
+
+                    Spacer(minLength: 4)
                     VStack(spacing: 2) {
                         Text(pages.isEmpty ? "Loading pages…" : "Page \(currentPage + 1) of \(pages.count)")
                         Text(preferences.mode.title).foregroundStyle(.secondary)
                     }
                     .font(.caption)
-                    Spacer()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    Spacer(minLength: 4)
+
+                    if ReaderLiveText.isSupported {
+                        Button { setLiveTextActive(!isLiveTextActive) } label: {
+                            Label(
+                                isLiveTextActive ? "Turn Off Live Text" : "Live Text",
+                                systemImage: "text.viewfinder"
+                            )
+                            .labelStyle(.iconOnly)
+                            .foregroundStyle(isLiveTextActive ? Color.black : Color.white)
+                            .frame(width: 34, height: 34)
+                            .background(isLiveTextActive ? Color.white : Color.clear, in: .rect(cornerRadius: 8))
+                            .frame(width: 44, height: 44)
+                            .contentShape(.rect)
+                        }
+                        .accessibilityHint("Select, copy, look up, or translate text on the page")
+                        .accessibilityIdentifier("reader.liveText")
+                        .disabled(pages.isEmpty)
+                    } else {
+                        Color.clear.frame(width: 44, height: 44)
+                    }
 
                     Button { Task { _ = await moveToAdjacent(next: true) } } label: {
                         Label("Next book", systemImage: "forward.end")
@@ -296,6 +393,40 @@ struct ReaderScreen: View {
             .padding(.bottom, ReaderChromeMetrics.bottomPanelOuterPadding)
         }
         .foregroundStyle(.white)
+    }
+
+    private func openPageGrid() {
+        guard !pages.isEmpty else { return }
+        gridBookmarkedPages = bookmarkedPageIndexes()
+        withAnimation(.easeOut(duration: 0.2)) { showsPageGrid = true }
+    }
+
+    private func jumpToPage(_ page: Int) {
+        guard let destination = ReaderPageThumbnailMetrics.clampedPage(page, pageCount: pages.count) else { return }
+        // Like a slider jump, skipping ahead is navigation rather than reading,
+        // so statistics resume counting from the destination page.
+        currentPage = destination
+        lastStatisticsPosition = destination + 1
+        navigationRequestID &+= 1
+        withAnimation(.easeOut(duration: 0.2)) { showsPageGrid = false }
+    }
+
+    private func setLiveTextActive(_ active: Bool) {
+        guard active != isLiveTextActive else { return }
+        withAnimation(.snappy) {
+            isLiveTextActive = active
+            showsLiveTextNotice = active
+        }
+        if active { liveTextFeedbackTrigger &+= 1 }
+    }
+
+    private func bookmarkedPageIndexes() -> Set<Int> {
+        let serverID = book.key.serverID.description
+        let bookID = book.key.remoteID
+        let descriptor = FetchDescriptor<BookmarkRecord>(predicate: #Predicate {
+            $0.serverID == serverID && $0.bookID == bookID && $0.locator == nil
+        })
+        return Set(((try? modelContext.fetch(descriptor)) ?? []).map(\.page))
     }
 
     private func load() async {
@@ -779,6 +910,27 @@ enum ReaderBookTransitionMotion {
     }
 }
 
+private struct ReaderLiveTextBanner: View {
+    var body: some View {
+        VStack(spacing: 4) {
+            Label("Live Text", systemImage: "text.viewfinder")
+                .font(.caption.weight(.bold))
+                .textCase(.uppercase)
+            Text("Tap or touch and hold highlighted text to copy, look it up, or translate it.")
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .frame(maxWidth: 360)
+        .readerChromePanel()
+        .padding(.horizontal, 24)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 private struct ReaderBookTransitionBanner: View {
     let notice: ReaderBookTransitionNotice
 
@@ -844,6 +996,17 @@ extension View {
                 // cannot fall through and turn a page.
                 .onTapGesture { }
         }
+    }
+}
+
+enum ReaderScrubPolicy {
+    /// iOS 26's Slider can report a new editing session in the same run-loop
+    /// turn as the release that ended the previous one, and never end it. No
+    /// finger lifts and lands again this quickly, so that report is ignored.
+    static let spuriousBeginWindow: TimeInterval = 0.15
+
+    static func acceptsEditingBegan(at date: Date, lastEndedAt: Date) -> Bool {
+        date.timeIntervalSince(lastEndedAt) > spuriousBeginWindow
     }
 }
 

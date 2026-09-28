@@ -40,10 +40,30 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-09-25.
-- Marketing version: `1.0`.
-- Current `main` build number: `86` in both `project.yml` and the checked-in
-  Xcode project.
+- Snapshot date: 2026-09-28.
+- Marketing version on `main`: `1.0` (build 86, submitted for review). Branch
+  `claude/1.1-features` is marketing version `1.1`, build `88`, in both
+  `project.yml` and the checked-in Xcode project.
+- Build 88 fixes a partial bulk Mark read/unread failure leaving acknowledged
+  books with stale local resume checkpoints and discarding untouched books'
+  pending progress. It also makes image-reader grid jumps align a page that is
+  only partly visible in vertical mode. The complete suite passed 242 tests
+  with zero failures and one credential-gated skip; focused tests passed 50.
+  Generic Release simulator analysis completed without diagnostics. The signed
+  archive and local App Store export passed integrity, production entitlements,
+  app/widget signature, version, dSYM, icon, encryption, and private-file
+  checks. App Store Connect reported "Upload succeeded" at 09:23 EDT on
+  2026-09-28 and began processing build 88. See
+  `Integration/REVIEW_FIX_BUILD_88.md`.
+- Build 87 (version 1.1) adds page-thumbnail navigation with a slider scrub
+  preview, opt-in Live Text on image pages, Kavita-only Want to Read (series
+  star and Home rail), series multi-select with bulk Mark read/unread/Download
+  and Mark previous as read, a Lock Screen Continue Reading widget, and a
+  Control Center Continue Reading control. It also fixes a stuck scrub state
+  caused by iOS 26 Slider editing callbacks. App Store Connect accepted build
+  87 ("Upload succeeded", 01:39 EDT 2026-09-28) and began processing it. See
+  `Integration/FEATURES_BUILD_87.md` for behavior, validation, and the
+  XCUITest harness used for live simulator checks.
 - Build 86 is a source-identical re-upload of build 85 for external TestFlight
   testing. Builds 77, 84, and 85 were exported with
   `testFlightInternalTestingOnly`, which permanently prevents App Store Connect
@@ -1112,6 +1132,15 @@ Reader layout invariants:
   immediately durable and synchronized.
 - Manga and EPUB bottom chrome share compact padding/spacing constants while
   preserving 44-point button hit targets.
+- Image-reader Live Text is off at every reader open. Attach VisionKit's
+  interaction only while it is on, keep its supplementary buttons hidden, and
+  let the first tap away from a selection only clear it. Page thumbnails come
+  from provider thumbnail routes or on-device bytes, never from new
+  full-resolution downloads. Kavita's first thumbnail request for a book must
+  run alone.
+- iOS 26 SwiftUI `Slider` can report editing began immediately after a release
+  and never end it. Keep `ReaderScrubPolicy` and drive scrub-only behavior from
+  drag-set values, not `onEditingChanged` alone.
 - `Tsundoku/UI/Shared/DesignSystem.swift` holds the shared visual tokens
   (radii, hairlines, shadows), `displayHeader()` rounded headers, and the
   `cardSurface`/`floatingSurface` material language. Reader panels stay opaque
@@ -1230,7 +1259,12 @@ find "$HOME/Library/Developer/Xcode/DerivedData" -path '*.xcresult' -type d -pri
   | xargs -I{} xcrun xcresulttool get test-results summary --path '{}' --compact
 ```
 
-Use XcodeBuildMCP for simulator UI work when available. Always inspect its
+Use XcodeBuildMCP for simulator UI work when available. Under Xcode 27.0 the
+bundled AXe 1.8.0 reported taps as successful but they never reached the
+simulator. Build 87 used a temporary XCUITest target generated from an
+ignored spec that includes `project.yml` instead (see
+`Integration/FEATURES_BUILD_87.md`). `simctl io screenshot` cannot write to the
+external drive, so save frames on the local disk. Always inspect its
 session defaults first. With duplicate simulator names, confirm the exact device
 that actually booted using `xcrun simctl list devices | rg '\(Booted\)'`.
 

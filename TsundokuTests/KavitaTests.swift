@@ -668,6 +668,149 @@ final class KavitaTests: XCTestCase {
         XCTAssertThrowsError(try decoder.decode(Date.self, from: Data(#""invalid-date""#.utf8)))
     }
 
+    func testWantToReadListUsesPagedKavitaRouteAndMapsSeries() async throws {
+        KavitaMockURLProtocol.handler = { request in
+            switch request.url?.path {
+            case "/api/want-to-read/v2":
+                let pagination = #"{"currentPage":1,"totalPages":1,"totalItems":1,"itemsPerPage":100}"#
+                return KavitaMockURLProtocol.response(
+                    request,
+                    headers: ["Pagination": pagination],
+                    body: #"[{"id":286,"name":"We Never Learn","pages":200,"pagesRead":0,"libraryId":2}]"#
+                )
+            case "/api/Library/libraries":
+                return KavitaMockURLProtocol.response(request, body: #"[{"id":2,"name":"Manga","type":0}]"#)
+            default:
+                return KavitaMockURLProtocol.response(request, status: 404, body: "{}")
+            }
+        }
+        let kavita = makeClient()
+        let client = ServerClient(kavita: kavita, profile: await kavita.profile)
+
+        let series = try await client.wantToReadSeries()
+
+        XCTAssertEqual(series.map(\.key.remoteID), ["286"])
+        XCTAssertEqual(series.first?.title, "We Never Learn")
+        XCTAssertEqual(series.first?.readingDirection, "RIGHT_TO_LEFT")
+        let request = try XCTUnwrap(KavitaMockURLProtocol.requests.first { $0.url?.path == "/api/want-to-read/v2" })
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url?.queryValue(named: "PageNumber"), "1")
+        let body = try XCTUnwrap(KavitaMockURLProtocol.requestBodies["/api/want-to-read/v2"])
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual((json["statements"] as? [Any])?.count, 0)
+        XCTAssertEqual((json["sortOptions"] as? [String: Any])?["sortField"] as? Int, 1)
+    }
+
+    func testWantToReadMembershipAndUpdatesUseSeriesIDs() async throws {
+        KavitaMockURLProtocol.handler = { request in
+            switch request.url?.path {
+            case "/api/want-to-read":
+                return KavitaMockURLProtocol.response(request, body: "true")
+            default:
+                return KavitaMockURLProtocol.response(request, body: "")
+            }
+        }
+        let client = makeClient()
+
+        let included = try await client.isInWantToRead(seriesID: "286")
+        try await client.setWantToRead(true, seriesID: "286")
+        try await client.setWantToRead(false, seriesID: "286")
+
+        XCTAssertTrue(included)
+        let membership = try XCTUnwrap(KavitaMockURLProtocol.requests.first { $0.url?.path == "/api/want-to-read" })
+        XCTAssertEqual(membership.url?.queryValue(named: "seriesId"), "286")
+        for path in ["/api/want-to-read/add-series", "/api/want-to-read/remove-series"] {
+            let body = try XCTUnwrap(KavitaMockURLProtocol.requestBodies[path], path)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            XCTAssertEqual(json["seriesIds"] as? [Int], [286], path)
+        }
+    }
+
+    func testBulkReadStatusBatchesChaptersPerSeries() async throws {
+        KavitaMockURLProtocol.handler = { request in
+            KavitaMockURLProtocol.response(request, body: "")
+        }
+        let client = makeClient()
+        let books = [
+            makeBook(chapterID: "5", seriesID: "3"),
+            makeBook(chapterID: "6", seriesID: "3"),
+            makeBook(chapterID: "11", seriesID: "9")
+        ]
+
+        try await client.setReadStatus(books: books, read: true)
+        try await client.setReadStatus(books: Array(books.prefix(2)), read: false)
+
+        let readBodies = try XCTUnwrap(KavitaMockURLProtocol.requestBodyLists["/api/Reader/mark-multiple-read"])
+        let readJSON = try readBodies.map { try XCTUnwrap(JSONSerialization.jsonObject(with: $0) as? [String: Any]) }
+        XCTAssertEqual(readJSON.map { $0["seriesId"] as? Int }, [3, 9])
+        XCTAssertEqual(readJSON.map { $0["chapterIds"] as? [Int] }, [[5, 6], [11]])
+        XCTAssertEqual(readJSON.map { $0["generateReadingSession"] as? Bool }, [true, true])
+        let unreadBody = try XCTUnwrap(KavitaMockURLProtocol.requestBodyLists["/api/Reader/mark-multiple-unread"]?.first)
+        let unreadJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: unreadBody) as? [String: Any])
+        XCTAssertEqual(unreadJSON["seriesId"] as? Int, 3)
+        XCTAssertEqual(unreadJSON["chapterIds"] as? [Int], [5, 6])
+        XCTAssertEqual(unreadJSON["volumeIds"] as? [Int], [])
+    }
+
+    @MainActor
+    func testBulkReadStatusShowsOneToastAndRetainsCompletedCheckpoints() async throws {
+        KavitaMockURLProtocol.handler = { request in
+            KavitaMockURLProtocol.response(request, body: "")
+        }
+        let kavita = makeClient()
+        let profile = await kavita.profile
+        let client = ServerClient(kavita: kavita, profile: profile)
+        let books = [
+            makeBook(chapterID: "5", seriesID: "3", serverID: profile.id),
+            makeBook(chapterID: "6", seriesID: "3", serverID: profile.id)
+        ]
+        let coordinator = ProgressCoordinator(modelContainer: try AppModelContainer.make(inMemory: true))
+
+        let result = await coordinator.setReadStatus(books: books, read: true, client: client)
+
+        XCTAssertTrue(result.succeeded)
+        XCTAssertEqual(result.appliedBooks.map(\.id), books.map(\.id))
+        XCTAssertEqual(KavitaMockURLProtocol.requestBodyLists["/api/Reader/mark-multiple-read"]?.count, 1)
+        XCTAssertEqual(coordinator.syncNotice?.operation, .markRead(title: "2 books"))
+        XCTAssertEqual(coordinator.syncNotice?.state, .succeeded)
+        for book in books {
+            XCTAssertEqual(coordinator.savedCheckpoint(for: book.key)?.completed, true)
+        }
+    }
+
+    func testPageThumbnailRequestUsesZeroBasedKavitaRoute() async throws {
+        let request = try await makeClient().pageThumbnailRequest(
+            book: makeBook(chapterID: "2350", seriesID: "286"),
+            zeroBasedPage: 4
+        )
+
+        XCTAssertEqual(request.url?.path, "/api/Reader/thumbnail")
+        XCTAssertEqual(request.url?.queryValue(named: "chapterId"), "2350")
+        XCTAssertEqual(request.url?.queryValue(named: "pageNum"), "4")
+        XCTAssertEqual(request.url?.queryValue(named: "apiKey"), "secret")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "x-api-key"), "secret")
+    }
+
+    private func makeBook(chapterID: String, seriesID: String, serverID: ServerID = ServerID()) -> Book {
+        Book(
+            key: BookKey(serverID: serverID, remoteID: chapterID),
+            seriesKey: SeriesKey(serverID: serverID, remoteID: seriesID),
+            title: "Chapter \(chapterID)",
+            number: chapterID,
+            numberSort: Double(chapterID) ?? 0,
+            sizeBytes: 0,
+            fileHash: "revision",
+            mediaType: "application/zip",
+            pageCount: 20,
+            readPage: nil,
+            completed: false,
+            readProgressModifiedAt: nil,
+            lastModified: nil,
+            contentKind: .images,
+            remoteContext: RemoteBookContext(seriesID: seriesID, volumeID: "4", libraryID: "2", chapterID: chapterID)
+        )
+    }
+
     private func makeClient() -> KavitaClient {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [KavitaMockURLProtocol.self]

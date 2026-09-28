@@ -420,6 +420,22 @@ actor KavitaClient {
         )
     }
 
+    /// Kavita renders every page thumbnail for a chapter on its first request
+    /// and then serves the zero-based page from that generated set.
+    func pageThumbnailRequest(book: Book, zeroBasedPage: Int) throws -> URLRequest {
+        try authenticatedRequest(
+            path: "api/Reader/thumbnail",
+            queryItems: [
+                .init(name: "chapterId", value: book.remoteContext.chapterID),
+                .init(name: "pageNum", value: String(zeroBasedPage)),
+                // Like the full image action, the thumbnail action binds the
+                // plug-in key from the query. The URL is never persisted.
+                .init(name: "apiKey", value: authKey)
+            ],
+            accept: "image/*"
+        )
+    }
+
     func remoteProgress(for book: Book) async throws -> RemoteProgress {
         let value = try await progress(chapterID: book.remoteContext.chapterID)
         let modifiedAt = value.lastModifiedUtc?.meaningfulKavitaProgressDate
@@ -515,6 +531,80 @@ actor KavitaClient {
                 "seriesIds": [numericSeriesID],
                 "generateReadingSession": read
             ]
+        )
+    }
+
+    /// Kavita's bulk chapter endpoints accept one series per request, so a
+    /// multi-series selection becomes one request for each series.
+    func setReadStatus(
+        books: [Book],
+        read: Bool,
+        onApplied: @MainActor @Sendable ([Book]) async -> Void = { _ in }
+    ) async throws {
+        let grouped = Dictionary(grouping: books) { $0.remoteContext.seriesID }
+        for seriesID in grouped.keys.sorted() {
+            guard let numericSeriesID = Int(seriesID) else { throw KavitaClientError.missingRemoteContext }
+            let chapterIDs = try (grouped[seriesID] ?? []).map { book in
+                guard let chapterID = Int(book.remoteContext.chapterID) else {
+                    throw KavitaClientError.missingRemoteContext
+                }
+                return chapterID
+            }
+            _ = try await request(
+                path: read ? "api/Reader/mark-multiple-read" : "api/Reader/mark-multiple-unread",
+                method: "POST",
+                jsonObject: [
+                    "seriesId": numericSeriesID,
+                    "volumeIds": [Int](),
+                    "chapterIds": chapterIDs,
+                    "generateReadingSession": read
+                ]
+            )
+            await onApplied(grouped[seriesID] ?? [])
+        }
+    }
+
+    func wantToReadSeries(page: Int = 0, pageSize: Int = 100) async throws -> PageResult<Series> {
+        let response = try await request(
+            path: "api/want-to-read/v2",
+            method: "POST",
+            queryItems: [
+                .init(name: "PageNumber", value: String(page + 1)),
+                .init(name: "PageSize", value: String(pageSize))
+            ],
+            jsonObject: [
+                "statements": [],
+                "combination": 1,
+                "sortOptions": ["sortField": 1, "isAscending": true],
+                "limitTo": 0
+            ]
+        )
+        let values = try decoder.decode([KavitaSeriesDTO].self, from: response.data)
+        try await ensureLibraryTypes()
+        let pagination = pagination(from: response.response, fallbackPage: page, itemCount: values.count, pageSize: pageSize)
+        return PageResult(
+            content: values.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId]) },
+            page: max(0, pagination.currentPage - 1),
+            totalPages: pagination.totalPages,
+            totalElements: pagination.totalItems,
+            isLast: pagination.currentPage >= pagination.totalPages
+        )
+    }
+
+    func isInWantToRead(seriesID: String) async throws -> Bool {
+        let data = try await request(
+            path: "api/want-to-read",
+            queryItems: [.init(name: "seriesId", value: seriesID)]
+        ).data
+        return try decoder.decode(Bool.self, from: data)
+    }
+
+    func setWantToRead(_ included: Bool, seriesID: String) async throws {
+        guard let numericSeriesID = Int(seriesID) else { throw KavitaClientError.missingRemoteContext }
+        _ = try await request(
+            path: included ? "api/want-to-read/add-series" : "api/want-to-read/remove-series",
+            method: "POST",
+            jsonObject: ["seriesIds": [numericSeriesID]]
         )
     }
 

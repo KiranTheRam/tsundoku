@@ -7,6 +7,10 @@ struct ServerCapabilities: Hashable, Sendable {
     let readingListsAreLibraryScoped: Bool
     let regressionRequiresReset: Bool
     let supportsSeriesReadStatus: Bool
+    let supportsWantToRead: Bool
+    /// Kavita renders a chapter's complete page-thumbnail set on the first
+    /// thumbnail request. Let that request finish before fanning out.
+    let pageThumbnailsNeedWarmup: Bool
 }
 
 enum ServerClientError: LocalizedError, Equatable {
@@ -53,7 +57,9 @@ struct ServerClient: Sendable {
                 collectionsAreLibraryScoped: true,
                 readingListsAreLibraryScoped: true,
                 regressionRequiresReset: true,
-                supportsSeriesReadStatus: false
+                supportsSeriesReadStatus: false,
+                supportsWantToRead: false,
+                pageThumbnailsNeedWarmup: false
             )
         case .kavita:
             ServerCapabilities(
@@ -62,7 +68,9 @@ struct ServerClient: Sendable {
                 collectionsAreLibraryScoped: false,
                 readingListsAreLibraryScoped: false,
                 regressionRequiresReset: false,
-                supportsSeriesReadStatus: true
+                supportsSeriesReadStatus: true,
+                supportsWantToRead: true,
+                pageThumbnailsNeedWarmup: true
             )
         }
     }
@@ -251,6 +259,19 @@ struct ServerClient: Sendable {
         }
     }
 
+    func pageThumbnailRequest(book: Book, zeroBasedPage: Int) async throws -> URLRequest {
+        try validateServerOwnership(book.key.serverID)
+        return switch backend {
+        case .komga(let client):
+            // Komga's page-thumbnail route has no zero-based option.
+            try await client.authenticatedRequest(
+                path: "api/v1/books/\(book.key.remoteID)/pages/\(zeroBasedPage + 1)/thumbnail",
+                accept: "image/*"
+            )
+        case .kavita(let client): try await client.pageThumbnailRequest(book: book, zeroBasedPage: zeroBasedPage)
+        }
+    }
+
     /// A server outage must not hold a local package behind long transport retries.
     func downloadedBookProgress(for book: Book) async -> RemoteProgress? {
         await OfflineResumeLookup.value { try await remoteProgress(for: book) }
@@ -296,6 +317,62 @@ struct ServerClient: Sendable {
         switch backend {
         case .komga(let client): try await client.markUnread(bookID: book.key.remoteID)
         case .kavita(let client): try await client.markUnread(book: book)
+        }
+    }
+
+    /// Applies one explicit read state to several books. Report each confirmed
+    /// subset before starting the next request so a partial failure (or app
+    /// termination) cannot leave acknowledged books with stale local progress.
+    func setReadStatus(
+        books: [Book],
+        read: Bool,
+        onApplied: @MainActor @Sendable ([Book]) async -> Void = { _ in }
+    ) async throws {
+        for book in books { try validateServerOwnership(book.key.serverID) }
+        switch backend {
+        case .komga(let client):
+            for book in books {
+                try Task.checkCancellation()
+                if read {
+                    try await client.markProgress(bookID: book.key.remoteID, page: book.pageCount, completed: true)
+                } else {
+                    try await client.markUnread(bookID: book.key.remoteID)
+                }
+                await onApplied([book])
+            }
+        case .kavita(let client):
+            try await client.setReadStatus(books: books, read: read, onApplied: onApplied)
+        }
+    }
+
+    func wantToReadSeries() async throws -> [Series] {
+        switch backend {
+        case .komga:
+            throw ServerClientError.unsupported("Want to Read is available only for Kavita.")
+        case .kavita(let client):
+            return try await CatalogPagination.loadAll { page in
+                try await client.wantToReadSeries(page: page)
+            }
+        }
+    }
+
+    func isInWantToRead(_ series: Series) async throws -> Bool {
+        try validateServerOwnership(series.key.serverID)
+        switch backend {
+        case .komga:
+            throw ServerClientError.unsupported("Want to Read is available only for Kavita.")
+        case .kavita(let client):
+            return try await client.isInWantToRead(seriesID: series.key.remoteID)
+        }
+    }
+
+    func setWantToRead(_ included: Bool, series: Series) async throws {
+        try validateServerOwnership(series.key.serverID)
+        switch backend {
+        case .komga:
+            throw ServerClientError.unsupported("Want to Read is available only for Kavita.")
+        case .kavita(let client):
+            try await client.setWantToRead(included, seriesID: series.key.remoteID)
         }
     }
 
