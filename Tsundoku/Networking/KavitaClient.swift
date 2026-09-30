@@ -243,6 +243,21 @@ actor KavitaClient {
         return value.domain(serverID: profile.id, libraryType: libraryTypes[value.libraryId], metadata: metadata, detail: detail)
     }
 
+    /// Home rails only need catalog-level series state. Kavita can return all
+    /// requested series in one response, avoiding three detail requests for
+    /// every pinned or recently read series.
+    func series(ids: [String]) async throws -> [Series] {
+        let requestedIDs = ids.compactMap(Int.init)
+        guard !requestedIDs.isEmpty else { return [] }
+        let values = try await seriesByIDs(requestedIDs)
+        try await ensureLibraryTypes()
+        let valuesByID = Dictionary(values.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return requestedIDs.compactMap { id in
+            guard let value = valuesByID[id] else { return nil }
+            return value.domain(serverID: profile.id, libraryType: libraryTypes[value.libraryId])
+        }
+    }
+
     func books(seriesID: String, page: Int = 0, pageSize: Int = 200) async throws -> PageResult<Book> {
         async let seriesTask = request(path: "api/Series/\(seriesID)")
         async let detailTask = request(path: "api/Series/series-detail", queryItems: [.init(name: "seriesId", value: seriesID)])

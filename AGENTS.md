@@ -40,10 +40,25 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-09-28.
+- Snapshot date: 2026-09-30.
 - Marketing version on `main`: `1.0` (build 86, submitted for review). Branch
-  `claude/1.1-features` is marketing version `1.1`, build `89`, in both
+  `claude/1.1-features` is marketing version `1.1`, build `90`, in both
   `project.yml` and the checked-in Xcode project.
+- Build 90 reduces Home's Kavita request fan-out by using the provider's batch
+  series endpoint for pinned and Continue Reading rails, narrows cached-series
+  reads and updates to the selected library or requested identities, and makes
+  EPUB download byte accounting constant-time per completed file with exact
+  reconciliation at resume and completion. Batch catalog refreshes retain rich
+  cached metadata and multi-book counts while applying fresh provider progress.
+  The complete suite passed 245 tests
+  with zero failures and one credential-gated skip; focused optimization tests
+  passed 81. The configured iPhone simulator launched with populated Home rails
+  and no runtime errors, and generic Release simulator analysis completed
+  without diagnostics. The signed archive and local App Store export passed
+  integrity, production entitlements, app/widget signatures and versions, dSYM
+  matching, raster icons, encryption, and private-file checks. App Store Connect
+  reported "Upload succeeded" at 09:56 EDT on 2026-09-30 and began processing
+  build 90. See `Integration/OPTIMIZATION_BUILD_90.md`.
 - Build 89 centers a page selected from the image-reader grid in vertical
   scrolling, including when that page already crosses the reading line. Slider
   jumps and initial resume positioning keep their prior alignment, and paged

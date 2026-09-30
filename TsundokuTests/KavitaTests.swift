@@ -111,6 +111,39 @@ final class KavitaTests: XCTestCase {
         XCTAssertEqual(sort["isAscending"] as? Bool, false)
     }
 
+    func testHomeSeriesBatchUsesOneCatalogRequestAndPreservesRequestedOrder() async throws {
+        KavitaMockURLProtocol.handler = { request in
+            switch request.url?.path {
+            case "/api/Series/series-by-ids":
+                return KavitaMockURLProtocol.response(
+                    request,
+                    body: #"[{"id":7,"name":"Second","pages":200,"pagesRead":0,"libraryId":2},{"id":19,"name":"First","pages":400,"pagesRead":120,"libraryId":2}]"#
+                )
+            case "/api/Library/libraries":
+                return KavitaMockURLProtocol.response(request, body: #"[{"id":2,"name":"Books","type":2}]"#)
+            default:
+                return KavitaMockURLProtocol.response(request, status: 404, body: "{}")
+            }
+        }
+        let backend = makeClient()
+        let client = ServerClient(kavita: backend, profile: await backend.profile)
+
+        let values = await client.series(ids: ["19", "7"])
+
+        XCTAssertEqual(values.map(\.key.remoteID), ["19", "7"])
+        XCTAssertEqual(values.first?.booksInProgressCount, 1)
+        XCTAssertEqual(
+            KavitaMockURLProtocol.requests.filter { $0.url?.path == "/api/Series/series-by-ids" }.count,
+            1
+        )
+        XCTAssertFalse(KavitaMockURLProtocol.requests.contains { request in
+            request.url?.path == "/api/Series/metadata" || request.url?.path == "/api/Series/series-detail"
+        })
+        let body = try XCTUnwrap(KavitaMockURLProtocol.requestBodies["/api/Series/series-by-ids"])
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(object["seriesIds"] as? [Int], [19, 7])
+    }
+
     func testKavitaLibraryTypeControlsTrackerEligibility() throws {
         let manga = try JSONDecoder.kavita.decode(
             KavitaLibraryDTO.self,

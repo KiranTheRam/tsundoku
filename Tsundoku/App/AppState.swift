@@ -1718,6 +1718,30 @@ enum HomeSyncPolicy {
         var seen = Set<String>()
         return Array((locallyActive + providerActive).filter { seen.insert($0.id).inserted }.prefix(limit))
     }
+
+    /// Catalog and batch endpoints carry fresh identity and aggregate progress
+    /// but may omit detail metadata and collapse book counts to one. Preserve
+    /// richer cached detail without hiding the provider's current in-progress
+    /// state used to reconcile Continue Reading.
+    static func preserveDetails(in fresh: Series, from cached: Series?) -> Series {
+        guard let cached, cached.key == fresh.key else { return fresh }
+        let hasDetailedBookCounts = cached.booksCount > 1
+        return Series(
+            key: fresh.key,
+            libraryID: fresh.libraryID,
+            title: fresh.title,
+            summary: fresh.summary.isEmpty ? cached.summary : fresh.summary,
+            status: fresh.status.isEmpty ? cached.status : fresh.status,
+            readingDirection: fresh.readingDirection,
+            genres: fresh.genres.isEmpty ? cached.genres : fresh.genres,
+            tags: fresh.tags.isEmpty ? cached.tags : fresh.tags,
+            booksCount: hasDetailedBookCounts ? cached.booksCount : fresh.booksCount,
+            booksReadCount: hasDetailedBookCounts ? cached.booksReadCount : fresh.booksReadCount,
+            booksInProgressCount: fresh.booksInProgressCount,
+            lastModified: fresh.lastModified ?? cached.lastModified,
+            libraryContentType: fresh.libraryContentType ?? cached.libraryContentType
+        )
+    }
 }
 
 enum WantToReadPolicy {

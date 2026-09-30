@@ -283,10 +283,21 @@ struct LibraryView: View {
 
     private func cachedSeries(libraryID: String?) -> [Series] {
         guard let serverID = appState.activeProfile?.id.description else { return [] }
-        let descriptor = FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate { $0.serverID == serverID }, sortBy: [SortDescriptor(\.title)])
-        let records = (try? appState.modelContainer.mainContext.fetch(descriptor)) ?? []
+        let records: [CachedSeriesRecord]
+        if let libraryID {
+            let descriptor = FetchDescriptor<CachedSeriesRecord>(
+                predicate: #Predicate { $0.serverID == serverID && $0.libraryID == libraryID },
+                sortBy: [SortDescriptor(\.title)]
+            )
+            records = (try? appState.modelContainer.mainContext.fetch(descriptor)) ?? []
+        } else {
+            let descriptor = FetchDescriptor<CachedSeriesRecord>(
+                predicate: #Predicate { $0.serverID == serverID },
+                sortBy: [SortDescriptor(\.title)]
+            )
+            records = (try? appState.modelContainer.mainContext.fetch(descriptor)) ?? []
+        }
         return records
-            .filter { libraryID == nil || $0.libraryID == libraryID }
             .compactMap { try? JSONDecoder().decode(Series.self, from: $0.payload) }
     }
 

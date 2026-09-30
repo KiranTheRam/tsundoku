@@ -98,6 +98,10 @@ enum DownloadThroughputPolicy {
     static func packageSize(current: Int64, addingFileBytes bytes: Int64) -> Int64 {
         max(0, current) + max(0, bytes)
     }
+
+    static func packageSize(current: Int64, replacingFileBytes oldBytes: Int64, with newBytes: Int64) -> Int64 {
+        max(0, max(0, current) - max(0, oldBytes)) + max(0, newBytes)
+    }
 }
 
 enum DownloadLiveActivityPolicy {
@@ -519,7 +523,7 @@ final class DownloadManager {
         try context.save()
         await enqueueMissingEPUBTasks(book: book, manifest: manifest, client: client)
         if let current = EPUBOfflinePackage.loadManifest(for: book.key) {
-            updateEPUBRecord(key: book.key, manifest: current, error: nil)
+            updateEPUBRecord(key: book.key, manifest: current, error: nil, reconcilePackageSize: true)
         }
         refreshCount()
     }
@@ -657,6 +661,7 @@ final class DownloadManager {
                 baseURL: client.profile.baseURL
             )
             let destination = EPUBOfflinePackage.spineURL(for: key, index: descriptor.page)
+            let previousBytes = fileSize(at: destination)
             try prepared.fragment.data(using: .utf8)?.write(
                 to: destination,
                 options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
@@ -687,7 +692,13 @@ final class DownloadManager {
                     }
                 }
             }
-            updateEPUBRecord(key: key, manifest: manifest, error: nil)
+            updateEPUBRecord(
+                key: key,
+                manifest: manifest,
+                error: nil,
+                replacedFileBytes: previousBytes,
+                with: fileSize(at: destination)
+            )
         } catch {
             updateRecord(descriptor: descriptor, error: error.localizedDescription)
         }
@@ -704,12 +715,19 @@ final class DownloadManager {
         }
         var destination = EPUBOfflinePackage.resourceURL(for: key, remoteURL: remoteURL)
         do {
+            let previousBytes = fileSize(at: destination)
             try? FileManager.default.removeItem(at: destination)
             try FileManager.default.moveItem(at: temporaryURL, to: destination)
             try destination.setResourceValues({ var value = URLResourceValues(); value.isExcludedFromBackup = true; return value }())
             manifest.completedResourceURLs.insert(remoteValue)
             try EPUBOfflinePackage.saveManifest(manifest, for: key)
-            updateEPUBRecord(key: key, manifest: manifest, error: nil)
+            updateEPUBRecord(
+                key: key,
+                manifest: manifest,
+                error: nil,
+                replacedFileBytes: previousBytes,
+                with: fileSize(at: destination)
+            )
         } catch {
             updateRecord(descriptor: descriptor, error: error.localizedDescription)
         }
@@ -771,13 +789,30 @@ final class DownloadManager {
         return try? JSONDecoder().decode(Book.self, from: record.payload)
     }
 
-    private func updateEPUBRecord(key: BookKey, manifest: EPUBPackageManifest, error: String?) {
+    private func updateEPUBRecord(
+        key: BookKey,
+        manifest: EPUBPackageManifest,
+        error: String?,
+        replacedFileBytes oldBytes: Int64? = nil,
+        with newBytes: Int64? = nil,
+        reconcilePackageSize: Bool = false
+    ) {
         let id = key.id
         let fetch = FetchDescriptor<DownloadRecord>(predicate: #Predicate { $0.id == id })
         guard let record = try? container.mainContext.fetch(fetch).first else { return }
         record.pageCount = manifest.spineCount + manifest.resourceFiles.count
         record.completedPages = manifest.completedSpineIndexes.count + manifest.completedResourceURLs.count
-        record.sizeBytes = DownloadPaths.packageSize(for: key)
+        if reconcilePackageSize || manifest.isComplete {
+            // Reconcile once when resuming and once at the package boundary so
+            // manifest growth and crash recovery remain exact.
+            record.sizeBytes = DownloadPaths.packageSize(for: key)
+        } else if let oldBytes, let newBytes {
+            record.sizeBytes = DownloadThroughputPolicy.packageSize(
+                current: record.sizeBytes,
+                replacingFileBytes: oldBytes,
+                with: newBytes
+            )
+        }
         let wasComplete = record.state == .complete
         if let error {
             record.lastError = error
@@ -794,6 +829,10 @@ final class DownloadManager {
         record.updatedAt = .now
         try? container.mainContext.save()
         refreshCount()
+    }
+
+    private func fileSize(at url: URL) -> Int64 {
+        Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
     }
 
     private func updateRecord(descriptor: DownloadTaskDescriptor, error: String?) {

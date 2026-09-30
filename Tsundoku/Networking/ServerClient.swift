@@ -152,6 +152,29 @@ struct ServerClient: Sendable {
         }
     }
 
+    /// Resolves a small ordered set for Home rails. Kavita has a native batch
+    /// endpoint; Komga keeps its inexpensive single-request lookups concurrent.
+    func series(ids: [String]) async -> [Series] {
+        switch backend {
+        case .kavita(let client):
+            return (try? await client.series(ids: ids)) ?? []
+        case .komga(let client):
+            return await withTaskGroup(of: (Int, Series?).self, returning: [Series].self) { group in
+                for (index, id) in ids.enumerated() {
+                    group.addTask {
+                        guard !Task.isCancelled else { return (index, nil) }
+                        return (index, try? await client.series(id: id))
+                    }
+                }
+                var values: [(Int, Series)] = []
+                for await (index, series) in group {
+                    if let series { values.append((index, series)) }
+                }
+                return values.sorted { $0.0 < $1.0 }.map(\.1)
+            }
+        }
+    }
+
     func seriesDetails(id: String) async throws -> (series: Series, books: [Book]) {
         switch backend {
         case .kavita(let client):
