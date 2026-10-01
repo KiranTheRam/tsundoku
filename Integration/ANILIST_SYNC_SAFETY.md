@@ -88,8 +88,10 @@ Build and analysis:
   leaving Home visible. No temporary production route was added. Cache withholding,
   credential absence, link restore, and outbound request counts were therefore
   validated through deterministic transport/store seams instead of live mutation.
-- No real AniList or MyAnimeList account was used and no live Kavita progress was
-  changed.
+- No real AniList or MyAnimeList account was used during initial implementation
+  validation, and no live Kavita progress was changed. Dedicated test-account
+  follow-up is documented in
+  `Integration/TRACKER_WORKSTREAMS_01_03_LIVE_VALIDATION.md`.
 
 ## Known deferrals
 

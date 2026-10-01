@@ -9,7 +9,9 @@ Distribution: local implementation only; no archive or upload
 
 This implements `anilist updates/03-automatic-library-matching.md` on the same
 unreleased branch and working tree as tracker safety workstream 01 and OAuth
-workstream 02. It does not contact a real AniList or MyAnimeList account.
+workstream 02. The initial implementation did not contact a real AniList or
+MyAnimeList account; the later live validation is documented in
+`Integration/TRACKER_WORKSTREAMS_01_03_LIVE_VALIDATION.md`.
 
 ## Background matching
 
@@ -123,13 +125,15 @@ Simulator validation:
   actions, and the separate progress-conflict actions on iPhone and iPad. The
   route was removed, its absence was verified, and the production source was
   rebuilt and relaunched afterward.
-- No real tracker was authorized or mutated, and no live Kavita progress was
-  changed.
+- Initial implementation validation did not authorize or mutate a real tracker.
+  Follow-up validation used dedicated test accounts, exercised safe and explicit
+  mutation paths, and did not change live Kavita progress. See
+  `Integration/TRACKER_WORKSTREAMS_01_03_LIVE_VALIDATION.md`.
 
 ## Distribution status
 
-Build 90 remains unchanged to match workstreams 01 and 02. The public AniList
-and MyAnimeList client IDs still have not been registered or added to the ignored
-`Config/Personal.xcconfig`; the Release preflight therefore correctly prevents a
-production archive. No archive, export, TestFlight upload, or App Store action
-was performed.
+Build 90 remains unchanged to match workstreams 01 and 02. Registered public
+AniList and MyAnimeList client IDs are now available only in the ignored local
+`Config/Personal.xcconfig`; they are not committed. The Release preflight passed
+with those values during follow-up validation. No archive, export, TestFlight
+upload, or App Store action was performed.

@@ -64,9 +64,10 @@ Important UX preferences established through testing:
   preserves single-flight MAL refresh/rotation, and keeps links on disconnect
   unless they are separately removed. OAuth callbacks are service-bound,
   state-bound, expiring, single-use, and cancellation-safe. A Release preflight
-  now blocks archives missing either public client ID without printing values;
-  the provider registrations/IDs do not yet exist in this checkout and were not
-  created under this brief. The complete suite passed 274 tests with zero failures
+  now blocks archives missing either public client ID without printing values.
+  At initial implementation validation, the provider registrations/IDs did not
+  yet exist in this checkout and were not created under that brief. The complete
+  suite passed 274 tests with zero failures
   and one credential-gated skip; 19 focused OAuth/configuration tests passed and
   generic Release simulator analysis was clean with redacted fixture IDs. A signed
   local Debug build launched with populated Home rails and no tracker runtime
@@ -88,9 +89,23 @@ Important UX preferences established through testing:
   production-source Debug app launched with populated Home rails and no
   app/tracker runtime error; populated review layouts were also checked on the
   configured iPhone and 13-inch iPad through a temporary in-memory fixture route
-  that was removed before the final rebuild. No real tracker or Kavita progress
-  was mutated. The public OAuth client IDs remain unavailable, so nothing was
-  archived or uploaded. See `Integration/AUTOMATIC_TRACKER_MATCHING.md`.
+  that was removed before the final rebuild. Initial validation did not contact
+  a real tracker. See `Integration/AUTOMATIC_TRACKER_MATCHING.md`.
+- On 2026-10-01, workstreams 01–03 received live AniList and MyAnimeList
+  validation with dedicated test accounts. The ignored
+  `Config/Personal.xcconfig` now holds both public client IDs, and the configured
+  iPhone simulator retains verified OAuth sessions in its Keychain for future
+  local sessions; do not erase/reset that simulator, change the bundle ID, or
+  disconnect the accounts without a test that requires it. Automatic matching
+  exercised rate-limit pause/resume, live candidate metadata, manual identity
+  selection, tracker-ahead and status-conflict no-write gates, explicit
+  Keep-unlinked, and one acknowledged explicit AniList update. A cold relaunch
+  retained both identities and scan/link state with zero sync problems. The final
+  complete iPad suite passed 289 tests with zero failures and one credential-
+  gated skip after the known offscreen WebKit test passed alone; a Release
+  simulator build passed with the real local public IDs. Build 90 is unchanged
+  and nothing was archived or uploaded. See
+  `Integration/TRACKER_WORKSTREAMS_01_03_LIVE_VALIDATION.md`.
 - Build 90 reduces Home's Kavita request fan-out by using the provider's batch
   series endpoint for pinned and Continue Reading rails, narrows cached-series
   reads and updates to the selected library or requested identities, and makes

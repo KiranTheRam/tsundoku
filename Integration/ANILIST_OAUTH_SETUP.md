@@ -10,13 +10,15 @@ Distribution: local implementation only; no archive or upload
 This work implements `anilist updates/02-one-tap-oauth-setup.md` on top of the
 tracker safety changes from workstream 01.
 
-The repository still has no registered public AniList or MyAnimeList client IDs.
-Creating or changing those provider applications is outside the brief. The app
-therefore supports the intended one-tap production flow as soon as the two public
-IDs are supplied through the existing ignored `Config/Personal.xcconfig`, while
-an explicit Release preflight prevents an unusable archive from being produced.
-The preflight reports only missing setting names and never prints configured
-values.
+At initial implementation time, the repository had no registered public AniList
+or MyAnimeList client IDs. Creating or changing those provider applications was
+outside the brief. The app supports the intended one-tap production flow when
+the two public IDs are supplied through the existing ignored
+`Config/Personal.xcconfig`, while an explicit Release preflight prevents an
+unusable archive from being produced. The preflight reports only missing setting
+names and never prints configured values. A later local live validation supplied
+both public IDs without committing them; see
+`Integration/TRACKER_WORKSTREAMS_01_03_LIVE_VALIDATION.md`.
 
 ## Configuration and migration
 
@@ -79,5 +81,8 @@ values.
   final interactive Settings pass remains to be repeated when the host is
   unlocked.
 
-No real tracker authorization, tracker mutation, archive, export, TestFlight
-upload, or build-number change was performed.
+No real tracker authorization or mutation was performed during the initial
+implementation validation. Dedicated test accounts were authorized and exercised
+later as documented in
+`Integration/TRACKER_WORKSTREAMS_01_03_LIVE_VALIDATION.md`. No archive, export,
+TestFlight upload, or build-number change was performed.
