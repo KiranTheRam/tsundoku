@@ -78,6 +78,13 @@ needed by Tsundoku's OAuth flow.
   drive, and the successful build used external Derived Data. Simulator data and
   Keychain state were not moved or reset.
 
+The host data volume had less than 1 GiB available at the end of validation.
+Future XcodeBuildMCP sessions should set `derivedDataPath` to the reusable
+external `/Volumes/Samsung 2TB/AI/XcodeDerivedData/Tsundoku` directory before
+running builds or tests. The clean Release log is preserved alongside it as
+`/Volumes/Samsung 2TB/AI/XcodeDerivedData/Tsundoku-release-build-2026-10-01.log`.
+This build-cache location is machine-local and contains no OAuth credentials.
+
 ## Distribution status
 
 Build 90 remains unchanged. Nothing was archived, exported, uploaded to

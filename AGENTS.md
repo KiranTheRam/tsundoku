@@ -103,8 +103,11 @@ Important UX preferences established through testing:
   retained both identities and scan/link state with zero sync problems. The final
   complete iPad suite passed 289 tests with zero failures and one credential-
   gated skip after the known offscreen WebKit test passed alone; a Release
-  simulator build passed with the real local public IDs. Build 90 is unchanged
-  and nothing was archived or uploaded. See
+  simulator build passed with the real local public IDs. The host data volume had
+  less than 1 GiB free, so future XcodeBuildMCP sessions should set
+  `derivedDataPath` to `/Volumes/Samsung 2TB/AI/XcodeDerivedData/Tsundoku` before
+  building or testing. Build 90 is unchanged and nothing was archived or
+  uploaded. See
   `Integration/TRACKER_WORKSTREAMS_01_03_LIVE_VALIDATION.md`.
 - Build 90 reduces Home's Kavita request fan-out by using the provider's batch
   series endpoint for pinned and Continue Reading rails, narrows cached-series
