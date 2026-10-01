@@ -68,4 +68,89 @@ final class TrackerProgressRuleTests: XCTestCase {
         XCTAssertEqual(merged.decisions, [recent])
         XCTAssertEqual(merged.resetAt, Date(timeIntervalSince1970: 20))
     }
+
+    func testInitialLinkReconciliationCoversMissingEqualBehindAheadAndStatusConflict() {
+        let desired = TrackerProgressUpdate(chapterProgress: 4, volumeProgress: 2, completed: false)
+        XCTAssertEqual(
+            TrackerInitialReconciliationPolicy.decision(desired: desired, remote: .missing),
+            .createRemoteEntry
+        )
+        XCTAssertEqual(
+            TrackerInitialReconciliationPolicy.decision(
+                desired: desired,
+                remote: .entry(remote(chapters: 4, volumes: 2, status: .current))
+            ),
+            .alreadyEqual
+        )
+        XCTAssertEqual(
+            TrackerInitialReconciliationPolicy.decision(
+                desired: desired,
+                remote: .entry(remote(chapters: 3, volumes: 1, status: .current))
+            ),
+            .providerAhead
+        )
+        XCTAssertEqual(
+            TrackerInitialReconciliationPolicy.decision(
+                desired: desired,
+                remote: .entry(remote(chapters: 5, volumes: 2, status: .current))
+            ),
+            .reviewRequired
+        )
+        XCTAssertEqual(
+            TrackerInitialReconciliationPolicy.decision(
+                desired: desired,
+                remote: .entry(remote(chapters: 4, volumes: 2, status: .completed))
+            ),
+            .reviewRequired
+        )
+    }
+
+    func testProgressFingerprintIncludesVolumeStatusAndRuleRevision() {
+        let base = TrackerProgressFingerprint(
+            linkID: "link",
+            service: .aniList,
+            mediaID: 1,
+            update: TrackerProgressUpdate(chapterProgress: 3, volumeProgress: 1, completed: false),
+            rule: .bookNumber(offset: 0)
+        )
+        let volumeChanged = TrackerProgressFingerprint(
+            linkID: "link",
+            service: .aniList,
+            mediaID: 1,
+            update: TrackerProgressUpdate(chapterProgress: 3, volumeProgress: 2, completed: false),
+            rule: .bookNumber(offset: 0)
+        )
+        let statusChanged = TrackerProgressFingerprint(
+            linkID: "link",
+            service: .aniList,
+            mediaID: 1,
+            update: TrackerProgressUpdate(chapterProgress: 3, volumeProgress: 1, completed: true),
+            rule: .bookNumber(offset: 0)
+        )
+        let ruleChanged = TrackerProgressFingerprint(
+            linkID: "link",
+            service: .aniList,
+            mediaID: 1,
+            update: TrackerProgressUpdate(chapterProgress: 3, volumeProgress: 1, completed: false),
+            rule: .completedBookCount(offset: 0)
+        )
+
+        XCTAssertNotEqual(base, volumeChanged)
+        XCTAssertNotEqual(base, statusChanged)
+        XCTAssertNotEqual(base, ruleChanged)
+    }
+
+    private func remote(
+        chapters: Int,
+        volumes: Int?,
+        status: TrackerListStatus
+    ) -> TrackerRemoteEntry {
+        TrackerRemoteEntry(
+            mediaID: 1,
+            chapterProgress: chapters,
+            volumeProgress: volumes,
+            status: status,
+            updatedAt: nil
+        )
+    }
 }

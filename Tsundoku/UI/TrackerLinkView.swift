@@ -6,6 +6,8 @@ struct TrackerLinkView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
     let series: Series
+    let onSaved: ((TrackerService, TrackerLinkOutcome) -> Void)?
+    let allowsServiceSelection: Bool
     @State private var service: TrackerService = .aniList
     @State private var query: String
     @State private var searchState = TrackerSearchState()
@@ -15,9 +17,18 @@ struct TrackerLinkView: View {
     @State private var offset = 0
     @State private var errorMessage: String?
     @State private var savedMessage: String?
+    @State private var isSaving = false
 
-    init(series: Series) {
+    init(
+        series: Series,
+        initialService: TrackerService = .aniList,
+        allowsServiceSelection: Bool = true,
+        onSaved: ((TrackerService, TrackerLinkOutcome) -> Void)? = nil
+    ) {
         self.series = series
+        self.onSaved = onSaved
+        self.allowsServiceSelection = allowsServiceSelection
+        _service = State(initialValue: initialService)
         _query = State(initialValue: series.title)
     }
 
@@ -32,8 +43,12 @@ struct TrackerLinkView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                Picker("Service", selection: $service) {
-                    ForEach(TrackerService.allCases) { Text($0.title).tag($0) }
+                if allowsServiceSelection {
+                    Picker("Service", selection: $service) {
+                        ForEach(TrackerService.allCases) { Text($0.title).tag($0) }
+                    }
+                } else {
+                    LabeledContent("Service", value: service.title)
                 }
                 Section("Find entry") {
                     TextField("Title", text: $query)
@@ -46,6 +61,12 @@ struct TrackerLinkView: View {
                                 VStack(alignment: .leading) {
                                     Text(media.title)
                                     if let alternate = media.alternateTitle { Text(alternate).font(.caption).foregroundStyle(.secondary) }
+                                    let details = [media.year.map(String.init), media.format]
+                                        .compactMap { $0 }
+                                        .joined(separator: " · ")
+                                    if !details.isEmpty {
+                                        Text(details).font(.caption2).foregroundStyle(.secondary)
+                                    }
                                 }
                                 Spacer()
                                 if let total = media.total { Text("\(total)").foregroundStyle(.secondary) }
@@ -78,7 +99,7 @@ struct TrackerLinkView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save() }.disabled(selected == nil)
+                    Button("Save") { save() }.disabled(selected == nil || isSaving)
                 }
             }
             .onChange(of: service) {
@@ -140,11 +161,28 @@ struct TrackerLinkView: View {
 
     private func save() {
         guard let selected else { return }
-        do {
-            try appState.trackers.link(series: series, service: service, media: selected, rule: rule)
-            savedMessage = "\(service.title) linked to \(selected.title). Existing completed volumes are syncing now."
-            self.selected = nil
-        } catch { errorMessage = error.localizedDescription }
+        isSaving = true
+        Task {
+            defer { isSaving = false }
+            do {
+                let outcome = try await appState.trackers.link(
+                    series: series,
+                    service: service,
+                    media: selected,
+                    rule: rule
+                )
+                switch outcome {
+                case .linked:
+                    savedMessage = "\(service.title) linked to \(selected.title)."
+                case .deferred:
+                    savedMessage = "\(service.title) link saved. Progress will be reconciled after a complete live library refresh."
+                case .reviewRequired:
+                    savedMessage = "\(service.title) link saved for review because its progress is ahead of or conflicts with the content server. Nothing was overwritten."
+                }
+                onSaved?(service, outcome)
+                self.selected = nil
+            } catch { errorMessage = error.localizedDescription }
+        }
     }
 }
 

@@ -4,6 +4,7 @@ import SwiftUI
 struct TrackerSettingsView: View {
     @Environment(AppState.self) private var appState
     @Query private var mutations: [TrackerMutationRecord]
+    @Query(sort: \TrackerMatchRecord.attemptedAt, order: .reverse) private var matchRecords: [TrackerMatchRecord]
 
     var body: some View {
         List {
@@ -27,7 +28,43 @@ struct TrackerSettingsView: View {
                     }
                 }
             } footer: {
-                Text("Open a tracker to enter its Client ID, sign in on the provider’s website, and test the connection. Tokens are stored in Keychain.")
+                Text("Connect each tracker in one tap. Tsundoku verifies the account before storing credentials, which remain in Keychain.")
+            }
+
+            Section {
+                LabeledContent("Status", value: libraryScanStatus)
+                LabeledContent("Linked", value: String(matchCounts.linked))
+                LabeledContent("Needs review", value: String(matchCounts.needsReview))
+                LabeledContent("No match", value: String(matchCounts.noMatch))
+                LabeledContent("Failed", value: String(matchCounts.failed))
+
+                if !reviewableMatchRecords.isEmpty {
+                    NavigationLink {
+                        TrackerMatchReviewView()
+                    } label: {
+                        HStack {
+                            Label("Review matches", systemImage: "rectangle.stack.badge.person.crop")
+                            Spacer()
+                            if matchCounts.needsReview > 0 {
+                                Text("\(matchCounts.needsReview)")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(.tint, in: Capsule())
+                            }
+                        }
+                    }
+                }
+
+                Button("Scan library again", systemImage: "arrow.clockwise") {
+                    Task { await appState.scanTrackerLibrary(force: true) }
+                }
+                .disabled(!canScanLibrary || isScanning)
+            } header: {
+                Text("Library matching")
+            } footer: {
+                Text("Automatic matching includes only active Kavita Manga libraries. Uncertain matches wait here quietly and never interrupt reading.")
             }
 
             if !mutations.isEmpty {
@@ -38,7 +75,7 @@ struct TrackerSettingsView: View {
                             Text(mutation.lastError ?? "Queued").font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                    Button("Retry now") { Task { await appState.trackers.retryPending() } }
+                    Button("Retry now") { Task { await appState.trackers.retryPending(userInitiated: true) } }
                 }
             }
         }
@@ -48,8 +85,80 @@ struct TrackerSettingsView: View {
     }
 
     private func status(for service: TrackerService) -> String {
-        if appState.trackers.connected.contains(service) { return "Connected" }
-        return appState.trackers.configuredClientID(for: service).isEmpty ? "Client ID required" : "Ready to sign in"
+        switch appState.trackers.connectionState(for: service) {
+        case .notConnected:
+            return appState.trackers.clientIDResolution(for: service).source == .unavailable
+                ? "Unavailable in this build"
+                : "Not connected"
+        case .connecting: return "Connecting…"
+        case .connected(let session): return "Connected as \(session.identity.name)"
+        case .reconnectRequired: return "Reconnect required"
+        case .temporarilyUnavailable: return "Temporarily unavailable"
+        }
+    }
+
+    private var visibleMatchRecords: [TrackerMatchRecord] {
+        guard let serverID = appState.activeProfile?.id.description else { return [] }
+        return matchRecords.filter { $0.serverID == serverID }
+    }
+
+    private var reviewableMatchRecords: [TrackerMatchRecord] {
+        visibleMatchRecords.filter { $0.outcome != .linked }
+    }
+
+    private var matchCounts: (linked: Int, needsReview: Int, noMatch: Int, failed: Int) {
+        visibleMatchRecords.reduce(into: (0, 0, 0, 0)) { counts, record in
+            switch record.outcome {
+            case .linked: counts.0 += 1
+            case .ambiguous, .matchFoundNeedsProgressReview: counts.1 += 1
+            case .noMatch: counts.2 += 1
+            case .ignored: break
+            case .temporarilyFailed: counts.3 += 1
+            }
+        }
+    }
+
+    private var isScanning: Bool {
+        appState.trackers.libraryScanActivities.values.contains {
+            if case .scanning = $0 { return true }
+            return false
+        }
+    }
+
+    private var libraryScanStatus: String {
+        let activities = appState.trackers.libraryScanActivities.values
+        if let scanning = activities.compactMap({ activity -> (Int, Int)? in
+            if case .scanning(let processed, let total) = activity { return (processed, total) }
+            return nil
+        }).first {
+            return "Scanning \(scanning.0) of \(scanning.1)"
+        }
+        if let until = activities.compactMap({ activity -> Date? in
+            if case .rateLimited(let until) = activity { return until }
+            return nil
+        }).max() {
+            return "Paused until \(until.formatted(date: .omitted, time: .shortened))"
+        }
+        if activities.contains(where: {
+            if case .failed = $0 { return true }
+            return false
+        }) {
+            return "Needs attention"
+        }
+        if activities.contains(where: {
+            if case .idle(let lastCompletedAt) = $0 { return lastCompletedAt != nil }
+            return false
+        }) {
+            return "Idle"
+        }
+        return visibleMatchRecords.isEmpty ? "Not scanned" : "Idle"
+    }
+
+    private var canScanLibrary: Bool {
+        guard let profile = appState.activeProfile, profile.kind == .kavita else { return false }
+        return appState.cachedLibraries(for: profile.id)
+            .contains { !$0.unavailable && $0.contentType == .manga }
+            && !appState.trackers.connected.isEmpty
     }
 }
 
@@ -57,69 +166,18 @@ private struct TrackerServiceSettingsView: View {
     @Environment(AppState.self) private var appState
     let service: TrackerService
 
-    @State private var clientID = ""
-    @State private var isWorking = false
+    @State private var customClientID = ""
+    @State private var isAdvancedExpanded = false
     @State private var resultMessage: String?
     @State private var errorMessage: String?
+    @State private var isConfirmingDisconnect = false
+    @State private var isConfirmingLinkRemoval = false
 
     var body: some View {
         Form {
-            Section("OAuth application") {
-                TextField(service == .aniList ? "Client ID (number)" : "Client ID", text: $clientID)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(service == .aniList ? .numberPad : .asciiCapable)
-                    .accessibilityIdentifier("tracker.clientID.\(service.rawValue)")
-
-                Button("Save Client ID", systemImage: "square.and.arrow.down") {
-                    saveConfiguration()
-                }
-                .disabled(normalizedClientID.isEmpty)
-
-                Link("Open \(service.title) developer settings", destination: service.developerSettingsURL)
-
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Registered callback URL")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(service.callbackURL)
-                        .font(.system(.footnote, design: .monospaced))
-                        .textSelection(.enabled)
-                }
-
-                Text(configurationHelp)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-
             Section("Account") {
-                LabeledContent("Status", value: isConnected ? "Connected" : "Not connected")
-
-                Button {
-                    signIn()
-                } label: {
-                    if isWorking {
-                        HStack { ProgressView(); Text("Opening \(service.title)…") }
-                    } else {
-                        Label(isConnected ? "Sign in again" : "Sign in with \(service.title)", systemImage: "person.crop.circle.badge.checkmark")
-                    }
-                }
-                .disabled(normalizedClientID.isEmpty || isWorking)
-                .accessibilityIdentifier("tracker.signIn.\(service.rawValue)")
-
-                Button("Test connection", systemImage: "checkmark.icloud") {
-                    testConnection()
-                }
-                .disabled(!isConnected || isWorking)
-
-                if isConnected {
-                    Button("Disconnect", systemImage: "link.badge.minus", role: .destructive) {
-                        Task {
-                            await appState.trackers.disconnect(service)
-                            resultMessage = "Disconnected from \(service.title)."
-                        }
-                    }
-                }
+                accountStatus
+                accountActions
 
                 if let resultMessage {
                     Label(resultMessage, systemImage: "checkmark.circle.fill")
@@ -128,17 +186,70 @@ private struct TrackerServiceSettingsView: View {
             }
 
             Section {
+                DisclosureGroup("Advanced", isExpanded: $isAdvancedExpanded) {
+                    Text("Custom OAuth application")
+                        .font(.headline)
+
+                    TextField(service == .aniList ? "Client ID (number)" : "Client ID", text: $customClientID)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(service == .aniList ? .numberPad : .asciiCapable)
+                        .accessibilityIdentifier("tracker.clientID.\(service.rawValue)")
+
+                    Button("Use Custom Client ID", systemImage: "square.and.arrow.down") {
+                        saveCustomConfiguration()
+                    }
+                    .disabled(normalizedCustomClientID.isEmpty)
+
+                    if clientIDResolution.source == .manualOverride {
+                        Button("Use Tsundoku Default", systemImage: "arrow.uturn.backward") {
+                            resetToAppDefault()
+                        }
+                    }
+
+                    Link("Open \(service.title) developer settings", destination: service.developerSettingsURL)
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Registered callback URL")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(TrackerOAuth.callbackURL(for: service).absoluteString)
+                            .font(.system(.footnote, design: .monospaced))
+                            .textSelection(.enabled)
+                    }
+
+                    Text(configurationHelp)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+
+                    if appState.trackers.hasLinks(for: service) {
+                        Button("Remove Saved Series Links", systemImage: "link.badge.minus", role: .destructive) {
+                            isConfirmingLinkRemoval = true
+                        }
+                    }
+                }
+            } footer: {
                 Text("Reading updates are sent only after the active content server accepts progress. A tracker outage never blocks reading synchronization.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
             }
         }
         .themedScrollContent()
         .navigationTitle(service.title)
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            clientID = appState.trackers.configuredClientID(for: service)
-            await appState.trackers.refreshConnections()
+            customClientID = appState.trackers.manualClientIDOverride(for: service)
+            await appState.trackers.refreshConnection(service)
+        }
+        .confirmationDialog("Disconnect from \(service.title)?", isPresented: $isConfirmingDisconnect) {
+            Button("Disconnect", role: .destructive) { disconnect() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("OAuth credentials and account identity will be removed. Saved series links will be kept.")
+        }
+        .confirmationDialog("Remove saved \(service.title) links?", isPresented: $isConfirmingLinkRemoval) {
+            Button("Remove Links", role: .destructive) { removeLinks() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This removes series mappings and their queued tracker updates. It does not disconnect the account.")
         }
         .alert("Tracker error", isPresented: Binding(
             get: { errorMessage != nil },
@@ -150,60 +261,118 @@ private struct TrackerServiceSettingsView: View {
         }
     }
 
-    private var normalizedClientID: String {
-        clientID.trimmingCharacters(in: .whitespacesAndNewlines)
+    @ViewBuilder
+    private var accountStatus: some View {
+        switch connectionState {
+        case .notConnected:
+            LabeledContent("Status", value: "Not connected")
+            if clientIDResolution.source == .unavailable {
+                Label("This build does not include \(service.title) OAuth configuration. A custom Client ID can be added under Advanced.", systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        case .connecting:
+            HStack(spacing: 10) {
+                ProgressView()
+                Text("Connecting to \(service.title)…")
+            }
+        case .connected(let session):
+            LabeledContent("Status", value: "Connected")
+            LabeledContent("Account", value: session.identity.name)
+        case .reconnectRequired(let identity, let message):
+            LabeledContent("Status", value: "Reconnect required")
+            if let identity { LabeledContent("Account", value: identity.name) }
+            Text(message).font(.footnote).foregroundStyle(.secondary)
+        case .temporarilyUnavailable(let identity, let message):
+            LabeledContent("Status", value: "Temporarily unavailable")
+            if let identity { LabeledContent("Account", value: identity.name) }
+            Text(message).font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private var accountActions: some View {
+        switch connectionState {
+        case .notConnected:
+            Button("Connect \(service.title)", systemImage: "person.crop.circle.badge.checkmark") {
+                connect()
+            }
+            .disabled(clientIDResolution.source == .unavailable)
+            .accessibilityIdentifier("tracker.connect.\(service.rawValue)")
+        case .connecting:
+            Button("Cancel", role: .cancel) {
+                appState.trackers.cancelConnection(service)
+            }
+            .accessibilityIdentifier("tracker.cancel.\(service.rawValue)")
+        case .connected:
+            Button("Disconnect", systemImage: "person.crop.circle.badge.minus", role: .destructive) {
+                isConfirmingDisconnect = true
+            }
+        case .reconnectRequired:
+            Button("Reconnect \(service.title)", systemImage: "arrow.clockwise.circle") {
+                connect()
+            }
+            .disabled(clientIDResolution.source == .unavailable)
+            .accessibilityIdentifier("tracker.reconnect.\(service.rawValue)")
+            Button("Disconnect", role: .destructive) { isConfirmingDisconnect = true }
+        case .temporarilyUnavailable:
+            Button("Retry Connection", systemImage: "arrow.clockwise") { retryConnection() }
+            Button("Disconnect", role: .destructive) { isConfirmingDisconnect = true }
+        }
+    }
+
+    private var connectionState: TrackerConnectionState {
+        appState.trackers.connectionState(for: service)
+    }
+
+    private var clientIDResolution: TrackerClientIDResolution {
+        appState.trackers.clientIDResolution(for: service)
+    }
+
+    private var normalizedCustomClientID: String {
+        customClientID.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var configurationHelp: String {
         if service == .aniList {
-            return "Create an AniList OAuth application, register the callback URL exactly as shown, then enter the numeric Client ID—not the Client Secret. AniList’s mobile implicit flow intentionally uses the public Client ID only."
+            return "Self-built installs may use a custom AniList OAuth application. Register the callback exactly as shown and enter only its numeric public Client ID, never a Client Secret."
         }
-        return "Create a MyAnimeList OAuth application, register the callback URL exactly as shown, then paste its Client ID above. The app uses PKCE and does not store a client secret."
+        return "Self-built installs may use a custom MyAnimeList OAuth application. Register the callback exactly as shown. Tsundoku uses PKCE and never stores a Client Secret."
     }
 
-    private var isConnected: Bool {
-        appState.trackers.connected.contains(service)
+    private func saveCustomConfiguration() {
+        guard validateCustomClientID() else { return }
+        Task {
+            await appState.trackers.setClientID(normalizedCustomClientID, for: service)
+            resultMessage = "Custom Client ID saved."
+        }
     }
 
-    private func saveConfiguration() {
-        guard validateClientID() else { return }
-        appState.trackers.setClientID(normalizedClientID, for: service)
-        resultMessage = "Client ID saved."
+    private func resetToAppDefault() {
+        Task {
+            await appState.trackers.resetClientIDToAppDefault(for: service)
+            customClientID = ""
+            resultMessage = "Using Tsundoku’s bundled configuration."
+        }
     }
 
-    private func signIn() {
-        guard validateClientID() else { return }
-        appState.trackers.setClientID(normalizedClientID, for: service)
-        isWorking = true
+    private func connect() {
         resultMessage = nil
         Task {
-            defer { isWorking = false }
             do {
                 let account = try await appState.trackers.connect(service)
                 resultMessage = "Connected as \(account)."
+            } catch is CancellationError {
+                // Closing the provider sheet is a normal user action.
             } catch {
                 errorMessage = error.localizedDescription
             }
         }
     }
 
-    private func validateClientID() -> Bool {
-        guard !normalizedClientID.isEmpty else {
-            errorMessage = "Enter the Client ID first."
-            return false
-        }
-        if service == .aniList, !normalizedClientID.allSatisfy(\.isNumber) {
-            errorMessage = "AniList’s Client ID is the short number shown in Developer Settings. Do not paste the Client Secret here."
-            return false
-        }
-        return true
-    }
-
-    private func testConnection() {
-        isWorking = true
+    private func retryConnection() {
         resultMessage = nil
         Task {
-            defer { isWorking = false }
             do {
                 let account = try await appState.trackers.testConnection(service)
                 resultMessage = "Connected as \(account)."
@@ -212,15 +381,45 @@ private struct TrackerServiceSettingsView: View {
             }
         }
     }
+
+    private func disconnect() {
+        Task {
+            do {
+                try await appState.trackers.disconnect(service)
+                resultMessage = "Disconnected from \(service.title). Saved series links were kept."
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func removeLinks() {
+        Task {
+            do {
+                try await appState.trackers.removeLinks(for: service)
+                resultMessage = "Saved \(service.title) links were removed."
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func validateCustomClientID() -> Bool {
+        guard !normalizedCustomClientID.isEmpty else {
+            errorMessage = "Enter the custom Client ID first."
+            return false
+        }
+        if service == .aniList, !normalizedCustomClientID.allSatisfy(\.isNumber) {
+            errorMessage = "AniList’s Client ID is the short number shown in Developer Settings. Do not paste the Client Secret here."
+            return false
+        }
+        return true
+    }
 }
 
 private extension TrackerService {
     var symbol: String {
         self == .aniList ? "chart.bar.doc.horizontal" : "list.bullet.rectangle"
-    }
-
-    var callbackURL: String {
-        self == .aniList ? "komgareader://oauth/anilist" : "komgareader://oauth/mal"
     }
 
     var developerSettingsURL: URL {

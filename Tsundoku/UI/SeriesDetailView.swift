@@ -165,8 +165,13 @@ struct SeriesDetailView: View {
             get: { trackerLinkReminder != nil },
             set: { if !$0 { trackerLinkReminder = nil } }
         )) {
-            Button("Configure") { showsTrackerLink = true }
-            Button("Later", role: .cancel) {}
+            Button("Configure") {
+                appState.trackers.recordPromptDecision(for: series)
+                showsTrackerLink = true
+            }
+            Button("Later", role: .cancel) {
+                appState.trackers.recordPromptDecision(for: series)
+            }
         } message: {
             Text(trackerLinkReminder ?? "")
         }
@@ -363,8 +368,9 @@ struct SeriesDetailView: View {
             cacheBooks()
             cacheSeries()
             resumeIfRequested()
-            if books.contains(where: { $0.completed || $0.readPage != nil }) {
-                switch await appState.trackers.prepareAutomaticTracking(for: series) {
+            if appState.activeProfile?.kind != .kavita,
+               books.contains(where: { $0.completed || $0.readPage != nil }) {
+                switch await appState.trackers.prepareAutomaticTracking(for: series, liveBooks: books) {
                 case .noAction:
                     break
                 case .needsManualConfiguration(let services):
@@ -374,7 +380,7 @@ struct SeriesDetailView: View {
                 }
             }
             guard activeLoadID == loadID else { return }
-            await appState.trackers.syncLinkedProgress(for: series)
+            await appState.trackers.syncLinkedProgress(for: series, liveBooks: books)
             if activeLoadID == loadID { loadErrorMessage = nil }
         } catch is CancellationError {
             return

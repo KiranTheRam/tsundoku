@@ -7,77 +7,296 @@ enum TrackerService: String, Codable, CaseIterable, Identifiable, Sendable {
     var title: String { self == .aniList ? "AniList" : "MyAnimeList" }
 }
 
-struct TrackerMedia: Identifiable, Hashable, Sendable {
+struct TrackerMedia: Identifiable, Hashable, Codable, Sendable {
     let id: Int
     let title: String
     let alternateTitle: String?
     let total: Int?
+    let nativeTitle: String?
+    let alternateTitles: [String]
+    let coverURL: URL?
+    let year: Int?
+    let format: String?
+    let status: String?
+    let chapterCount: Int?
+    let volumeCount: Int?
+    let siteURL: URL?
+    let authors: [String]
+
+    init(
+        id: Int,
+        title: String,
+        alternateTitle: String?,
+        total: Int?,
+        nativeTitle: String? = nil,
+        alternateTitles: [String] = [],
+        coverURL: URL? = nil,
+        year: Int? = nil,
+        format: String? = nil,
+        status: String? = nil,
+        chapterCount: Int? = nil,
+        volumeCount: Int? = nil,
+        siteURL: URL? = nil,
+        authors: [String] = []
+    ) {
+        self.id = id
+        self.title = title
+        self.alternateTitle = alternateTitle
+        self.total = total
+        self.nativeTitle = nativeTitle
+        self.alternateTitles = alternateTitles
+        self.coverURL = coverURL
+        self.year = year
+        self.format = format
+        self.status = status
+        self.chapterCount = chapterCount ?? total
+        self.volumeCount = volumeCount
+        self.siteURL = siteURL
+        self.authors = authors
+    }
+
+    var allTitles: [String] {
+        var seen = Set<String>()
+        return ([title, alternateTitle, nativeTitle].compactMap { $0 } + alternateTitles)
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
 }
 
-enum TrackerClientError: LocalizedError {
+enum TrackerFailureKind: String, Codable, Sendable {
+    case authentication
+    case rateLimit
+    case transient
+    case validation
+    case permanent
+
+    var retriesAutomatically: Bool { self == .rateLimit || self == .transient }
+}
+
+enum TrackerClientError: LocalizedError, Sendable {
     case notConfigured(String)
     case invalidResponse
+    case authentication(String)
     case rateLimited(Date?)
+    case transient(String)
+    case validation(String)
+    case permanent(String)
     case service(String)
 
     var errorDescription: String? {
         switch self {
-        case .notConfigured(let service): "Enter the \(service) Client ID in Settings → AniList & MyAnimeList."
-        case .invalidResponse: "The tracker returned an invalid response."
-        case .rateLimited(let date): date.map { "Tracker rate limited until \($0.formatted())." } ?? "Tracker rate limited the request."
-        case .service(let message): message
+        case .notConfigured(let service):
+            "\(service) sign-in is not configured in this build. A custom Client ID can be added under Advanced."
+        case .invalidResponse:
+            "The tracker returned an invalid response."
+        case .authentication(let message), .transient(let message), .validation(let message),
+             .permanent(let message), .service(let message):
+            sanitizeTrackerMessage(message)
+        case .rateLimited(let date):
+            date.map { "Tracker rate limited until \($0.formatted())." } ?? "Tracker rate limited the request."
+        }
+    }
+
+    var failureKind: TrackerFailureKind {
+        switch self {
+        case .authentication, .notConfigured: .authentication
+        case .rateLimited: .rateLimit
+        case .invalidResponse, .transient: .transient
+        case .validation: .validation
+        case .permanent, .service: .permanent
         }
     }
 }
 
-struct TrackerIdentity: Equatable, Sendable {
+struct TrackerIdentity: Codable, Equatable, Sendable {
     let id: Int
     let name: String
 }
 
+struct TrackerAccountSession: Codable, Equatable, Sendable {
+    let identity: TrackerIdentity
+    let verifiedAt: Date
+    let expiresAt: Date?
+}
+
+enum TrackerConnectionState: Equatable, Sendable {
+    case notConnected
+    case connecting
+    case connected(TrackerAccountSession)
+    case reconnectRequired(TrackerIdentity?, String)
+    case temporarilyUnavailable(TrackerIdentity?, String)
+
+    var identity: TrackerIdentity? {
+        switch self {
+        case .connected(let session): session.identity
+        case .reconnectRequired(let identity, _), .temporarilyUnavailable(let identity, _): identity
+        case .notConnected, .connecting: nil
+        }
+    }
+
+    var isConnected: Bool {
+        if case .connected = self { return true }
+        return false
+    }
+}
+
+enum TrackerListStatus: String, Codable, Equatable, Sendable {
+    case current = "CURRENT"
+    case completed = "COMPLETED"
+    case planning = "PLANNING"
+    case paused = "PAUSED"
+    case dropped = "DROPPED"
+
+    init(serviceValue: String) {
+        switch serviceValue.uppercased() {
+        case "COMPLETED": self = .completed
+        case "PLANNING", "PLAN_TO_READ": self = .planning
+        case "PAUSED", "ON_HOLD": self = .paused
+        case "DROPPED": self = .dropped
+        default: self = .current
+        }
+    }
+}
+
+struct TrackerRemoteEntry: Codable, Equatable, Sendable {
+    let mediaID: Int
+    let chapterProgress: Int
+    let volumeProgress: Int?
+    let status: TrackerListStatus
+    let updatedAt: Date?
+}
+
+enum TrackerRemoteEntryResult: Equatable, Sendable {
+    case missing
+    case entry(TrackerRemoteEntry)
+}
+
+struct TrackerUpdateAcknowledgement: Equatable, Sendable {
+    let service: TrackerService
+    let mediaID: Int
+    let chapterProgress: Int
+    let volumeProgress: Int?
+    let status: TrackerListStatus
+    let acknowledgedAt: Date
+}
+
 protocol TrackerClient: Sendable {
     func search(title: String) async throws -> [TrackerMedia]
-    func update(mediaID: Int, progress: Int, volumeProgress: Int?, status: String) async throws
+    func entry(mediaID: Int) async throws -> TrackerRemoteEntryResult
+    func update(
+        mediaID: Int,
+        progress: Int,
+        volumeProgress: Int?,
+        status: String
+    ) async throws -> TrackerUpdateAcknowledgement
     func identity() async throws -> TrackerIdentity
 }
 
 actor AniListClient: TrackerClient {
     private let token: String
     private let session: URLSession
+
     init(token: String, session: URLSession = .shared) {
         self.token = token
         self.session = session
     }
 
     func search(title: String) async throws -> [TrackerMedia] {
-        let query = "query ($search: String) { Page(perPage: 15) { media(search: $search, type: MANGA) { id chapters title { userPreferred romaji english } } } }"
-        let data = try await request(query: query, variables: ["search": title])
-        let response = try JSONDecoder().decode(AniListSearchResponse.self, from: data)
-        return response.data.Page.media.map { TrackerMedia(id: $0.id, title: $0.title.userPreferred, alternateTitle: $0.title.english ?? $0.title.romaji, total: $0.chapters) }
+        let query = "query ($search: String) { Page(perPage: 15) { media(search: $search, type: MANGA) { id chapters volumes format status siteUrl startDate { year } coverImage { medium } synonyms title { userPreferred romaji english native } staff(sort: RELEVANCE, perPage: 8) { edges { role node { name { full } } } } } } }"
+        let response: AniListSearchResponse.Payload = try await graphQL(query: query, variables: ["search": title])
+        return response.Page.media.map {
+            TrackerMedia(
+                id: $0.id,
+                title: $0.title.userPreferred,
+                alternateTitle: $0.title.english ?? $0.title.romaji,
+                total: $0.chapters,
+                nativeTitle: $0.title.native,
+                alternateTitles: ($0.synonyms ?? []) + [$0.title.romaji].compactMap { $0 },
+                coverURL: $0.coverImage?.medium.flatMap(URL.init(string:)),
+                year: $0.startDate?.year,
+                format: $0.format,
+                status: $0.status,
+                chapterCount: $0.chapters,
+                volumeCount: $0.volumes,
+                siteURL: $0.siteUrl.flatMap(URL.init(string:)),
+                authors: $0.staff?.edges.compactMap { edge in
+                    guard edge.role?.localizedCaseInsensitiveContains("story") == true
+                        || edge.role?.localizedCaseInsensitiveContains("art") == true else { return nil }
+                    return edge.node.name.full
+                } ?? []
+            )
+        }
     }
 
-    func update(mediaID: Int, progress: Int, volumeProgress: Int?, status: String) async throws {
-        let query = "mutation ($mediaId: Int, $progress: Int, $progressVolumes: Int, $status: MediaListStatus) { SaveMediaListEntry(mediaId: $mediaId, progress: $progress, progressVolumes: $progressVolumes, status: $status) { id } }"
+    func entry(mediaID: Int) async throws -> TrackerRemoteEntryResult {
+        let query = "query ($mediaId: Int) { MediaList(mediaId: $mediaId, type: MANGA) { mediaId progress progressVolumes status updatedAt } }"
+        let payload: AniListEntryResponse.Payload = try await graphQL(
+            query: query,
+            variables: ["mediaId": mediaID]
+        )
+        guard let entry = payload.MediaList else { return .missing }
+        guard entry.mediaId == mediaID else { throw TrackerClientError.invalidResponse }
+        return .entry(TrackerRemoteEntry(
+            mediaID: entry.mediaId,
+            chapterProgress: entry.progress,
+            volumeProgress: entry.progressVolumes,
+            status: TrackerListStatus(serviceValue: entry.status),
+            updatedAt: entry.updatedAt.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+        ))
+    }
+
+    func update(
+        mediaID: Int,
+        progress: Int,
+        volumeProgress: Int?,
+        status: String
+    ) async throws -> TrackerUpdateAcknowledgement {
+        let query = "mutation ($mediaId: Int, $progress: Int, $progressVolumes: Int, $status: MediaListStatus) { SaveMediaListEntry(mediaId: $mediaId, progress: $progress, progressVolumes: $progressVolumes, status: $status) { mediaId progress progressVolumes status updatedAt } }"
         var variables: [String: Any] = ["mediaId": mediaID, "progress": progress, "status": status]
         if let volumeProgress { variables["progressVolumes"] = volumeProgress }
-        _ = try await request(query: query, variables: variables)
+        let payload: AniListUpdateResponse.Payload = try await graphQL(query: query, variables: variables)
+        guard let entry = payload.SaveMediaListEntry,
+              entry.mediaId == mediaID,
+              entry.progress == progress,
+              entry.status == status,
+              volumeProgress == nil || entry.progressVolumes == volumeProgress else {
+            throw TrackerClientError.invalidResponse
+        }
+        return TrackerUpdateAcknowledgement(
+            service: .aniList,
+            mediaID: mediaID,
+            chapterProgress: entry.progress,
+            volumeProgress: entry.progressVolumes,
+            status: TrackerListStatus(serviceValue: entry.status),
+            acknowledgedAt: entry.updatedAt.map { Date(timeIntervalSince1970: TimeInterval($0)) } ?? .now
+        )
     }
 
     func identity() async throws -> TrackerIdentity {
-        let data = try await request(query: "query { Viewer { id name } }", variables: [:])
-        let response = try JSONDecoder().decode(AniListViewerResponse.self, from: data)
-        return TrackerIdentity(id: response.data.Viewer.id, name: response.data.Viewer.name)
+        let response: AniListViewerResponse.Payload = try await graphQL(
+            query: "query { Viewer { id name } }",
+            variables: [:]
+        )
+        return TrackerIdentity(id: response.Viewer.id, name: response.Viewer.name)
     }
 
-    private func request(query: String, variables: [String: Any]) async throws -> Data {
+    private func graphQL<Payload: Decodable>(query: String, variables: [String: Any]) async throws -> Payload {
         var request = URLRequest(url: URL(string: "https://graphql.anilist.co")!)
         request.httpMethod = "POST"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["query": query, "variables": variables])
         let (data, response) = try await session.data(for: request)
-        try validateTrackerResponse(response)
-        return data
+        try validateTrackerResponse(response, data: data, redacting: [token])
+
+        let envelope: AniListGraphQLEnvelope<Payload>
+        do {
+            envelope = try JSONDecoder().decode(AniListGraphQLEnvelope<Payload>.self, from: data)
+        } catch {
+            throw TrackerClientError.invalidResponse
+        }
+        if let errors = envelope.errors, !errors.isEmpty { throw aniListError(from: errors, redacting: [token]) }
+        guard let payload = envelope.data else { throw TrackerClientError.invalidResponse }
+        return payload
     }
 }
 
@@ -98,21 +317,90 @@ actor MyAnimeListClient: TrackerClient {
 
     func search(title: String) async throws -> [TrackerMedia] {
         var components = URLComponents(string: "https://api.myanimelist.net/v2/manga")!
-        components.queryItems = [.init(name: "q", value: title), .init(name: "limit", value: "15"), .init(name: "fields", value: "alternative_titles,num_chapters")]
+        components.queryItems = [
+            .init(name: "q", value: title), .init(name: "limit", value: "15"),
+            .init(
+                name: "fields",
+                value: "alternative_titles,main_picture,start_date,media_type,status,num_chapters,num_volumes,authors"
+            )
+        ]
         let (data, _) = try await perform(URLRequest(url: components.url!))
         let result = try JSONDecoder().decode(MALSearchResponse.self, from: data)
-        return result.data.map { TrackerMedia(id: $0.node.id, title: $0.node.title, alternateTitle: $0.node.alternativeTitles?.en ?? $0.node.alternativeTitles?.ja, total: $0.node.numChapters) }
+        return result.data.map {
+            TrackerMedia(
+                id: $0.node.id,
+                title: $0.node.title,
+                alternateTitle: $0.node.alternativeTitles?.en ?? $0.node.alternativeTitles?.ja,
+                total: $0.node.numChapters,
+                nativeTitle: $0.node.alternativeTitles?.ja,
+                alternateTitles: $0.node.alternativeTitles?.synonyms ?? [],
+                coverURL: ($0.node.mainPicture?.medium ?? $0.node.mainPicture?.large).flatMap(URL.init(string:)),
+                year: $0.node.startDate.flatMap { Int($0.prefix(4)) },
+                format: $0.node.mediaType,
+                status: $0.node.status,
+                chapterCount: $0.node.numChapters,
+                volumeCount: $0.node.numVolumes,
+                siteURL: URL(string: "https://myanimelist.net/manga/\($0.node.id)"),
+                authors: $0.node.authors?.map { author in
+                    [author.node.firstName, author.node.lastName]
+                        .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                        .joined(separator: " ")
+                }.filter { !$0.isEmpty } ?? []
+            )
+        }
     }
 
-    func update(mediaID: Int, progress: Int, volumeProgress: Int?, status: String) async throws {
+    func entry(mediaID: Int) async throws -> TrackerRemoteEntryResult {
+        var components = URLComponents(string: "https://api.myanimelist.net/v2/manga/\(mediaID)")!
+        components.queryItems = [.init(name: "fields", value: "my_list_status")]
+        let (data, _) = try await perform(URLRequest(url: components.url!))
+        let response = try JSONDecoder().decode(MALEntryResponse.self, from: data)
+        guard response.id == mediaID else { throw TrackerClientError.invalidResponse }
+        guard let entry = response.myListStatus else { return .missing }
+        return .entry(TrackerRemoteEntry(
+            mediaID: mediaID,
+            chapterProgress: entry.numChaptersRead,
+            volumeProgress: entry.numVolumesRead,
+            status: TrackerListStatus(serviceValue: entry.status),
+            updatedAt: entry.updatedAt.flatMap(parseTrackerDate)
+        ))
+    }
+
+    func update(
+        mediaID: Int,
+        progress: Int,
+        volumeProgress: Int?,
+        status: String
+    ) async throws -> TrackerUpdateAcknowledgement {
         var request = URLRequest(url: URL(string: "https://api.myanimelist.net/v2/manga/\(mediaID)/my_list_status")!)
         request.httpMethod = "PATCH"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        let malStatus = status == "COMPLETED" ? "completed" : "reading"
-        var fields = ["status=\(malStatus)", "num_chapters_read=\(progress)"]
-        if let volumeProgress { fields.append("num_volumes_read=\(volumeProgress)") }
-        request.httpBody = fields.joined(separator: "&").data(using: .utf8)
-        _ = try await perform(request)
+        let malStatus = status == TrackerListStatus.completed.rawValue ? "completed" : "reading"
+        var form = URLComponents()
+        form.queryItems = [
+            .init(name: "status", value: malStatus),
+            .init(name: "num_chapters_read", value: String(progress))
+        ]
+        if let volumeProgress {
+            form.queryItems?.append(.init(name: "num_volumes_read", value: String(volumeProgress)))
+        }
+        request.httpBody = form.percentEncodedQuery?.data(using: .utf8)
+        let (data, _) = try await perform(request)
+        let entry = try JSONDecoder().decode(MALListStatus.self, from: data)
+        guard entry.numChaptersRead == progress,
+              entry.status == malStatus,
+              volumeProgress == nil || entry.numVolumesRead == volumeProgress else {
+            throw TrackerClientError.invalidResponse
+        }
+        return TrackerUpdateAcknowledgement(
+            service: .myAnimeList,
+            mediaID: mediaID,
+            chapterProgress: entry.numChaptersRead,
+            volumeProgress: entry.numVolumesRead,
+            status: TrackerListStatus(serviceValue: entry.status),
+            acknowledgedAt: entry.updatedAt.flatMap(parseTrackerDate) ?? .now
+        )
     }
 
     func identity() async throws -> TrackerIdentity {
@@ -131,7 +419,7 @@ actor MyAnimeListClient: TrackerClient {
             authenticatedRequest = authenticated(request)
             result = try await session.data(for: authenticatedRequest)
         }
-        try validateTrackerResponse(result.1)
+        try validateTrackerResponse(result.1, data: result.0, redacting: [token])
         return result
     }
 
@@ -142,40 +430,203 @@ actor MyAnimeListClient: TrackerClient {
     }
 }
 
-private func validateTrackerResponse(_ response: URLResponse) throws {
+private func validateTrackerResponse(
+    _ response: URLResponse,
+    data: Data,
+    redacting secrets: [String] = []
+) throws {
     guard let http = response as? HTTPURLResponse else { throw TrackerClientError.invalidResponse }
-    if http.statusCode == 429 {
-        let date = http.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init).map { Date().addingTimeInterval($0) }
+    guard !(200..<300).contains(http.statusCode) else { return }
+    let message = trackerErrorMessage(from: data, redacting: secrets)
+    switch http.statusCode {
+    case 401, 403:
+        throw TrackerClientError.authentication(message ?? "Tracker authorization was rejected. Reconnect the account.")
+    case 429:
+        let date = http.value(forHTTPHeaderField: "Retry-After")
+            .flatMap(Double.init)
+            .map { Date().addingTimeInterval($0) }
         throw TrackerClientError.rateLimited(date)
+    case 408, 425, 500...599:
+        throw TrackerClientError.transient(message ?? "The tracker is temporarily unavailable.")
+    case 400, 404, 409, 422:
+        throw TrackerClientError.validation(message ?? "The tracker rejected this update.")
+    default:
+        throw TrackerClientError.permanent(message ?? "The tracker rejected the request.")
     }
-    guard (200..<300).contains(http.statusCode) else { throw TrackerClientError.invalidResponse }
 }
 
-private struct AniListSearchResponse: Decodable {
+private func trackerErrorMessage(from data: Data, redacting secrets: [String]) -> String? {
+    guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+    for key in ["message", "error_description", "error"] {
+        if let value = object[key] as? String, !value.isEmpty {
+            return sanitizeTrackerMessage(value, redacting: secrets)
+        }
+    }
+    return nil
+}
+
+private func sanitizeTrackerMessage(_ message: String, redacting secrets: [String] = []) -> String {
+    let redacted = secrets.filter { !$0.isEmpty }.reduce(message) { value, secret in
+        value.replacingOccurrences(of: secret, with: "[redacted]")
+    }
+    let singleLine = redacted
+        .replacingOccurrences(of: "\n", with: " ")
+        .replacingOccurrences(of: "\r", with: " ")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    guard singleLine.count > 240 else { return singleLine }
+    return String(singleLine.prefix(240)) + "…"
+}
+
+private struct AniListGraphQLEnvelope<Payload: Decodable>: Decodable {
+    let data: Payload?
+    let errors: [AniListGraphQLError]?
+}
+
+private struct AniListGraphQLError: Decodable {
+    struct Extensions: Decodable { let status: Int?; let code: String? }
+    let message: String
+    let status: Int?
+    let extensions: Extensions?
+}
+
+private func aniListError(
+    from errors: [AniListGraphQLError],
+    redacting secrets: [String]
+) -> TrackerClientError {
+    let error = errors[0]
+    let status = error.status ?? error.extensions?.status
+    let message = sanitizeTrackerMessage(error.message, redacting: secrets)
+    if status == 401 || status == 403 || error.extensions?.code == "UNAUTHENTICATED" {
+        return .authentication(message)
+    }
+    if status == 429 { return .rateLimited(nil) }
+    if let status, status >= 500 { return .transient(message) }
+    if status == 400 || status == 404 || status == 409 || status == 422 {
+        return .validation(message)
+    }
+    return .permanent(message)
+}
+
+private struct AniListSearchResponse {
     struct Payload: Decodable { let Page: PagePayload }
     struct PagePayload: Decodable { let media: [Media] }
-    struct Media: Decodable { let id: Int; let chapters: Int?; let title: Titles }
-    struct Titles: Decodable { let userPreferred: String; let romaji: String?; let english: String? }
-    let data: Payload
+    struct Media: Decodable {
+        struct PartialDate: Decodable { let year: Int? }
+        struct Cover: Decodable { let medium: String? }
+        struct Staff: Decodable {
+            struct Edge: Decodable {
+                struct Node: Decodable {
+                    struct Name: Decodable { let full: String }
+                    let name: Name
+                }
+                let role: String?
+                let node: Node
+            }
+            let edges: [Edge]
+        }
+        let id: Int
+        let chapters: Int?
+        let volumes: Int?
+        let format: String?
+        let status: String?
+        let siteUrl: String?
+        let startDate: PartialDate?
+        let coverImage: Cover?
+        let synonyms: [String]?
+        let title: Titles
+        let staff: Staff?
+    }
+    struct Titles: Decodable {
+        let userPreferred: String
+        let romaji: String?
+        let english: String?
+        let native: String?
+    }
 }
 
-private struct AniListViewerResponse: Decodable {
+private struct AniListViewerResponse {
     struct Payload: Decodable { let Viewer: ViewerPayload }
     struct ViewerPayload: Decodable { let id: Int; let name: String }
-    let data: Payload
+}
+
+private struct AniListEntryFields: Decodable {
+    let mediaId: Int
+    let progress: Int
+    let progressVolumes: Int?
+    let status: String
+    let updatedAt: Int?
+}
+
+private struct AniListEntryResponse {
+    struct Payload: Decodable { let MediaList: AniListEntryFields? }
+}
+
+private struct AniListUpdateResponse {
+    struct Payload: Decodable { let SaveMediaListEntry: AniListEntryFields? }
 }
 
 private struct MALSearchResponse: Decodable {
     struct Result: Decodable { let node: Node }
     struct Node: Decodable {
-        struct Alternate: Decodable { let en: String?; let ja: String? }
-        let id: Int; let title: String; let alternativeTitles: Alternate?; let numChapters: Int?
-        enum CodingKeys: String, CodingKey { case id, title; case alternativeTitles = "alternative_titles"; case numChapters = "num_chapters" }
+        struct Alternate: Decodable { let en: String?; let ja: String?; let synonyms: [String]? }
+        struct Picture: Decodable { let medium: String?; let large: String? }
+        struct Author: Decodable {
+            struct Person: Decodable {
+                let firstName: String?
+                let lastName: String?
+                enum CodingKeys: String, CodingKey {
+                    case firstName = "first_name"
+                    case lastName = "last_name"
+                }
+            }
+            let node: Person
+        }
+        let id: Int
+        let title: String
+        let alternativeTitles: Alternate?
+        let mainPicture: Picture?
+        let startDate: String?
+        let mediaType: String?
+        let status: String?
+        let numChapters: Int?
+        let numVolumes: Int?
+        let authors: [Author]?
+        enum CodingKeys: String, CodingKey {
+            case id, title
+            case alternativeTitles = "alternative_titles"
+            case mainPicture = "main_picture"
+            case startDate = "start_date"
+            case mediaType = "media_type"
+            case status
+            case numChapters = "num_chapters"
+            case numVolumes = "num_volumes"
+            case authors
+        }
     }
     let data: [Result]
 }
 
-private struct MALUserResponse: Decodable {
+private struct MALUserResponse: Decodable { let id: Int; let name: String }
+
+private struct MALEntryResponse: Decodable {
     let id: Int
-    let name: String
+    let myListStatus: MALListStatus?
+    enum CodingKeys: String, CodingKey { case id; case myListStatus = "my_list_status" }
+}
+
+private struct MALListStatus: Decodable {
+    let status: String
+    let numChaptersRead: Int
+    let numVolumesRead: Int?
+    let updatedAt: String?
+    enum CodingKeys: String, CodingKey {
+        case status
+        case numChaptersRead = "num_chapters_read"
+        case numVolumesRead = "num_volumes_read"
+        case updatedAt = "updated_at"
+    }
+}
+
+private func parseTrackerDate(_ value: String) -> Date? {
+    ISO8601DateFormatter().date(from: value)
 }

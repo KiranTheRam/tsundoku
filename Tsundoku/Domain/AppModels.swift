@@ -197,6 +197,10 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
     let booksInProgressCount: Int
     let lastModified: Date?
     let libraryContentType: LibraryContentType?
+    let alternateTitles: [String]
+    let publicationYear: Int?
+    let creators: [String]
+    let isHidden: Bool
 
     var id: String { key.id }
     var unreadCount: Int { max(0, booksCount - booksReadCount) }
@@ -215,7 +219,11 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
         booksReadCount: Int,
         booksInProgressCount: Int,
         lastModified: Date?,
-        libraryContentType: LibraryContentType? = nil
+        libraryContentType: LibraryContentType? = nil,
+        alternateTitles: [String] = [],
+        publicationYear: Int? = nil,
+        creators: [String] = [],
+        isHidden: Bool = false
     ) {
         self.key = key
         self.libraryID = libraryID
@@ -230,6 +238,37 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
         self.booksInProgressCount = booksInProgressCount
         self.lastModified = lastModified
         self.libraryContentType = libraryContentType
+        self.alternateTitles = alternateTitles
+        self.publicationYear = publicationYear
+        self.creators = creators
+        self.isHidden = isHidden
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case key, libraryID, title, summary, status, readingDirection, genres, tags
+        case booksCount, booksReadCount, booksInProgressCount, lastModified, libraryContentType
+        case alternateTitles, publicationYear, creators, isHidden
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        key = try values.decode(SeriesKey.self, forKey: .key)
+        libraryID = try values.decode(String.self, forKey: .libraryID)
+        title = try values.decode(String.self, forKey: .title)
+        summary = try values.decode(String.self, forKey: .summary)
+        status = try values.decode(String.self, forKey: .status)
+        readingDirection = try values.decode(String.self, forKey: .readingDirection)
+        genres = try values.decode([String].self, forKey: .genres)
+        tags = try values.decode([String].self, forKey: .tags)
+        booksCount = try values.decode(Int.self, forKey: .booksCount)
+        booksReadCount = try values.decode(Int.self, forKey: .booksReadCount)
+        booksInProgressCount = try values.decode(Int.self, forKey: .booksInProgressCount)
+        lastModified = try values.decodeIfPresent(Date.self, forKey: .lastModified)
+        libraryContentType = try values.decodeIfPresent(LibraryContentType.self, forKey: .libraryContentType)
+        alternateTitles = try values.decodeIfPresent([String].self, forKey: .alternateTitles) ?? []
+        publicationYear = try values.decodeIfPresent(Int.self, forKey: .publicationYear)
+        creators = try values.decodeIfPresent([String].self, forKey: .creators) ?? []
+        isHidden = try values.decodeIfPresent(Bool.self, forKey: .isHidden) ?? false
     }
 }
 

@@ -1,4 +1,6 @@
 // Copy to Personal.xcconfig. This file is intentionally gitignored.
+// Tracker OAuth client IDs are public identifiers, not client secrets. Both
+// values are required for Release archives; never add a client secret here.
 PERSONAL_DEVELOPMENT_TEAM = YOUR_TEAM_ID
 APP_BUNDLE_IDENTIFIER = com.example.Tsundoku
 PERSONAL_ANILIST_CLIENT_ID =

@@ -78,21 +78,46 @@ final class AppState {
     init(
         modelContainer: ModelContainer,
         credentials: CredentialStore = CredentialStore(),
+        trackerCredentials: (any TrackerCredentialStoring)? = nil,
         defaults: UserDefaults = .standard
     ) {
         self.modelContainer = modelContainer
         self.credentials = credentials
         self.defaults = defaults
         posters = PosterCache()
-        trackers = TrackerSyncEngine(modelContainer: modelContainer, credentials: credentials, defaults: defaults)
+        let resolvedTrackerCredentials: any TrackerCredentialStoring
+        if let trackerCredentials {
+            resolvedTrackerCredentials = trackerCredentials
+        } else if Self.isRunningUnitTests {
+            resolvedTrackerCredentials = InMemoryTrackerCredentialStore()
+        } else {
+            resolvedTrackerCredentials = credentials
+        }
+        trackers = TrackerSyncEngine(
+            modelContainer: modelContainer,
+            credentials: resolvedTrackerCredentials,
+            defaults: defaults,
+            performsStartupTasks: !Self.isRunningUnitTests
+        )
         progress = ProgressCoordinator(modelContainer: modelContainer)
         downloads = DownloadManager(modelContainer: modelContainer)
         presentedReader = ReaderPresentationPersistence.load(from: defaults)
+        trackers.setSnapshotLoader { [weak self] serverID, seriesID in
+            guard let serverID = ServerID(string: serverID),
+                  let client = self?.client(for: serverID) else { return nil }
+            let details = try await client.seriesDetails(id: seriesID)
+            return TrackerSeriesSnapshot.live(series: details.series, books: details.books)
+        }
+        trackers.setPostConnectHandler { [weak self] service in
+            await self?.scanTrackerLibrary(service: service)
+        }
         progress.onAcknowledged = { [weak self, weak trackers] checkpoint in
-            await trackers?.serverDidAcknowledge(checkpoint)
             if checkpoint.completed {
                 self?.clearCompletedReadingProgress(for: checkpoint.book)
             }
+            // Tracker work is downstream and best-effort. It must never delay
+            // provider acknowledgement, reader exit, or a Kavita/Komga toast.
+            Task { await trackers?.serverDidAcknowledge(checkpoint) }
         }
         refreshPinnedSeries()
         refreshAppAppearanceSettings()
@@ -389,6 +414,7 @@ final class AppState {
         let requestID = UUID()
         activationRequestID = requestID
         activeClient = nil
+        await trackers.activeServerDidChange(to: nil)
         do {
             guard let key = try await credentials.value(kind: credentialKind(for: profile.kind), account: profile.id.description) else {
                 if missingCredentialIsTransient {
@@ -418,6 +444,7 @@ final class AppState {
             guard activationRequestID == requestID else { return .superseded }
             activeClient = client
             activeProfile = profile
+            await trackers.activeServerDidChange(to: profile.id.description)
             downloads.register(client)
             let context = modelContainer.mainContext
             let records = try context.fetch(FetchDescriptor<ServerProfileRecord>())
@@ -554,6 +581,7 @@ final class AppState {
             activationRequestID = UUID()
             activeClient = nil
             activeProfile = nil
+            await trackers.activeServerDidChange(to: nil)
         }
         if presentedReader?.book.key.serverID == profile.id {
             dismissReader()
@@ -569,6 +597,7 @@ final class AppState {
         pauseSetupReconciliation()
         activationRequestID = UUID()
         activeClient = nil
+        await trackers.activeServerDidChange(to: nil)
         dismissReader()
         progress.prepareForDeviceReset()
         await downloads.prepareForDeviceReset()
@@ -620,7 +649,7 @@ final class AppState {
         for profile in serverProfiles {
             try? await credentials.delete(kind: credentialKind(for: profile.kind), account: profile.id.description)
         }
-        for service in TrackerService.allCases { await trackers.disconnect(service) }
+        for service in TrackerService.allCases { try? await trackers.disconnect(service) }
         try await resetThisDevice()
     }
 
@@ -646,6 +675,25 @@ final class AppState {
     func cacheLibraries(_ libraries: [Library], for serverID: ServerID) {
         guard let data = try? JSONEncoder().encode(libraries) else { return }
         defaults.set(data, forKey: cachedLibrariesKey(serverID: serverID.description))
+    }
+
+    func scanTrackerLibrary(
+        service: TrackerService? = nil,
+        force: Bool = false
+    ) async {
+        guard let profile = activeProfile,
+              profile.kind == .kavita,
+              activeClient?.profile.id == profile.id else { return }
+        let mangaLibraryIDs = cachedLibraries(for: profile.id)
+            .filter { !$0.unavailable && $0.contentType == .manga }
+            .map(\.id)
+        guard !mangaLibraryIDs.isEmpty else { return }
+        await trackers.scanLibrary(
+            serverID: profile.id.description,
+            mangaLibraryIDs: mangaLibraryIDs,
+            service: service,
+            force: force
+        )
     }
 
     /// Kavita owns the Want to Read list. This device keeps only the last
@@ -1528,6 +1576,7 @@ enum DeviceResetPolicy {
         try context.fetch(FetchDescriptor<ResumeCheckpointRecord>()).forEach(context.delete)
         try context.fetch(FetchDescriptor<DownloadRecord>()).forEach(context.delete)
         try context.fetch(FetchDescriptor<TrackerMutationRecord>()).forEach(context.delete)
+        try context.fetch(FetchDescriptor<TrackerMatchRecord>()).forEach(context.delete)
     }
 }
 

@@ -20,7 +20,8 @@ enum AppModelContainer {
         PendingProgressRecord.self,
         ResumeCheckpointRecord.self,
         DownloadRecord.self,
-        TrackerMutationRecord.self
+        TrackerMutationRecord.self,
+        TrackerMatchRecord.self
     ]
 
     static func make(inMemory: Bool = false) throws -> ModelContainer {

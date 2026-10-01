@@ -25,6 +25,11 @@ targets:
   Tsundoku:
     type: application
     platform: iOS
+    preBuildScripts:
+      - name: Validate Tracker OAuth Configuration
+        script: |
+          "$SRCROOT/Scripts/validate_tracker_oauth_configuration.sh"
+        basedOnDependencyAnalysis: false
     sources:
       - path: Tsundoku
     dependencies:

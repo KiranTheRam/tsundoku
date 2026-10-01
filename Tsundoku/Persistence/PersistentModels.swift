@@ -225,9 +225,22 @@ enum DownloadState: String, Codable, CaseIterable {
     var mediaTitle: String = ""
     var encodedRule: Data = Data()
     var lastPushedProgress: Int = 0
+    var lastAcknowledgedFingerprint: String?
+    /// Existing records migrate to active, but a newly created link explicitly
+    /// starts pending until its remote entry has been read and reconciled.
+    var stateRaw: String = TrackerLinkState.active.rawValue
+    var reconciliationPayload: Data = Data()
     var updatedAt: Date = Date()
 
-    init(serverID: ServerID, seriesID: String, service: String, mediaID: Int, mediaTitle: String, rule: TrackerProgressRule) {
+    init(
+        serverID: ServerID,
+        seriesID: String,
+        service: String,
+        mediaID: Int,
+        mediaTitle: String,
+        rule: TrackerProgressRule,
+        state: TrackerLinkState = .pendingReconciliation
+    ) {
         id = "\(serverID):\(seriesID):\(service)"
         self.serverID = serverID.description
         self.seriesID = seriesID
@@ -235,6 +248,7 @@ enum DownloadState: String, Codable, CaseIterable {
         self.mediaID = mediaID
         self.mediaTitle = mediaTitle
         encodedRule = (try? JSONEncoder().encode(rule)) ?? Data()
+        stateRaw = state.rawValue
     }
 }
 
@@ -245,23 +259,105 @@ enum DownloadState: String, Codable, CaseIterable {
     var progress: Int = 0
     var volumeProgress: Int?
     var status: String = "CURRENT"
+    var linkID: String = ""
+    var fingerprint: String = ""
     var attempts: Int = 0
     var nextAttemptAt: Date = Date()
     var lastError: String?
+    var failureKindRaw: String?
+    var automaticRetryStopped: Bool = false
     var updatedAt: Date = Date()
 
-    init(service: String, mediaID: Int, progress: Int, volumeProgress: Int? = nil, status: String) {
+    init(
+        service: String,
+        mediaID: Int,
+        progress: Int,
+        volumeProgress: Int? = nil,
+        status: String,
+        linkID: String = "",
+        fingerprint: String = ""
+    ) {
         self.service = service
         self.mediaID = mediaID
         self.progress = progress
         self.volumeProgress = volumeProgress
         self.status = status
+        self.linkID = linkID
+        self.fingerprint = fingerprint
+    }
+}
+
+/// Device-local library matching state. Ambiguous candidates intentionally stay
+/// local: they are derived cache and can be rebuilt, while accepted links keep
+/// using the existing CloudKit/Keychain mirror.
+@Model final class TrackerMatchRecord {
+    var id: String = ""
+    var serverID: String = ""
+    var seriesID: String = ""
+    var service: String = ""
+    var seriesTitle: String = ""
+    var query: String = ""
+    var identityRevision: String = ""
+    var seriesPayload: Data = Data()
+    var identityPayload: Data = Data()
+    var outcomeRaw: String = TrackerMatchOutcome.noMatch.rawValue
+    var candidatesPayload: Data = Data()
+    var matchedMediaID: Int?
+    var attemptedAt: Date = Date()
+    var retryCount: Int = 0
+    var nextRetryAt: Date?
+    var lastError: String?
+    var userDecisionRaw: String?
+    var userDecisionAt: Date?
+    var matchingPolicyVersion: Int = TrackerMatchPolicy.version
+
+    init(
+        series: Series,
+        service: TrackerService,
+        identity: TrackerSeriesIdentity,
+        outcome: TrackerMatchOutcome,
+        candidates: [TrackerMatchCandidate] = [],
+        matchedMediaID: Int? = nil,
+        attemptedAt: Date = .now
+    ) {
+        id = Self.id(serverID: series.key.serverID.description, seriesID: series.key.remoteID, service: service)
+        serverID = series.key.serverID.description
+        seriesID = series.key.remoteID
+        self.service = service.rawValue
+        seriesTitle = series.title
+        query = identity.preferredSearchTitle ?? ""
+        identityRevision = identity.catalogRevision
+        seriesPayload = (try? JSONEncoder().encode(series)) ?? Data()
+        identityPayload = (try? JSONEncoder().encode(identity)) ?? Data()
+        outcomeRaw = outcome.rawValue
+        candidatesPayload = (try? JSONEncoder().encode(candidates)) ?? Data()
+        self.matchedMediaID = matchedMediaID
+        self.attemptedAt = attemptedAt
+        matchingPolicyVersion = TrackerMatchPolicy.version
+    }
+
+    static func id(serverID: String, seriesID: String, service: TrackerService) -> String {
+        "\(serverID):\(seriesID):\(service.rawValue)"
+    }
+
+    var outcome: TrackerMatchOutcome {
+        get { TrackerMatchOutcome(rawValue: outcomeRaw) ?? .temporarilyFailed }
+        set { outcomeRaw = newValue.rawValue }
+    }
+
+    var series: Series? { try? JSONDecoder().decode(Series.self, from: seriesPayload) }
+    var identity: TrackerSeriesIdentity? {
+        try? JSONDecoder().decode(TrackerSeriesIdentity.self, from: identityPayload)
+    }
+    var candidates: [TrackerMatchCandidate] {
+        (try? JSONDecoder().decode([TrackerMatchCandidate].self, from: candidatesPayload)) ?? []
     }
 }
 
 extension PendingProgressRecord: Identifiable {}
 extension DownloadRecord: Identifiable {}
 extension TrackerMutationRecord: Identifiable {}
+extension TrackerMatchRecord: Identifiable {}
 
 
 /// Device-local resume state survives acknowledgement of the outbound queue.

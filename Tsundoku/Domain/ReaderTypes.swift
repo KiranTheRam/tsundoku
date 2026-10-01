@@ -181,53 +181,149 @@ struct TrackerProgressUpdate: Equatable, Sendable {
     let chapterProgress: Int
     let volumeProgress: Int?
     let completed: Bool
+
+    var status: TrackerListStatus { completed ? .completed : .current }
 }
 
-enum TrackerMatchPolicy {
-    static func confidentMatch(
-        for seriesTitle: String,
-        in candidates: [TrackerMedia]
-    ) -> TrackerMedia? {
-        let query = normalized(seriesTitle)
-        guard !query.isEmpty else { return nil }
+struct TrackerSeriesBookSnapshot: Equatable, Sendable {
+    let bookID: String
+    let numberSort: Double
+    let currentPage: Int?
+    let pageCount: Int
+    let completed: Bool
+    let trackerProgressUnit: TrackerProgressUnit
 
-        let scored = candidates.map { candidate in
-            let titles = [candidate.title, candidate.alternateTitle].compactMap { $0 }
-            let values = titles.map { similarity(query, normalized($0)) }
-            return (candidate, values.max() ?? 0)
-        }
-        .sorted {
-            if $0.1 == $1.1 { return $0.0.id < $1.0.id }
-            return $0.1 > $1.1
-        }
+    var progress: TrackerBookProgress {
+        TrackerBookProgress(
+            bookID: bookID,
+            numberSort: numberSort,
+            completed: completed,
+            trackerProgressUnit: trackerProgressUnit
+        )
+    }
+}
 
-        guard let best = scored.first else { return nil }
-        let runnerUp = scored.dropFirst().first?.1 ?? 0
-        if best.1 == 1 { return runnerUp < 1 ? best.0 : nil }
-        guard best.1 >= 0.82, best.1 - runnerUp >= 0.15 else { return nil }
-        return best.0
+/// A tracker update may only be calculated from this explicitly complete live
+/// provider result. Cached rows never manufacture this proof.
+struct TrackerSeriesSnapshot: Equatable, Sendable {
+    let serverID: String
+    let seriesID: String
+    let books: [TrackerSeriesBookSnapshot]
+    let expectedBookCount: Int
+    let providerRevision: Date?
+    let fetchedAt: Date
+    let cameFromCompleteLiveResponse: Bool
+
+    var canPublish: Bool {
+        cameFromCompleteLiveResponse
+            && expectedBookCount == books.count
+            && Set(books.map(\.bookID)).count == books.count
     }
 
-    private static func normalized(_ title: String) -> String {
-        let folded = title
-            .replacingOccurrences(of: "&", with: " and ")
-            .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
-        let scalars = folded.unicodeScalars.map { scalar -> Character in
-            CharacterSet.alphanumerics.contains(scalar) ? Character(String(scalar)) : " "
+    static func live(series: Series, books: [Book], fetchedAt: Date = .now) -> TrackerSeriesSnapshot? {
+        guard books.allSatisfy({ $0.seriesKey == series.key }) else { return nil }
+        let ordered = books.sorted {
+            if $0.numberSort != $1.numberSort { return $0.numberSort < $1.numberSort }
+            return $0.key.remoteID.localizedStandardCompare($1.key.remoteID) == .orderedAscending
         }
-        return String(scalars)
-            .split(whereSeparator: \.isWhitespace)
-            .joined(separator: " ")
+        let snapshot = TrackerSeriesSnapshot(
+            serverID: series.key.serverID.description,
+            seriesID: series.key.remoteID,
+            books: ordered.map {
+                TrackerSeriesBookSnapshot(
+                    bookID: $0.key.remoteID,
+                    numberSort: $0.numberSort,
+                    currentPage: $0.readPage,
+                    pageCount: $0.pageCount,
+                    completed: $0.completed,
+                    trackerProgressUnit: $0.trackerProgressUnit
+                )
+            },
+            expectedBookCount: series.booksCount,
+            providerRevision: series.lastModified,
+            fetchedAt: fetchedAt,
+            cameFromCompleteLiveResponse: true
+        )
+        return snapshot.canPublish ? snapshot : nil
     }
+}
 
-    private static func similarity(_ lhs: String, _ rhs: String) -> Double {
-        guard !lhs.isEmpty, !rhs.isEmpty else { return 0 }
-        if lhs == rhs { return 1 }
-        let left = Set(lhs.split(separator: " ").map(String.init))
-        let right = Set(rhs.split(separator: " ").map(String.init))
-        guard !left.isEmpty, !right.isEmpty else { return 0 }
-        let overlap = left.intersection(right).count
-        return (2 * Double(overlap)) / Double(left.count + right.count)
+enum TrackerLinkState: String, Codable, Sendable {
+    case pendingReconciliation
+    case active
+    case reviewRequired
+}
+
+enum TrackerInitialReconciliationDecision: String, Codable, Equatable, Sendable {
+    case createRemoteEntry
+    case alreadyEqual
+    case providerAhead
+    case reviewRequired
+}
+
+struct TrackerLinkReconciliation: Codable, Equatable, Sendable {
+    let desiredChapterProgress: Int
+    let desiredVolumeProgress: Int?
+    let desiredStatus: TrackerListStatus
+    let remoteEntry: TrackerRemoteEntry?
+    let decision: TrackerInitialReconciliationDecision
+    let observedAt: Date
+}
+
+enum TrackerLinkOutcome: Equatable, Sendable {
+    case linked
+    case deferred
+    case reviewRequired(TrackerLinkReconciliation)
+}
+
+enum TrackerInitialReconciliationPolicy {
+    static func decision(
+        desired: TrackerProgressUpdate,
+        remote: TrackerRemoteEntryResult
+    ) -> TrackerInitialReconciliationDecision {
+        guard case .entry(let entry) = remote else { return .createRemoteEntry }
+        guard entry.status == .current || entry.status == .completed else { return .reviewRequired }
+
+        let chapterComparison = entry.chapterProgress.compare(to: desired.chapterProgress)
+        let volumeComparison: ComparisonResult = {
+            guard let desiredVolume = desired.volumeProgress,
+                  let remoteVolume = entry.volumeProgress else { return .orderedSame }
+            return remoteVolume.compare(to: desiredVolume)
+        }()
+        let statusComparison: ComparisonResult = {
+            if entry.status == desired.status { return .orderedSame }
+            return entry.status == .completed ? .orderedDescending : .orderedAscending
+        }()
+        let comparisons = [chapterComparison, volumeComparison, statusComparison]
+        if comparisons.allSatisfy({ $0 == .orderedSame }) { return .alreadyEqual }
+        if comparisons.allSatisfy({ $0 != .orderedDescending }) { return .providerAhead }
+        return .reviewRequired
+    }
+}
+
+struct TrackerProgressFingerprint: Equatable, Sendable {
+    let value: String
+
+    init(
+        linkID: String,
+        service: TrackerService,
+        mediaID: Int,
+        update: TrackerProgressUpdate,
+        rule: TrackerProgressRule
+    ) {
+        let ruleRevision = ((try? JSONEncoder().encode(rule)) ?? Data()).base64EncodedString()
+        value = [
+            "v1", linkID, service.rawValue, String(mediaID), String(update.chapterProgress),
+            update.volumeProgress.map(String.init) ?? "-", update.status.rawValue, ruleRevision
+        ].joined(separator: "|")
+    }
+}
+
+private extension Int {
+    func compare(to other: Int) -> ComparisonResult {
+        if self < other { return .orderedAscending }
+        if self > other { return .orderedDescending }
+        return .orderedSame
     }
 }
 

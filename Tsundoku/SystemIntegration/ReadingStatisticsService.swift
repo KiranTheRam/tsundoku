@@ -180,6 +180,15 @@ extension AppState {
             hasLoadedSystemSeriesSummaries = false
             scheduleSystemIntegrationSnapshot(reindexSeries: true)
         }
+        if let activeProfile,
+           activeProfile.kind == .kavita,
+           values.contains(where: {
+               $0.key.serverID == activeProfile.id && $0.libraryContentType == .manga
+           }) {
+            // The scanner persists per-series revisions, so catalog refreshes
+            // wake only new, changed, retryable, or explicitly rescanned work.
+            Task { [weak self] in await self?.scanTrackerLibrary() }
+        }
     }
 
     func recordReadingAdvance(

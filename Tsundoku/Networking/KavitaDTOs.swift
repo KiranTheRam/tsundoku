@@ -34,6 +34,7 @@ struct KavitaSeriesDTO: Decodable, Sendable {
     let pagesRead: Int
     let libraryId: Int
     let lastChapterAddedUtc: Date?
+    let isHidden: Bool?
 
     func domain(
         serverID: ServerID,
@@ -41,6 +42,13 @@ struct KavitaSeriesDTO: Decodable, Sendable {
         metadata: KavitaSeriesMetadataDTO? = nil,
         detail: KavitaSeriesDetailDTO? = nil
     ) -> Series {
+        let resolvedTitle = [localizedName, name, sortName]
+            .compactMap { $0?.nilIfEmpty }
+            .first ?? "Series \(id)"
+        var seenTitles = Set([resolvedTitle])
+        let alternateTitles = [localizedName, name, sortName]
+            .compactMap { $0?.nilIfEmpty }
+            .filter { seenTitles.insert($0).inserted }
         let totalCount = detail?.totalCount ?? (pages > 0 ? 1 : 0)
         let unreadCount = detail?.unreadCount ?? (pagesRead < pages ? totalCount : 0)
         let readCount = max(0, totalCount - unreadCount)
@@ -48,7 +56,7 @@ struct KavitaSeriesDTO: Decodable, Sendable {
         return Series(
             key: SeriesKey(serverID: serverID, remoteID: String(id)),
             libraryID: String(libraryId),
-            title: [localizedName, name, sortName].compactMap { $0?.nilIfEmpty }.first ?? "Series \(id)",
+            title: resolvedTitle,
             summary: metadata?.summary ?? "",
             status: metadata?.publicationStatus.title ?? "",
             readingDirection: libraryType == KavitaLibraryType.manga.rawValue ? "RIGHT_TO_LEFT" : "LEFT_TO_RIGHT",
@@ -58,17 +66,24 @@ struct KavitaSeriesDTO: Decodable, Sendable {
             booksReadCount: readCount,
             booksInProgressCount: inProgress,
             lastModified: lastChapterAddedUtc,
-            libraryContentType: libraryType == KavitaLibraryType.manga.rawValue ? .manga : .other
+            libraryContentType: libraryType == KavitaLibraryType.manga.rawValue ? .manga : .other,
+            alternateTitles: alternateTitles,
+            publicationYear: metadata?.releaseYear.flatMap { $0 > 0 ? $0 : nil },
+            creators: metadata?.writers?.compactMap(\.name) ?? [],
+            isHidden: isHidden ?? false
         )
     }
 }
 
 struct KavitaSeriesMetadataDTO: Decodable, Sendable {
     struct NamedValue: Decodable, Sendable { let title: String? }
+    struct Person: Decodable, Sendable { let name: String? }
     let summary: String?
     let genres: [NamedValue]?
     let tags: [NamedValue]?
     let publicationStatus: Int
+    let releaseYear: Int?
+    let writers: [Person]?
 }
 
 struct KavitaSeriesDetailDTO: Decodable, Sendable {

@@ -40,10 +40,57 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-09-30.
+- Snapshot date: 2026-10-01.
 - Marketing version on `main`: `1.0` (build 86, submitted for review). Branch
   `claude/1.1-features` is marketing version `1.1`, build `90`, in both
   `project.yml` and the checked-in Xcode project.
+- The unreleased `claude/1.1-features` working tree now implements tracker sync
+  safety workstream 01 without changing build 90. Tracker credentials are behind
+  an injected tracker-only store, AniList GraphQL and MAL updates require typed
+  semantic acknowledgements, and link progress can be published only from a
+  complete live provider snapshot after reading and reconciling the remote entry.
+  Tracker-ahead or status-conflict links remain review-required and write nothing.
+  Stable fingerprints coalesce per-link mutations, validated acknowledgements
+  alone advance link state, permanent failures stop automatic retry, and legacy
+  un-fingerprinted mutations wait for live reconstruction. The complete suite
+  passed 260 tests with zero failures and one credential-gated skip; 26 focused
+  tracker tests passed, generic Release simulator analysis was clean, and a signed
+  local Debug build launched with populated Home rails and no app/tracker runtime
+  errors. Nothing was uploaded. See `Integration/ANILIST_SYNC_SAFETY.md`.
+- The same working tree now implements one-tap tracker OAuth workstream 02
+  without changing build 90. Settings presents Connect/Connecting/Connected/
+  Reconnect/Unavailable states, keeps custom client IDs under Advanced, verifies
+  identity before storing credentials, persists expiry and account identity,
+  preserves single-flight MAL refresh/rotation, and keeps links on disconnect
+  unless they are separately removed. OAuth callbacks are service-bound,
+  state-bound, expiring, single-use, and cancellation-safe. A Release preflight
+  now blocks archives missing either public client ID without printing values;
+  the provider registrations/IDs do not yet exist in this checkout and were not
+  created under this brief. The complete suite passed 274 tests with zero failures
+  and one credential-gated skip; 19 focused OAuth/configuration tests passed and
+  generic Release simulator analysis was clean with redacted fixture IDs. A signed
+  local Debug build launched with populated Home rails and no tracker runtime
+  errors; the host locked before interactive Settings inspection. Nothing was
+  archived or uploaded. See `Integration/ANILIST_OAUTH_SETUP.md`.
+- The same working tree now implements automatic Kavita library matching
+  workstream 03 without changing build 90. A dedicated actor incrementally scans
+  only active Kavita Manga libraries after connection/catalog triggers, uses
+  deterministic explainable title and metadata scoring, persists per-service
+  checkpoints and retry state, and cancels stale server or disconnected work.
+  Only unambiguous identities proceed through workstream 01's complete-live-
+  snapshot and remote-entry reconciliation gates; ambiguity, failures, and
+  progress conflicts remain in a quiet Settings review queue and never interrupt
+  reading. Rich AniList/MAL candidate metadata, explicit reversible ignore,
+  manual search, site verification, and separate progress-conflict choices are
+  included. The complete suite passed 290 tests with zero failures and one
+  credential-gated skip; 19 focused matching/search tests passed and generic
+  Release simulator analysis was clean with non-production fixture IDs. The
+  production-source Debug app launched with populated Home rails and no
+  app/tracker runtime error; populated review layouts were also checked on the
+  configured iPhone and 13-inch iPad through a temporary in-memory fixture route
+  that was removed before the final rebuild. No real tracker or Kavita progress
+  was mutated. The public OAuth client IDs remain unavailable, so nothing was
+  archived or uploaded. See `Integration/AUTOMATIC_TRACKER_MATCHING.md`.
 - Build 90 reduces Home's Kavita request fan-out by using the provider's batch
   series endpoint for pinned and Continue Reading rails, narrows cached-series
   reads and updates to the selected library or requested identities, and makes
@@ -1220,9 +1267,11 @@ Reader layout invariants:
   storage controls and resumable task descriptors. Komga and Kavita transfers
   share the system background URLSession and request relaunch events. Active
   downloads expose progress through Lock Screen/Dynamic Island Live Activities.
-- AniList implicit OAuth and MAL PKCE scaffolding, Manga-only Kavita tracking,
-  confidence-gated automatic matching, manual link overrides, one-time ambiguous
-  match prompting, and queued outbound tracker updates.
+- Verified AniList implicit OAuth and MAL PKCE connection flows with bundled
+  public-ID resolution, advanced manual overrides, persisted account/expiry
+  state, reconnect handling, and link-preserving disconnect; Manga-only Kavita
+  tracking, confidence-gated automatic matching, manual link overrides, one-time
+  ambiguous match prompting, and queued outbound tracker updates.
 - Configure-once setup: CloudKit synchronizes server profiles, EPUB settings and
   presets, tracker Client IDs, tracker links, pins, history, and reading-statistics
   buckets while iCloud
