@@ -223,6 +223,8 @@ enum DownloadState: String, Codable, CaseIterable {
     var service: String = ""
     var mediaID: Int = 0
     var mediaTitle: String = ""
+    var mediaChapterCount: Int?
+    var mediaVolumeCount: Int?
     var encodedRule: Data = Data()
     var lastPushedProgress: Int = 0
     var lastAcknowledgedFingerprint: String?
@@ -230,6 +232,7 @@ enum DownloadState: String, Codable, CaseIterable {
     /// starts pending until its remote entry has been read and reconciled.
     var stateRaw: String = TrackerLinkState.active.rawValue
     var reconciliationPayload: Data = Data()
+    var mappingNotice: String?
     var updatedAt: Date = Date()
 
     init(
@@ -238,6 +241,8 @@ enum DownloadState: String, Codable, CaseIterable {
         service: String,
         mediaID: Int,
         mediaTitle: String,
+        mediaChapterCount: Int? = nil,
+        mediaVolumeCount: Int? = nil,
         rule: TrackerProgressRule,
         state: TrackerLinkState = .pendingReconciliation
     ) {
@@ -247,6 +252,8 @@ enum DownloadState: String, Codable, CaseIterable {
         self.service = service
         self.mediaID = mediaID
         self.mediaTitle = mediaTitle
+        self.mediaChapterCount = mediaChapterCount
+        self.mediaVolumeCount = mediaVolumeCount
         encodedRule = (try? JSONEncoder().encode(rule)) ?? Data()
         stateRaw = state.rawValue
     }
@@ -256,7 +263,7 @@ enum DownloadState: String, Codable, CaseIterable {
     var id: String = UUID().uuidString
     var service: String = ""
     var mediaID: Int = 0
-    var progress: Int = 0
+    var progress: Int?
     var volumeProgress: Int?
     var status: String = "CURRENT"
     var linkID: String = ""
@@ -271,7 +278,7 @@ enum DownloadState: String, Codable, CaseIterable {
     init(
         service: String,
         mediaID: Int,
-        progress: Int,
+        progress: Int?,
         volumeProgress: Int? = nil,
         status: String,
         linkID: String = "",

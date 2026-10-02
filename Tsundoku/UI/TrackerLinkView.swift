@@ -13,8 +13,11 @@ struct TrackerLinkView: View {
     @State private var searchState = TrackerSearchState()
     @State private var searchTask: Task<Void, Never>?
     @State private var selected: TrackerMedia?
-    @State private var ruleKind = 0
+    @State private var mappingKind: TrackerLinkMappingKind = .chapter
+    @State private var formula: TrackerLinkFormula = .bookNumber
     @State private var offset = 0
+    @State private var customMappings: [String: TrackerManualItemProgress] = [:]
+    @State private var didLoadRule = false
     @State private var errorMessage: String?
     @State private var savedMessage: String?
     @State private var isSaving = false
@@ -22,6 +25,7 @@ struct TrackerLinkView: View {
     init(
         series: Series,
         initialService: TrackerService = .aniList,
+        initialMedia: TrackerMedia? = nil,
         allowsServiceSelection: Bool = true,
         onSaved: ((TrackerService, TrackerLinkOutcome) -> Void)? = nil
     ) {
@@ -30,6 +34,7 @@ struct TrackerLinkView: View {
         self.allowsServiceSelection = allowsServiceSelection
         _service = State(initialValue: initialService)
         _query = State(initialValue: series.title)
+        _selected = State(initialValue: initialMedia)
     }
 
     var body: some View {
@@ -76,16 +81,7 @@ struct TrackerLinkView: View {
                     }
                 }
                 if let selected {
-                    Section("Progress rule") {
-                        Picker("Formula", selection: $ruleKind) {
-                            Text("Highest book number").tag(0)
-                            Text("Completed book count").tag(1)
-                        }
-                        Stepper("Offset: \(offset)", value: $offset, in: -100...100)
-                        LabeledContent("Preview", value: "\(previewProgress)")
-                        Text("\(selected.title) will receive chapter progress \(previewProgress). You can revise this mapping later.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
+                    progressMappingSection(for: selected)
                 }
                 if let savedMessage {
                     Section {
@@ -99,18 +95,26 @@ struct TrackerLinkView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save() }.disabled(selected == nil || isSaving)
+                    Button("Save") { save() }
+                        .disabled(
+                            selected == nil
+                                || isSaving
+                                || (mappingKind != .disabled && !previewEvaluation.canPublish)
+                        )
                 }
             }
             .onChange(of: service) {
                 selected = nil
+                didLoadRule = false
                 cancelSearch()
                 savedMessage = nil
+                loadRuleSuggestionIfNeeded()
             }
             .onChange(of: query) {
                 selected = nil
                 cancelSearch()
             }
+            .onAppear { loadRuleSuggestionIfNeeded() }
             .onDisappear { cancelSearch() }
             .alert("Tracker link error", isPresented: Binding(get: { errorMessage != nil || searchState.errorMessage != nil }, set: { if !$0 { errorMessage = nil; searchState.errorMessage = nil } })) {
                 Button("OK", role: .cancel) {}
@@ -120,20 +124,154 @@ struct TrackerLinkView: View {
     }
 
     private var rule: TrackerProgressRule {
-        ruleKind == 0 ? .bookNumber(offset: offset) : .completedBookCount(offset: offset)
+        switch (mappingKind, formula) {
+        case (.chapter, .bookNumber): .chaptersFromBookNumber(offset: offset)
+        case (.chapter, .completedItemCount): .chaptersFromCompletedItemCount(offset: offset)
+        case (.volume, .bookNumber): .volumesFromBookNumber(offset: offset)
+        case (.volume, .completedItemCount): .volumesFromCompletedItemCount(offset: offset)
+        case (.custom, _): .manualPerItem(customMappings.filter { $0.value.hasKnownDimension })
+        case (.disabled, _): .disabled
+        }
     }
 
-    private var previewProgress: Int {
+    @ViewBuilder
+    private func progressMappingSection(for media: TrackerMedia) -> some View {
+        Section("Progress mapping") {
+            Picker("Each Kavita item is", selection: $mappingKind) {
+                ForEach(TrackerLinkMappingKind.allCases) { kind in
+                    Text(kind.title).tag(kind)
+                }
+            }
+            .pickerStyle(.inline)
+
+            if mappingKind == .chapter || mappingKind == .volume {
+                Picker("Calculate from", selection: $formula) {
+                    ForEach(TrackerLinkFormula.allCases) { value in
+                        Text(value.title).tag(value)
+                    }
+                }
+                Stepper("Offset: \(offset)", value: $offset, in: -100...100)
+            } else if mappingKind == .custom {
+                NavigationLink("Edit item mappings") {
+                    TrackerManualMappingView(books: cachedBooks, mappings: $customMappings)
+                }
+                Text("Set an explicit chapter value, volume value, or both for exceptional catalogs.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            let previewText = previewDescription(for: media)
+            LabeledContent("Preview", value: previewText)
+            if let notice = previewEvaluation.notice {
+                let canPublish = previewEvaluation.canPublish
+                Label(notice, systemImage: canPublish ? "info.circle" : "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(canPublish ? Color.secondary : Color.orange)
+            }
+        }
+    }
+
+    private var cachedBooks: [Book] {
         let serverID = series.key.serverID.description
         let seriesID = series.key.remoteID
         let descriptor = FetchDescriptor<CachedBookRecord>(predicate: #Predicate {
             $0.serverID == serverID && $0.seriesID == seriesID
         })
         let records = (try? appState.modelContainer.mainContext.fetch(descriptor)) ?? []
-        let books = records.compactMap { try? JSONDecoder().decode(Book.self, from: $0.payload) }
+        return records.compactMap { try? JSONDecoder().decode(Book.self, from: $0.payload) }
             .filter { $0.seriesKey == series.key }
-            .map { TrackerBookProgress(bookID: $0.key.remoteID, numberSort: $0.numberSort, completed: $0.completed) }
-        return rule.progress(completedBooks: books)
+            .sorted {
+                if $0.numberSort != $1.numberSort { return $0.numberSort < $1.numberSort }
+                return $0.key.remoteID.localizedStandardCompare($1.key.remoteID) == .orderedAscending
+            }
+    }
+
+    private var previewEvaluation: TrackerProgressEvaluation {
+        TrackerProgressCalculator.evaluate(
+            rule: rule,
+            books: cachedBooks.map {
+                TrackerBookProgress(
+                    bookID: $0.key.remoteID,
+                    numberSort: $0.numberSort,
+                    completed: $0.completed,
+                    trackerProgressUnit: $0.trackerProgressUnit
+                )
+            },
+            trackerChapterTotal: selected?.chapterCount,
+            trackerVolumeTotal: selected?.volumeCount
+        )
+    }
+
+    private func previewDescription(for media: TrackerMedia) -> String {
+        guard let desired = previewEvaluation.desiredState else {
+            return mappingKind == .disabled ? "No progress will be sent" : "Mapping needs values"
+        }
+        var values: [String] = []
+        if let chapters = desired.chapterProgress { values.append("\(chapters) chapters") }
+        else { values.append("chapters unchanged") }
+        if let volumes = desired.volumeProgress { values.append("\(volumes) volumes") }
+        else { values.append("volumes unchanged") }
+        values.append(desired.status == .completed ? "Completed" : "Current")
+        return "\(media.title): " + values.joined(separator: " · ")
+    }
+
+    private func loadRuleSuggestionIfNeeded() {
+        guard !didLoadRule else { return }
+        didLoadRule = true
+        let serverID = series.key.serverID.description
+        let seriesID = series.key.remoteID
+        let serviceRaw = service.rawValue
+        let descriptor = FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate {
+            $0.serverID == serverID && $0.seriesID == seriesID && $0.service == serviceRaw
+        })
+        if let record = try? appState.modelContainer.mainContext.fetch(descriptor).first,
+           let stored = try? JSONDecoder().decode(TrackerProgressRule.self, from: record.encodedRule) {
+            apply(stored.resolvingLegacyIntent(using: cachedBooks.map {
+                TrackerBookProgress(
+                    bookID: $0.key.remoteID,
+                    numberSort: $0.numberSort,
+                    completed: $0.completed,
+                    trackerProgressUnit: $0.trackerProgressUnit
+                )
+            }) ?? stored)
+            if selected == nil {
+                selected = TrackerMedia(
+                    id: record.mediaID,
+                    title: record.mediaTitle,
+                    alternateTitle: nil,
+                    total: record.mediaChapterCount,
+                    chapterCount: record.mediaChapterCount,
+                    volumeCount: record.mediaVolumeCount
+                )
+            }
+            return
+        }
+        let units = Set(cachedBooks.map(\.trackerProgressUnit))
+        mappingKind = units == [.volume] ? .volume : units == [.chapter] ? .chapter : .custom
+    }
+
+    private func apply(_ rule: TrackerProgressRule) {
+        switch rule {
+        case .chaptersFromBookNumber(let value):
+            mappingKind = .chapter; formula = .bookNumber; offset = value
+        case .chaptersFromCompletedItemCount(let value):
+            mappingKind = .chapter; formula = .completedItemCount; offset = value
+        case .volumesFromBookNumber(let value):
+            mappingKind = .volume; formula = .bookNumber; offset = value
+        case .volumesFromCompletedItemCount(let value):
+            mappingKind = .volume; formula = .completedItemCount; offset = value
+        case .manualPerItem(let values):
+            mappingKind = .custom; customMappings = values
+        case .disabled:
+            mappingKind = .disabled
+        case .legacyBookNumber(let value):
+            formula = .bookNumber; offset = value
+        case .legacyCompletedBookCount(let value):
+            formula = .completedItemCount; offset = value
+        case .legacyManualPerBook(let values):
+            mappingKind = .custom
+            customMappings = values.mapValues { TrackerManualItemProgress(chapterProgress: $0) }
+        }
     }
 
     private func search() {
@@ -178,11 +316,119 @@ struct TrackerLinkView: View {
                     savedMessage = "\(service.title) link saved. Progress will be reconciled after a complete live library refresh."
                 case .reviewRequired:
                     savedMessage = "\(service.title) link saved for review because its progress is ahead of or conflicts with the content server. Nothing was overwritten."
+                case .ruleReviewRequired(let message):
+                    savedMessage = "\(service.title) link saved for progress-mapping review. \(message)"
                 }
                 onSaved?(service, outcome)
                 self.selected = nil
             } catch { errorMessage = error.localizedDescription }
         }
+    }
+}
+
+private enum TrackerLinkMappingKind: String, CaseIterable, Identifiable {
+    case volume, chapter, custom, disabled
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .volume: "Each item is a volume"
+        case .chapter: "Each item is a chapter"
+        case .custom: "Custom mapping"
+        case .disabled: "Do not sync progress"
+        }
+    }
+}
+
+private enum TrackerLinkFormula: String, CaseIterable, Identifiable {
+    case bookNumber, completedItemCount
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .bookNumber: "Trust item numbers"
+        case .completedItemCount: "Count completed items"
+        }
+    }
+}
+
+private struct TrackerManualMappingView: View {
+    let books: [Book]
+    @Binding var mappings: [String: TrackerManualItemProgress]
+
+    var body: some View {
+        Form {
+            if books.isEmpty {
+                ContentUnavailableView(
+                    "No items available",
+                    systemImage: "books.vertical",
+                    description: Text("Refresh this Kavita series before creating a custom mapping.")
+                )
+            } else {
+                ForEach(books) { book in
+                    TrackerManualMappingRow(
+                        book: book,
+                        mapping: mappingBinding(for: book)
+                    )
+                }
+            }
+        }
+        .themedScrollContent()
+        .navigationTitle("Custom Mapping")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func mappingBinding(for book: Book) -> Binding<TrackerManualItemProgress> {
+        let id = book.key.remoteID
+        return Binding(
+            get: { mappings[id] ?? TrackerManualItemProgress() },
+            set: { value in
+                if value.hasKnownDimension { mappings[id] = value }
+                else { mappings.removeValue(forKey: id) }
+            }
+        )
+    }
+}
+
+private struct TrackerManualMappingRow: View {
+    let book: Book
+    @Binding var mapping: TrackerManualItemProgress
+
+    var body: some View {
+        Section {
+            Toggle("Chapter value", isOn: chapterEnabled)
+            if mapping.chapterProgress != nil {
+                Stepper("Chapter: \(mapping.chapterProgress ?? 0)", value: chapterValue, in: 0...100_000)
+            }
+            Toggle("Volume value", isOn: volumeEnabled)
+            if mapping.volumeProgress != nil {
+                Stepper("Volume: \(mapping.volumeProgress ?? 0)", value: volumeValue, in: 0...100_000)
+            }
+        } header: {
+            Text(book.displayTitle)
+        } footer: {
+            Text("Kavita item \(book.number)")
+        }
+    }
+
+    private var suggestedValue: Int { max(0, Int(book.numberSort.rounded(.down))) }
+    private var chapterEnabled: Binding<Bool> {
+        Binding(
+            get: { mapping.chapterProgress != nil },
+            set: { mapping.chapterProgress = $0 ? (mapping.chapterProgress ?? suggestedValue) : nil }
+        )
+    }
+    private var volumeEnabled: Binding<Bool> {
+        Binding(
+            get: { mapping.volumeProgress != nil },
+            set: { mapping.volumeProgress = $0 ? (mapping.volumeProgress ?? suggestedValue) : nil }
+        )
+    }
+    private var chapterValue: Binding<Int> {
+        Binding(get: { mapping.chapterProgress ?? 0 }, set: { mapping.chapterProgress = $0 })
+    }
+    private var volumeValue: Binding<Int> {
+        Binding(get: { mapping.volumeProgress ?? 0 }, set: { mapping.volumeProgress = $0 })
     }
 }
 

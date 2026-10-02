@@ -40,7 +40,7 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-10-01.
+- Snapshot date: 2026-10-02.
 - Marketing version on `main`: `1.0` (build 86, submitted for review). Branch
   `claude/1.1-features` is marketing version `1.1`, build `90`, in both
   `project.yml` and the checked-in Xcode project.
@@ -109,6 +109,25 @@ Important UX preferences established through testing:
   building or testing. Build 90 is unchanged and nothing was archived or
   uploaded. See
   `Integration/TRACKER_WORKSTREAMS_01_03_LIVE_VALIDATION.md`.
+- The same working tree now implements independent tracker chapter and volume
+  mapping workstream 04 without changing build 90. Versioned explicit rules
+  publish only the dimension they control, preserve deliberate two-dimensional
+  custom mappings, and omit unknown fields from AniList and MAL requests.
+  Conservative legacy migration requires a complete homogeneous live snapshot;
+  mixed or empty catalogs retain their links, enter mapping review, and write
+  nothing. Completion, explicit zero resets, total mismatches, typed statuses,
+  acknowledgements, stable fingerprints, and coalesced per-link mutations all
+  retain workstream 01's authoritative-snapshot and conflict gates. The final
+  complete iPad suite passed 304 tests with zero failures and one credential-
+  gated skip; all 71 focused tracker tests passed, a 20-run concurrency stress
+  pass completed 20 of 20, and fresh generic Release simulator analysis was
+  clean. Final-source Debug builds launched on the configured iPhone and iPad;
+  chapter-only and volume-only live Kavita previews plus an Accessibility XXXL
+  fixture layout were checked without saving or changing provider/tracker state.
+  The temporary fixture route was removed and the iPad text size was restored.
+  Real tracker payload readback remains reserved for workstream 06. Nothing was
+  archived or uploaded. See
+  `Integration/CHAPTER_VOLUME_PROGRESS_MAPPING.md`.
 - Build 90 reduces Home's Kavita request fan-out by using the provider's batch
   series endpoint for pinned and Continue Reading rails, narrows cached-series
   reads and updates to the selected library or requested identities, and makes
@@ -1078,8 +1097,12 @@ Important UX preferences established through testing:
 - Live Kavita testing is authorized under the same constraints. The server now
   has EPUB, image/archive Manga, and Comics for live coverage; it still has no
   representative PDF content, so PDF retains deterministic unit coverage.
-- AniList and MyAnimeList can be configured in the app, but live tracker syncing
-  has intentionally been deferred by the user. Do not assume it is validated.
+- AniList and MyAnimeList OAuth, automatic matching, progress-conflict no-write
+  gates, and one explicit acknowledged AniList update were validated with
+  dedicated test accounts on 2026-10-01. Workstream 04's independently optional
+  chapter/volume payloads have not had real-provider readback; that and token-
+  expiry behavior remain reserved for workstream 06. Do not broaden live tracker
+  writes beyond an explicitly authorized validation.
 
 ## Architecture map
 
@@ -1099,6 +1122,12 @@ Start with these files:
   date parsing, format mapping, and zero/one-based progress policy.
 - `Tsundoku/Networking/ServerClient.swift`: provider-neutral client facade and
   capability flags used outside networking.
+- `Tsundoku/Services/TrackerSyncEngine.swift`: authoritative tracker snapshot
+  evaluation, reconciliation, durable mutation ordering, and acknowledgement.
+- `Tsundoku/Trackers/TrackerClients.swift`: AniList/MAL search, entry, typed
+  statuses, and independently optional progress fields.
+- `Tsundoku/UI/TrackerLinkView.swift` and `TrackerSettingsView.swift`: explicit
+  chapter/volume rules, previews, and mapping/progress review surfaces.
 - `Tsundoku/Reader/ReaderScreen.swift`: reader SwiftUI state, live Komga
   resume fetch, reader preferences, exit checkpoint.
 - `Tsundoku/Reader/ReaderCollectionController.swift`: UIKit collection reader,
@@ -1289,7 +1318,8 @@ Reader layout invariants:
   public-ID resolution, advanced manual overrides, persisted account/expiry
   state, reconnect handling, and link-preserving disconnect; Manga-only Kavita
   tracking, confidence-gated automatic matching, manual link overrides, one-time
-  ambiguous match prompting, and queued outbound tracker updates.
+  ambiguous match prompting, independently optional chapter/volume mappings,
+  mapping review, and queued outbound tracker updates.
 - Configure-once setup: CloudKit synchronizes server profiles, EPUB settings and
   presets, tracker Client IDs, tracker links, pins, history, and reading-statistics
   buckets while iCloud
@@ -1312,6 +1342,14 @@ Host state at handoff:
   - iPad Pro 13-inch (M5): `D3514670-5E11-4EC0-9841-CD519DA0160B`
 - iOS 26.5 simulator devices are available again. Build 51's full suite used
   iPhone 17 Pro `40142E86-EF3D-4E05-8844-533AA130D19D`.
+- Tracker workstreams 01–04 use iPhone 17 Pro
+  `01462DD3-FC6E-442E-A27D-4FDC23075B13`, whose Keychain retains the two test-
+  account OAuth sessions, and 13-inch iPad
+  `56AFE8F8-7D33-4A2C-B600-EEF0CA2E75C7`. Do not erase/reset the iPhone, change
+  the bundle identifier, or disconnect those accounts without a test requiring
+  reauthorization. Use external Derived Data under
+  `/Volumes/Samsung 2TB/AI/XcodeDerivedData/Tsundoku` because the host volume is
+  constrained.
 - On 2026-07-17 the simulator device set briefly lived on the Samsung 2TB
   external drive via a `~/Library/Developer/CoreSimulator` symlink; the
   simulator service cannot use that volume (macOS denies it removable-volume
@@ -1404,7 +1442,10 @@ session was expired when last checked; command-line upload does not depend on it
 
 ## Known validation gaps and caution areas
 
-- Live AniList/MAL end-to-end syncing and token expiry behavior remain deferred.
+- OAuth, automatic matching, conflict gating, and one explicit AniList mutation
+  have live coverage. Real-provider readback for workstream 04's independent
+  chapter/volume payload combinations and token-expiry behavior remain deferred
+  to workstream 06.
 - CloudKit entitlements and local configuration are verified, but the production
   schema was not recently audited in CloudKit Console because the web session
   expired. Content-server progress does not depend on CloudKit.

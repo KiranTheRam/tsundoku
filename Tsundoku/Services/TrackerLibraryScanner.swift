@@ -308,6 +308,18 @@ actor TrackerLibraryScanner {
                     )
                     return nil
                 }
+                if linkState == TrackerLinkState.needsRuleReview.rawValue {
+                    try? persist(
+                        series: series,
+                        identity: identity,
+                        service: service,
+                        outcome: .matchFoundNeedsRuleReview,
+                        candidates: existingByID[series.key.remoteID]?.candidates ?? [],
+                        matchedMediaID: existingByID[series.key.remoteID]?.matchedMediaID,
+                        context: context
+                    )
+                    return nil
+                }
             }
 
             let existing = existingByID[series.key.remoteID].map {
@@ -341,7 +353,7 @@ actor TrackerLibraryScanner {
         if existing.outcome == .ignored { return false }
         if force { return true }
         switch existing.outcome {
-        case .linked, .matchFoundNeedsProgressReview, .ambiguous, .noMatch, .ignored:
+        case .linked, .matchFoundNeedsProgressReview, .matchFoundNeedsRuleReview, .ambiguous, .noMatch, .ignored:
             return false
         case .temporarilyFailed:
             guard let nextRetryAt = existing.nextRetryAt else { return false }
@@ -388,6 +400,8 @@ actor TrackerLibraryScanner {
                 return .linked(.linked, candidate.id)
             case .reviewRequired:
                 return .linked(.matchFoundNeedsProgressReview, candidate.id)
+            case .ruleReviewRequired:
+                return .linked(.matchFoundNeedsRuleReview, candidate.id)
             case .deferred:
                 return .failure(
                     Failure(

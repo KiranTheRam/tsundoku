@@ -126,6 +126,7 @@ private struct TrackerMatchReviewRow: View {
         switch record.outcome {
         case .linked: "Linked"
         case .matchFoundNeedsProgressReview: "Progress review"
+        case .matchFoundNeedsRuleReview: "Mapping review"
         case .ambiguous: "Choose a match"
         case .noMatch: "No match"
         case .temporarilyFailed: "Try again"
@@ -172,6 +173,8 @@ private struct TrackerMatchReviewDetailView: View {
 
                 if record.outcome == .matchFoundNeedsProgressReview {
                     progressConflictSection(series: series)
+                } else if record.outcome == .matchFoundNeedsRuleReview {
+                    progressRuleReviewSection
                 } else if record.outcome == .ignored {
                     Section {
                         Button("Reconsider this series", systemImage: "arrow.uturn.backward") {
@@ -214,6 +217,7 @@ private struct TrackerMatchReviewDetailView: View {
                 TrackerLinkView(
                     series: series,
                     initialService: service,
+                    initialMedia: record.outcome == .matchFoundNeedsRuleReview ? selectedCandidate?.media : nil,
                     allowsServiceSelection: false
                 ) { savedService, outcome in
                     guard savedService == service else { return }
@@ -345,7 +349,30 @@ private struct TrackerMatchReviewDetailView: View {
         }
     }
 
+    @ViewBuilder
+    private var progressRuleReviewSection: some View {
+        Section("Progress mapping") {
+            Text("Tsundoku kept the tracker identity, but this Kavita catalog does not have one unambiguous chapter-or-volume shape. Nothing will be sent until you choose a mapping.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Button("Choose progress mapping", systemImage: "arrow.triangle.branch") {
+                showsManualSearch = true
+            }
+            .disabled(selectedCandidate == nil || isWorking)
+            if let siteURL = selectedCandidate?.media.siteURL {
+                Link("Open tracker entry", destination: siteURL)
+            }
+        }
+    }
+
     private var service: TrackerService? { TrackerService(rawValue: record.service) }
+
+    private var selectedCandidate: TrackerMatchCandidate? {
+        if let matchedMediaID = record.matchedMediaID {
+            return record.candidates.first { $0.media.id == matchedMediaID }
+        }
+        return record.candidates.first
+    }
 
     private var reconciliation: TrackerLinkReconciliation? {
         let id = "\(record.serverID):\(record.seriesID):\(record.service)"
@@ -382,11 +409,12 @@ private struct TrackerMatchReviewDetailView: View {
     }
 
     private func progressDescription(
-        chapters: Int,
+        chapters: Int?,
         volumes: Int?,
         status: TrackerListStatus
     ) -> String {
-        var parts = ["\(chapters) chapters"]
+        var parts: [String] = []
+        if let chapters { parts.append("\(chapters) chapters") }
         if let volumes { parts.append("\(volumes) volumes") }
         parts.append(status.rawValue.capitalized)
         return parts.joined(separator: " · ")
@@ -407,6 +435,8 @@ private struct TrackerMatchReviewDetailView: View {
                     dismiss()
                 case .reviewRequired:
                     resultMessage = "Identity linked. Review the progress difference before anything is written."
+                case .ruleReviewRequired:
+                    resultMessage = "Identity linked. Choose whether Kavita items represent chapters or volumes before anything is written."
                 case .deferred:
                     resultMessage = "Match saved. A complete live Kavita refresh is required before linking."
                 }

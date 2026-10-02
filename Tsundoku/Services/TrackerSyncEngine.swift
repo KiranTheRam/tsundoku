@@ -45,15 +45,18 @@ final class TrackerSyncEngine {
         let service: String
         let mediaID: Int
         let mediaTitle: String
+        let mediaChapterCount: Int?
+        let mediaVolumeCount: Int?
         let rule: TrackerProgressRule
         let lastAcknowledgedFingerprint: String?
         let stateRaw: String?
         let reconciliation: TrackerLinkReconciliation?
+        let mappingNotice: String?
         let updatedAt: Date
     }
 
     private struct LinkSnapshot: Codable, Equatable {
-        var version = 2
+        var version = 3
         let links: [LinkValue]
         let modifiedAt: Date
     }
@@ -75,6 +78,7 @@ final class TrackerSyncEngine {
     @ObservationIgnored private var malRefreshTask: Task<String, Error>?
     @ObservationIgnored private var authoritativeSnapshots: [String: TrackerSeriesSnapshot] = [:]
     @ObservationIgnored private var flushingLinkIDs: Set<String> = []
+    @ObservationIgnored private var flushWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
     @ObservationIgnored private var activeOAuth: [TrackerService: any TrackerOAuthAuthorizing] = [:]
     @ObservationIgnored private var postConnectHandler: ((TrackerService) async -> Void)?
     @ObservationIgnored private var isLibraryScannerConfigured = false
@@ -487,6 +491,7 @@ final class TrackerSyncEngine {
             record.outcome = switch outcome {
             case .linked: .linked
             case .reviewRequired: .matchFoundNeedsProgressReview
+            case .ruleReviewRequired: .matchFoundNeedsRuleReview
             case .deferred: .temporarilyFailed
             }
             record.matchedMediaID = mediaID
@@ -556,6 +561,7 @@ final class TrackerSyncEngine {
         record.outcome = switch outcome {
         case .linked: .linked
         case .reviewRequired: .matchFoundNeedsProgressReview
+        case .ruleReviewRequired: .matchFoundNeedsRuleReview
         case .deferred: .temporarilyFailed
         }
         record.userDecisionRaw = TrackerMatchUserDecision.accepted.rawValue
@@ -651,9 +657,10 @@ final class TrackerSyncEngine {
                     series: series,
                     service: service,
                     media: match,
-                    rule: .bookNumber(offset: 0)
+                    rule: .chaptersFromBookNumber(offset: 0)
                 )
                 if case .reviewRequired = outcome { uncertain.append(service) }
+                if case .ruleReviewRequired = outcome { uncertain.append(service) }
             } catch {
                 // A temporary tracker or network error is retried on a future
                 // series refresh and must not consume the one-time prompt.
@@ -703,14 +710,19 @@ final class TrackerSyncEngine {
         let id = "\(series.key.serverID):\(series.key.remoteID):\(service.rawValue)"
         let descriptor = FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate { $0.id == id })
         let record: TrackerLinkRecord
+        var previousServiceAndMedia: (service: String, mediaID: Int)?
         if let existing = try context.fetch(descriptor).first {
+            previousServiceAndMedia = (existing.service, existing.mediaID)
             existing.service = service.rawValue
             existing.mediaID = media.id
             existing.mediaTitle = media.title
+            existing.mediaChapterCount = media.chapterCount
+            existing.mediaVolumeCount = media.volumeCount
             existing.encodedRule = try JSONEncoder().encode(rule)
             existing.lastAcknowledgedFingerprint = nil
             existing.stateRaw = TrackerLinkState.pendingReconciliation.rawValue
             existing.reconciliationPayload = Data()
+            existing.mappingNotice = nil
             existing.updatedAt = .now
             record = existing
         } else {
@@ -720,13 +732,30 @@ final class TrackerSyncEngine {
                 service: service.rawValue,
                 mediaID: media.id,
                 mediaTitle: media.title,
+                mediaChapterCount: media.chapterCount,
+                mediaVolumeCount: media.volumeCount,
                 rule: rule
             )
             context.insert(record)
         }
+        let mutations = (try? context.fetch(FetchDescriptor<TrackerMutationRecord>())) ?? []
+        for mutation in mutations where mutation.linkID == id
+            || (mutation.linkID.isEmpty
+                && ((mutation.service == service.rawValue && mutation.mediaID == media.id)
+                    || (mutation.service == previousServiceAndMedia?.service
+                        && mutation.mediaID == previousServiceAndMedia?.mediaID))) {
+            context.delete(mutation)
+        }
         try context.save()
         try? await saveKeychainLinks()
 
+        if rule.isDisabled {
+            record.stateRaw = TrackerLinkState.active.rawValue
+            record.mappingNotice = "Progress syncing is disabled for this link."
+            try context.save()
+            try? await saveKeychainLinks()
+            return .linked
+        }
         guard let snapshot = await authoritativeSnapshot(
             serverID: record.serverID,
             seriesID: record.seriesID
@@ -747,18 +776,59 @@ final class TrackerSyncEngine {
         ) else {
             throw TrackerClientError.validation("Only eligible Kavita Manga libraries are scanned automatically.")
         }
-        guard await authoritativeSnapshot(
+        guard let snapshot = await authoritativeSnapshot(
             serverID: series.key.serverID.description,
             seriesID: series.key.remoteID
-        ) != nil else {
+        ) else {
             return .deferred
+        }
+        let units = Set(snapshot.books.map(\.trackerProgressUnit))
+        guard units.count == 1, let unit = units.first else {
+            let message = "This catalog mixes chapters, volumes, or unknown item types. Choose a progress mapping before syncing."
+            try saveRuleReviewLink(series: series, service: service, media: media, message: message)
+            try? await saveKeychainLinks()
+            return .ruleReviewRequired(message)
         }
         return try await link(
             series: series,
             service: service,
             media: media,
-            rule: .bookNumber(offset: 0)
+            rule: unit == .volume
+                ? .volumesFromBookNumber(offset: 0)
+                : .chaptersFromBookNumber(offset: 0)
         )
+    }
+
+    private func saveRuleReviewLink(
+        series: Series,
+        service: TrackerService,
+        media: TrackerMedia,
+        message: String
+    ) throws {
+        let context = container.mainContext
+        let id = "\(series.key.serverID):\(series.key.remoteID):\(service.rawValue)"
+        let descriptor = FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate { $0.id == id })
+        let record = try context.fetch(descriptor).first ?? TrackerLinkRecord(
+            serverID: series.key.serverID,
+            seriesID: series.key.remoteID,
+            service: service.rawValue,
+            mediaID: media.id,
+            mediaTitle: media.title,
+            mediaChapterCount: media.chapterCount,
+            mediaVolumeCount: media.volumeCount,
+            rule: .manualPerItem([:]),
+            state: .needsRuleReview
+        )
+        if record.modelContext == nil { context.insert(record) }
+        record.mediaID = media.id
+        record.mediaTitle = media.title
+        record.mediaChapterCount = media.chapterCount
+        record.mediaVolumeCount = media.volumeCount
+        record.encodedRule = try JSONEncoder().encode(TrackerProgressRule.manualPerItem([:]))
+        record.lastAcknowledgedFingerprint = nil
+        record.reconciliationPayload = Data()
+        markRuleReview(record, message: message)
+        try context.save()
     }
 
     func reconcileKeychainLinks() async {
@@ -880,9 +950,34 @@ final class TrackerSyncEngine {
         snapshot: TrackerSeriesSnapshot
     ) async throws -> TrackerLinkOutcome {
         guard let service = TrackerService(rawValue: link.service),
-              let rule = try? JSONDecoder().decode(TrackerProgressRule.self, from: link.encodedRule),
               snapshot.canPublish else { throw TrackerClientError.invalidResponse }
-        let update = TrackerProgressCalculator.update(rule: rule, books: snapshot.books.map(\.progress))
+        guard let rule = resolvedRule(for: link, snapshot: snapshot) else {
+            let message = link.mappingNotice ?? "Choose a progress mapping before syncing."
+            try container.mainContext.save()
+            try? await saveKeychainLinks()
+            return .ruleReviewRequired(message)
+        }
+        if rule.isDisabled {
+            link.stateRaw = TrackerLinkState.active.rawValue
+            link.mappingNotice = "Progress syncing is disabled for this link."
+            try container.mainContext.save()
+            try? await saveKeychainLinks()
+            return .linked
+        }
+        let evaluation = TrackerProgressCalculator.evaluate(
+            rule: rule,
+            books: snapshot.books.map(\.progress),
+            trackerChapterTotal: link.mediaChapterCount,
+            trackerVolumeTotal: link.mediaVolumeCount
+        )
+        link.mappingNotice = evaluation.notice
+        guard evaluation.canPublish, let update = evaluation.desiredState else {
+            let message = evaluation.notice ?? "Choose a complete progress mapping before syncing."
+            markRuleReview(link, message: message)
+            try container.mainContext.save()
+            try? await saveKeychainLinks()
+            return .ruleReviewRequired(message)
+        }
         let remote = try await client(for: service).entry(mediaID: link.mediaID)
         let decision = TrackerInitialReconciliationPolicy.decision(desired: update, remote: remote)
         let remoteEntry: TrackerRemoteEntry? = if case .entry(let value) = remote { value } else { nil }
@@ -907,7 +1002,9 @@ final class TrackerSyncEngine {
                 update: update,
                 rule: rule
             ).value
-            link.lastPushedProgress = update.chapterProgress
+            if let chapterProgress = update.chapterProgress {
+                link.lastPushedProgress = chapterProgress
+            }
             try container.mainContext.save()
             try? await saveKeychainLinks()
             return .linked
@@ -931,8 +1028,23 @@ final class TrackerSyncEngine {
         for link in links {
             guard link.stateRaw == TrackerLinkState.active.rawValue,
                   let service = TrackerService(rawValue: link.service),
-                  let rule = try? JSONDecoder().decode(TrackerProgressRule.self, from: link.encodedRule) else { continue }
-            let update = TrackerProgressCalculator.update(rule: rule, books: snapshot.books.map(\.progress))
+                  let rule = resolvedRule(for: link, snapshot: snapshot),
+                  !rule.isDisabled else { continue }
+            let evaluation = TrackerProgressCalculator.evaluate(
+                rule: rule,
+                books: snapshot.books.map(\.progress),
+                trackerChapterTotal: link.mediaChapterCount,
+                trackerVolumeTotal: link.mediaVolumeCount
+            )
+            link.mappingNotice = evaluation.notice
+            guard evaluation.canPublish, let update = evaluation.desiredState else {
+                markRuleReview(
+                    link,
+                    message: evaluation.notice ?? "Choose a complete progress mapping before syncing."
+                )
+                try? context.save()
+                continue
+            }
             let fingerprint = TrackerProgressFingerprint(
                 linkID: link.id,
                 service: service,
@@ -986,6 +1098,8 @@ final class TrackerSyncEngine {
             try? context.save()
             await flushLink(link.id)
         }
+        try? context.save()
+        try? await saveKeychainLinks()
     }
 
     func retryPending(userInitiated: Bool = false) async {
@@ -1020,9 +1134,18 @@ final class TrackerSyncEngine {
     }
 
     private func flushLink(_ linkID: String, userInitiated: Bool = false) async {
-        guard !flushingLinkIDs.contains(linkID) else { return }
+        if flushingLinkIDs.contains(linkID) {
+            await withCheckedContinuation { continuation in
+                flushWaiters[linkID, default: []].append(continuation)
+            }
+            return
+        }
         flushingLinkIDs.insert(linkID)
-        defer { flushingLinkIDs.remove(linkID) }
+        defer {
+            flushingLinkIDs.remove(linkID)
+            let waiters = flushWaiters.removeValue(forKey: linkID) ?? []
+            waiters.forEach { $0.resume() }
+        }
 
         while let mutation = newestMutation(for: linkID) {
             guard userInitiated || (!mutation.automaticRetryStopped && mutation.nextAttemptAt <= .now),
@@ -1033,17 +1156,23 @@ final class TrackerSyncEngine {
             let capturedStatus = mutation.status
             let capturedMediaID = mutation.mediaID
             do {
+                guard let status = TrackerListStatus(rawValue: capturedStatus) else {
+                    throw TrackerClientError.validation("The queued tracker status is invalid.")
+                }
+                let desiredState = TrackerDesiredState(
+                    chapterProgress: capturedProgress,
+                    volumeProgress: capturedVolumeProgress,
+                    status: status
+                )
                 let acknowledgement = try await client(for: service).update(
                     mediaID: capturedMediaID,
-                    progress: capturedProgress,
-                    volumeProgress: capturedVolumeProgress,
-                    status: capturedStatus
+                    desiredState: desiredState
                 )
                 guard acknowledgement.service == service,
                       acknowledgement.mediaID == capturedMediaID,
-                      acknowledgement.chapterProgress == capturedProgress,
+                      capturedProgress == nil || acknowledgement.chapterProgress == capturedProgress,
                       capturedVolumeProgress == nil || acknowledgement.volumeProgress == capturedVolumeProgress,
-                      acknowledgement.status.rawValue == capturedStatus else {
+                      acknowledgement.status == status else {
                     throw TrackerClientError.invalidResponse
                 }
 
@@ -1053,7 +1182,7 @@ final class TrackerSyncEngine {
                 guard mutation.fingerprint == capturedFingerprint else { continue }
                 if let link = linkRecord(id: linkID) {
                     link.lastAcknowledgedFingerprint = capturedFingerprint
-                    link.lastPushedProgress = capturedProgress
+                    if let capturedProgress { link.lastPushedProgress = capturedProgress }
                     link.updatedAt = .now
                 }
                 container.mainContext.delete(mutation)
@@ -1096,6 +1225,42 @@ final class TrackerSyncEngine {
         try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate {
             $0.id == id
         })).first
+    }
+
+    private func resolvedRule(
+        for link: TrackerLinkRecord,
+        snapshot: TrackerSeriesSnapshot
+    ) -> TrackerProgressRule? {
+        guard let stored = try? JSONDecoder().decode(TrackerProgressRule.self, from: link.encodedRule) else {
+            markRuleReview(link, message: "The saved progress rule could not be read. Choose a new mapping before syncing.")
+            return nil
+        }
+        guard stored.needsMigration else { return stored }
+        guard let migrated = stored.resolvingLegacyIntent(using: snapshot.books.map(\.progress)) else {
+            markRuleReview(
+                link,
+                message: "The older progress rule did not say whether items were chapters or volumes. Choose a mapping before syncing."
+            )
+            return nil
+        }
+        link.encodedRule = (try? JSONEncoder().encode(migrated)) ?? link.encodedRule
+        link.lastAcknowledgedFingerprint = nil
+        link.mappingNotice = "The older progress rule was safely migrated using this catalog's saved item type."
+        link.updatedAt = now()
+        return migrated
+    }
+
+    private func markRuleReview(_ link: TrackerLinkRecord, message: String) {
+        link.stateRaw = TrackerLinkState.needsRuleReview.rawValue
+        link.mappingNotice = message
+        link.updatedAt = now()
+        let linkID = link.id
+        let mutations = (try? container.mainContext.fetch(FetchDescriptor<TrackerMutationRecord>())) ?? []
+        mutations.filter {
+            $0.linkID == linkID
+                || ($0.linkID.isEmpty && $0.service == link.service && $0.mediaID == link.mediaID)
+        }
+            .forEach(container.mainContext.delete)
     }
 
     private func migrateLegacyTrackerState() {
@@ -1293,6 +1458,8 @@ final class TrackerSyncEngine {
                 service: record.service,
                 mediaID: record.mediaID,
                 mediaTitle: record.mediaTitle,
+                mediaChapterCount: record.mediaChapterCount,
+                mediaVolumeCount: record.mediaVolumeCount,
                 rule: rule,
                 lastAcknowledgedFingerprint: record.lastAcknowledgedFingerprint,
                 stateRaw: record.stateRaw,
@@ -1300,6 +1467,7 @@ final class TrackerSyncEngine {
                     TrackerLinkReconciliation.self,
                     from: record.reconciliationPayload
                 ),
+                mappingNotice: record.mappingNotice,
                 updatedAt: record.updatedAt
             )
             if (newest[value.id]?.updatedAt ?? .distantPast) < value.updatedAt { newest[value.id] = value }
@@ -1326,12 +1494,15 @@ final class TrackerSyncEngine {
                     record.service = value.service
                     record.mediaID = value.mediaID
                     record.mediaTitle = value.mediaTitle
+                    record.mediaChapterCount = value.mediaChapterCount
+                    record.mediaVolumeCount = value.mediaVolumeCount
                     record.encodedRule = (try? JSONEncoder().encode(value.rule)) ?? record.encodedRule
                     record.lastAcknowledgedFingerprint = value.lastAcknowledgedFingerprint
                     record.stateRaw = value.stateRaw ?? TrackerLinkState.pendingReconciliation.rawValue
                     record.reconciliationPayload = value.reconciliation.flatMap {
                         try? JSONEncoder().encode($0)
                     } ?? Data()
+                    record.mappingNotice = value.mappingNotice
                     record.updatedAt = value.updatedAt
                     changed = true
                 }
@@ -1343,6 +1514,8 @@ final class TrackerSyncEngine {
                     service: value.service,
                     mediaID: value.mediaID,
                     mediaTitle: value.mediaTitle,
+                    mediaChapterCount: value.mediaChapterCount,
+                    mediaVolumeCount: value.mediaVolumeCount,
                     rule: value.rule,
                     state: TrackerLinkState(rawValue: value.stateRaw ?? "") ?? .pendingReconciliation
                 )
@@ -1350,6 +1523,7 @@ final class TrackerSyncEngine {
                 record.reconciliationPayload = value.reconciliation.flatMap {
                     try? JSONEncoder().encode($0)
                 } ?? Data()
+                record.mappingNotice = value.mappingNotice
                 record.updatedAt = value.updatedAt
                 context.insert(record)
                 changed = true

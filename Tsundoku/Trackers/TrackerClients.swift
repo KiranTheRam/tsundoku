@@ -155,6 +155,18 @@ enum TrackerListStatus: String, Codable, Equatable, Sendable {
         default: self = .current
         }
     }
+
+    var aniListValue: String { rawValue }
+
+    var myAnimeListValue: String {
+        switch self {
+        case .current: "reading"
+        case .completed: "completed"
+        case .planning: "plan_to_read"
+        case .paused: "on_hold"
+        case .dropped: "dropped"
+        }
+    }
 }
 
 struct TrackerRemoteEntry: Codable, Equatable, Sendable {
@@ -173,7 +185,7 @@ enum TrackerRemoteEntryResult: Equatable, Sendable {
 struct TrackerUpdateAcknowledgement: Equatable, Sendable {
     let service: TrackerService
     let mediaID: Int
-    let chapterProgress: Int
+    let chapterProgress: Int?
     let volumeProgress: Int?
     let status: TrackerListStatus
     let acknowledgedAt: Date
@@ -184,9 +196,7 @@ protocol TrackerClient: Sendable {
     func entry(mediaID: Int) async throws -> TrackerRemoteEntryResult
     func update(
         mediaID: Int,
-        progress: Int,
-        volumeProgress: Int?,
-        status: String
+        desiredState: TrackerDesiredState
     ) async throws -> TrackerUpdateAcknowledgement
     func identity() async throws -> TrackerIdentity
 }
@@ -246,19 +256,21 @@ actor AniListClient: TrackerClient {
 
     func update(
         mediaID: Int,
-        progress: Int,
-        volumeProgress: Int?,
-        status: String
+        desiredState: TrackerDesiredState
     ) async throws -> TrackerUpdateAcknowledgement {
         let query = "mutation ($mediaId: Int, $progress: Int, $progressVolumes: Int, $status: MediaListStatus) { SaveMediaListEntry(mediaId: $mediaId, progress: $progress, progressVolumes: $progressVolumes, status: $status) { mediaId progress progressVolumes status updatedAt } }"
-        var variables: [String: Any] = ["mediaId": mediaID, "progress": progress, "status": status]
-        if let volumeProgress { variables["progressVolumes"] = volumeProgress }
+        var variables: [String: Any] = [
+            "mediaId": mediaID,
+            "status": desiredState.status.aniListValue
+        ]
+        if let chapterProgress = desiredState.chapterProgress { variables["progress"] = chapterProgress }
+        if let volumeProgress = desiredState.volumeProgress { variables["progressVolumes"] = volumeProgress }
         let payload: AniListUpdateResponse.Payload = try await graphQL(query: query, variables: variables)
         guard let entry = payload.SaveMediaListEntry,
               entry.mediaId == mediaID,
-              entry.progress == progress,
-              entry.status == status,
-              volumeProgress == nil || entry.progressVolumes == volumeProgress else {
+              desiredState.chapterProgress == nil || entry.progress == desiredState.chapterProgress,
+              entry.status == desiredState.status.aniListValue,
+              desiredState.volumeProgress == nil || entry.progressVolumes == desiredState.volumeProgress else {
             throw TrackerClientError.invalidResponse
         }
         return TrackerUpdateAcknowledgement(
@@ -369,28 +381,25 @@ actor MyAnimeListClient: TrackerClient {
 
     func update(
         mediaID: Int,
-        progress: Int,
-        volumeProgress: Int?,
-        status: String
+        desiredState: TrackerDesiredState
     ) async throws -> TrackerUpdateAcknowledgement {
         var request = URLRequest(url: URL(string: "https://api.myanimelist.net/v2/manga/\(mediaID)/my_list_status")!)
         request.httpMethod = "PATCH"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        let malStatus = status == TrackerListStatus.completed.rawValue ? "completed" : "reading"
         var form = URLComponents()
-        form.queryItems = [
-            .init(name: "status", value: malStatus),
-            .init(name: "num_chapters_read", value: String(progress))
-        ]
-        if let volumeProgress {
+        form.queryItems = [.init(name: "status", value: desiredState.status.myAnimeListValue)]
+        if let chapterProgress = desiredState.chapterProgress {
+            form.queryItems?.append(.init(name: "num_chapters_read", value: String(chapterProgress)))
+        }
+        if let volumeProgress = desiredState.volumeProgress {
             form.queryItems?.append(.init(name: "num_volumes_read", value: String(volumeProgress)))
         }
         request.httpBody = form.percentEncodedQuery?.data(using: .utf8)
         let (data, _) = try await perform(request)
         let entry = try JSONDecoder().decode(MALListStatus.self, from: data)
-        guard entry.numChaptersRead == progress,
-              entry.status == malStatus,
-              volumeProgress == nil || entry.numVolumesRead == volumeProgress else {
+        guard desiredState.chapterProgress == nil || entry.numChaptersRead == desiredState.chapterProgress,
+              entry.status == desiredState.status.myAnimeListValue,
+              desiredState.volumeProgress == nil || entry.numVolumesRead == desiredState.volumeProgress else {
             throw TrackerClientError.invalidResponse
         }
         return TrackerUpdateAcknowledgement(

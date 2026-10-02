@@ -4,7 +4,9 @@ import SwiftUI
 struct TrackerSettingsView: View {
     @Environment(AppState.self) private var appState
     @Query private var mutations: [TrackerMutationRecord]
+    @Query private var links: [TrackerLinkRecord]
     @Query(sort: \TrackerMatchRecord.attemptedAt, order: .reverse) private var matchRecords: [TrackerMatchRecord]
+    @State private var selectedMappingLink: TrackerLinkRecord?
 
     var body: some View {
         List {
@@ -67,6 +69,32 @@ struct TrackerSettingsView: View {
                 Text("Automatic matching includes only active Kavita Manga libraries. Uncertain matches wait here quietly and never interrupt reading.")
             }
 
+            if !mappingReviewLinks.isEmpty {
+                Section("Progress mappings") {
+                    ForEach(mappingReviewLinks) { link in
+                        Button {
+                            selectedMappingLink = link
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(link.mediaTitle)
+                                    Text(link.mappingNotice ?? "Choose a chapter or volume mapping.")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
             if !mutations.isEmpty {
                 Section("Pending updates") {
                     ForEach(mutations) { mutation in
@@ -82,6 +110,29 @@ struct TrackerSettingsView: View {
         .themedScrollContent()
         .navigationTitle("Trackers")
         .task { await appState.trackers.refreshConnections() }
+        .sheet(item: $selectedMappingLink) { link in
+            if let series = series(for: link), let service = TrackerService(rawValue: link.service) {
+                TrackerLinkView(
+                    series: series,
+                    initialService: service,
+                    initialMedia: TrackerMedia(
+                        id: link.mediaID,
+                        title: link.mediaTitle,
+                        alternateTitle: nil,
+                        total: link.mediaChapterCount,
+                        chapterCount: link.mediaChapterCount,
+                        volumeCount: link.mediaVolumeCount
+                    ),
+                    allowsServiceSelection: false
+                )
+            } else {
+                ContentUnavailableView(
+                    "Series unavailable",
+                    systemImage: "books.vertical",
+                    description: Text("Refresh the Kavita library and try again.")
+                )
+            }
+        }
     }
 
     private func status(for service: TrackerService) -> String {
@@ -110,12 +161,32 @@ struct TrackerSettingsView: View {
         visibleMatchRecords.reduce(into: (0, 0, 0, 0)) { counts, record in
             switch record.outcome {
             case .linked: counts.0 += 1
-            case .ambiguous, .matchFoundNeedsProgressReview: counts.1 += 1
+            case .ambiguous, .matchFoundNeedsProgressReview, .matchFoundNeedsRuleReview: counts.1 += 1
             case .noMatch: counts.2 += 1
             case .ignored: break
             case .temporarilyFailed: counts.3 += 1
             }
         }
+    }
+
+    private var mappingReviewLinks: [TrackerLinkRecord] {
+        guard let serverID = appState.activeProfile?.id.description else { return [] }
+        return links.filter {
+            guard $0.serverID == serverID else { return false }
+            return $0.stateRaw == TrackerLinkState.needsRuleReview.rawValue
+                || $0.mappingNotice?.contains("does not match the tracker total") == true
+        }
+        .sorted { $0.mediaTitle.localizedStandardCompare($1.mediaTitle) == .orderedAscending }
+    }
+
+    private func series(for link: TrackerLinkRecord) -> Series? {
+        let serverID = link.serverID
+        let seriesID = link.seriesID
+        let descriptor = FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate {
+            $0.serverID == serverID && $0.remoteID == seriesID
+        })
+        return (try? appState.modelContainer.mainContext.fetch(descriptor).first)
+            .flatMap { try? JSONDecoder().decode(Series.self, from: $0.payload) }
     }
 
     private var isScanning: Bool {

@@ -4,13 +4,16 @@ import Foundation
 enum TrackerMatchOutcome: String, Codable, CaseIterable, Sendable {
     case linked
     case matchFoundNeedsProgressReview
+    case matchFoundNeedsRuleReview
     case ambiguous
     case noMatch
     case temporarilyFailed
     case ignored
 
     var needsReview: Bool {
-        self == .ambiguous || self == .matchFoundNeedsProgressReview
+        self == .ambiguous
+            || self == .matchFoundNeedsProgressReview
+            || self == .matchFoundNeedsRuleReview
     }
 }
 

@@ -341,7 +341,7 @@ struct TrackerOAuthTests {
             service: TrackerService.aniList.rawValue,
             mediaID: 42,
             mediaTitle: "Fixture",
-            rule: .bookNumber(offset: 0)
+            rule: .chaptersFromBookNumber(offset: 0)
         )
         fixture.container.mainContext.insert(link)
         fixture.container.mainContext.insert(TrackerMutationRecord(
@@ -495,16 +495,14 @@ private actor StableTrackerClient: TrackerClient {
     func entry(mediaID: Int) async throws -> TrackerRemoteEntryResult { .missing }
     func update(
         mediaID: Int,
-        progress: Int,
-        volumeProgress: Int?,
-        status: String
+        desiredState: TrackerDesiredState
     ) async throws -> TrackerUpdateAcknowledgement {
         TrackerUpdateAcknowledgement(
             service: service,
             mediaID: mediaID,
-            chapterProgress: progress,
-            volumeProgress: volumeProgress,
-            status: TrackerListStatus(serviceValue: status),
+            chapterProgress: desiredState.chapterProgress,
+            volumeProgress: desiredState.volumeProgress,
+            status: desiredState.status,
             acknowledgedAt: .now
         )
     }
@@ -516,9 +514,7 @@ private actor FailingIdentityClient: TrackerClient {
     func entry(mediaID: Int) async throws -> TrackerRemoteEntryResult { .missing }
     func update(
         mediaID: Int,
-        progress: Int,
-        volumeProgress: Int?,
-        status: String
+        desiredState: TrackerDesiredState
     ) async throws -> TrackerUpdateAcknowledgement {
         throw TrackerClientError.transient("Unavailable")
     }
@@ -538,9 +534,7 @@ private actor RefreshRequestingClient: TrackerClient {
     func entry(mediaID: Int) async throws -> TrackerRemoteEntryResult { .missing }
     func update(
         mediaID: Int,
-        progress: Int,
-        volumeProgress: Int?,
-        status: String
+        desiredState: TrackerDesiredState
     ) async throws -> TrackerUpdateAcknowledgement {
         throw TrackerClientError.invalidResponse
     }

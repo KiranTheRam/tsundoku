@@ -159,7 +159,7 @@ final class TrackerLibraryScannerTests: XCTestCase {
             service: TrackerService.aniList.rawValue,
             mediaID: 1,
             mediaTitle: "Linked",
-            rule: .bookNumber(offset: 0),
+            rule: .chaptersFromBookNumber(offset: 0),
             state: .active
         ))
         let ignoredRecord = TrackerMatchRecord(
