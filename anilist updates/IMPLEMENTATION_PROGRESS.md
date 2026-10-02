@@ -1,0 +1,94 @@
+# Tracker implementation progress
+
+Updated: 2026-10-02
+Branch: `claude/1.1-features`
+Implementation baseline: `a6ccea7`
+Version/build: 1.1 (90, unchanged)
+
+## Continue here
+
+Workstreams 01–04 are implemented. Read root `AGENTS.md`, then implement
+`05-tracker-status-and-recovery-ux.md`. Run
+`06-live-end-to-end-validation.md` only after 05 and all deterministic tests
+pass. The six numbered briefs remain the requirements; this note prevents the
+next agent from rebuilding completed foundations.
+
+## Completed
+
+### 01 — Sync safety
+
+- Writes require a complete live provider snapshot; cached/partial catalogs
+  cannot publish.
+- Initial links read the remote entry. Tracker-ahead or status-conflict cases
+  require review and write nothing automatically.
+- Typed acknowledgements, stable fingerprints, per-link coalescing, ordered
+  in-flight writes, retry classification, and live reconstruction of legacy
+  mutations are implemented.
+
+### 02 — OAuth
+
+- AniList implicit OAuth and MAL PKCE support verified identity, expiry/account
+  persistence, cancellation-safe callbacks, and single-flight MAL refresh.
+- Settings has Connect/Connecting/Connected/Reconnect/Unavailable states,
+  advanced client-ID overrides, and link-preserving disconnect.
+- Release preflight blocks missing public client IDs without printing values.
+
+### 03 — Automatic matching
+
+- An incremental actor scans only active Kavita Manga libraries, checkpoints
+  per service, limits concurrency, resumes, and handles rate limits/retries.
+- Deterministic title/metadata scoring auto-links only unambiguous identities.
+  Ambiguity, failure, mapping review, and progress conflicts stay in a quiet
+  Settings queue with manual search, reversible ignore, and explicit choices.
+- Every accepted identity still passes workstream 01 reconciliation.
+
+### 04 — Chapter/volume mapping
+
+- Chapter and volume progress are independently optional through calculation,
+  persistence, requests, acknowledgements, and reconciliation. Unknown fields
+  are omitted, never sent as zero or copied from the other dimension.
+- Version-two rules explicitly support chapter/volume by item number or
+  completed count, per-item custom values, and disabled progress.
+- Legacy rules migrate only from a complete homogeneous snapshot. Mixed/empty
+  catalogs retain identity, enter mapping review, clear unsafe queued work, and
+  send nothing.
+- Completion, totals, gaps/specials, partial volumes, unread zeroes, mapping
+  changes, and disabled links are conservative. UI previews name the dimension
+  that remains unchanged.
+
+## Baseline and live state
+
+- Full suite: 304 passed, 0 failed, 1 credential-gated skip. Focused tracker
+  suite: 71 passed. Concurrency stress: 20/20. Release analysis: clean.
+- Final local Debug 1.1 (90) launched on both configured simulators. No
+  tracker-specific archive, export, or TestFlight upload was made.
+- iPhone `01462DD3-FC6E-442E-A27D-4FDC23075B13` retains verified AniList/MAL
+  test sessions. Do not erase/reset it, change the bundle ID, or disconnect the
+  accounts unless the test requires reauthorization.
+- iPad: `56AFE8F8-7D33-4A2C-B600-EEF0CA2E75C7`. Use external Derived Data at
+  `/Volumes/Samsung 2TB/AI/XcodeDerivedData/Tsundoku`.
+- `Config/Personal.xcconfig` is ignored. Never print or commit its values,
+  tokens, cookies, callbacks, or Keychain contents.
+- Workstreams 01–03 had live OAuth/matching coverage and one explicit AniList
+  update. Workstream 04 used live Kavita previews plus stubbed tracker clients;
+  real chapter/volume readback remains for 06. No Kavita checkpoint changed.
+- Workstream 06 requires Ram-approved sacrificial tracker entries. Capture full
+  baselines, register cleanup before mutation, restore every service, and verify
+  restoration by readback.
+
+## Workstream 05 guardrails
+
+Extend the existing typed connection/reconciliation states; do not replace the
+safety engine. Add compact human-readable status, direct recovery navigation,
+series link indicators, and per-service unlink. Preserve links/mutations during
+outages, keep Kavita/Komga progress independent, remove only the selected link's
+queue on unlink, and never send a remote reset. Preserve the fixed bottom tab
+bar and centered iPad Library picker. Update this note, `AGENTS.md`, and an
+`Integration/` report when finished.
+
+Core files: `TrackerSyncEngine.swift`, `TrackerClients.swift`,
+`TrackerLibraryScanner.swift`, `ReaderTypes.swift`, `PersistentModels.swift`,
+`TrackerSettingsView.swift`, `TrackerLinkView.swift`, `TrackerMatchReviewView.swift`,
+and next `SeriesDetailView.swift`. Detailed evidence is in the five tracker
+reports under `Integration/`, ending with
+`CHAPTER_VOLUME_PROGRESS_MAPPING.md`.

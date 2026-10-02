@@ -44,6 +44,8 @@ Important UX preferences established through testing:
 - Marketing version on `main`: `1.0` (build 86, submitted for review). Branch
   `claude/1.1-features` is marketing version `1.1`, build `90`, in both
   `project.yml` and the checked-in Xcode project.
+- For tracker continuation, read `anilist updates/IMPLEMENTATION_PROGRESS.md`
+  first: workstreams 01–04 are complete, 05 is next, and 06 is final validation.
 - The unreleased `claude/1.1-features` working tree now implements tracker sync
   safety workstream 01 without changing build 90. Tracker credentials are behind
   an injected tracker-only store, AniList GraphQL and MAL updates require typed
