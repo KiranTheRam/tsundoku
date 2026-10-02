@@ -58,13 +58,20 @@ struct RootView: View {
             Text(systemNavigation.errorMessage ?? "Unknown error")
         }
         .overlay(alignment: .top) {
-            if let notice = appState.progress.syncNotice {
-                ProgressSyncToast(notice: notice)
-                    .padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+            VStack(spacing: 8) {
+                if let notice = appState.progress.syncNotice {
+                    ProgressSyncToast(notice: notice)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+                if let notice = appState.trackers.syncNotice {
+                    TrackerSyncToast(notice: notice)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
             }
+            .padding(.top, 8)
         }
         .animation(.snappy(duration: 0.3), value: appState.progress.syncNotice)
+        .animation(.snappy(duration: 0.3), value: appState.trackers.syncNotice)
         .sensoryFeedback(trigger: appState.progress.syncNotice) { _, notice in
             guard let notice,
                   let feedback = ManualSyncFeedback.forNotice(operation: notice.operation, state: notice.state) else { return nil }

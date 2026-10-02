@@ -4,6 +4,11 @@ import SwiftUI
 struct TrackerMatchReviewView: View {
     @Environment(AppState.self) private var appState
     @Query(sort: \TrackerMatchRecord.attemptedAt, order: .reverse) private var records: [TrackerMatchRecord]
+    let serviceFilter: TrackerService?
+
+    init(serviceFilter: TrackerService? = nil) {
+        self.serviceFilter = serviceFilter
+    }
 
     var body: some View {
         List {
@@ -65,7 +70,10 @@ struct TrackerMatchReviewView: View {
 
     private var activeRecords: [TrackerMatchRecord] {
         guard let serverID = appState.activeProfile?.id.description else { return [] }
-        return records.filter { $0.serverID == serverID }
+        return records.filter {
+            $0.serverID == serverID
+                && (serviceFilter == nil || $0.service == serviceFilter?.rawValue)
+        }
     }
 
     private var reviewRecords: [TrackerMatchRecord] {

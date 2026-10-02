@@ -521,7 +521,7 @@ final class AppState {
             await trackers.reconcileKeychainConfiguration()
             await trackers.reconcileKeychainLinks()
             await trackers.reconcileKeychainPromptState()
-            await trackers.refreshConnections()
+            await trackers.refreshConnections(force: false)
             await trackers.retryPending()
 
             guard let profile = activeProfile else {

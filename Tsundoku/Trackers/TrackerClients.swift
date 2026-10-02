@@ -119,18 +119,29 @@ struct TrackerAccountSession: Codable, Equatable, Sendable {
 }
 
 enum TrackerConnectionState: Equatable, Sendable {
-    case notConnected
+    case notConfigured
+    case signedOut
+    case checking(TrackerIdentity?)
     case connecting
     case connected(TrackerAccountSession)
     case reconnectRequired(TrackerIdentity?, String)
     case temporarilyUnavailable(TrackerIdentity?, String)
+    case rateLimited(TrackerIdentity?, Date)
 
     var identity: TrackerIdentity? {
         switch self {
         case .connected(let session): session.identity
-        case .reconnectRequired(let identity, _), .temporarilyUnavailable(let identity, _): identity
-        case .notConnected, .connecting: nil
+        case .checking(let identity),
+             .reconnectRequired(let identity, _),
+             .temporarilyUnavailable(let identity, _),
+             .rateLimited(let identity, _): identity
+        case .notConfigured, .signedOut, .connecting: nil
         }
+    }
+
+    var lastSuccessfulCheck: Date? {
+        if case .connected(let session) = self { return session.verifiedAt }
+        return nil
     }
 
     var isConnected: Bool {

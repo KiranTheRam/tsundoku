@@ -282,6 +282,9 @@ private func XCTAssertThrowsErrorAsync(
 final class TrackerSyncSafetyTests: XCTestCase {
     func testAniListGraphQLErrorLeavesMutationQueued() async throws {
         let session = trackerSession { request in
+            if isAniListIdentityRequest(request) {
+                return (200, Data(#"{"data":{"Viewer":{"id":1,"name":"Fixture"}}}"#.utf8))
+            }
             if isAniListEntryRequest(request) {
                 return (200, Data(#"{"data":{"MediaList":null}}"#.utf8))
             }
@@ -309,6 +312,9 @@ final class TrackerSyncSafetyTests: XCTestCase {
 
     func testAniListMissingPayloadLeavesMutationQueued() async throws {
         let session = trackerSession { request in
+            if isAniListIdentityRequest(request) {
+                return (200, Data(#"{"data":{"Viewer":{"id":1,"name":"Fixture"}}}"#.utf8))
+            }
             if isAniListEntryRequest(request) {
                 return (200, Data(#"{"data":{"MediaList":null}}"#.utf8))
             }
@@ -336,10 +342,16 @@ final class TrackerSyncSafetyTests: XCTestCase {
     func testValidatedAniListAndMALAcknowledgementsRemoveMutations() async throws {
         let session = trackerSession { request in
             if request.url?.host == "graphql.anilist.co" {
+                if isAniListIdentityRequest(request) {
+                    return (200, Data(#"{"data":{"Viewer":{"id":1,"name":"Fixture"}}}"#.utf8))
+                }
                 if isAniListEntryRequest(request) {
                     return (200, Data(#"{"data":{"MediaList":null}}"#.utf8))
                 }
                 return (200, Data(#"{"data":{"SaveMediaListEntry":{"mediaId":42,"progress":1,"progressVolumes":null,"status":"COMPLETED","updatedAt":1}}}"#.utf8))
+            }
+            if request.url?.path == "/v2/users/@me" {
+                return (200, Data(#"{"id":2,"name":"Fixture"}"#.utf8))
             }
             if request.httpMethod == "GET" { return (200, Data(#"{"id":43,"my_list_status":null}"#.utf8)) }
             return (200, Data(#"{"status":"completed","num_chapters_read":1,"num_volumes_read":0,"updated_at":"2026-09-30T12:00:00+00:00"}"#.utf8))
@@ -897,6 +909,13 @@ private func isAniListEntryRequest(_ request: URLRequest) -> Bool {
           let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
           let query = object["query"] as? String else { return false }
     return query.contains("MediaList(") && !query.contains("SaveMediaListEntry")
+}
+
+private func isAniListIdentityRequest(_ request: URLRequest) -> Bool {
+    guard let body = TrackerMockURLProtocol.bodyData(for: request),
+          let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+          let query = object["query"] as? String else { return false }
+    return query.contains("Viewer")
 }
 
 private actor StubTrackerClient: TrackerClient {

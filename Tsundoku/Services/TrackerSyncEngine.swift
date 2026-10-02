@@ -82,9 +82,16 @@ final class TrackerSyncEngine {
     @ObservationIgnored private var activeOAuth: [TrackerService: any TrackerOAuthAuthorizing] = [:]
     @ObservationIgnored private var postConnectHandler: ((TrackerService) async -> Void)?
     @ObservationIgnored private var isLibraryScannerConfigured = false
+    @ObservationIgnored private var lastHealthCheckAt: [TrackerService: Date] = [:]
+    @ObservationIgnored private var suppressedLinkIDs: [String: Date] = [:]
+    @ObservationIgnored private var noticeDismissTask: Task<Void, Never>?
     private(set) var connectionStates: [TrackerService: TrackerConnectionState] = [:]
+    private(set) var lastSuccessfulConnectionChecks: [TrackerService: Date] = [:]
     private(set) var connected: Set<TrackerService> = []
     private(set) var libraryScanActivities: [TrackerService: TrackerLibraryScanActivity] = [:]
+    private(set) var syncNotice: TrackerSyncNotice?
+
+    static let healthCheckInterval: TimeInterval = 5 * 60
 
     init(
         modelContainer: ModelContainer,
@@ -138,19 +145,33 @@ final class TrackerSyncEngine {
         postConnectHandler = handler
     }
 
-    func refreshConnections() async {
+    func refreshConnections(force: Bool = true) async {
         for service in TrackerService.allCases where activeOAuth[service] == nil {
-            await refreshConnection(service)
+            if force || connectionHealthIsStale(for: service) {
+                await refreshConnection(service)
+            }
         }
     }
 
+    func verifyHealthOnForeground() async {
+        await refreshConnections(force: false)
+    }
+
     func connectionState(for service: TrackerService) -> TrackerConnectionState {
-        connectionStates[service] ?? .notConnected
+        if let state = connectionStates[service] { return state }
+        return clientIDResolution(for: service).source == .unavailable ? .notConfigured : .signedOut
     }
 
     func refreshConnection(_ service: TrackerService) async {
         guard activeOAuth[service] == nil else { return }
         let previousSession = try? await accountSession(for: service)
+        if let previousSession {
+            lastSuccessfulConnectionChecks[service] = previousSession.verifiedAt
+        }
+        let previousState = connectionState(for: service)
+        let previousIdentity = previousState.identity ?? previousSession?.identity
+        lastHealthCheckAt[service] = now()
+        setConnectionState(.checking(previousIdentity), for: service)
         do {
             guard try await accessToken(for: service) != nil else {
                 if let previousSession {
@@ -159,7 +180,10 @@ final class TrackerSyncEngine {
                         for: service
                     )
                 } else {
-                    setConnectionState(.notConnected, for: service)
+                    setConnectionState(
+                        clientIDResolution(for: service).source == .unavailable ? .notConfigured : .signedOut,
+                        for: service
+                    )
                 }
                 return
             }
@@ -190,13 +214,14 @@ final class TrackerSyncEngine {
                 expiresAt: latestSession?.expiresAt
             )
             try await saveAccountSession(session, for: service)
+            lastSuccessfulConnectionChecks[service] = session.verifiedAt
             setConnectionState(.connected(session), for: service)
         } catch is CancellationError {
-            return
+            setConnectionState(previousState, for: service)
         } catch {
             let prior: TrackerConnectionState = previousSession.map {
                 .connected($0)
-            } ?? .notConnected
+            } ?? previousState
             setConnectionState(failureState(for: error, previous: prior), for: service)
         }
     }
@@ -353,10 +378,9 @@ final class TrackerSyncEngine {
 
             let identity = try await clientFactory(service, tokens.accessToken, nil).identity()
             try await persistAuthorizedSession(service: service, tokens: tokens, identity: identity)
-            setConnectionState(
-                .connected(TrackerAccountSession(identity: identity, verifiedAt: now(), expiresAt: tokens.expiresAt)),
-                for: service
-            )
+            let session = TrackerAccountSession(identity: identity, verifiedAt: now(), expiresAt: tokens.expiresAt)
+            lastSuccessfulConnectionChecks[service] = session.verifiedAt
+            setConnectionState(.connected(session), for: service)
             await retryPending(userInitiated: true)
             if let postConnectHandler {
                 Task(priority: .utility) { await postConnectHandler(service) }
@@ -381,8 +405,10 @@ final class TrackerSyncEngine {
         case .connected(let session): return session.identity.name
         case .reconnectRequired(_, let message): throw TrackerClientError.authentication(message)
         case .temporarilyUnavailable(_, let message): throw TrackerClientError.transient(message)
-        case .connecting: throw TrackerOAuthError.authorizationInProgress
-        case .notConnected: throw TrackerClientError.notConfigured(service.title)
+        case .rateLimited(_, let retryAt): throw TrackerClientError.rateLimited(retryAt)
+        case .checking, .connecting: throw TrackerOAuthError.authorizationInProgress
+        case .notConfigured: throw TrackerClientError.notConfigured(service.title)
+        case .signedOut: throw TrackerClientError.authentication("Reconnect \(service.title) to resume syncing.")
         }
     }
 
@@ -399,7 +425,12 @@ final class TrackerSyncEngine {
             try await credentials.deleteTrackerValue(kind: .myAnimeListRefreshToken, account: "default")
             try await credentials.deleteTrackerValue(kind: .myAnimeListAccount, account: "default")
         }
-        setConnectionState(.notConnected, for: service)
+        lastHealthCheckAt[service] = now()
+        lastSuccessfulConnectionChecks.removeValue(forKey: service)
+        setConnectionState(
+            clientIDResolution(for: service).source == .unavailable ? .notConfigured : .signedOut,
+            for: service
+        )
     }
 
     func removeLinks(for service: TrackerService) async throws {
@@ -414,11 +445,44 @@ final class TrackerSyncEngine {
         let matches = try context.fetch(FetchDescriptor<TrackerMatchRecord>(predicate: #Predicate {
             $0.service == serviceRaw
         }))
+        let removedAt = now()
+        for link in links { suppressedLinkIDs[link.id] = removedAt }
         links.forEach(context.delete)
         mutations.forEach(context.delete)
         matches.forEach(context.delete)
         try context.save()
         try await saveKeychainLinks()
+    }
+
+    /// Removes exactly one local tracker relationship. This never calls a
+    /// tracker client, so unlinking cannot reset or delete the remote entry.
+    func unlink(series: Series, service: TrackerService) async throws {
+        let serverID = series.key.serverID.description
+        let seriesID = series.key.remoteID
+        let serviceRaw = service.rawValue
+        let linkID = "\(serverID):\(seriesID):\(serviceRaw)"
+        let context = container.mainContext
+        let links = try context.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate {
+            $0.id == linkID && $0.serverID == serverID && $0.seriesID == seriesID && $0.service == serviceRaw
+        }))
+        guard !links.isEmpty else { return }
+        suppressedLinkIDs[linkID] = now()
+        let mutations = try context.fetch(FetchDescriptor<TrackerMutationRecord>())
+            .filter { normalizedLinkID(for: $0) == linkID }
+        let matchID = TrackerMatchRecord.id(serverID: serverID, seriesID: seriesID, service: service)
+        let matches = try context.fetch(FetchDescriptor<TrackerMatchRecord>(predicate: #Predicate {
+            $0.id == matchID
+        }))
+        links.forEach(context.delete)
+        mutations.forEach(context.delete)
+        matches.forEach(context.delete)
+        try context.save()
+        try await saveKeychainLinks()
+        presentNotice(.init(
+            state: .succeeded,
+            title: "Unlinked from \(service.title)",
+            detail: "Future tracker sync stopped. The \(service.title) entry was not changed."
+        ))
     }
 
     func activeServerDidChange(to serverID: String?) async {
@@ -580,9 +644,183 @@ final class TrackerSyncEngine {
         return ((try? container.mainContext.fetchCount(descriptor)) ?? 0) > 0
     }
 
+    func counts(for service: TrackerService, serverID: String? = nil) -> TrackerServiceCounts {
+        let serviceRaw = service.rawValue
+        let links = ((try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? [])
+            .filter { $0.service == serviceRaw && (serverID == nil || $0.serverID == serverID) }
+        let linkIDs = Set(links.map(\.id))
+        let mutations = ((try? container.mainContext.fetch(FetchDescriptor<TrackerMutationRecord>())) ?? [])
+            .filter { mutation in
+                mutation.service == serviceRaw
+                    && (serverID == nil || linkIDs.contains(normalizedLinkID(for: mutation)))
+            }
+        let reviews = ((try? container.mainContext.fetch(FetchDescriptor<TrackerMatchRecord>())) ?? [])
+            .filter {
+                $0.service == serviceRaw
+                    && (serverID == nil || $0.serverID == serverID)
+                    && $0.outcome != .linked
+                    && $0.outcome != .ignored
+            }
+        return TrackerServiceCounts(linked: links.count, pending: mutations.count, review: reviews.count)
+    }
+
+    func linkDetails(for series: Series) -> [TrackerLinkDetail] {
+        let serverID = series.key.serverID.description
+        let seriesID = series.key.remoteID
+        let records = ((try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? [])
+            .filter { $0.serverID == serverID && $0.seriesID == seriesID }
+        return records.compactMap { record in
+            guard let service = TrackerService(rawValue: record.service),
+                  let rule = try? JSONDecoder().decode(TrackerProgressRule.self, from: record.encodedRule) else {
+                return nil
+            }
+            return TrackerLinkDetail(
+                service: service,
+                mediaTitle: record.mediaTitle,
+                mediaID: record.mediaID,
+                ruleDescription: TrackerProgressRuleDescription.describe(rule),
+                stateDescription: linkStateDescription(record)
+            )
+        }
+        .sorted { $0.service.rawValue < $1.service.rawValue }
+    }
+
+    func seriesLinkStatus(for series: Series) -> TrackerSeriesLinkStatus {
+        let serverID = series.key.serverID.description
+        let seriesID = series.key.remoteID
+        let links = ((try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? [])
+            .filter { $0.serverID == serverID && $0.seriesID == seriesID }
+        guard !links.isEmpty else { return .notLinked }
+
+        let services = links.compactMap { TrackerService(rawValue: $0.service) }
+        let linkIDs = Set(links.map(\.id))
+        let mutations = ((try? container.mainContext.fetch(FetchDescriptor<TrackerMutationRecord>())) ?? [])
+            .filter { linkIDs.contains(normalizedLinkID(for: $0)) }
+        if let review = links.first(where: {
+            $0.stateRaw == TrackerLinkState.reviewRequired.rawValue
+                || $0.stateRaw == TrackerLinkState.needsRuleReview.rawValue
+                || $0.stateRaw == TrackerLinkState.pendingReconciliation.rawValue
+        }), let service = TrackerService(rawValue: review.service) {
+            return TrackerSeriesLinkStatus(
+                kind: .needsReview,
+                title: "Tracker review",
+                value: "\(service.title) link needs review",
+                symbol: "exclamationmark.bubble",
+                recoveryService: service
+            )
+        }
+        if let service = services.first(where: { service in
+            switch connectionState(for: service) {
+            case .notConfigured, .signedOut, .reconnectRequired: true
+            default: false
+            }
+        }) {
+            return TrackerSeriesLinkStatus(
+                kind: .reconnectRequired,
+                title: "Reconnect \(service.title)",
+                value: "\(service.title) must be reconnected before this link can sync",
+                symbol: "person.crop.circle.badge.exclamationmark",
+                recoveryService: service
+            )
+        }
+        if let failed = mutations.first(where: {
+            $0.automaticRetryStopped
+                || $0.failureKindRaw == TrackerFailureKind.validation.rawValue
+                || $0.failureKindRaw == TrackerFailureKind.permanent.rawValue
+        }), let service = TrackerService(rawValue: failed.service) {
+            return TrackerSeriesLinkStatus(
+                kind: .failed,
+                title: "Tracker update failed",
+                value: "The last \(service.title) update needs attention",
+                symbol: "exclamationmark.circle",
+                recoveryService: service
+            )
+        }
+        if let pending = mutations.first, let service = TrackerService(rawValue: pending.service) {
+            return TrackerSeriesLinkStatus(
+                kind: .pendingSync,
+                title: "Tracker update pending",
+                value: "Waiting to update \(service.title)",
+                symbol: "clock.arrow.trianglehead.2.counterclockwise.rotate.90",
+                recoveryService: service
+            )
+        }
+        let names = services.map(\.title).sorted().joined(separator: " and ")
+        return TrackerSeriesLinkStatus(
+            kind: .healthy,
+            title: "Tracker linked",
+            value: "Linked with \(names)",
+            symbol: "checkmark.circle",
+            recoveryService: services.first
+        )
+    }
+
+    func pendingUpdateSummaries() -> [TrackerPendingUpdateSummary] {
+        let context = container.mainContext
+        let mutations = (try? context.fetch(FetchDescriptor<TrackerMutationRecord>())) ?? []
+        let links = (try? context.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? []
+        let cached = (try? context.fetch(FetchDescriptor<CachedSeriesRecord>())) ?? []
+        let profiles = (try? context.fetch(FetchDescriptor<ServerProfileRecord>())) ?? []
+        let linksByID = Dictionary(links.map { ($0.id, $0) }, uniquingKeysWith: { first, second in
+            first.updatedAt >= second.updatedAt ? first : second
+        })
+        let seriesByID = Dictionary(cached.compactMap { record -> (String, Series)? in
+            guard let series = try? JSONDecoder().decode(Series.self, from: record.payload) else { return nil }
+            return ("\(record.serverID):\(record.remoteID)", series)
+        }, uniquingKeysWith: { first, _ in first })
+        let providerByServer = Dictionary(profiles.map {
+            ($0.id, ServerKind(rawValue: $0.providerRaw)?.title ?? "content server")
+        }, uniquingKeysWith: { first, _ in first })
+
+        return mutations.compactMap { mutation in
+            guard let service = TrackerService(rawValue: mutation.service) else { return nil }
+            let resolvedLinkID = normalizedLinkID(for: mutation)
+            let link = linksByID[resolvedLinkID]
+            let seriesKey = link.map { "\($0.serverID):\($0.seriesID)" }
+            let series = seriesKey.flatMap { seriesByID[$0] }
+            let title = series?.title ?? link?.mediaTitle ?? "Series unavailable"
+            let failureKind = mutation.failureKindRaw.flatMap(TrackerFailureKind.init(rawValue:))
+            let providerName = link.flatMap { providerByServer[$0.serverID] } ?? "content-server"
+            return TrackerPendingUpdateSummary(
+                id: mutation.id,
+                service: service,
+                title: title,
+                detail: pendingUpdateDescription(
+                    mutation: mutation,
+                    service: service,
+                    providerName: providerName,
+                    failureKind: failureKind
+                ),
+                serverID: link?.serverID,
+                seriesID: link?.seriesID,
+                canOpenSeries: series != nil,
+                canRetry: failureKind == nil || failureKind == .rateLimit || failureKind == .transient,
+                needsReconnect: failureKind == .authentication,
+                diagnostics: [
+                    "Service: \(service.title)",
+                    "Link: \(resolvedLinkID)",
+                    "Media ID: \(mutation.mediaID)",
+                    "Attempts: \(mutation.attempts)",
+                    "Failure category: \(failureKind?.rawValue ?? "queued")",
+                    "Automatic retry stopped: \(mutation.automaticRetryStopped)"
+                ].joined(separator: "\n"),
+                series: series
+            )
+        }
+        .sorted { lhs, rhs in
+            if lhs.title != rhs.title { return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending }
+            return lhs.service.rawValue < rhs.service.rawValue
+        }
+    }
+
     func search(_ service: TrackerService, title: String) async throws -> [TrackerMedia] {
-        let client = try await client(for: service)
-        return try await client.search(title: title)
+        do {
+            let client = try await client(for: service)
+            return try await client.search(title: title)
+        } catch {
+            recordConnectionFailure(error, service: service)
+            throw error
+        }
     }
 
     private func configureLibraryScannerIfNeeded() async {
@@ -708,6 +946,7 @@ final class TrackerSyncEngine {
     ) async throws -> TrackerLinkOutcome {
         let context = container.mainContext
         let id = "\(series.key.serverID):\(series.key.remoteID):\(service.rawValue)"
+        suppressedLinkIDs.removeValue(forKey: id)
         let descriptor = FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate { $0.id == id })
         let record: TrackerLinkRecord
         var previousServiceAndMedia: (service: String, mediaID: Int)?
@@ -847,7 +1086,15 @@ final class TrackerSyncEngine {
                 && (newest[link.id]?.updatedAt ?? .distantPast) < link.updatedAt {
                 newest[link.id] = link
             }
-            let merged = newest.values.sorted { $0.id < $1.id }
+            var merged: [LinkValue] = []
+            for link in newest.values {
+                if let removedAt = suppressedLinkIDs[link.id] {
+                    guard link.updatedAt > removedAt else { continue }
+                    suppressedLinkIDs.removeValue(forKey: link.id)
+                }
+                merged.append(link)
+            }
+            merged.sort { $0.id < $1.id }
             if applyLinkValues(merged) { try container.mainContext.save() }
             if merged != snapshot.links { try await saveKeychainLinks(merged) }
         } catch {
@@ -978,7 +1225,13 @@ final class TrackerSyncEngine {
             try? await saveKeychainLinks()
             return .ruleReviewRequired(message)
         }
-        let remote = try await client(for: service).entry(mediaID: link.mediaID)
+        let remote: TrackerRemoteEntryResult
+        do {
+            remote = try await client(for: service).entry(mediaID: link.mediaID)
+        } catch {
+            recordConnectionFailure(error, service: service)
+            throw error
+        }
         let decision = TrackerInitialReconciliationPolicy.decision(desired: update, remote: remote)
         let remoteEntry: TrackerRemoteEntry? = if case .entry(let value) = remote { value } else { nil }
         let reconciliation = TrackerLinkReconciliation(
@@ -1134,6 +1387,7 @@ final class TrackerSyncEngine {
     }
 
     private func flushLink(_ linkID: String, userInitiated: Bool = false) async {
+        guard suppressedLinkIDs[linkID] == nil else { return }
         if flushingLinkIDs.contains(linkID) {
             await withCheckedContinuation { continuation in
                 flushWaiters[linkID, default: []].append(continuation)
@@ -1150,6 +1404,8 @@ final class TrackerSyncEngine {
         while let mutation = newestMutation(for: linkID) {
             guard userInitiated || (!mutation.automaticRetryStopped && mutation.nextAttemptAt <= .now),
                   let service = TrackerService(rawValue: mutation.service) else { return }
+            guard suppressedLinkIDs[linkID] == nil,
+                  await connectionIsReadyForFlush(service, userInitiated: userInitiated) else { return }
             let capturedFingerprint = mutation.fingerprint
             let capturedProgress = mutation.progress
             let capturedVolumeProgress = mutation.volumeProgress
@@ -1179,7 +1435,8 @@ final class TrackerSyncEngine {
                 // A newer desired state may have replaced this row while the
                 // request was in flight. Never acknowledge or delete that row;
                 // loop and send it after the older request completes.
-                guard mutation.fingerprint == capturedFingerprint else { continue }
+                guard suppressedLinkIDs[linkID] == nil,
+                      mutation.fingerprint == capturedFingerprint else { return }
                 if let link = linkRecord(id: linkID) {
                     link.lastAcknowledgedFingerprint = capturedFingerprint
                     if let capturedProgress { link.lastPushedProgress = capturedProgress }
@@ -1189,15 +1446,23 @@ final class TrackerSyncEngine {
                 try? container.mainContext.save()
                 try? await saveKeychainLinks()
             } catch {
-                guard mutation.fingerprint == capturedFingerprint else { continue }
+                guard suppressedLinkIDs[linkID] == nil,
+                      mutation.fingerprint == capturedFingerprint else { return }
                 let kind = trackerFailureKind(for: error)
+                recordConnectionFailure(error, service: service)
                 mutation.attempts += 1
                 mutation.lastError = sanitizedFailureDescription(error)
                 mutation.failureKindRaw = kind.rawValue
                 mutation.automaticRetryStopped = !kind.retriesAutomatically
-                mutation.nextAttemptAt = Date().addingTimeInterval(
-                    min(pow(2, Double(mutation.attempts)) * 30, 21_600)
-                )
+                if let clientError = error as? TrackerClientError,
+                   case .rateLimited(let retryAt) = clientError,
+                   let retryAt {
+                    mutation.nextAttemptAt = retryAt
+                } else {
+                    mutation.nextAttemptAt = now().addingTimeInterval(
+                        min(pow(2, Double(mutation.attempts)) * 30, 21_600)
+                    )
+                }
                 try? container.mainContext.save()
                 return
             }
@@ -1261,6 +1526,139 @@ final class TrackerSyncEngine {
                 || ($0.linkID.isEmpty && $0.service == link.service && $0.mediaID == link.mediaID)
         }
             .forEach(container.mainContext.delete)
+    }
+
+    func retryPendingMutation(id: String) async {
+        let descriptor = FetchDescriptor<TrackerMutationRecord>(predicate: #Predicate { $0.id == id })
+        guard let mutation = try? container.mainContext.fetch(descriptor).first,
+              let service = TrackerService(rawValue: mutation.service) else { return }
+        let failureKind = mutation.failureKindRaw.flatMap(TrackerFailureKind.init(rawValue:))
+        guard failureKind == nil || failureKind == .rateLimit || failureKind == .transient else {
+            let detail = failureKind == .authentication
+                ? "Reconnect \(service.title) to resume syncing."
+                : "This update cannot be retried until its mapping or validation problem is resolved."
+            presentNotice(.init(state: .failed, title: "Tracker update needs attention", detail: detail))
+            return
+        }
+        mutation.automaticRetryStopped = false
+        mutation.nextAttemptAt = now()
+        try? container.mainContext.save()
+        await flushLink(normalizedLinkID(for: mutation), userInitiated: true)
+        if (try? container.mainContext.fetch(descriptor).first) == nil {
+            presentNotice(.init(
+                state: .succeeded,
+                title: "\(service.title) updated",
+                detail: "The pending tracker update was confirmed."
+            ))
+        } else {
+            let summary = pendingUpdateSummaries().first { $0.id == id }
+            presentNotice(.init(
+                state: .failed,
+                title: "\(service.title) update still pending",
+                detail: summary?.detail ?? "Content-server progress is safe. Try again later."
+            ))
+        }
+    }
+
+    func discardPendingMutation(id: String) throws {
+        let descriptor = FetchDescriptor<TrackerMutationRecord>(predicate: #Predicate { $0.id == id })
+        guard let mutation = try container.mainContext.fetch(descriptor).first else { return }
+        let service = TrackerService(rawValue: mutation.service)
+        container.mainContext.delete(mutation)
+        try container.mainContext.save()
+        presentNotice(.init(
+            state: .succeeded,
+            title: "Pending update discarded",
+            detail: "Tsundoku will not send that queued \(service?.title ?? "tracker") update. Content-server progress was not changed."
+        ))
+    }
+
+    func announceManualLink(service: TrackerService, title: String, outcome: TrackerLinkOutcome) {
+        let detail: String
+        switch outcome {
+        case .linked:
+            detail = "\(title) is linked and ready to sync."
+        case .deferred:
+            detail = "The link is saved and will be checked after a complete live library refresh."
+        case .reviewRequired:
+            detail = "The link is saved for progress review. Nothing was overwritten."
+        case .ruleReviewRequired:
+            detail = "The link is saved, but its chapter or volume rule needs review."
+        }
+        presentNotice(.init(state: .succeeded, title: "Linked with \(service.title)", detail: detail))
+    }
+
+    func announceManualFailure(_ title: String, error: Error) {
+        let detail: String
+        if let clientError = error as? TrackerClientError {
+            switch clientError.failureKind {
+            case .authentication:
+                detail = "Reconnect the tracker to resume syncing."
+            case .rateLimit:
+                detail = "The tracker is rate limited. Content-server progress is safe; try again later."
+            case .transient:
+                detail = "The tracker is temporarily unavailable. Content-server progress is safe."
+            case .validation, .permanent:
+                detail = "Review the tracker link or progress mapping and try again."
+            }
+        } else {
+            detail = "The tracker action could not be completed. Content-server progress is safe."
+        }
+        presentNotice(.init(state: .failed, title: title, detail: detail))
+    }
+
+    func announceManualSuccess(_ title: String, detail: String) {
+        presentNotice(.init(state: .succeeded, title: title, detail: detail))
+    }
+
+    private func presentNotice(_ notice: TrackerSyncNotice, dismissAfter duration: Duration = .seconds(5)) {
+        noticeDismissTask?.cancel()
+        syncNotice = notice
+        noticeDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled, self?.syncNotice?.id == notice.id else { return }
+            self?.syncNotice = nil
+        }
+    }
+
+    private func linkStateDescription(_ link: TrackerLinkRecord) -> String {
+        switch TrackerLinkState(rawValue: link.stateRaw) ?? .pendingReconciliation {
+        case .active:
+            return link.mappingNotice ?? "Linked and ready"
+        case .pendingReconciliation:
+            return "Review existing tracker progress before the first update"
+        case .reviewRequired:
+            return "Review existing tracker progress before the first update"
+        case .needsRuleReview:
+            return link.mappingNotice ?? "Choose a chapter or volume rule before syncing"
+        }
+    }
+
+    private func pendingUpdateDescription(
+        mutation: TrackerMutationRecord,
+        service: TrackerService,
+        providerName: String,
+        failureKind: TrackerFailureKind?
+    ) -> String {
+        let target: String = {
+            var values: [String] = []
+            if let progress = mutation.progress { values.append("\(progress) chapters") }
+            if let progress = mutation.volumeProgress { values.append("\(progress) volumes") }
+            if values.isEmpty { values.append(TrackerListStatus(rawValue: mutation.status)?.rawValue.capitalized ?? "saved progress") }
+            return values.joined(separator: " and ")
+        }()
+        switch failureKind {
+        case .authentication:
+            return "Reconnect \(service.title) to resume syncing. Your \(providerName) progress is saved."
+        case .rateLimit:
+            return "Waiting to update to \(target) · \(service.title) is rate limited and will retry."
+        case .transient:
+            return "\(service.title) is temporarily unavailable. Your \(providerName) progress is saved and this update will retry."
+        case .validation, .permanent:
+            return "Waiting to update to \(target) · this update needs review. Your \(providerName) progress is saved."
+        case nil:
+            return "Waiting to update to \(target) · retrying automatically."
+        }
     }
 
     private func migrateLegacyTrackerState() {
@@ -1351,6 +1749,7 @@ final class TrackerSyncEngine {
                     expiresAt: tokens.expiresAt
                 )
                 try await self.saveAccountSession(session, for: .myAnimeList)
+                self.lastSuccessfulConnectionChecks[.myAnimeList] = session.verifiedAt
                 self.setConnectionState(.connected(session), for: .myAnimeList)
                 return tokens.accessToken
             } catch {
@@ -1358,7 +1757,7 @@ final class TrackerSyncEngine {
                     try? await self.credentials.deleteTrackerValue(kind: .myAnimeListToken, account: "default")
                     try? await self.credentials.deleteTrackerValue(kind: .myAnimeListRefreshToken, account: "default")
                 }
-                let previous: TrackerConnectionState = previousSession.map { .connected($0) } ?? .notConnected
+                let previous: TrackerConnectionState = previousSession.map { .connected($0) } ?? .signedOut
                 self.setConnectionState(self.failureState(for: error, previous: previous), for: .myAnimeList)
                 throw error
             }
@@ -1612,6 +2011,46 @@ final class TrackerSyncEngine {
         else { connected.remove(service) }
     }
 
+    private func connectionHealthIsStale(for service: TrackerService) -> Bool {
+        let current = now()
+        switch connectionState(for: service) {
+        case .connected(let session):
+            return current.timeIntervalSince(session.verifiedAt) >= Self.healthCheckInterval
+        case .temporarilyUnavailable:
+            guard let checkedAt = lastHealthCheckAt[service] else { return true }
+            return current.timeIntervalSince(checkedAt) >= Self.healthCheckInterval
+        case .rateLimited(_, let retryAt):
+            return retryAt <= current
+        case .checking, .connecting, .notConfigured, .reconnectRequired:
+            return false
+        case .signedOut:
+            guard let checkedAt = lastHealthCheckAt[service] else { return true }
+            return current.timeIntervalSince(checkedAt) >= Self.healthCheckInterval
+        }
+    }
+
+    private func connectionIsReadyForFlush(
+        _ service: TrackerService,
+        userInitiated: Bool
+    ) async -> Bool {
+        let state = connectionState(for: service)
+        switch state {
+        case .connected where !connectionHealthIsStale(for: service):
+            return true
+        case .checking, .connecting, .notConfigured, .reconnectRequired:
+            return false
+        case .signedOut where !connectionHealthIsStale(for: service):
+            return false
+        case .rateLimited(_, let retryAt) where retryAt > now() && !userInitiated:
+            return false
+        case .temporarilyUnavailable where !userInitiated && !connectionHealthIsStale(for: service):
+            return false
+        default:
+            await refreshConnection(service)
+            return connectionState(for: service).isConnected
+        }
+    }
+
     private func failureState(
         for error: Error,
         previous: TrackerConnectionState
@@ -1620,22 +2059,45 @@ final class TrackerSyncEngine {
         let message = error.localizedDescription
         if error is CancellationError { return previous }
         if error is URLError {
-            return .temporarilyUnavailable(identity, "The tracker is temporarily unavailable. Try again shortly.")
+            return .temporarilyUnavailable(
+                identity,
+                "The tracker is temporarily unavailable. Content-server progress is safe and tracker updates will retry."
+            )
         }
         if let clientError = error as? TrackerClientError {
             switch clientError.failureKind {
             case .authentication:
-                return identity.map { .reconnectRequired($0, message) } ?? .notConnected
-            case .rateLimit, .transient:
-                return .temporarilyUnavailable(identity, message)
+                return .reconnectRequired(identity, message)
+            case .rateLimit:
+                let retryAt: Date = if case .rateLimited(let value) = clientError {
+                    value ?? now().addingTimeInterval(60)
+                } else {
+                    now().addingTimeInterval(60)
+                }
+                return .rateLimited(identity, retryAt)
+            case .transient:
+                return .temporarilyUnavailable(
+                    identity,
+                    "The tracker is temporarily unavailable. Content-server progress is safe and tracker updates will retry."
+                )
             case .validation, .permanent:
-                return identity.map { .reconnectRequired($0, message) } ?? .notConnected
+                return .temporarilyUnavailable(identity, message)
             }
         }
         if error is TrackerOAuthError {
-            return identity.map { .reconnectRequired($0, message) } ?? .notConnected
+            return .reconnectRequired(identity, message)
         }
         return .temporarilyUnavailable(identity, message)
+    }
+
+    private func recordConnectionFailure(_ error: Error, service: TrackerService) {
+        let previous = connectionState(for: service)
+        let kind = trackerFailureKind(for: error)
+        guard error is URLError || kind == .authentication || kind == .rateLimit || kind == .transient else {
+            return
+        }
+        lastHealthCheckAt[service] = now()
+        setConnectionState(failureState(for: error, previous: previous), for: service)
     }
 
     private func clientIDKey(for service: TrackerService) -> String {

@@ -80,6 +80,40 @@ struct ProgressSyncToast: View {
     private var borderColor: Color { if case .failed = notice.state { .red.opacity(0.35) } else { .primary.opacity(0.1) } }
 }
 
+struct TrackerSyncToast: View {
+    @Environment(AppState.self) private var appState
+    let notice: TrackerSyncNotice
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: notice.state == .succeeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .foregroundStyle(notice.state == .succeeded ? Color.green : Color.red)
+                .frame(width: 22, height: 22)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(notice.title)
+                    .font(.subheadline.weight(.semibold))
+                Text(notice.detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .floatingSurface(
+            cornerRadius: 22,
+            showsShadow: appState.appAppearanceSettings.theme.showsProgressToastShadow
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 22)
+                .stroke(notice.state == .succeeded ? Color.primary.opacity(0.1) : Color.red.opacity(0.35), lineWidth: 1)
+        }
+        .padding(.horizontal, 16)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("tracker.syncToast")
+    }
+}
+
 /// Which haptic, if any, a sync notice should fire. Only manual Mark
 /// Read/Unread outcomes give feedback; automatic progress saves (including the
 /// reader-exit toast) and in-flight states stay silent.

@@ -215,7 +215,7 @@ struct TrackerOAuthTests {
         await #expect(throws: CancellationError.self) {
             _ = try await fixture.engine.connect(.aniList)
         }
-        #expect(fixture.engine.connectionState(for: .aniList) == .notConnected)
+        #expect(fixture.engine.connectionState(for: .aniList) == .signedOut)
         #expect(await fixture.credentials.storedValue(kind: .aniListToken) == nil)
         #expect(await fixture.credentials.storedValue(kind: .aniListAccount) == nil)
     }
@@ -235,7 +235,7 @@ struct TrackerOAuthTests {
         }
         fixture.engine.cancelConnection(.aniList)
         await #expect(throws: CancellationError.self) { _ = try await first.value }
-        #expect(fixture.engine.connectionState(for: .aniList) == .notConnected)
+        #expect(fixture.engine.connectionState(for: .aniList) == .signedOut)
     }
 
     @MainActor

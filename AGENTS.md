@@ -45,7 +45,7 @@ Important UX preferences established through testing:
   `claude/1.1-features` is marketing version `1.1`, build `90`, in both
   `project.yml` and the checked-in Xcode project.
 - For tracker continuation, read `anilist updates/IMPLEMENTATION_PROGRESS.md`
-  first: workstreams 01–04 are complete, 05 is next, and 06 is final validation.
+  first: workstreams 01–05 are complete and 06 is final live validation.
 - The unreleased `claude/1.1-features` working tree now implements tracker sync
   safety workstream 01 without changing build 90. Tracker credentials are behind
   an injected tracker-only store, AniList GraphQL and MAL updates require typed
@@ -130,6 +130,27 @@ Important UX preferences established through testing:
   Real tracker payload readback remains reserved for workstream 06. Nothing was
   archived or uploaded. See
   `Integration/CHAPTER_VOLUME_PROGRESS_MAPPING.md`.
+- The same working tree now implements tracker status, link management, and
+  recovery UX workstream 05 without changing build 90. Connection UI is backed
+  by verified health rather than token presence and distinguishes signed out,
+  checking, connected identity/time, reconnect required, temporary outage, and
+  rate limiting while preserving last-known identity, links, and queued work.
+  Settings has compact account/count cards, filtered review routes, titled sync
+  activity, redacted diagnostics, retry/reconnect actions, and precise discard
+  confirmation. Series detail has accessible link-state badges, direct
+  Link/Manage recovery, rule previews, and exact per-service unlink that sends
+  no remote reset and preserves the other service and content progress. The
+  final complete iPad suite passed 314 tests with zero failures and one
+  credential-gated skip after the documented offscreen WebKit test passed alone
+  and in the complete rerun; all 81 focused tracker tests passed and generic
+  Release simulator analysis was clean. Connected, signed-out, offline, reconnect,
+  pending/review, filtered navigation, and Accessibility XXXL layouts were
+  checked across the configured iPhone and 13-inch iPad. Temporary Debug fixture
+  routes were removed, text sizes were restored to Large, and final-source builds
+  launched at populated iPhone Home and iPad Add Server. No provider checkpoint,
+  OAuth session, link, or tracker entry changed. Real mutation/readback remains
+  workstream 06. Nothing was archived or uploaded. See
+  `Integration/TRACKER_STATUS_AND_RECOVERY_UX.md`.
 - Build 90 reduces Home's Kavita request fan-out by using the provider's batch
   series endpoint for pinned and Continue Reading rails, narrows cached-series
   reads and updates to the selected library or requested identities, and makes

@@ -21,6 +21,8 @@ struct TrackerLinkView: View {
     @State private var errorMessage: String?
     @State private var savedMessage: String?
     @State private var isSaving = false
+    @State private var isRecoveringConnection = false
+    @State private var pendingUnlink: TrackerLinkDetail?
 
     init(
         series: Series,
@@ -41,8 +43,30 @@ struct TrackerLinkView: View {
         NavigationStack {
             Form {
                 Section("Linked trackers") {
-                    ForEach(TrackerService.allCases) { tracker in
-                        LabeledContent(tracker.title, value: appState.trackers.linkedMediaTitle(for: series, service: tracker) ?? "Not linked")
+                    if linkDetails.isEmpty {
+                        Label("No tracker links", systemImage: "link.badge.plus")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(linkDetails) { detail in
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack {
+                                Label(detail.service.title, systemImage: detail.service.symbol)
+                                    .font(.headline)
+                                Spacer()
+                                Button("Unlink", role: .destructive) {
+                                    pendingUnlink = detail
+                                }
+                            }
+                            Text(detail.mediaTitle)
+                            Text(detail.ruleDescription)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(detail.stateDescription)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 3)
+                        .accessibilityElement(children: .contain)
                     }
                     Text("Signing in connects the account. Link this series to its matching entry on each tracker once; the links then sync to your other devices.")
                         .font(.footnote)
@@ -54,6 +78,9 @@ struct TrackerLinkView: View {
                     }
                 } else {
                     LabeledContent("Service", value: service.title)
+                }
+                if !appState.trackers.connectionState(for: service).isConnected {
+                    connectionRecoverySection
                 }
                 Section("Find entry") {
                     TextField("Title", text: $query)
@@ -91,7 +118,7 @@ struct TrackerLinkView: View {
                 }
             }
             .themedScrollContent()
-            .navigationTitle("Link Tracker")
+            .navigationTitle(linkDetails.isEmpty ? "Link Trackers" : "Manage Tracker Links")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -119,8 +146,60 @@ struct TrackerLinkView: View {
             .alert("Tracker link error", isPresented: Binding(get: { errorMessage != nil || searchState.errorMessage != nil }, set: { if !$0 { errorMessage = nil; searchState.errorMessage = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(errorMessage ?? searchState.errorMessage ?? "") }
+            .confirmationDialog(
+                "Unlink from tracker?",
+                isPresented: Binding(
+                    get: { pendingUnlink != nil },
+                    set: { if !$0 { pendingUnlink = nil } }
+                ),
+                presenting: pendingUnlink
+            ) { detail in
+                Button("Unlink \(detail.service.title)", role: .destructive) {
+                    unlink(detail.service)
+                }
+                Button("Cancel", role: .cancel) { pendingUnlink = nil }
+            } message: { detail in
+                Text("This stops future \(detail.service.title) sync for \(series.title) and removes only its queued updates. It does not delete or reset the remote tracker entry, disconnect the account, or affect other tracker links.")
+            }
         }
         .presentationDetents([.large])
+        .overlay(alignment: .top) {
+            if let notice = appState.trackers.syncNotice {
+                TrackerSyncToast(notice: notice)
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy(duration: 0.3), value: appState.trackers.syncNotice)
+    }
+
+    @ViewBuilder
+    private var connectionRecoverySection: some View {
+        let presentation = TrackerConnectionPresentation.make(
+            service: service,
+            state: appState.trackers.connectionState(for: service)
+        )
+        Section("Connection") {
+            Label(presentation.status, systemImage: presentation.symbol)
+            if let detail = presentation.detail {
+                Text(detail)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            switch presentation.primaryAction {
+            case .connect:
+                Button("Connect \(service.title)") { recoverConnection(connect: true) }
+                    .disabled(isRecoveringConnection)
+            case .reconnect:
+                Button("Reconnect \(service.title)") { recoverConnection(connect: true) }
+                    .disabled(isRecoveringConnection)
+            case .retry:
+                Button("Retry connection") { recoverConnection(connect: false) }
+                    .disabled(isRecoveringConnection)
+            case .manage, .none:
+                EmptyView()
+            }
+        }
     }
 
     private var rule: TrackerProgressRule {
@@ -184,6 +263,10 @@ struct TrackerLinkView: View {
                 if $0.numberSort != $1.numberSort { return $0.numberSort < $1.numberSort }
                 return $0.key.remoteID.localizedStandardCompare($1.key.remoteID) == .orderedAscending
             }
+    }
+
+    private var linkDetails: [TrackerLinkDetail] {
+        appState.trackers.linkDetails(for: series)
     }
 
     private var previewEvaluation: TrackerProgressEvaluation {
@@ -276,7 +359,7 @@ struct TrackerLinkView: View {
 
     private func search() {
         guard appState.trackers.connected.contains(service) else {
-            errorMessage = "Connect \(service.title) in Settings first."
+            errorMessage = "Connect \(service.title) below to search without leaving this series."
             return
         }
         selected = nil
@@ -320,8 +403,51 @@ struct TrackerLinkView: View {
                     savedMessage = "\(service.title) link saved for progress-mapping review. \(message)"
                 }
                 onSaved?(service, outcome)
+                appState.trackers.announceManualLink(
+                    service: service,
+                    title: selected.title,
+                    outcome: outcome
+                )
                 self.selected = nil
-            } catch { errorMessage = error.localizedDescription }
+            } catch {
+                errorMessage = error.localizedDescription
+                appState.trackers.announceManualFailure("Couldn’t link \(service.title)", error: error)
+            }
+        }
+    }
+
+    private func recoverConnection(connect: Bool) {
+        guard !isRecoveringConnection else { return }
+        isRecoveringConnection = true
+        Task {
+            defer { isRecoveringConnection = false }
+            do {
+                let account = connect
+                    ? try await appState.trackers.connect(service)
+                    : try await appState.trackers.testConnection(service)
+                appState.trackers.announceManualSuccess(
+                    "Connected to \(service.title)",
+                    detail: "Verified as \(account)."
+                )
+            } catch is CancellationError {
+                return
+            } catch {
+                errorMessage = error.localizedDescription
+                appState.trackers.announceManualFailure("Couldn’t connect \(service.title)", error: error)
+            }
+        }
+    }
+
+    private func unlink(_ service: TrackerService) {
+        Task {
+            do {
+                try await appState.trackers.unlink(series: series, service: service)
+                savedMessage = "\(service.title) was unlinked. Its remote entry was not changed."
+            } catch {
+                errorMessage = error.localizedDescription
+                appState.trackers.announceManualFailure("Couldn’t unlink \(service.title)", error: error)
+            }
+            pendingUnlink = nil
         }
     }
 }

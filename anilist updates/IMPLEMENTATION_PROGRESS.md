@@ -2,16 +2,15 @@
 
 Updated: 2026-10-02
 Branch: `claude/1.1-features`
-Implementation baseline: `a6ccea7`
+Implementation baseline: `b3564e5`
 Version/build: 1.1 (90, unchanged)
 
 ## Continue here
 
-Workstreams 01–04 are implemented. Read root `AGENTS.md`, then implement
-`05-tracker-status-and-recovery-ux.md`. Run
-`06-live-end-to-end-validation.md` only after 05 and all deterministic tests
-pass. The six numbered briefs remain the requirements; this note prevents the
-next agent from rebuilding completed foundations.
+Workstreams 01–05 are implemented. Read root `AGENTS.md`, then run
+`06-live-end-to-end-validation.md` with Ram-approved sacrificial tracker entries.
+The six numbered briefs remain the requirements; this note prevents the next
+agent from rebuilding completed foundations.
 
 ## Completed
 
@@ -56,10 +55,28 @@ next agent from rebuilding completed foundations.
   changes, and disabled links are conservative. UI previews name the dimension
   that remains unchanged.
 
+### 05 — Status and recovery UX
+
+- Per-service connection state is health-verified and distinguishes signed out,
+  checking, connected identity/time, reconnect required, temporary outage, rate
+  limit, and unavailable configuration. Foreground and pre-flush checks are
+  throttled; outages preserve the last identity, links, and queued work.
+- Settings account cards expose account state and linked/pending/review counts.
+  Sync activity uses series titles, safe fallback, direct retry/reconnect/review
+  routes, redacted diagnostics, and precise confirmation-gated discard.
+- Series detail has accessible link-state badges plus direct Link/Manage and
+  per-service recovery. Per-service unlink removes only that local relationship
+  and queue, preserves the other tracker/account/content progress, and sends no
+  remote mutation.
+- Explicit tracker actions use toasts; background success remains silent.
+  Accessibility sizes switch account details, counts, and actions to a readable
+  vertical layout.
+
 ## Baseline and live state
 
-- Full suite: 304 passed, 0 failed, 1 credential-gated skip. Focused tracker
-  suite: 71 passed. Concurrency stress: 20/20. Release analysis: clean.
+- Full suite: 314 passed, 0 failed, 1 credential-gated skip. Focused tracker
+  suite: 81 passed. Workstream-04 concurrency stress remains 20/20. Release
+  analysis: clean.
 - Final local Debug 1.1 (90) launched on both configured simulators. No
   tracker-specific archive, export, or TestFlight upload was made.
 - iPhone `01462DD3-FC6E-442E-A27D-4FDC23075B13` retains verified AniList/MAL
@@ -72,23 +89,25 @@ next agent from rebuilding completed foundations.
 - Workstreams 01–03 had live OAuth/matching coverage and one explicit AniList
   update. Workstream 04 used live Kavita previews plus stubbed tracker clients;
   real chapter/volume readback remains for 06. No Kavita checkpoint changed.
+- Workstream 05 used local deterministic state fixtures plus the retained live
+  account identities without sending a tracker mutation. Both simulators were
+  restored to Large text and normal production-source launch routes afterward.
 - Workstream 06 requires Ram-approved sacrificial tracker entries. Capture full
   baselines, register cleanup before mutation, restore every service, and verify
   restoration by readback.
 
-## Workstream 05 guardrails
+## Workstream 06 guardrails
 
-Extend the existing typed connection/reconciliation states; do not replace the
-safety engine. Add compact human-readable status, direct recovery navigation,
-series link indicators, and per-service unlink. Preserve links/mutations during
-outages, keep Kavita/Komga progress independent, remove only the selected link's
-queue on unlink, and never send a remote reset. Preserve the fixed bottom tab
-bar and centered iPad Library picker. Update this note, `AGENTS.md`, and an
-`Integration/` report when finished.
+Use only Ram-approved sacrificial AniList and MyAnimeList entries. Capture and
+persist full pre-test remote/local baselines before the first mutation, register
+cleanup before each write, read back every acknowledged change, and restore both
+services even after partial failure. Re-read all safety and mapping reports;
+never weaken complete-live-snapshot, conflict, acknowledgement, or retry gates.
+Keep provider checkpoints independent and verify that offline/reconnect/rate-
+limited tracker states never block Kavita/Komga reading progress.
 
 Core files: `TrackerSyncEngine.swift`, `TrackerClients.swift`,
 `TrackerLibraryScanner.swift`, `ReaderTypes.swift`, `PersistentModels.swift`,
 `TrackerSettingsView.swift`, `TrackerLinkView.swift`, `TrackerMatchReviewView.swift`,
-and next `SeriesDetailView.swift`. Detailed evidence is in the five tracker
-reports under `Integration/`, ending with
-`CHAPTER_VOLUME_PROGRESS_MAPPING.md`.
+and `SeriesDetailView.swift`. Detailed evidence is in the tracker reports under
+`Integration/`, ending with `TRACKER_STATUS_AND_RECOVERY_UX.md`.
