@@ -57,6 +57,7 @@ struct KavitaSeriesDTO: Decodable, Sendable {
             key: SeriesKey(serverID: serverID, remoteID: String(id)),
             libraryID: String(libraryId),
             title: resolvedTitle,
+            catalogSortTitle: sortName?.nilIfEmpty,
             summary: metadata?.summary ?? "",
             status: metadata?.publicationStatus.title ?? "",
             readingDirection: libraryType == KavitaLibraryType.manga.rawValue ? "RIGHT_TO_LEFT" : "LEFT_TO_RIGHT",

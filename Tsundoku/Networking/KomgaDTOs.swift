@@ -65,6 +65,7 @@ struct KomgaSeriesPageDTO: Decodable, Sendable {
 struct KomgaSeriesDTO: Decodable, Sendable {
     struct Metadata: Decodable, Sendable {
         let title: String
+        let titleSort: String?
         let summary: String
         let status: String
         let readingDirection: String
@@ -91,6 +92,7 @@ struct KomgaSeriesDTO: Decodable, Sendable {
             key: SeriesKey(serverID: serverID, remoteID: id),
             libraryID: libraryId,
             title: metadata.title.isEmpty ? name : metadata.title,
+            catalogSortTitle: metadata.titleSort,
             summary: metadata.summary,
             status: metadata.status,
             readingDirection: metadata.readingDirection,

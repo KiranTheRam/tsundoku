@@ -187,6 +187,7 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
     let key: SeriesKey
     let libraryID: String
     let title: String
+    let catalogSortTitle: String?
     let summary: String
     let status: String
     let readingDirection: String
@@ -210,6 +211,7 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
         key: SeriesKey,
         libraryID: String,
         title: String,
+        catalogSortTitle: String? = nil,
         summary: String,
         status: String,
         readingDirection: String,
@@ -228,6 +230,7 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
         self.key = key
         self.libraryID = libraryID
         self.title = title
+        self.catalogSortTitle = catalogSortTitle
         self.summary = summary
         self.status = status
         self.readingDirection = readingDirection
@@ -245,7 +248,7 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case key, libraryID, title, summary, status, readingDirection, genres, tags
+        case key, libraryID, title, catalogSortTitle, summary, status, readingDirection, genres, tags
         case booksCount, booksReadCount, booksInProgressCount, lastModified, libraryContentType
         case alternateTitles, publicationYear, creators, isHidden
     }
@@ -255,6 +258,7 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
         key = try values.decode(SeriesKey.self, forKey: .key)
         libraryID = try values.decode(String.self, forKey: .libraryID)
         title = try values.decode(String.self, forKey: .title)
+        catalogSortTitle = try values.decodeIfPresent(String.self, forKey: .catalogSortTitle)
         summary = try values.decode(String.self, forKey: .summary)
         status = try values.decode(String.self, forKey: .status)
         readingDirection = try values.decode(String.self, forKey: .readingDirection)
@@ -269,6 +273,32 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
         publicationYear = try values.decodeIfPresent(Int.self, forKey: .publicationYear)
         creators = try values.decodeIfPresent([String].self, forKey: .creators) ?? []
         isHidden = try values.decodeIfPresent(Bool.self, forKey: .isHidden) ?? false
+    }
+}
+
+enum SeriesCatalogOrdering {
+    static func sorted(_ values: [Series]) -> [Series] {
+        values.sorted(by: areInIncreasingOrder)
+    }
+
+    static func areInIncreasingOrder(_ lhs: Series, _ rhs: Series) -> Bool {
+        let left = effectiveTitle(for: lhs)
+        let right = effectiveTitle(for: rhs)
+        let order = left.localizedStandardCompare(right)
+        if order != .orderedSame { return order == .orderedAscending }
+        return lhs.id < rhs.id
+    }
+
+    private static func effectiveTitle(for series: Series) -> String {
+        if let catalogSortTitle = series.catalogSortTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !catalogSortTitle.isEmpty {
+            return catalogSortTitle
+        }
+        let title = series.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        for article in ["the ", "an ", "a "] where title.lowercased().hasPrefix(article) {
+            return String(title.dropFirst(article.count))
+        }
+        return title
     }
 }
 

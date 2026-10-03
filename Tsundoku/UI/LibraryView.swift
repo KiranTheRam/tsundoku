@@ -256,7 +256,7 @@ struct LibraryView: View {
                 return
             }
             if replacing {
-                items = result.content
+                items = SeriesCatalogOrdering.sorted(result.content)
             } else {
                 let existingIDs = Set(items.map(\.id))
                 items.append(contentsOf: result.content.filter { !existingIDs.contains($0.id) })
@@ -297,8 +297,9 @@ struct LibraryView: View {
             )
             records = (try? appState.modelContainer.mainContext.fetch(descriptor)) ?? []
         }
-        return records
-            .compactMap { try? JSONDecoder().decode(Series.self, from: $0.payload) }
+        return SeriesCatalogOrdering.sorted(
+            records.compactMap { try? JSONDecoder().decode(Series.self, from: $0.payload) }
+        )
     }
 
     private func selectLibrary(_ libraryID: String?) {

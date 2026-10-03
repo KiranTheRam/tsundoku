@@ -42,8 +42,26 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-10-03.
 - Marketing version on `main`: `1.0` (build 86, submitted for review). Branch
-  `claude/1.1-features` is marketing version `1.1`, build `91`, in both
+  `claude/1.1-features` is marketing version `1.1`, build `92`, in both
   `project.yml` and the checked-in Xcode project.
+- Build 92 prevents cached Home and Library cards from reordering when their
+  live refresh completes after a tab switch. Cached catalog rows now retain and
+  use Komga `titleSort` or Kavita `sortName`, with a leading-article fallback
+  for older cache payloads. Home persists the provider's last Continue Reading
+  identity order per server and updates already-visible cards in place, so new
+  provider entries append without shifting the rail. Focused coverage passed 33
+  tests; the complete configured-iPhone suite passed 321 tests with zero
+  failures and two credential-gated skips; fresh generic Release simulator
+  analysis completed without diagnostics. A signed final-source Debug build
+  kept the visible Home and Books ordering stable through repeated tab switches
+  with no app runtime errors. The signed archive and separate local App Store
+  export passed integrity, Apple Distribution app/widget signatures, production
+  push/CloudKit/TestFlight/App Group entitlements, disabled debug entitlement,
+  matching app/widget versions and dSYM UUIDs, raster icons, encryption
+  declaration, and private-file checks. App Store Connect reported "Upload
+  succeeded" at 11:29 EDT on 2026-10-03 and began processing version 1.1 build
+  92. No reader was opened and no provider or tracker state changed. See
+  `Integration/TAB_REFRESH_STABILITY_BUILD_92.md`.
 - For tracker continuation, read `anilist updates/IMPLEMENTATION_PROGRESS.md`
   first: workstreams 01–05 are complete and 06 is final live validation.
 - Build 91 packages the complete PR 3 reader, catalog-optimization, and tracker

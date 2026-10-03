@@ -577,6 +577,7 @@ final class AppState {
         try await credentials.delete(kind: credentialKind(for: profile.kind), account: id)
         defaults.removeObject(forKey: defaultLibraryKey(serverID: id))
         defaults.removeObject(forKey: cachedLibrariesKey(serverID: id))
+        defaults.removeObject(forKey: inProgressSeriesKey(serverID: id))
         if activeProfile?.id == profile.id {
             activationRequestID = UUID()
             activeClient = nil
@@ -704,6 +705,17 @@ final class AppState {
 
     func cacheWantToReadSeriesIDs(_ seriesIDs: [String], for serverID: ServerID) {
         defaults.set(seriesIDs, forKey: wantToReadKey(serverID: serverID.description))
+    }
+
+    /// The provider owns Continue Reading order. Keeping the last acknowledged
+    /// order prevents a cached alphabetical rail from reshuffling when the same
+    /// live entries arrive after a tab switch.
+    func cachedInProgressSeriesIDs(for serverID: ServerID) -> [String] {
+        defaults.stringArray(forKey: inProgressSeriesKey(serverID: serverID.description)) ?? []
+    }
+
+    func cacheInProgressSeriesIDs(_ seriesIDs: [String], for serverID: ServerID) {
+        defaults.set(seriesIDs, forKey: inProgressSeriesKey(serverID: serverID.description))
     }
 
     func setWantToRead(_ included: Bool, series: Series, client: ServerClient) async throws {
@@ -1189,6 +1201,10 @@ final class AppState {
 
     private func wantToReadKey(serverID: String) -> String {
         "wantToRead.\(serverID)"
+    }
+
+    private func inProgressSeriesKey(serverID: String) -> String {
+        "inProgressSeries.v1.\(serverID)"
     }
 
     private var readerPreferencesDataKey: String { "readerPreferences.global.data" }
@@ -1768,6 +1784,19 @@ enum HomeSyncPolicy {
         return Array((locallyActive + providerActive).filter { seen.insert($0.id).inserted }.prefix(limit))
     }
 
+    /// Refreshes values and membership without moving cards that are already
+    /// visible. Newly discovered entries append in provider order; a fresh view
+    /// starts directly in the provider order cached alongside them.
+    static func stableRefresh(previous: [Series], refreshed: [Series]) -> [Series] {
+        let refreshedByID = Dictionary(refreshed.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
+        let retained = previous.compactMap { value -> Series? in
+            guard let updated = refreshedByID[value.id], seen.insert(value.id).inserted else { return nil }
+            return updated
+        }
+        return retained + refreshed.filter { seen.insert($0.id).inserted }
+    }
+
     /// Catalog and batch endpoints carry fresh identity and aggregate progress
     /// but may omit detail metadata and collapse book counts to one. Preserve
     /// richer cached detail without hiding the provider's current in-progress
@@ -1779,6 +1808,7 @@ enum HomeSyncPolicy {
             key: fresh.key,
             libraryID: fresh.libraryID,
             title: fresh.title,
+            catalogSortTitle: fresh.catalogSortTitle ?? cached.catalogSortTitle,
             summary: fresh.summary.isEmpty ? cached.summary : fresh.summary,
             status: fresh.status.isEmpty ? cached.status : fresh.status,
             readingDirection: fresh.readingDirection,

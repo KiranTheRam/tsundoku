@@ -297,13 +297,19 @@ struct HomeView: View {
             ids: ids,
             from: Array(cachedByRemoteID.values)
         )
-        let cachedProvider = cachedByRemoteID.values
-            .filter { $0.booksInProgressCount > 0 }
-            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        continueReading = HomeSyncPolicy.mergeSeries(
+        let cachedProviderValues = cachedByRemoteID.values.filter { $0.booksInProgressCount > 0 }
+        let cachedProviderIDs = appState.cachedInProgressSeriesIDs(for: activeServerID)
+        let cachedProvider = HomeSyncPolicy.resolveSeries(
+            ids: cachedProviderIDs,
+            from: Array(cachedProviderValues)
+        ) + SeriesCatalogOrdering.sorted(cachedProviderValues.filter {
+            !cachedProviderIDs.contains($0.key.remoteID)
+        })
+        let cachedRail = HomeSyncPolicy.mergeSeries(
             locallyActive: cachedLocal,
             providerActive: cachedProvider
         )
+        continueReading = HomeSyncPolicy.stableRefresh(previous: continueReading, refreshed: cachedRail)
 
         guard let client = appState.client(for: activeServerID) else { return }
         async let providerPage = try? client.inProgressSeries(pageSize: 20)
@@ -326,7 +332,10 @@ struct HomeView: View {
             locallyActive: resolvedLocal,
             providerActive: fetchedProvider
         )
-        if !resolved.isEmpty || continueReading.isEmpty { continueReading = resolved }
+        if !resolved.isEmpty || continueReading.isEmpty {
+            continueReading = HomeSyncPolicy.stableRefresh(previous: continueReading, refreshed: resolved)
+        }
+        appState.cacheInProgressSeriesIDs(fetchedProvider.map(\.key.remoteID), for: activeServerID)
         cache(fetchedLocal + fetchedProvider)
     }
 
