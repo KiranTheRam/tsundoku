@@ -40,12 +40,25 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-10-02.
+- Snapshot date: 2026-10-03.
 - Marketing version on `main`: `1.0` (build 86, submitted for review). Branch
-  `claude/1.1-features` is marketing version `1.1`, build `90`, in both
+  `claude/1.1-features` is marketing version `1.1`, build `91`, in both
   `project.yml` and the checked-in Xcode project.
 - For tracker continuation, read `anilist updates/IMPLEMENTATION_PROGRESS.md`
   first: workstreams 01–05 are complete and 06 is final live validation.
+- Build 91 packages the complete PR 3 reader, catalog-optimization, and tracker
+  work through the guarded workstream-06 live harness. The exact committed tree
+  passed 317 tests with zero failures and two credential-gated skips, fresh
+  generic Release simulator analysis completed without diagnostics, and signed
+  final-source Debug builds launched at populated iPhone Home and iPad Add
+  Server without app/tracker runtime errors. The signed archive and separate
+  local App Store export passed integrity, Apple Distribution app/widget
+  signatures, production push/CloudKit/TestFlight/App Group entitlements,
+  disabled debug entitlement, matching app/widget versions and dSYM UUIDs,
+  raster icons, encryption declaration, and private-file checks. App Store
+  Connect reported "Upload succeeded" at 10:02 EDT on 2026-10-03 and began
+  processing version 1.1 build 91. No live workstream-06 tracker mutation was
+  enabled. See `Integration/TRACKER_BUILD_91.md`.
 - The unreleased `claude/1.1-features` working tree now implements tracker sync
   safety workstream 01 without changing build 90. Tracker credentials are behind
   an injected tracker-only store, AniList GraphQL and MAL updates require typed
