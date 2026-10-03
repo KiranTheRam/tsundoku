@@ -151,6 +151,23 @@ Important UX preferences established through testing:
   OAuth session, link, or tracker entry changed. Real mutation/readback remains
   workstream 06. Nothing was archived or uploaded. See
   `Integration/TRACKER_STATUS_AND_RECOVERY_UX.md`.
+- Workstream 06 now has a credential-gated, test-target-only live validation
+  harness without a production route or backdoor. Separate read and mutation
+  flags, an explicit approval marker, approved tracker/Kavita identities, an
+  empty pending queue, atomic simulator-local baselines, redacted structured
+  logs, bounded timeouts, independent cleanup, real readback, omitted-dimension
+  checks, and field-level restoration verification are enforced. The focused
+  tracker suite passed twice with 84 tests, zero failures, and one expected
+  live skip;
+  the complete configured-iPad suite passed 317 tests with zero failures and
+  two credential-gated skips, and fresh Release simulator analysis was clean.
+  A signed final-source Debug build launched on both preserved simulators; the
+  iPhone retained both verified accounts with zero pending updates and was
+  returned to Home, while the iPad remained at Add Server.
+  No live tracker request or mutation was enabled because Ram has not yet named
+  and approved the sacrificial AniList/MAL entries and corresponding Kavita
+  series/book targets. Build 90 is unchanged and nothing was archived or
+  uploaded. See `Integration/TRACKER_WORKSTREAM_06_LIVE_VALIDATION.md`.
 - Build 90 reduces Home's Kavita request fan-out by using the provider's batch
   series endpoint for pinned and Continue Reading rails, narrows cached-series
   reads and updates to the selected library or requested identities, and makes

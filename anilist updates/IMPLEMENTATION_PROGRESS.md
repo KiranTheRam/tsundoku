@@ -7,10 +7,14 @@ Version/build: 1.1 (90, unchanged)
 
 ## Continue here
 
-Workstreams 01–05 are implemented. Read root `AGENTS.md`, then run
-`06-live-end-to-end-validation.md` with Ram-approved sacrificial tracker entries.
-The six numbered briefs remain the requirements; this note prevents the next
-agent from rebuilding completed foundations.
+Workstreams 01–05 are implemented. Workstream 06 now has a credential-gated,
+test-target-only live harness and has passed its deterministic preconditions,
+but no live run has been authorized. Read root `AGENTS.md`, then continue
+`06-live-end-to-end-validation.md` only after Ram explicitly approves the
+sacrificial AniList media ID, MyAnimeList media ID, corresponding Kavita
+series/book IDs, and target changes. The six numbered briefs remain the
+requirements; this note prevents the next agent from rebuilding completed
+foundations.
 
 ## Completed
 
@@ -95,6 +99,28 @@ agent from rebuilding completed foundations.
 - Workstream 06 requires Ram-approved sacrificial tracker entries. Capture full
   baselines, register cleanup before mutation, restore every service, and verify
   restoration by readback.
+
+## Workstream 06 harness status
+
+- `TrackerLiveValidationTests` is skipped by default and requires separate read
+  and mutation flags, the exact approval marker, approved tracker/Kavita IDs,
+  retained simulator credentials, and an empty pending tracker queue.
+- It captures full tracker list metadata plus the selected Kavita checkpoint to
+  an atomic simulator-local baseline, logs only redacted hashes/plans, registers
+  independent cleanup before mutation, verifies omitted progress dimensions,
+  restores missing/existing entries correctly, and writes a restoration receipt
+  only after field-level readback succeeds.
+- The focused tracker suite passed twice with 84 tests, zero failures, and one
+  expected live-harness skip. The complete configured-iPad suite passed 317
+  tests with zero failures and two credential-gated skips. Fresh Release
+  simulator analysis was clean under Xcode 27.0 (`27A266a`). A signed
+  final-source Debug build
+  launched on both preserved simulators; the iPhone retained both verified
+  accounts with zero pending updates and was returned to Home, while the iPad
+  remained at Add Server.
+- No live tracker read, tracker mutation, Kavita checkpoint, OAuth session,
+  tracker link, matching decision, or queue changed. See
+  `Integration/TRACKER_WORKSTREAM_06_LIVE_VALIDATION.md`.
 
 ## Workstream 06 guardrails
 

@@ -92,6 +92,81 @@
             value = "$(KAVITA_LIVE_URL)"
             isEnabled = "YES">
          </EnvironmentVariable>
+         <EnvironmentVariable
+            key = "TSUNDOKU_TRACKER_LIVE_ANILIST_MEDIA_ID"
+            value = "$(TSUNDOKU_TRACKER_LIVE_ANILIST_MEDIA_ID)"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+         <EnvironmentVariable
+            key = "TSUNDOKU_TRACKER_LIVE_ANILIST_SEARCH_QUERY"
+            value = "$(TSUNDOKU_TRACKER_LIVE_ANILIST_SEARCH_QUERY)"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+         <EnvironmentVariable
+            key = "TSUNDOKU_TRACKER_LIVE_ANILIST_TARGET_CHAPTER"
+            value = "$(TSUNDOKU_TRACKER_LIVE_ANILIST_TARGET_CHAPTER)"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+         <EnvironmentVariable
+            key = "TSUNDOKU_TRACKER_LIVE_ANILIST_TARGET_STATUS"
+            value = "$(TSUNDOKU_TRACKER_LIVE_ANILIST_TARGET_STATUS)"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+         <EnvironmentVariable
+            key = "TSUNDOKU_TRACKER_LIVE_ANILIST_TARGET_VOLUME"
+            value = "$(TSUNDOKU_TRACKER_LIVE_ANILIST_TARGET_VOLUME)"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+         <EnvironmentVariable
+            key = "TSUNDOKU_TRACKER_LIVE_APPROVAL"
+            value = "$(TSUNDOKU_TRACKER_LIVE_APPROVAL)"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+         <EnvironmentVariable
+            key = "TSUNDOKU_TRACKER_LIVE_KAVITA_BOOK_ID"
+            value = "$(TSUNDOKU_TRACKER_LIVE_KAVITA_BOOK_ID)"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+         <EnvironmentVariable
+            key = "TSUNDOKU_TRACKER_LIVE_KAVITA_SERIES_ID"
+            value = "$(TSUNDOKU_TRACKER_LIVE_KAVITA_SERIES_ID)"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+         <EnvironmentVariable
+            key = "TSUNDOKU_TRACKER_LIVE_MAL_MEDIA_ID"
+            value = "$(TSUNDOKU_TRACKER_LIVE_MAL_MEDIA_ID)"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+         <EnvironmentVariable
+            key = "TSUNDOKU_TRACKER_LIVE_MAL_SEARCH_QUERY"
+            value = "$(TSUNDOKU_TRACKER_LIVE_MAL_SEARCH_QUERY)"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+         <EnvironmentVariable
+            key = "TSUNDOKU_TRACKER_LIVE_MAL_TARGET_CHAPTER"
+            value = "$(TSUNDOKU_TRACKER_LIVE_MAL_TARGET_CHAPTER)"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+         <EnvironmentVariable
+            key = "TSUNDOKU_TRACKER_LIVE_MAL_TARGET_STATUS"
+            value = "$(TSUNDOKU_TRACKER_LIVE_MAL_TARGET_STATUS)"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+         <EnvironmentVariable
+            key = "TSUNDOKU_TRACKER_LIVE_MAL_TARGET_VOLUME"
+            value = "$(TSUNDOKU_TRACKER_LIVE_MAL_TARGET_VOLUME)"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+         <EnvironmentVariable
+            key = "TSUNDOKU_TRACKER_LIVE_MUTATIONS"
+            value = "$(TSUNDOKU_TRACKER_LIVE_MUTATIONS)"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+         <EnvironmentVariable
+            key = "TSUNDOKU_TRACKER_LIVE_READS"
+            value = "$(TSUNDOKU_TRACKER_LIVE_READS)"
+            isEnabled = "YES">
+         </EnvironmentVariable>
       </EnvironmentVariables>
    </TestAction>
    <LaunchAction
