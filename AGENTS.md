@@ -42,8 +42,27 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-10-03.
 - Marketing version on `main`: `1.0` (build 86, submitted for review). Branch
-  `claude/1.1-features` is marketing version `1.1`, build `92`, in both
+  `claude/1.1-features` is marketing version `1.1`, build `93`, in both
   `project.yml` and the checked-in Xcode project.
+- Build 93 replaces the hard top scroll-edge cutoff throughout the app shell
+  with iOS 26's native soft scroll-edge effect. The modifier lives above the
+  configured and onboarding navigation branches, so Home, Library, Search,
+  Downloads, Settings, pushed screens, and Add Server inherit one consistent
+  progressive blur without per-screen overlays. The focused navigation suite
+  passed 3 tests; after the documented offscreen WebKit timing test passed alone,
+  the complete configured-iPhone suite passed 321 tests with zero failures and
+  two credential-gated skips. Fresh generic Release simulator analysis completed
+  without diagnostics. Signed final-source Debug builds launched on the preserved
+  iPhone and iPad simulators; the scrolled iPhone Library showed the progressive
+  top blur with its centered segmented control intact, and iPad Add Server kept
+  its native layout. The signed archive and separate local App Store export
+  passed integrity, Apple Distribution app/widget signatures, production push,
+  CloudKit, TestFlight and App Group entitlements, disabled debug entitlement,
+  matching app/widget versions and dSYM UUIDs, raster icons, encryption
+  declaration, and private-file checks. App Store Connect reported "Upload
+  succeeded" at 20:46 EDT on 2026-10-03 and began processing version 1.1 build
+  93. No reader was opened and no provider or tracker state changed. See
+  `Integration/SOFT_SCROLL_EDGE_BUILD_93.md`.
 - Build 92 prevents cached Home and Library cards from reordering when their
   live refresh completes after a tab switch. Cached catalog rows now retain and
   use Komga `titleSort` or Kavita `sortName`, with a leading-article fallback

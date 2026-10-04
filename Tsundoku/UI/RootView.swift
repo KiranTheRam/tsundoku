@@ -17,6 +17,7 @@ struct RootView: View {
                 TabShell()
             }
         }
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .fullScreenCover(item: presentedReaderBinding) { presentation in
             if presentation.book.contentKind == .epub {
                 EPUBReaderScreen(
