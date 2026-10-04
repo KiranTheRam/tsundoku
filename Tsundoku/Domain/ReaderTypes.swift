@@ -827,6 +827,7 @@ enum EPUBFontFamily: String, Codable, CaseIterable, Sendable, Identifiable {
     case charter
     case iowanOldStyle
     case baskerville
+    case libron
 
     var id: String { rawValue }
     var title: String {
@@ -838,6 +839,7 @@ enum EPUBFontFamily: String, Codable, CaseIterable, Sendable, Identifiable {
         case .charter: "Charter"
         case .iowanOldStyle: "Iowan Old Style"
         case .baskerville: "Baskerville"
+        case .libron: "Libron"
         }
     }
 
@@ -850,6 +852,7 @@ enum EPUBFontFamily: String, Codable, CaseIterable, Sendable, Identifiable {
         case .charter: "Charter, \"Iowan Old Style\", Georgia, serif"
         case .iowanOldStyle: "\"Iowan Old Style\", Palatino, Georgia, serif"
         case .baskerville: "Baskerville, Georgia, serif"
+        case .libron: "\"Tsundoku Libron\", \"Iowan Old Style\", Georgia, serif"
         }
     }
 }

@@ -40,10 +40,26 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-10-03.
+- Snapshot date: 2026-10-04.
 - Marketing version on `main`: `1.0` (build 86, submitted for review). Branch
-  `claude/1.1-features` is marketing version `1.1`, build `93`, in both
+  `claude/1.1-features` is marketing version `1.1`, build `94`, in both
   `project.yml` and the checked-in Xcode project.
+- Build 94 adds Libron as an EPUB font choice with regular, italic, bold, and
+  bold italic WOFF2 faces bundled for offline reading. The four faces load through
+  a dedicated allowlisted WebKit scheme and EPUB CSP entry; the selected font
+  retains system fallbacks for characters outside Libron's coverage. The bundled
+  SIL OFL notice is included in the app. The two new font tests passed, including
+  WebKit loading all four styles. An initial focused run and a standalone run
+  encountered the documented offscreen WebKit positioning flake; the complete
+  configured-iPhone suite subsequently passed 323 tests with zero failures and
+  two credential-gated skips. Fresh generic Release simulator analysis passed.
+  A signed archive and separate local App Store export passed font/license
+  inclusion, ZIP integrity, Apple Distribution app/widget signatures,
+  production entitlements, version/build and dSYM UUID matching, raster icons,
+  encryption declaration, and private-file checks. App Store Connect reported
+  "Upload succeeded" at 13:05 EDT on 2026-10-04 and began processing version
+  1.1 build 94. No reader was opened and no provider or tracker state changed.
+  See `Integration/LIBRON_BUILD_94.md`.
 - Build 93 replaces the hard top scroll-edge cutoff throughout the app shell
   with iOS 26's native soft scroll-edge effect. The modifier lives above the
   configured and onboarding navigation branches, so Home, Library, Search,
@@ -1340,6 +1356,10 @@ Reader layout invariants:
   versioned CloudKit-backed global settings snapshot. Preserve migration from the
   build-75 preferences-only UserDefaults key and keep preset saves/deletes
   immediately durable and synchronized.
+- EPUB's optional Libron font uses four bundled WOFF2 files and its SIL OFL
+  notice in `Tsundoku/Resources/Fonts`. Serve only the allowlisted font URLs
+  through `tsundoku-font`, retain the system fallback chain, and wait for WebKit
+  font readiness before restoring a section's position.
 - Manga and EPUB bottom chrome share compact padding/spacing constants while
   preserving 44-point button hit targets.
 - Image-reader Live Text is off at every reader open. Attach VisionKit's
