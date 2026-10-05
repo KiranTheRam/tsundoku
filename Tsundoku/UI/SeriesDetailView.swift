@@ -575,6 +575,10 @@ struct SeriesDetailView: View {
         })
         let existing = (try? context.fetch(descriptor)) ?? []
         var recordsByID = Dictionary(existing.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let liveIDs = Set(books.map(\.id))
+        for record in existing where !liveIDs.contains(record.id) {
+            context.delete(record)
+        }
         let cachedAt = Date.now
         for book in books {
             guard let payload = try? JSONEncoder().encode(book) else { continue }

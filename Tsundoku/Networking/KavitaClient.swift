@@ -298,7 +298,8 @@ actor KavitaClient {
                 libraryID: series.libraryId,
                 libraryType: libraryTypes[series.libraryId],
                 parentVolumeTitle: entry.volumeTitle,
-                parentVolumeNumber: entry.volumeNumber
+                parentVolumeNumber: entry.volumeNumber,
+                displaysAsVolume: entry.displaysAsVolume
             )
         }
     }
@@ -361,6 +362,19 @@ actor KavitaClient {
 
     func adjacentBook(from book: Book, next: Bool) async throws -> Book {
         let context = book.remoteContext
+        if case .series = context.sequence {
+            // The reader must follow the same deduplicated catalog as the
+            // series screen. Kavita's adjacent-chapter endpoint can otherwise
+            // step into a second row for the same physical volume archive.
+            let catalog = try await books(seriesID: context.seriesID, pageSize: Int.max).content
+            if let index = catalog.firstIndex(where: { $0.key.remoteID == context.chapterID }) {
+                let neighbor = next ? index + 1 : index - 1
+                guard catalog.indices.contains(neighbor) else {
+                    throw KavitaClientError.server(status: 404, message: "No adjacent chapter")
+                }
+                return catalog[neighbor].withSequence(context.sequence)
+            }
+        }
         let path: String
         let query: [URLQueryItem]
         switch context.sequence {

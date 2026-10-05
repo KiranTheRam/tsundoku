@@ -40,10 +40,27 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-10-04.
+- Snapshot date: 2026-10-05.
 - Marketing version on `main`: `1.0` (build 86, submitted for review). Branch
-  `claude/1.1-features` is marketing version `1.1`, build `94`, in both
+  `claude/1.1-features` is marketing version `1.1`, build `98`, in both
   `project.yml` and the checked-in Xcode project.
+- Build 98 collapses duplicate Kavita chapter IDs that point to one physical
+  whole-volume archive within the same volume. This fixes the live 28-volume
+  `Yamada-kun to 7-nin no Majo` catalog showing 28 additional `Chapter 7`
+  rows and apparently missing later volumes. Existing progress on either
+  duplicate stays attached to its provider chapter ID, reader navigation skips
+  hidden duplicates, visible counts reflect the deduplicated list, and a
+  successful refresh removes obsolete cached rows. Settings' Setup and iCloud
+  metadata statuses now use compact text values. The complete configured-
+  iPhone suite passed 325 tests with zero failures and two credential-gated
+  skips; generic Release simulator analysis was clean. A signed Debug app
+  launched with preserved Home data, and a signed archive plus separate local
+  App Store export passed distribution checks. App Store Connect rejected the
+  initial build 95 upload because build 97 already existed; the identical
+  source was rearchived as build 98, and App Store Connect reported "Upload
+  succeeded" at 08:21 EDT on 2026-10-05 before beginning processing. The host
+  was locked, so an interactive Settings screenshot could not be captured.
+  See `Integration/DUPLICATE_KAVITA_VOLUME_BUILD_98.md`.
 - Build 94 adds Libron as an EPUB font choice with regular, italic, bold, and
   bold italic WOFF2 faces bundled for offline reading. The four faces load through
   a dedicated allowlisted WebKit scheme and EPUB CSP entry; the selected font

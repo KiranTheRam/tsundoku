@@ -421,6 +421,29 @@ struct Book: Hashable, Codable, Sendable, Identifiable {
             trackerProgressUnit: trackerProgressUnit
         )
     }
+
+    func withCatalogLabel(from catalogBook: Book) -> Book {
+        guard key == catalogBook.key else { return self }
+        return Book(
+            key: key,
+            seriesKey: seriesKey,
+            title: catalogBook.title,
+            number: catalogBook.number,
+            numberSort: catalogBook.numberSort,
+            sizeBytes: sizeBytes,
+            fileHash: fileHash,
+            mediaType: mediaType,
+            pageCount: pageCount,
+            readPage: readPage,
+            completed: completed,
+            readProgressModifiedAt: readProgressModifiedAt,
+            lastModified: lastModified,
+            contentKind: contentKind,
+            remoteContext: remoteContext,
+            contentRevision: contentRevision,
+            trackerProgressUnit: catalogBook.trackerProgressUnit
+        )
+    }
 }
 
 struct BookPage: Hashable, Codable, Sendable, Identifiable {
