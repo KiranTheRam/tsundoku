@@ -231,7 +231,16 @@ private struct TrackerMatchReviewDetailView: View {
                     guard savedService == service else { return }
                     do {
                         try appState.trackers.recordManualMatchOutcome(recordID: record.id, outcome: outcome)
-                        resultMessage = "The manual match was saved."
+                        switch outcome {
+                        case .linked:
+                            resultMessage = "The manual match was linked."
+                        case .deferred:
+                            resultMessage = "The link was saved. Progress will be checked after a complete live Kavita refresh."
+                        case .reviewRequired:
+                            resultMessage = "The link was saved for progress review. Nothing was overwritten."
+                        case .ruleReviewRequired:
+                            resultMessage = "The link was saved. Review its chapter or volume mapping before syncing."
+                        }
                     } catch {
                         errorMessage = error.localizedDescription
                     }

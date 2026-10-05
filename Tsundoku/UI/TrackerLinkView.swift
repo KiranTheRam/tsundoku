@@ -118,11 +118,30 @@ struct TrackerLinkView: View {
                 }
             }
             .themedScrollContent()
+            .disabled(isSaving)
+            .overlay {
+                if isSaving {
+                    ProgressView("Saving link…")
+                        .padding(20)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                        .accessibilityIdentifier("tracker.linkSaving")
+                }
+            }
             .navigationTitle(linkDetails.isEmpty ? "Link Trackers" : "Manage Tracker Links")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                        .disabled(isSaving)
+                }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save() }
+                    Button(action: save) {
+                        if isSaving {
+                            ProgressView()
+                                .accessibilityLabel("Saving link")
+                        } else {
+                            Text("Save")
+                        }
+                    }
                         .disabled(
                             selected == nil
                                 || isSaving
@@ -163,6 +182,7 @@ struct TrackerLinkView: View {
             }
         }
         .presentationDetents([.large])
+        .interactiveDismissDisabled(isSaving)
         .overlay(alignment: .top) {
             if let notice = appState.trackers.syncNotice {
                 TrackerSyncToast(notice: notice)
@@ -381,7 +401,7 @@ struct TrackerLinkView: View {
     }
 
     private func save() {
-        guard let selected else { return }
+        guard let selected, !isSaving else { return }
         isSaving = true
         Task {
             defer { isSaving = false }
@@ -392,23 +412,13 @@ struct TrackerLinkView: View {
                     media: selected,
                     rule: rule
                 )
-                switch outcome {
-                case .linked:
-                    savedMessage = "\(service.title) linked to \(selected.title)."
-                case .deferred:
-                    savedMessage = "\(service.title) link saved. Progress will be reconciled after a complete live library refresh."
-                case .reviewRequired:
-                    savedMessage = "\(service.title) link saved for review because its progress is ahead of or conflicts with the content server. Nothing was overwritten."
-                case .ruleReviewRequired(let message):
-                    savedMessage = "\(service.title) link saved for progress-mapping review. \(message)"
-                }
                 onSaved?(service, outcome)
                 appState.trackers.announceManualLink(
                     service: service,
                     title: selected.title,
                     outcome: outcome
                 )
-                self.selected = nil
+                dismiss()
             } catch {
                 errorMessage = error.localizedDescription
                 appState.trackers.announceManualFailure("Couldn’t link \(service.title)", error: error)

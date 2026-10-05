@@ -42,8 +42,21 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-10-05.
 - Marketing version on `main`: `1.0` (build 86, submitted for review). Branch
-  `claude/1.1-features` is marketing version `1.1`, build `98`, in both
+  `claude/1.1-features` is marketing version `1.1`, build `99`, in both
   `project.yml` and the checked-in Xcode project.
+- Build 99 makes tracker progress-mapping Save visibly busy while its link and
+  reconciliation work completes, prevents a second action during that wait,
+  and closes the mapping sheet after a successful save. Errors keep the sheet
+  open. Match Review retains the specific saved-for-review explanation after
+  its nested mapping sheet closes. The configured-iPhone suite passed 325 tests
+  with zero failures and two credential-gated skips; generic Release simulator
+  analysis was clean. Signed Debug builds launched on the preserved iPhone and
+  iPad simulators; interactive UI inspection was unavailable because the host
+  exposed no simulator controls. The signed archive and separate local App Store
+  export passed distribution checks. App Store Connect reported "Upload
+  succeeded" at 08:58 EDT on 2026-10-05 and began processing build 99. No
+  tracker or content-server progress was changed. See
+  `Integration/TRACKER_MAPPING_SAVE_BUILD_99.md`.
 - Build 98 collapses duplicate Kavita chapter IDs that point to one physical
   whole-volume archive within the same volume. This fixes the live 28-volume
   `Yamada-kun to 7-nin no Majo` catalog showing 28 additional `Chapter 7`
