@@ -152,16 +152,18 @@ struct TrackerManualItemProgress: Hashable, Codable, Sendable {
     var hasKnownDimension: Bool { chapterProgress != nil || volumeProgress != nil }
 }
 
-/// Version-two rules name the tracker dimension they control. The legacy cases
+/// Rules name the tracker dimensions they control. Automatic rules store only
+/// exceptions; an empty override explicitly excludes an item. The legacy cases
 /// are decode-only migration markers: they are never evaluated or published
 /// until a complete provider snapshot recovers their persisted item intent.
 enum TrackerProgressRule: Hashable, Sendable {
-    static let schemaVersion = 2
+    static let schemaVersion = 3
 
     case chaptersFromBookNumber(offset: Int)
     case chaptersFromCompletedItemCount(offset: Int)
     case volumesFromBookNumber(offset: Int)
     case volumesFromCompletedItemCount(offset: Int)
+    case automatic(overrides: [String: TrackerManualItemProgress])
     case manualPerItem([String: TrackerManualItemProgress])
     case disabled
     case legacyBookNumber(offset: Int)
@@ -216,6 +218,7 @@ extension TrackerProgressRule: Codable {
         case chaptersFromCompletedItemCount
         case volumesFromBookNumber
         case volumesFromCompletedItemCount
+        case automatic
         case manualPerItem
         case disabled
         case legacyBookNumber
@@ -227,7 +230,7 @@ extension TrackerProgressRule: Codable {
         let current = try decoder.container(keyedBy: CodingKeys.self)
         if current.contains(.schemaVersion) {
             let version = try current.decode(Int.self, forKey: .schemaVersion)
-            guard version == Self.schemaVersion else {
+            guard version == 2 || version == Self.schemaVersion else {
                 throw DecodingError.dataCorruptedError(
                     forKey: .schemaVersion,
                     in: current,
@@ -241,6 +244,8 @@ extension TrackerProgressRule: Codable {
             case .chaptersFromCompletedItemCount: self = .chaptersFromCompletedItemCount(offset: offset)
             case .volumesFromBookNumber: self = .volumesFromBookNumber(offset: offset)
             case .volumesFromCompletedItemCount: self = .volumesFromCompletedItemCount(offset: offset)
+            case .automatic:
+                self = .automatic(overrides: try current.decode([String: TrackerManualItemProgress].self, forKey: .mappings))
             case .manualPerItem:
                 self = .manualPerItem(
                     try current.decode([String: TrackerManualItemProgress].self, forKey: .mappings)
@@ -283,7 +288,9 @@ extension TrackerProgressRule: Codable {
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(Self.schemaVersion, forKey: .schemaVersion)
+        let version: Int
+        if case .automatic = self { version = Self.schemaVersion } else { version = 2 }
+        try container.encode(version, forKey: .schemaVersion)
         switch self {
         case .chaptersFromBookNumber(let offset):
             try container.encode(Kind.chaptersFromBookNumber, forKey: .kind)
@@ -297,6 +304,9 @@ extension TrackerProgressRule: Codable {
         case .volumesFromCompletedItemCount(let offset):
             try container.encode(Kind.volumesFromCompletedItemCount, forKey: .kind)
             try container.encode(offset, forKey: .offset)
+        case .automatic(let overrides):
+            try container.encode(Kind.automatic, forKey: .kind)
+            try container.encode(overrides, forKey: .mappings)
         case .manualPerItem(let mappings):
             try container.encode(Kind.manualPerItem, forKey: .kind)
             try container.encode(mappings, forKey: .mappings)
@@ -331,17 +341,34 @@ struct TrackerBookProgress: Hashable, Codable, Sendable {
     let numberSort: Double
     let completed: Bool
     let trackerProgressUnit: TrackerProgressUnit
+    let title: String?
+    let number: String?
+    let fileName: String?
+    let isSpecial: Bool?
 
     init(
         bookID: String,
         numberSort: Double,
         completed: Bool,
-        trackerProgressUnit: TrackerProgressUnit = .chapter
+        trackerProgressUnit: TrackerProgressUnit = .chapter,
+        title: String? = nil,
+        number: String? = nil,
+        fileName: String? = nil,
+        isSpecial: Bool? = nil
     ) {
         self.bookID = bookID
         self.numberSort = numberSort
         self.completed = completed
         self.trackerProgressUnit = trackerProgressUnit
+        self.title = title
+        self.number = number
+        self.fileName = fileName
+        self.isSpecial = isSpecial
+    }
+    init(book: Book) {
+        self.init(bookID: book.key.remoteID, numberSort: book.numberSort, completed: book.completed,
+                  trackerProgressUnit: book.trackerProgressUnit, title: book.title,
+                  number: book.number, fileName: book.trackerFileName, isSpecial: book.trackerIsSpecial)
     }
 }
 
@@ -379,13 +406,18 @@ struct TrackerSeriesBookSnapshot: Equatable, Sendable {
     let pageCount: Int
     let completed: Bool
     let trackerProgressUnit: TrackerProgressUnit
+    var title: String? = nil
+    var number: String? = nil
+    var fileName: String? = nil
+    var isSpecial: Bool? = nil
 
     var progress: TrackerBookProgress {
         TrackerBookProgress(
             bookID: bookID,
             numberSort: numberSort,
             completed: completed,
-            trackerProgressUnit: trackerProgressUnit
+            trackerProgressUnit: trackerProgressUnit,
+            title: title, number: number, fileName: fileName, isSpecial: isSpecial
         )
     }
 }
@@ -423,7 +455,8 @@ struct TrackerSeriesSnapshot: Equatable, Sendable {
                     currentPage: $0.readPage,
                     pageCount: $0.pageCount,
                     completed: $0.completed,
-                    trackerProgressUnit: $0.trackerProgressUnit
+                    trackerProgressUnit: $0.trackerProgressUnit,
+                    title: $0.title, number: $0.number, fileName: $0.trackerFileName, isSpecial: $0.trackerIsSpecial
                 )
             },
             expectedBookCount: series.booksCount,
@@ -575,6 +608,11 @@ enum TrackerProgressCalculator {
             )
         }
 
+        if case .automatic(let overrides) = rule {
+            return TrackerAutomaticMapping.evaluate(books: books, overrides: overrides,
+                chapterTotal: trackerChapterTotal, volumeTotal: trackerVolumeTotal)
+        }
+
         var chapterProgress: Int?
         var volumeProgress: Int?
         var chapterTotal: Int?
@@ -638,7 +676,7 @@ enum TrackerProgressCalculator {
                     blocksPublishing: false
                 ))
             }
-        case .disabled, .legacyBookNumber, .legacyCompletedBookCount, .legacyManualPerBook:
+        case .automatic, .disabled, .legacyBookNumber, .legacyCompletedBookCount, .legacyManualPerBook:
             break
         }
 

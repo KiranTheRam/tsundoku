@@ -1,9 +1,22 @@
 # Tracker implementation progress
 
-Updated: 2026-10-02
+Updated: 2026-10-05
 Branch: `claude/1.1-features`
 Implementation baseline: `b3564e5`
-Version/build: 1.1 (90, unchanged)
+Current version/build: 1.1 (102)
+
+## Mapping UX follow-up — build 102
+
+New series links now default to automatic chapter/volume file-number detection,
+including mixed catalogs. Users edit only exceptions or explicitly exclude a
+file. Schema-three automatic rules persist sparse overrides and exclusions;
+existing custom values and schema-two rule encodings are preserved. New files
+are evaluated automatically from every complete live snapshot. The final suite
+passed 346 tests with zero failures and two credential-gated skips, Release
+analysis was clean, and in-memory exception flows passed on iPhone and iPad.
+App Store Connect accepted build 102 at 14:50 EDT on 2026-10-05 and began
+processing it. Workstream 06 remains approval-gated and was not enabled. See
+`Integration/AUTOMATIC_TRACKER_MAPPING_BUILD_102.md`.
 
 ## Continue here
 

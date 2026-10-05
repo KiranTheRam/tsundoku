@@ -320,6 +320,8 @@ struct Book: Hashable, Codable, Sendable, Identifiable {
     let remoteContext: RemoteBookContext
     let contentRevision: String
     let trackerProgressUnit: TrackerProgressUnit
+    let trackerFileName: String?
+    let trackerIsSpecial: Bool?
 
     var id: String { key.id }
     var displayTitle: String { title.isEmpty ? "Book \(number)" : title }
@@ -341,7 +343,9 @@ struct Book: Hashable, Codable, Sendable, Identifiable {
         contentKind: BookContentKind = .images,
         remoteContext: RemoteBookContext? = nil,
         contentRevision: String? = nil,
-        trackerProgressUnit: TrackerProgressUnit = .chapter
+        trackerProgressUnit: TrackerProgressUnit = .chapter,
+        trackerFileName: String? = nil,
+        trackerIsSpecial: Bool? = nil
     ) {
         self.key = key
         self.seriesKey = seriesKey
@@ -363,12 +367,14 @@ struct Book: Hashable, Codable, Sendable, Identifiable {
         )
         self.contentRevision = contentRevision ?? fileHash
         self.trackerProgressUnit = trackerProgressUnit
+        self.trackerFileName = trackerFileName
+        self.trackerIsSpecial = trackerIsSpecial
     }
 
     private enum CodingKeys: String, CodingKey {
         case key, seriesKey, title, number, numberSort, sizeBytes, fileHash, mediaType
         case pageCount, readPage, completed, readProgressModifiedAt, lastModified
-        case contentKind, remoteContext, contentRevision, trackerProgressUnit
+        case contentKind, remoteContext, contentRevision, trackerProgressUnit, trackerFileName, trackerIsSpecial
     }
 
     init(from decoder: Decoder) throws {
@@ -391,6 +397,8 @@ struct Book: Hashable, Codable, Sendable, Identifiable {
             ?? RemoteBookContext(seriesID: seriesKey.remoteID, chapterID: key.remoteID)
         contentRevision = try values.decodeIfPresent(String.self, forKey: .contentRevision) ?? fileHash
         trackerProgressUnit = try values.decodeIfPresent(TrackerProgressUnit.self, forKey: .trackerProgressUnit) ?? .chapter
+        trackerFileName = try values.decodeIfPresent(String.self, forKey: .trackerFileName)
+        trackerIsSpecial = try values.decodeIfPresent(Bool.self, forKey: .trackerIsSpecial)
     }
 
     func withSequence(_ sequence: ReaderSequence) -> Book {
@@ -418,7 +426,9 @@ struct Book: Hashable, Codable, Sendable, Identifiable {
                 readingDirection: remoteContext.readingDirection
             ),
             contentRevision: contentRevision,
-            trackerProgressUnit: trackerProgressUnit
+            trackerProgressUnit: trackerProgressUnit,
+            trackerFileName: trackerFileName,
+            trackerIsSpecial: trackerIsSpecial
         )
     }
 
@@ -441,7 +451,9 @@ struct Book: Hashable, Codable, Sendable, Identifiable {
             contentKind: contentKind,
             remoteContext: remoteContext,
             contentRevision: contentRevision,
-            trackerProgressUnit: catalogBook.trackerProgressUnit
+            trackerProgressUnit: catalogBook.trackerProgressUnit,
+            trackerFileName: catalogBook.trackerFileName ?? trackerFileName,
+            trackerIsSpecial: catalogBook.trackerIsSpecial ?? trackerIsSpecial
         )
     }
 }

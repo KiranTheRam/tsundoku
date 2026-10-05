@@ -297,7 +297,9 @@ struct KavitaChapterDTO: Decodable, Sendable {
                 readingDirection: libraryType == KavitaLibraryType.manga.rawValue ? "RIGHT_TO_LEFT" : "LEFT_TO_RIGHT"
             ),
             contentRevision: revision,
-            trackerProgressUnit: label.trackerProgressUnit
+            trackerProgressUnit: label.trackerProgressUnit,
+            trackerFileName: file?.displayName,
+            trackerIsSpecial: isSpecial
         )
     }
 

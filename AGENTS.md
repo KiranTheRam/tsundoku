@@ -42,8 +42,22 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-10-05.
 - Marketing version on `main`: `1.0` (build 86, submitted for review). Branch
-  `claude/1.1-features` is marketing version `1.1`, build `99`, in both
+  `claude/1.1-features` is marketing version `1.1`, build `102`, in both
   `project.yml` and the checked-in Xcode project.
+- Build 102 defaults tracker progress mapping to automatic chapter/volume
+  detection from filenames and Kavita metadata, including mixed catalogs.
+  Users edit only exceptions or leave extras unlinked; new files are detected
+  by the saved rule. Existing manual values are preserved, with a one-action
+  option to fill remaining files automatically. Complete-live-snapshot and
+  remote-conflict gates remain intact. The final configured iPhone suite passed
+  346 tests with zero failures and two credential-gated skips; generic Release
+  simulator analysis was clean. In-memory exception flows passed on both
+  preserved simulators. The temporary fixture was removed, final-source signed
+  Debug builds launched at iPhone Home/iPad Add Server, and the signed archive
+  plus separate local App Store export passed distribution checks. App Store
+  Connect reported "Upload succeeded" at 14:50 EDT on 2026-10-05 and began
+  processing build 102. No live link, reader checkpoint, or tracker entry was
+  deliberately changed. See `Integration/AUTOMATIC_TRACKER_MAPPING_BUILD_102.md`.
 - Build 99 makes tracker progress-mapping Save visibly busy while its link and
   reconciliation work completes, prevents a second action during that wait,
   and closes the mapping sheet after a successful save. Errors keep the sheet

@@ -13,7 +13,7 @@ struct TrackerLinkView: View {
     @State private var searchState = TrackerSearchState()
     @State private var searchTask: Task<Void, Never>?
     @State private var selected: TrackerMedia?
-    @State private var mappingKind: TrackerLinkMappingKind = .chapter
+    @State private var mappingKind: TrackerLinkMappingKind = .automatic
     @State private var formula: TrackerLinkFormula = .bookNumber
     @State private var offset = 0
     @State private var customMappings: [String: TrackerManualItemProgress] = [:]
@@ -228,6 +228,7 @@ struct TrackerLinkView: View {
         case (.chapter, .completedItemCount): .chaptersFromCompletedItemCount(offset: offset)
         case (.volume, .bookNumber): .volumesFromBookNumber(offset: offset)
         case (.volume, .completedItemCount): .volumesFromCompletedItemCount(offset: offset)
+        case (.automatic, _): .automatic(overrides: customMappings)
         case (.custom, _): .manualPerItem(customMappings.filter { $0.value.hasKnownDimension })
         case (.disabled, _): .disabled
         }
@@ -236,14 +237,21 @@ struct TrackerLinkView: View {
     @ViewBuilder
     private func progressMappingSection(for media: TrackerMedia) -> some View {
         Section("Progress mapping") {
-            Picker("Each Kavita item is", selection: $mappingKind) {
+            Picker("Mapping", selection: $mappingKind) {
                 ForEach(TrackerLinkMappingKind.allCases) { kind in
                     Text(kind.title).tag(kind)
                 }
             }
-            .pickerStyle(.inline)
+            .pickerStyle(.menu)
 
-            if mappingKind == .chapter || mappingKind == .volume {
+            if mappingKind == .automatic {
+                NavigationLink("Review files and exceptions") {
+                    TrackerAutomaticMappingView(books: cachedBooks, media: media, overrides: $customMappings)
+                }
+                Text("Chapter and volume numbers are detected from file names and Kavita metadata. Only read files update the matching tracker progress. Change or exclude individual files when needed; new files are detected automatically.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else if mappingKind == .chapter || mappingKind == .volume {
                 Picker("Calculate from", selection: $formula) {
                     ForEach(TrackerLinkFormula.allCases) { value in
                         Text(value.title).tag(value)
@@ -254,7 +262,8 @@ struct TrackerLinkView: View {
                 NavigationLink("Edit item mappings") {
                     TrackerManualMappingView(books: cachedBooks, mappings: $customMappings)
                 }
-                Text("Set an explicit chapter value, volume value, or both for exceptional catalogs.")
+                Button("Fill remaining files automatically") { mappingKind = .automatic }
+                Text("Your saved manual values are preserved. Automatic mapping fills the remaining files and handles new files.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -293,12 +302,7 @@ struct TrackerLinkView: View {
         TrackerProgressCalculator.evaluate(
             rule: rule,
             books: cachedBooks.map {
-                TrackerBookProgress(
-                    bookID: $0.key.remoteID,
-                    numberSort: $0.numberSort,
-                    completed: $0.completed,
-                    trackerProgressUnit: $0.trackerProgressUnit
-                )
+                TrackerBookProgress(book: $0)
             },
             trackerChapterTotal: selected?.chapterCount,
             trackerVolumeTotal: selected?.volumeCount
@@ -330,12 +334,7 @@ struct TrackerLinkView: View {
         if let record = try? appState.modelContainer.mainContext.fetch(descriptor).first,
            let stored = try? JSONDecoder().decode(TrackerProgressRule.self, from: record.encodedRule) {
             apply(stored.resolvingLegacyIntent(using: cachedBooks.map {
-                TrackerBookProgress(
-                    bookID: $0.key.remoteID,
-                    numberSort: $0.numberSort,
-                    completed: $0.completed,
-                    trackerProgressUnit: $0.trackerProgressUnit
-                )
+                TrackerBookProgress(book: $0)
             }) ?? stored)
             if selected == nil {
                 selected = TrackerMedia(
@@ -349,8 +348,8 @@ struct TrackerLinkView: View {
             }
             return
         }
-        let units = Set(cachedBooks.map(\.trackerProgressUnit))
-        mappingKind = units == [.volume] ? .volume : units == [.chapter] ? .chapter : .custom
+        mappingKind = .automatic
+        customMappings = [:]
     }
 
     private func apply(_ rule: TrackerProgressRule) {
@@ -363,8 +362,10 @@ struct TrackerLinkView: View {
             mappingKind = .volume; formula = .bookNumber; offset = value
         case .volumesFromCompletedItemCount(let value):
             mappingKind = .volume; formula = .completedItemCount; offset = value
+        case .automatic(let overrides):
+            mappingKind = .automatic; customMappings = overrides
         case .manualPerItem(let values):
-            mappingKind = .custom; customMappings = values
+            mappingKind = values.isEmpty ? .automatic : .custom; customMappings = values
         case .disabled:
             mappingKind = .disabled
         case .legacyBookNumber(let value):
@@ -463,11 +464,12 @@ struct TrackerLinkView: View {
 }
 
 private enum TrackerLinkMappingKind: String, CaseIterable, Identifiable {
-    case volume, chapter, custom, disabled
+    case automatic, volume, chapter, custom, disabled
 
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .automatic: "Automatic from file numbers"
         case .volume: "Each item is a volume"
         case .chapter: "Each item is a chapter"
         case .custom: "Custom mapping"
@@ -488,7 +490,122 @@ private enum TrackerLinkFormula: String, CaseIterable, Identifiable {
     }
 }
 
+private struct TrackerAutomaticMappingView: View {
+    let books: [Book]
+    let media: TrackerMedia
+    @Binding var overrides: [String: TrackerManualItemProgress]
+
+    var body: some View {
+        Form {
+            Section {
+                Text("Standard files are already mapped. Open a file only to change its value or leave it unlinked.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(books) { book in
+                let resolution = TrackerAutomaticMapping.resolve(
+                    TrackerBookProgress(book: book), overrides: overrides,
+                    chapterTotal: media.chapterCount, volumeTotal: media.volumeCount
+                )
+                NavigationLink {
+                    TrackerMappingExceptionView(book: book, media: media, overrides: $overrides)
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(book.displayTitle)
+                        Text(resolution.description)
+                            .font(.subheadline)
+                            .foregroundStyle(resolution.mapping == nil ? Color.secondary : Color.accentColor)
+                        Text(overrides[book.key.remoteID] == nil ? "Automatic" : "Your choice")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        }
+        .themedScrollContent()
+        .navigationTitle("Files and Exceptions")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct TrackerMappingExceptionView: View {
+    @FocusState private var focusedField: String?
+    let book: Book
+    let media: TrackerMedia
+    @Binding var overrides: [String: TrackerManualItemProgress]
+
+    private enum Mode: String, CaseIterable, Identifiable {
+        case automatic, manual, excluded
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .automatic: "Automatic"
+            case .manual: "Choose tracker value"
+            case .excluded: "Do not link this file"
+            }
+        }
+    }
+
+    private var detected: TrackerAutomaticMapping.Resolution {
+        TrackerAutomaticMapping.resolve(TrackerBookProgress(book: book),
+            chapterTotal: media.chapterCount, volumeTotal: media.volumeCount)
+    }
+
+    private var mode: Binding<Mode> {
+        Binding(
+            get: {
+                guard let value = overrides[book.key.remoteID] else { return .automatic }
+                return value.hasKnownDimension ? .manual : .excluded
+            },
+            set: { value in
+                switch value {
+                case .automatic: overrides.removeValue(forKey: book.key.remoteID)
+                case .excluded: overrides[book.key.remoteID] = TrackerManualItemProgress()
+                case .manual:
+                    overrides[book.key.remoteID] = detected.mapping
+                        ?? TrackerManualItemProgress(chapterProgress: 1)
+                }
+            }
+        )
+    }
+
+    private var mapping: Binding<TrackerManualItemProgress> {
+        Binding(get: { overrides[book.key.remoteID] ?? TrackerManualItemProgress() },
+                set: { overrides[book.key.remoteID] = $0 })
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Text(book.displayTitle).font(.headline)
+                if let fileName = book.trackerFileName { Text(fileName).font(.caption).foregroundStyle(.secondary) }
+                Picker("File mapping", selection: mode) {
+                    ForEach(Mode.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.inline)
+                LabeledContent("Detected", value: detected.description)
+            }
+            if mode.wrappedValue == .manual {
+                TrackerManualMappingRow(book: book, mapping: mapping, focusedField: $focusedField)
+                Text("Use the progress number this file should represent on the tracker. Chapters and volumes are independent.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else if mode.wrappedValue == .excluded {
+                Text("This file will not affect tracker progress or prevent completion. It remains available to read in Kavita.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .themedScrollContent()
+        .navigationTitle("File Exception")
+        .navigationBarTitleDisplayMode(.inline)
+        .trackerMappingKeyboard(focusedField: $focusedField)
+    }
+}
+
 private struct TrackerManualMappingView: View {
+    @FocusState private var focusedField: String?
     let books: [Book]
     @Binding var mappings: [String: TrackerManualItemProgress]
 
@@ -504,7 +621,8 @@ private struct TrackerManualMappingView: View {
                 ForEach(books) { book in
                     TrackerManualMappingRow(
                         book: book,
-                        mapping: mappingBinding(for: book)
+                        mapping: mappingBinding(for: book),
+                        focusedField: $focusedField
                     )
                 }
             }
@@ -512,6 +630,7 @@ private struct TrackerManualMappingView: View {
         .themedScrollContent()
         .navigationTitle("Custom Mapping")
         .navigationBarTitleDisplayMode(.inline)
+        .trackerMappingKeyboard(focusedField: $focusedField)
     }
 
     private func mappingBinding(for book: Book) -> Binding<TrackerManualItemProgress> {
@@ -529,16 +648,23 @@ private struct TrackerManualMappingView: View {
 private struct TrackerManualMappingRow: View {
     let book: Book
     @Binding var mapping: TrackerManualItemProgress
+    @FocusState.Binding var focusedField: String?
 
     var body: some View {
         Section {
             Toggle("Chapter value", isOn: chapterEnabled)
             if mapping.chapterProgress != nil {
-                Stepper("Chapter: \(mapping.chapterProgress ?? 0)", value: chapterValue, in: 0...100_000)
+                TextField("Chapter", value: chapterValue, format: .number.grouping(.never))
+                    .keyboardType(.numberPad)
+                    .accessibilityLabel("Tracker chapter number")
+                    .focused($focusedField, equals: "\(book.key.remoteID):chapter")
             }
             Toggle("Volume value", isOn: volumeEnabled)
             if mapping.volumeProgress != nil {
-                Stepper("Volume: \(mapping.volumeProgress ?? 0)", value: volumeValue, in: 0...100_000)
+                TextField("Volume", value: volumeValue, format: .number.grouping(.never))
+                    .keyboardType(.numberPad)
+                    .accessibilityLabel("Tracker volume number")
+                    .focused($focusedField, equals: "\(book.key.remoteID):volume")
             }
         } header: {
             Text(book.displayTitle)
@@ -547,7 +673,7 @@ private struct TrackerManualMappingRow: View {
         }
     }
 
-    private var suggestedValue: Int { max(0, Int(book.numberSort.rounded(.down))) }
+    private var suggestedValue: Int { book.numberSort.isFinite && book.numberSort > 0 && book.numberSort <= 100_000 ? Int(book.numberSort.rounded(.down)) : 1 }
     private var chapterEnabled: Binding<Bool> {
         Binding(
             get: { mapping.chapterProgress != nil },
@@ -568,6 +694,20 @@ private struct TrackerManualMappingRow: View {
     }
 }
 
+
+private extension View {
+    func trackerMappingKeyboard(focusedField: FocusState<String?>.Binding) -> some View {
+        toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                if focusedField.wrappedValue != nil {
+                    Spacer()
+                    Button("Done") { focusedField.wrappedValue = nil }
+                        .accessibilityIdentifier("tracker.mappingKeyboardDone")
+                }
+            }
+        }
+    }
+}
 
 @MainActor @Observable
 final class TrackerSearchState {

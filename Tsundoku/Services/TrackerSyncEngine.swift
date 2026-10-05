@@ -895,7 +895,7 @@ final class TrackerSyncEngine {
                     series: series,
                     service: service,
                     media: match,
-                    rule: .chaptersFromBookNumber(offset: 0)
+                    rule: .automatic(overrides: [:])
                 )
                 if case .reviewRequired = outcome { uncertain.append(service) }
                 if case .ruleReviewRequired = outcome { uncertain.append(service) }
@@ -1015,59 +1015,18 @@ final class TrackerSyncEngine {
         ) else {
             throw TrackerClientError.validation("Only eligible Kavita Manga libraries are scanned automatically.")
         }
-        guard let snapshot = await authoritativeSnapshot(
+        guard await authoritativeSnapshot(
             serverID: series.key.serverID.description,
             seriesID: series.key.remoteID
-        ) else {
+        ) != nil else {
             return .deferred
-        }
-        let units = Set(snapshot.books.map(\.trackerProgressUnit))
-        guard units.count == 1, let unit = units.first else {
-            let message = "This catalog mixes chapters, volumes, or unknown item types. Choose a progress mapping before syncing."
-            try saveRuleReviewLink(series: series, service: service, media: media, message: message)
-            try? await saveKeychainLinks()
-            return .ruleReviewRequired(message)
         }
         return try await link(
             series: series,
             service: service,
             media: media,
-            rule: unit == .volume
-                ? .volumesFromBookNumber(offset: 0)
-                : .chaptersFromBookNumber(offset: 0)
+            rule: .automatic(overrides: [:])
         )
-    }
-
-    private func saveRuleReviewLink(
-        series: Series,
-        service: TrackerService,
-        media: TrackerMedia,
-        message: String
-    ) throws {
-        let context = container.mainContext
-        let id = "\(series.key.serverID):\(series.key.remoteID):\(service.rawValue)"
-        let descriptor = FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate { $0.id == id })
-        let record = try context.fetch(descriptor).first ?? TrackerLinkRecord(
-            serverID: series.key.serverID,
-            seriesID: series.key.remoteID,
-            service: service.rawValue,
-            mediaID: media.id,
-            mediaTitle: media.title,
-            mediaChapterCount: media.chapterCount,
-            mediaVolumeCount: media.volumeCount,
-            rule: .manualPerItem([:]),
-            state: .needsRuleReview
-        )
-        if record.modelContext == nil { context.insert(record) }
-        record.mediaID = media.id
-        record.mediaTitle = media.title
-        record.mediaChapterCount = media.chapterCount
-        record.mediaVolumeCount = media.volumeCount
-        record.encodedRule = try JSONEncoder().encode(TrackerProgressRule.manualPerItem([:]))
-        record.lastAcknowledgedFingerprint = nil
-        record.reconciliationPayload = Data()
-        markRuleReview(record, message: message)
-        try context.save()
     }
 
     func reconcileKeychainLinks() async {

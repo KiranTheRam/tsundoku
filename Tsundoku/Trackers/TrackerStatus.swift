@@ -183,6 +183,8 @@ enum TrackerProgressRuleDescription {
             offsetDescription("Volumes from item numbers", offset: offset)
         case .volumesFromCompletedItemCount(let offset):
             offsetDescription("Volumes from completed items", offset: offset)
+        case .automatic:
+            "Automatic chapter/volume mapping"
         case .manualPerItem:
             "Custom chapter/volume mapping"
         case .disabled:

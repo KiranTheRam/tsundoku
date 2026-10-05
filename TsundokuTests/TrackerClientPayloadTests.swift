@@ -818,6 +818,36 @@ final class TrackerSyncSafetyTests: XCTestCase {
         XCTAssertTrue(try setup.container.mainContext.fetch(FetchDescriptor<TrackerMutationRecord>()).isEmpty)
     }
 
+    func testAutomaticMixedCatalogPublishesIndependentDimensionsAfterReconciliation() async throws {
+        let client = StubTrackerClient()
+        let setup = try makeEngine(clientFactory: { _, _, _ in client })
+        let fixture = makeSeries(completed: [true, true, false], units: [.volume, .chapter, .chapter])
+        await setup.engine.syncLinkedProgress(for: fixture.series, liveBooks: fixture.books)
+        let outcome = try await setup.engine.link(series: fixture.series, service: .aniList,
+            media: TrackerMedia(id: 42, title: "Fixture", alternateTitle: nil, total: 3),
+            rule: .automatic(overrides: [:]))
+        XCTAssertEqual(outcome, .linked)
+        let updates = await client.updates()
+        XCTAssertEqual(updates.last?.volumeProgress, 1)
+        XCTAssertEqual(updates.last?.chapterProgress, 2)
+        XCTAssertEqual(updates.last?.status, .current)
+        XCTAssertTrue(try setup.container.mainContext.fetch(FetchDescriptor<TrackerMutationRecord>()).isEmpty)
+    }
+
+    func testAutomaticRulePreservesTrackerAheadNoWriteGate() async throws {
+        let client = StubTrackerClient(remoteEntry: .entry(TrackerRemoteEntry(
+            mediaID: 42, chapterProgress: 20, volumeProgress: 3, status: .current, updatedAt: nil)))
+        let setup = try makeEngine(clientFactory: { _, _, _ in client })
+        let fixture = makeSeries(completed: [true, false], units: [.volume, .chapter])
+        await setup.engine.syncLinkedProgress(for: fixture.series, liveBooks: fixture.books)
+        let outcome = try await setup.engine.link(series: fixture.series, service: .aniList,
+            media: TrackerMedia(id: 42, title: "Fixture", alternateTitle: nil, total: 20),
+            rule: .automatic(overrides: [:]))
+        guard case .reviewRequired = outcome else { return XCTFail("Expected progress review") }
+        let count = await client.updateCount()
+        XCTAssertEqual(count, 0)
+    }
+
     private struct Setup {
         let engine: TrackerSyncEngine
         let container: ModelContainer
