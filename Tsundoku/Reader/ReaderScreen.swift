@@ -488,15 +488,18 @@ struct ReaderScreen: View {
     }
 
     private func installPages(_ loadedPages: [BookPage], book loadedBook: Book, remote: RemoteProgress?) {
-        let history = localHistory(for: loadedBook.key)
-        let local = progress.localResumeLocation(book: loadedBook, history: history)
-        let source = remote ?? imageProgress(for: loadedBook)
+        let resolvedBook = loadedBook.key == book.key && book.trackerProgressUnit == .volume
+            && loadedBook.trackerProgressUnit != .volume
+            ? loadedBook.withCatalogLabel(from: book) : loadedBook
+        let history = localHistory(for: resolvedBook.key)
+        let local = progress.localResumeLocation(book: resolvedBook, history: history)
+        let source = remote ?? imageProgress(for: resolvedBook)
         let sourceOrigin: ReaderProgressChoiceOrigin = if remote != nil {
             .provider(matchingClient?.providerName ?? "Content server")
         } else {
             .downloadedCopy
         }
-        book = loadedBook
+        book = resolvedBook
         pages = loadedPages
         rebuildDisplayUnits()
         if let conflict = ReaderProgressConflictPolicy.conflict(
@@ -519,7 +522,7 @@ struct ReaderScreen: View {
             pageCount: loadedPages.count
         )
         if let remote {
-            let location = progress.resumeLocation(book: loadedBook, remote: remote, history: history)
+            let location = progress.resumeLocation(book: resolvedBook, remote: remote, history: history)
             currentPage = location.zeroBasedPage(pageCount: loadedPages.count)
         }
         lastStatisticsPosition = currentPage + 1

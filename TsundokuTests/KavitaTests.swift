@@ -111,6 +111,39 @@ final class KavitaTests: XCTestCase {
         XCTAssertEqual(sort["isAscending"] as? Bool, false)
     }
 
+    func testHomeSeriesBatchUsesOneCatalogRequestAndPreservesRequestedOrder() async throws {
+        KavitaMockURLProtocol.handler = { request in
+            switch request.url?.path {
+            case "/api/Series/series-by-ids":
+                return KavitaMockURLProtocol.response(
+                    request,
+                    body: #"[{"id":7,"name":"Second","pages":200,"pagesRead":0,"libraryId":2},{"id":19,"name":"First","pages":400,"pagesRead":120,"libraryId":2}]"#
+                )
+            case "/api/Library/libraries":
+                return KavitaMockURLProtocol.response(request, body: #"[{"id":2,"name":"Books","type":2}]"#)
+            default:
+                return KavitaMockURLProtocol.response(request, status: 404, body: "{}")
+            }
+        }
+        let backend = makeClient()
+        let client = ServerClient(kavita: backend, profile: await backend.profile)
+
+        let values = await client.series(ids: ["19", "7"])
+
+        XCTAssertEqual(values.map(\.key.remoteID), ["19", "7"])
+        XCTAssertEqual(values.first?.booksInProgressCount, 1)
+        XCTAssertEqual(
+            KavitaMockURLProtocol.requests.filter { $0.url?.path == "/api/Series/series-by-ids" }.count,
+            1
+        )
+        XCTAssertFalse(KavitaMockURLProtocol.requests.contains { request in
+            request.url?.path == "/api/Series/metadata" || request.url?.path == "/api/Series/series-detail"
+        })
+        let body = try XCTUnwrap(KavitaMockURLProtocol.requestBodies["/api/Series/series-by-ids"])
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(object["seriesIds"] as? [Int], [19, 7])
+    }
+
     func testKavitaLibraryTypeControlsTrackerEligibility() throws {
         let manga = try JSONDecoder.kavita.decode(
             KavitaLibraryDTO.self,
@@ -431,6 +464,85 @@ final class KavitaTests: XCTestCase {
         XCTAssertEqual(books.map(\.displayTitle), ["Volume 1", "Volume 2"])
         XCTAssertEqual(books.map(\.number), ["1", "2"])
         XCTAssertEqual(books.map(\.numberSort), [1, 2])
+    }
+
+    func testDuplicateKavitaArchiveRowsShowOneVolumeAndKeepExistingProgress() throws {
+        func chapter(id: Int, range: String, volume: Int, path: String, pagesRead: Int = 0) -> String {
+            let number = range == "-100000" ? -100000 : 7
+            return """
+            {"id":\(id),"range":"\(range)","minNumber":\(number),"sortOrder":\(number),
+             "pages":180,"isSpecial":false,"title":"Chapter \(range)","pagesRead":\(pagesRead),
+             "volumeId":\(volume),"format":1,"files":[{"id":\(id),"pages":180,
+             "bytes":1000,"format":1,"filePath":"\(path)"}]}
+            """
+        }
+        let volumeOne = chapter(id: 10, range: "-100000", volume: 1, path: "/manga/Volume 01.cbz")
+        let duplicateOne = chapter(id: 11, range: "7", volume: 1, path: "/manga/Volume 01.cbz", pagesRead: 45)
+        let distinctChapter = chapter(id: 12, range: "8", volume: 1, path: "/manga/Chapter 08.cbz")
+        let volumeTwo = chapter(id: 20, range: "-100000", volume: 2, path: "/manga/Volume 02.cbz")
+        let duplicateTwo = chapter(id: 21, range: "7", volume: 2, path: "/manga/Volume 02.cbz")
+        let detail = try JSONDecoder.kavita.decode(KavitaSeriesDetailDTO.self, from: Data("""
+        {"volumes":[
+          {"id":1,"seriesId":9,"name":"Volume 1","number":1,"chapters":[\(volumeOne),\(duplicateOne),\(distinctChapter)]},
+          {"id":2,"seriesId":9,"name":"Volume 2","number":2,"chapters":[\(volumeTwo),\(duplicateTwo)]}
+        ],"chapters":[\(duplicateOne),\(duplicateTwo)],"unreadCount":5,"totalCount":5}
+        """.utf8))
+        let serverID = ServerID()
+        let books = detail.allChapterEntries.map { entry in
+            entry.chapter.domain(
+                serverID: serverID,
+                seriesID: 9,
+                libraryID: 3,
+                parentVolumeTitle: entry.volumeTitle,
+                parentVolumeNumber: entry.volumeNumber,
+                displaysAsVolume: entry.displaysAsVolume
+            )
+        }
+        XCTAssertEqual(books.count, 3)
+        XCTAssertEqual(books.map(\.key.remoteID), ["11", "20", "12"])
+        XCTAssertEqual(books.first?.displayTitle, "Volume 1")
+        XCTAssertEqual(books.first?.number, "1")
+        XCTAssertEqual(books.first?.trackerProgressUnit, .volume)
+        XCTAssertEqual(books.first?.readPage, 46)
+        XCTAssertEqual(books.filter { $0.displayTitle == "Volume 2" }.count, 1)
+        XCTAssertTrue(books.contains { $0.key.remoteID == "12" })
+
+        let series = try JSONDecoder.kavita.decode(KavitaSeriesDTO.self, from: Data(
+            #"{"id":9,"name":"Example","pages":900,"pagesRead":45,"libraryId":3}"#.utf8
+        )).domain(serverID: serverID, libraryType: KavitaLibraryType.manga.rawValue, detail: detail)
+        XCTAssertEqual(series.booksCount, 3)
+        XCTAssertEqual(series.booksInProgressCount, 1)
+    }
+
+    func testReaderNavigationSkipsDuplicateArchiveChapter() async throws {
+        let first = #"{"id":10,"range":"-100000","minNumber":-100000,"sortOrder":-100000,"pages":180,"isSpecial":false,"pagesRead":0,"volumeId":1,"format":1,"files":[{"id":10,"pages":180,"bytes":1000,"format":1,"filePath":"/manga/Volume 01.cbz"}]}"#
+        let duplicate = #"{"id":11,"range":"7","minNumber":7,"sortOrder":7,"pages":180,"isSpecial":false,"pagesRead":0,"volumeId":1,"format":1,"files":[{"id":11,"pages":180,"bytes":1000,"format":1,"filePath":"/manga/Volume 01.cbz"}]}"#
+        let second = #"{"id":20,"range":"-100000","minNumber":-100000,"sortOrder":-100000,"pages":180,"isSpecial":false,"pagesRead":0,"volumeId":2,"format":1,"files":[{"id":20,"pages":180,"bytes":1000,"format":1,"filePath":"/manga/Volume 02.cbz"}]}"#
+        let detail = """
+        {"volumes":[
+          {"id":1,"seriesId":9,"name":"Volume 1","number":1,"chapters":[\(first),\(duplicate)]},
+          {"id":2,"seriesId":9,"name":"Volume 2","number":2,"chapters":[\(second)]}
+        ],"chapters":[\(duplicate)],"unreadCount":3,"totalCount":3}
+        """
+        KavitaMockURLProtocol.handler = { request in
+            switch request.url?.path {
+            case "/api/Series/9":
+                return KavitaMockURLProtocol.response(request, body: #"{"id":9,"name":"Example","pages":360,"pagesRead":0,"libraryId":3}"#)
+            case "/api/Series/series-detail":
+                return KavitaMockURLProtocol.response(request, body: detail)
+            case "/api/Library/libraries":
+                return KavitaMockURLProtocol.response(request, body: #"[{"id":3,"name":"Manga","type":0}]"#)
+            default:
+                return KavitaMockURLProtocol.response(request, status: 404, body: "{}")
+            }
+        }
+        let client = makeClient()
+        let books = try await client.books(seriesID: "9").content
+        XCTAssertEqual(books.map(\.displayTitle), ["Volume 1", "Volume 2"])
+        let next = try await client.adjacentBook(from: try XCTUnwrap(books.first), next: true)
+        XCTAssertEqual(next.key.remoteID, "20")
+        XCTAssertEqual(next.displayTitle, "Volume 2")
+        XCTAssertFalse(KavitaMockURLProtocol.requests.contains { $0.url?.path == "/api/Reader/next-chapter" })
     }
 
     func testVolumeArchiveFallbackNeverExposesKavitaSentinel() {

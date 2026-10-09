@@ -1,0 +1,152 @@
+# Tracker implementation progress
+
+Updated: 2026-10-05
+Branch: `claude/1.1-features`
+Implementation baseline: `b3564e5`
+Current version/build: 1.1 (102)
+
+## Mapping UX follow-up — build 102
+
+New series links now default to automatic chapter/volume file-number detection,
+including mixed catalogs. Users edit only exceptions or explicitly exclude a
+file. Schema-three automatic rules persist sparse overrides and exclusions;
+existing custom values and schema-two rule encodings are preserved. New files
+are evaluated automatically from every complete live snapshot. The final suite
+passed 346 tests with zero failures and two credential-gated skips, Release
+analysis was clean, and in-memory exception flows passed on iPhone and iPad.
+App Store Connect accepted build 102 at 14:50 EDT on 2026-10-05 and began
+processing it. Workstream 06 remains approval-gated and was not enabled. See
+`Integration/AUTOMATIC_TRACKER_MAPPING_BUILD_102.md`.
+
+## Continue here
+
+Workstreams 01–05 are implemented. Workstream 06 now has a credential-gated,
+test-target-only live harness and has passed its deterministic preconditions,
+but no live run has been authorized. Read root `AGENTS.md`, then continue
+`06-live-end-to-end-validation.md` only after Ram explicitly approves the
+sacrificial AniList media ID, MyAnimeList media ID, corresponding Kavita
+series/book IDs, and target changes. The six numbered briefs remain the
+requirements; this note prevents the next agent from rebuilding completed
+foundations.
+
+## Completed
+
+### 01 — Sync safety
+
+- Writes require a complete live provider snapshot; cached/partial catalogs
+  cannot publish.
+- Initial links read the remote entry. Tracker-ahead or status-conflict cases
+  require review and write nothing automatically.
+- Typed acknowledgements, stable fingerprints, per-link coalescing, ordered
+  in-flight writes, retry classification, and live reconstruction of legacy
+  mutations are implemented.
+
+### 02 — OAuth
+
+- AniList implicit OAuth and MAL PKCE support verified identity, expiry/account
+  persistence, cancellation-safe callbacks, and single-flight MAL refresh.
+- Settings has Connect/Connecting/Connected/Reconnect/Unavailable states,
+  advanced client-ID overrides, and link-preserving disconnect.
+- Release preflight blocks missing public client IDs without printing values.
+
+### 03 — Automatic matching
+
+- An incremental actor scans only active Kavita Manga libraries, checkpoints
+  per service, limits concurrency, resumes, and handles rate limits/retries.
+- Deterministic title/metadata scoring auto-links only unambiguous identities.
+  Ambiguity, failure, mapping review, and progress conflicts stay in a quiet
+  Settings queue with manual search, reversible ignore, and explicit choices.
+- Every accepted identity still passes workstream 01 reconciliation.
+
+### 04 — Chapter/volume mapping
+
+- Chapter and volume progress are independently optional through calculation,
+  persistence, requests, acknowledgements, and reconciliation. Unknown fields
+  are omitted, never sent as zero or copied from the other dimension.
+- Version-two rules explicitly support chapter/volume by item number or
+  completed count, per-item custom values, and disabled progress.
+- Legacy rules migrate only from a complete homogeneous snapshot. Mixed/empty
+  catalogs retain identity, enter mapping review, clear unsafe queued work, and
+  send nothing.
+- Completion, totals, gaps/specials, partial volumes, unread zeroes, mapping
+  changes, and disabled links are conservative. UI previews name the dimension
+  that remains unchanged.
+
+### 05 — Status and recovery UX
+
+- Per-service connection state is health-verified and distinguishes signed out,
+  checking, connected identity/time, reconnect required, temporary outage, rate
+  limit, and unavailable configuration. Foreground and pre-flush checks are
+  throttled; outages preserve the last identity, links, and queued work.
+- Settings account cards expose account state and linked/pending/review counts.
+  Sync activity uses series titles, safe fallback, direct retry/reconnect/review
+  routes, redacted diagnostics, and precise confirmation-gated discard.
+- Series detail has accessible link-state badges plus direct Link/Manage and
+  per-service recovery. Per-service unlink removes only that local relationship
+  and queue, preserves the other tracker/account/content progress, and sends no
+  remote mutation.
+- Explicit tracker actions use toasts; background success remains silent.
+  Accessibility sizes switch account details, counts, and actions to a readable
+  vertical layout.
+
+## Baseline and live state
+
+- Full suite: 314 passed, 0 failed, 1 credential-gated skip. Focused tracker
+  suite: 81 passed. Workstream-04 concurrency stress remains 20/20. Release
+  analysis: clean.
+- Final local Debug 1.1 (90) launched on both configured simulators. No
+  tracker-specific archive, export, or TestFlight upload was made.
+- iPhone `01462DD3-FC6E-442E-A27D-4FDC23075B13` retains verified AniList/MAL
+  test sessions. Do not erase/reset it, change the bundle ID, or disconnect the
+  accounts unless the test requires reauthorization.
+- iPad: `56AFE8F8-7D33-4A2C-B600-EEF0CA2E75C7`. Use external Derived Data at
+  `/Volumes/Samsung 2TB/AI/XcodeDerivedData/Tsundoku`.
+- `Config/Personal.xcconfig` is ignored. Never print or commit its values,
+  tokens, cookies, callbacks, or Keychain contents.
+- Workstreams 01–03 had live OAuth/matching coverage and one explicit AniList
+  update. Workstream 04 used live Kavita previews plus stubbed tracker clients;
+  real chapter/volume readback remains for 06. No Kavita checkpoint changed.
+- Workstream 05 used local deterministic state fixtures plus the retained live
+  account identities without sending a tracker mutation. Both simulators were
+  restored to Large text and normal production-source launch routes afterward.
+- Workstream 06 requires Ram-approved sacrificial tracker entries. Capture full
+  baselines, register cleanup before mutation, restore every service, and verify
+  restoration by readback.
+
+## Workstream 06 harness status
+
+- `TrackerLiveValidationTests` is skipped by default and requires separate read
+  and mutation flags, the exact approval marker, approved tracker/Kavita IDs,
+  retained simulator credentials, and an empty pending tracker queue.
+- It captures full tracker list metadata plus the selected Kavita checkpoint to
+  an atomic simulator-local baseline, logs only redacted hashes/plans, registers
+  independent cleanup before mutation, verifies omitted progress dimensions,
+  restores missing/existing entries correctly, and writes a restoration receipt
+  only after field-level readback succeeds.
+- The focused tracker suite passed twice with 84 tests, zero failures, and one
+  expected live-harness skip. The complete configured-iPad suite passed 317
+  tests with zero failures and two credential-gated skips. Fresh Release
+  simulator analysis was clean under Xcode 27.0 (`27A266a`). A signed
+  final-source Debug build
+  launched on both preserved simulators; the iPhone retained both verified
+  accounts with zero pending updates and was returned to Home, while the iPad
+  remained at Add Server.
+- No live tracker read, tracker mutation, Kavita checkpoint, OAuth session,
+  tracker link, matching decision, or queue changed. See
+  `Integration/TRACKER_WORKSTREAM_06_LIVE_VALIDATION.md`.
+
+## Workstream 06 guardrails
+
+Use only Ram-approved sacrificial AniList and MyAnimeList entries. Capture and
+persist full pre-test remote/local baselines before the first mutation, register
+cleanup before each write, read back every acknowledged change, and restore both
+services even after partial failure. Re-read all safety and mapping reports;
+never weaken complete-live-snapshot, conflict, acknowledgement, or retry gates.
+Keep provider checkpoints independent and verify that offline/reconnect/rate-
+limited tracker states never block Kavita/Komga reading progress.
+
+Core files: `TrackerSyncEngine.swift`, `TrackerClients.swift`,
+`TrackerLibraryScanner.swift`, `ReaderTypes.swift`, `PersistentModels.swift`,
+`TrackerSettingsView.swift`, `TrackerLinkView.swift`, `TrackerMatchReviewView.swift`,
+and `SeriesDetailView.swift`. Detailed evidence is in the tracker reports under
+`Integration/`, ending with `TRACKER_STATUS_AND_RECOVERY_UX.md`.

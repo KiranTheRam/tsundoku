@@ -243,6 +243,21 @@ actor KavitaClient {
         return value.domain(serverID: profile.id, libraryType: libraryTypes[value.libraryId], metadata: metadata, detail: detail)
     }
 
+    /// Home rails only need catalog-level series state. Kavita can return all
+    /// requested series in one response, avoiding three detail requests for
+    /// every pinned or recently read series.
+    func series(ids: [String]) async throws -> [Series] {
+        let requestedIDs = ids.compactMap(Int.init)
+        guard !requestedIDs.isEmpty else { return [] }
+        let values = try await seriesByIDs(requestedIDs)
+        try await ensureLibraryTypes()
+        let valuesByID = Dictionary(values.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return requestedIDs.compactMap { id in
+            guard let value = valuesByID[id] else { return nil }
+            return value.domain(serverID: profile.id, libraryType: libraryTypes[value.libraryId])
+        }
+    }
+
     func books(seriesID: String, page: Int = 0, pageSize: Int = 200) async throws -> PageResult<Book> {
         async let seriesTask = request(path: "api/Series/\(seriesID)")
         async let detailTask = request(path: "api/Series/series-detail", queryItems: [.init(name: "seriesId", value: seriesID)])
@@ -283,7 +298,8 @@ actor KavitaClient {
                 libraryID: series.libraryId,
                 libraryType: libraryTypes[series.libraryId],
                 parentVolumeTitle: entry.volumeTitle,
-                parentVolumeNumber: entry.volumeNumber
+                parentVolumeNumber: entry.volumeNumber,
+                displaysAsVolume: entry.displaysAsVolume
             )
         }
     }
@@ -346,6 +362,19 @@ actor KavitaClient {
 
     func adjacentBook(from book: Book, next: Bool) async throws -> Book {
         let context = book.remoteContext
+        if case .series = context.sequence {
+            // The reader must follow the same deduplicated catalog as the
+            // series screen. Kavita's adjacent-chapter endpoint can otherwise
+            // step into a second row for the same physical volume archive.
+            let catalog = try await books(seriesID: context.seriesID, pageSize: Int.max).content
+            if let index = catalog.firstIndex(where: { $0.key.remoteID == context.chapterID }) {
+                let neighbor = next ? index + 1 : index - 1
+                guard catalog.indices.contains(neighbor) else {
+                    throw KavitaClientError.server(status: 404, message: "No adjacent chapter")
+                }
+                return catalog[neighbor].withSequence(context.sequence)
+            }
+        }
         let path: String
         let query: [URLQueryItem]
         switch context.sequence {

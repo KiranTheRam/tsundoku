@@ -8,6 +8,32 @@ struct EPUBPreparedDocument: Sendable {
     let resources: [String: String]
 }
 
+enum EPUBBundledFont {
+    private static let faces: [(name: String, weight: Int, style: String)] = [
+        ("Libron-Regular", 400, "normal"),
+        ("Libron-Italic", 400, "italic"),
+        ("Libron-Bold", 700, "normal"),
+        ("Libron-BoldItalic", 700, "italic")
+    ]
+
+    static var cssRules: String {
+        faces.map { face in
+            "@font-face{font-family:\"Tsundoku Libron\";src:url(\"tsundoku-font://bundle/\(face.name).woff2\") format(\"woff2\");font-weight:\(face.weight);font-style:\(face.style)}"
+        }.joined()
+    }
+
+    static func fileURL(for resourceURL: URL, bundle: Bundle = .main) -> URL? {
+        guard resourceURL.scheme == "tsundoku-font",
+              resourceURL.host == "bundle",
+              resourceURL.query == nil,
+              resourceURL.fragment == nil,
+              let face = faces.first(where: { resourceURL.path == "/\($0.name).woff2" }) else {
+            return nil
+        }
+        return bundle.url(forResource: face.name, withExtension: "woff2")
+    }
+}
+
 enum EPUBDocumentBuilder {
     static func prepare(
         fragment: String,
@@ -186,6 +212,7 @@ enum EPUBDocumentBuilder {
         }
         let fontRule = preferences.fontFamily == .publisher ? "" :
             "html body .book-content,html body .book-content *{font-family:\(preferences.fontFamily.cssFamily)!important}"
+        let bundledFontRules = preferences.fontFamily == .libron ? EPUBBundledFont.cssRules : ""
         let typographyRule = "html body .book-content{font-size:\(preferences.fontSize)px!important}html body .book-content p,html body .book-content li,html body .book-content blockquote{font-size:\(preferences.fontSize)px!important;line-height:\(preferences.lineHeight)!important}html body .book-content,html body .book-content *{letter-spacing:\(preferences.characterSpacing)em!important;word-spacing:\(preferences.wordSpacing)em!important}"
         let pagination = preferences.mode == .paged
             ? "html{height:100%!important;width:100%!important;overflow-x:auto!important;overflow-y:hidden!important}body{height:100%!important;width:100vw!important;margin:0!important;padding:0!important;overflow:visible!important}.book-content{height:100vh!important;width:100vw!important;margin:0!important;padding:0 \(preferences.horizontalMargin)px!important;column-width:calc(100vw - \(preferences.horizontalMargin * 2)px)!important;column-gap:\(preferences.horizontalMargin * 2)px!important;column-fill:auto!important;overflow:visible!important}html::-webkit-scrollbar{display:none}"
@@ -194,8 +221,9 @@ enum EPUBDocumentBuilder {
         <!doctype html>
         <html><head>
         <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob: tsundoku-resource:; font-src data: tsundoku-resource:; style-src 'unsafe-inline' tsundoku-resource:; media-src tsundoku-resource:; connect-src 'none'; frame-src 'none'">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob: tsundoku-resource:; font-src data: tsundoku-resource: tsundoku-font:; style-src 'unsafe-inline' tsundoku-resource:; media-src tsundoku-resource:; connect-src 'none'; frame-src 'none'">
         <style>
+        \(bundledFontRules)
         *{box-sizing:border-box} html,body{margin:0;padding:0;background:\(colors.background)!important;color:\(colors.foreground)!important}
         body{font-family:\(preferences.fontFamily.cssFamily);font-size:\(preferences.fontSize)px;line-height:\(preferences.lineHeight);padding:0 \(preferences.horizontalMargin)px;letter-spacing:\(preferences.characterSpacing)em;word-spacing:\(preferences.wordSpacing)em;-webkit-text-size-adjust:none}
         a{color:\(colors.link)} img,svg,video{max-width:100%;height:auto} table{max-width:100%}

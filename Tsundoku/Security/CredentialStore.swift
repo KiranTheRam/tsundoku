@@ -13,8 +13,10 @@ actor CredentialStore {
         case komgaAPIKey
         case kavitaAuthKey
         case aniListToken
+        case aniListAccount
         case myAnimeListToken
         case myAnimeListRefreshToken
+        case myAnimeListAccount
         case serverSetup
         case trackerSetup
         case homeState
@@ -78,5 +80,117 @@ actor CredentialStore {
         ]
         let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw CredentialStoreError.keychain(status) }
+    }
+}
+
+/// The deliberately small Keychain surface available to tracker code. Keeping
+/// this separate from `CredentialStore.Kind` makes it impossible for tracker
+/// tests and collaborators to reach server credentials or unrelated mirrors.
+enum TrackerCredentialKind: String, CaseIterable, Sendable {
+    case aniListToken
+    case aniListAccount
+    case myAnimeListToken
+    case myAnimeListRefreshToken
+    case myAnimeListAccount
+    case trackerSetup
+    case trackerLinks
+    case trackerPromptState
+}
+
+protocol TrackerCredentialStoring: Sendable {
+    func trackerValue(kind: TrackerCredentialKind, account: String) async throws -> String?
+    func saveTrackerValue(
+        _ value: String,
+        kind: TrackerCredentialKind,
+        account: String,
+        synchronizable: Bool
+    ) async throws
+    func deleteTrackerValue(kind: TrackerCredentialKind, account: String) async throws
+}
+
+extension TrackerCredentialStoring {
+    func saveTrackerValue(
+        _ value: String,
+        kind: TrackerCredentialKind,
+        account: String
+    ) async throws {
+        try await saveTrackerValue(value, kind: kind, account: account, synchronizable: true)
+    }
+}
+
+extension CredentialStore: TrackerCredentialStoring {
+    func trackerValue(kind: TrackerCredentialKind, account: String) async throws -> String? {
+        try value(kind: credentialKind(for: kind), account: account)
+    }
+
+    func saveTrackerValue(
+        _ value: String,
+        kind: TrackerCredentialKind,
+        account: String,
+        synchronizable: Bool
+    ) async throws {
+        try save(value, kind: credentialKind(for: kind), account: account, synchronizable: synchronizable)
+    }
+
+    func deleteTrackerValue(kind: TrackerCredentialKind, account: String) async throws {
+        try delete(kind: credentialKind(for: kind), account: account)
+    }
+
+    private func credentialKind(for kind: TrackerCredentialKind) -> Kind {
+        switch kind {
+        case .aniListToken: .aniListToken
+        case .aniListAccount: .aniListAccount
+        case .myAnimeListToken: .myAnimeListToken
+        case .myAnimeListRefreshToken: .myAnimeListRefreshToken
+        case .myAnimeListAccount: .myAnimeListAccount
+        case .trackerSetup: .trackerSetup
+        case .trackerLinks: .trackerLinks
+        case .trackerPromptState: .trackerPromptState
+        }
+    }
+}
+
+/// Deterministic credential storage for unit tests and previews. It never
+/// delegates to Keychain, including when a requested value is absent.
+actor InMemoryTrackerCredentialStore: TrackerCredentialStoring {
+    enum Operation: Equatable, Sendable {
+        case read(TrackerCredentialKind, String)
+        case save(TrackerCredentialKind, String, Bool)
+        case delete(TrackerCredentialKind, String)
+    }
+
+    private var values: [String: String]
+    private(set) var operations: [Operation] = []
+
+    init(values: [TrackerCredentialKind: String] = [:], account: String = "default") {
+        self.values = Dictionary(uniqueKeysWithValues: values.map { (Self.key($0.key, account), $0.value) })
+    }
+
+    func trackerValue(kind: TrackerCredentialKind, account: String) -> String? {
+        operations.append(.read(kind, account))
+        return values[Self.key(kind, account)]
+    }
+
+    func saveTrackerValue(
+        _ value: String,
+        kind: TrackerCredentialKind,
+        account: String,
+        synchronizable: Bool
+    ) {
+        operations.append(.save(kind, account, synchronizable))
+        values[Self.key(kind, account)] = value
+    }
+
+    func deleteTrackerValue(kind: TrackerCredentialKind, account: String) {
+        operations.append(.delete(kind, account))
+        values[Self.key(kind, account)] = nil
+    }
+
+    func storedValue(kind: TrackerCredentialKind, account: String = "default") -> String? {
+        values[Self.key(kind, account)]
+    }
+
+    private static func key(_ kind: TrackerCredentialKind, _ account: String) -> String {
+        "\(kind.rawValue):\(account)"
     }
 }

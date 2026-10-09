@@ -111,11 +111,11 @@ struct SettingsView: View {
             Section("Synchronization") {
                 LabeledContent("\(appState.activeProfile?.kind.title ?? "Server") progress", value: "Source of truth")
                 LabeledContent("Setup") {
-                    Label(setupSyncTitle, systemImage: setupSyncSymbol)
+                    Text(setupSyncTitle)
                         .foregroundStyle(appState.setupSyncStatus == .ready ? .green : .secondary)
                 }
                 LabeledContent("iCloud metadata") {
-                    Label(cloudStatusTitle, systemImage: cloudStatusSymbol)
+                    Text(cloudStatusTitle)
                         .foregroundStyle(cloudStatusColor)
                 }
                 NavigationLink { SyncProblemsView() } label: {
@@ -273,23 +273,6 @@ struct SettingsView: View {
         case .waitingForCredentials: "Waiting for Keychain…"
         case .ready: "Up to date"
         case .noSetupFound: "No setup found"
-        }
-    }
-
-    private var setupSyncSymbol: String {
-        switch appState.setupSyncStatus {
-        case .checking: "arrow.triangle.2.circlepath.icloud"
-        case .waitingForCredentials: "key.icloud"
-        case .ready: "checkmark.icloud.fill"
-        case .noSetupFound: "icloud"
-        }
-    }
-
-    private var cloudStatusSymbol: String {
-        switch appState.cloudSyncStatus {
-        case .checking: "arrow.triangle.2.circlepath.icloud"
-        case .available: "checkmark.icloud.fill"
-        case .noAccount, .restricted, .temporarilyUnavailable, .failed: "exclamationmark.icloud"
         }
     }
 

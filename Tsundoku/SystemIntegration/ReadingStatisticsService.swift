@@ -146,7 +146,10 @@ extension AppState {
     func cacheSeriesForSystemIntegration(_ values: [Series]) {
         guard !values.isEmpty else { return }
         let context = modelContainer.mainContext
-        let records = (try? context.fetch(FetchDescriptor<CachedSeriesRecord>())) ?? []
+        let ids = values.map(\.id)
+        let records = (try? context.fetch(FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate {
+            ids.contains($0.id)
+        }))) ?? []
         var recordsByID = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var changedSystemSeries = false
         let cachedAt = Date.now
@@ -176,6 +179,15 @@ extension AppState {
         if changedSystemSeries {
             hasLoadedSystemSeriesSummaries = false
             scheduleSystemIntegrationSnapshot(reindexSeries: true)
+        }
+        if let activeProfile,
+           activeProfile.kind == .kavita,
+           values.contains(where: {
+               $0.key.serverID == activeProfile.id && $0.libraryContentType == .manga
+           }) {
+            // The scanner persists per-series revisions, so catalog refreshes
+            // wake only new, changed, retryable, or explicitly rescanned work.
+            Task { [weak self] in await self?.scanTrackerLibrary() }
         }
     }
 

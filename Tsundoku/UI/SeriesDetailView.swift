@@ -10,7 +10,7 @@ struct SeriesDetailView: View {
     @State private var series: Series
     @State private var books: [Book] = []
     @AppStorage("series.booksDescending") private var booksDescending = false
-    @State private var showsTrackerLink = false
+    @State private var trackerLinkDestination: TrackerLinkDestination?
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var loadErrorMessage: String?
@@ -63,6 +63,9 @@ struct SeriesDetailView: View {
                         Text("\(series.booksReadCount) of \(series.booksCount) books read")
                             .foregroundStyle(.secondary)
                         ThemedLinearProgress(value: series.progress)
+                        if series.libraryContentType != .other {
+                            trackerStatusButton
+                        }
                         if !series.genres.isEmpty {
                             Text(series.genres.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
                         }
@@ -157,7 +160,9 @@ struct SeriesDetailView: View {
         .onChange(of: appState.readerDismissalRevision) {
             Task { await load() }
         }
-        .sheet(isPresented: $showsTrackerLink) { TrackerLinkView(series: series) }
+        .sheet(item: $trackerLinkDestination) { destination in
+            TrackerLinkView(series: series, initialService: destination.service)
+        }
         .alert("Series error", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(errorMessage ?? "Unknown error") }
@@ -165,8 +170,13 @@ struct SeriesDetailView: View {
             get: { trackerLinkReminder != nil },
             set: { if !$0 { trackerLinkReminder = nil } }
         )) {
-            Button("Configure") { showsTrackerLink = true }
-            Button("Later", role: .cancel) {}
+            Button("Configure") {
+                appState.trackers.recordPromptDecision(for: series)
+                openTrackerLinks()
+            }
+            Button("Later", role: .cancel) {
+                appState.trackers.recordPromptDecision(for: series)
+            }
         } message: {
             Text(trackerLinkReminder ?? "")
         }
@@ -210,7 +220,12 @@ struct SeriesDetailView: View {
                 Divider()
             }
             if series.libraryContentType != .other {
-                Button("Tracker settings", systemImage: "link") { showsTrackerLink = true }
+                Button(
+                    appState.trackers.linkedServices(for: series).isEmpty
+                        ? "Link trackers…"
+                        : "Manage tracker links…",
+                    systemImage: "link"
+                ) { openTrackerLinks() }
             }
             Button("Download unread books", systemImage: "arrow.down.circle") {
                 Task { for book in books where !book.completed { await download(book) } }
@@ -219,6 +234,40 @@ struct SeriesDetailView: View {
         } label: { Image(systemName: "ellipsis.circle") }
             .accessibilityLabel("Series actions")
             .accessibilityIdentifier("series.actions")
+    }
+
+    private var trackerStatusButton: some View {
+        let status = appState.trackers.seriesLinkStatus(for: series)
+        return Button {
+            openTrackerLinks(service: status.recoveryService)
+        } label: {
+            Label(status.title, systemImage: status.symbol)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(trackerStatusColor(status.kind))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(.secondary.opacity(0.1), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(status.accessibilityLabel)
+        .accessibilityValue(status.accessibilityValue)
+        .accessibilityHint("Opens tracker link management")
+        .accessibilityIdentifier("series.trackerStatus")
+    }
+
+    private func trackerStatusColor(_ kind: TrackerSeriesLinkStatusKind) -> Color {
+        switch kind {
+        case .notLinked, .healthy: .secondary
+        case .pendingSync: .orange
+        case .needsReview, .reconnectRequired, .failed: .red
+        }
+    }
+
+    private func openTrackerLinks(service: TrackerService? = nil) {
+        let initialService = service
+            ?? appState.trackers.linkedServices(for: series).sorted { $0.rawValue < $1.rawValue }.first
+            ?? .aniList
+        trackerLinkDestination = TrackerLinkDestination(service: initialService)
     }
 
     private func bookRow(_ book: Book, downloadState: DownloadState?) -> some View {
@@ -363,8 +412,9 @@ struct SeriesDetailView: View {
             cacheBooks()
             cacheSeries()
             resumeIfRequested()
-            if books.contains(where: { $0.completed || $0.readPage != nil }) {
-                switch await appState.trackers.prepareAutomaticTracking(for: series) {
+            if appState.activeProfile?.kind != .kavita,
+               books.contains(where: { $0.completed || $0.readPage != nil }) {
+                switch await appState.trackers.prepareAutomaticTracking(for: series, liveBooks: books) {
                 case .noAction:
                     break
                 case .needsManualConfiguration(let services):
@@ -374,7 +424,7 @@ struct SeriesDetailView: View {
                 }
             }
             guard activeLoadID == loadID else { return }
-            await appState.trackers.syncLinkedProgress(for: series)
+            await appState.trackers.syncLinkedProgress(for: series, liveBooks: books)
             if activeLoadID == loadID { loadErrorMessage = nil }
         } catch is CancellationError {
             return
@@ -525,6 +575,10 @@ struct SeriesDetailView: View {
         })
         let existing = (try? context.fetch(descriptor)) ?? []
         var recordsByID = Dictionary(existing.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let liveIDs = Set(books.map(\.id))
+        for record in existing where !liveIDs.contains(record.id) {
+            context.delete(record)
+        }
         let cachedAt = Date.now
         for book in books {
             guard let payload = try? JSONEncoder().encode(book) else { continue }
@@ -556,6 +610,11 @@ struct SeriesDetailView: View {
             .compactMap { try? JSONDecoder().decode(Book.self, from: $0.payload) }
         books = SeriesBookOrdering.sorted(books)
     }
+}
+
+private struct TrackerLinkDestination: Identifiable {
+    let id = UUID()
+    let service: TrackerService
 }
 
 enum SeriesBookOrdering {

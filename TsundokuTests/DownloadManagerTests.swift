@@ -38,6 +38,14 @@ final class DownloadManagerTests: XCTestCase {
         XCTAssertEqual(DownloadThroughputPolicy.completedPageCount(current: 41, pageCount: 133), 42)
         XCTAssertEqual(DownloadThroughputPolicy.completedPageCount(current: 133, pageCount: 133), 133)
         XCTAssertEqual(DownloadThroughputPolicy.packageSize(current: 1_024, addingFileBytes: 2_048), 3_072)
+        XCTAssertEqual(
+            DownloadThroughputPolicy.packageSize(current: 8_192, replacingFileBytes: 1_024, with: 2_048),
+            9_216
+        )
+        XCTAssertEqual(
+            DownloadThroughputPolicy.packageSize(current: 512, replacingFileBytes: 1_024, with: 128),
+            128
+        )
     }
 
     func testLiveActivityVisibilityTracksActiveDownloadStates() {

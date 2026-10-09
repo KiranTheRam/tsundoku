@@ -34,6 +34,7 @@ struct KavitaSeriesDTO: Decodable, Sendable {
     let pagesRead: Int
     let libraryId: Int
     let lastChapterAddedUtc: Date?
+    let isHidden: Bool?
 
     func domain(
         serverID: ServerID,
@@ -41,14 +42,27 @@ struct KavitaSeriesDTO: Decodable, Sendable {
         metadata: KavitaSeriesMetadataDTO? = nil,
         detail: KavitaSeriesDetailDTO? = nil
     ) -> Series {
-        let totalCount = detail?.totalCount ?? (pages > 0 ? 1 : 0)
-        let unreadCount = detail?.unreadCount ?? (pagesRead < pages ? totalCount : 0)
-        let readCount = max(0, totalCount - unreadCount)
-        let inProgress = pagesRead > 0 && pagesRead < pages ? 1 : 0
+        let resolvedTitle = [localizedName, name, sortName]
+            .compactMap { $0?.nilIfEmpty }
+            .first ?? "Series \(id)"
+        var seenTitles = Set([resolvedTitle])
+        let alternateTitles = [localizedName, name, sortName]
+            .compactMap { $0?.nilIfEmpty }
+            .filter { seenTitles.insert($0).inserted }
+        let visibleChapters = detail?.allChapterEntries.map(\.chapter)
+        let totalCount = visibleChapters?.count ?? (pages > 0 ? 1 : 0)
+        let readCount = visibleChapters?.filter {
+            KavitaProgressPolicy.isComplete(rawPage: $0.pagesRead, pageCount: max(1, $0.pages))
+        }.count ?? (pagesRead >= pages && pages > 0 ? totalCount : 0)
+        let inProgress = visibleChapters?.filter {
+            KavitaProgressPolicy.hasProgress(rawPage: $0.pagesRead)
+                && !KavitaProgressPolicy.isComplete(rawPage: $0.pagesRead, pageCount: max(1, $0.pages))
+        }.count ?? (pagesRead > 0 && pagesRead < pages ? 1 : 0)
         return Series(
             key: SeriesKey(serverID: serverID, remoteID: String(id)),
             libraryID: String(libraryId),
-            title: [localizedName, name, sortName].compactMap { $0?.nilIfEmpty }.first ?? "Series \(id)",
+            title: resolvedTitle,
+            catalogSortTitle: sortName?.nilIfEmpty,
             summary: metadata?.summary ?? "",
             status: metadata?.publicationStatus.title ?? "",
             readingDirection: libraryType == KavitaLibraryType.manga.rawValue ? "RIGHT_TO_LEFT" : "LEFT_TO_RIGHT",
@@ -58,17 +72,24 @@ struct KavitaSeriesDTO: Decodable, Sendable {
             booksReadCount: readCount,
             booksInProgressCount: inProgress,
             lastModified: lastChapterAddedUtc,
-            libraryContentType: libraryType == KavitaLibraryType.manga.rawValue ? .manga : .other
+            libraryContentType: libraryType == KavitaLibraryType.manga.rawValue ? .manga : .other,
+            alternateTitles: alternateTitles,
+            publicationYear: metadata?.releaseYear.flatMap { $0 > 0 ? $0 : nil },
+            creators: metadata?.writers?.compactMap(\.name) ?? [],
+            isHidden: isHidden ?? false
         )
     }
 }
 
 struct KavitaSeriesMetadataDTO: Decodable, Sendable {
     struct NamedValue: Decodable, Sendable { let title: String? }
+    struct Person: Decodable, Sendable { let name: String? }
     let summary: String?
     let genres: [NamedValue]?
     let tags: [NamedValue]?
     let publicationStatus: Int
+    let releaseYear: Int?
+    let writers: [Person]?
 }
 
 struct KavitaSeriesDetailDTO: Decodable, Sendable {
@@ -79,10 +100,23 @@ struct KavitaSeriesDetailDTO: Decodable, Sendable {
     let unreadCount: Int
     let totalCount: Int
 
+    private struct ArchiveKey: Hashable {
+        let volumeID: Int
+        let paths: [String]
+    }
+
     struct ChapterEntry: Sendable {
         let chapter: KavitaChapterDTO
         let volumeTitle: String?
         let volumeNumber: Double?
+        let displaysAsVolume: Bool
+
+        init(chapter: KavitaChapterDTO, volumeTitle: String?, volumeNumber: Double?, displaysAsVolume: Bool = false) {
+            self.chapter = chapter
+            self.volumeTitle = volumeTitle
+            self.volumeNumber = volumeNumber
+            self.displaysAsVolume = displaysAsVolume
+        }
     }
 
     var allChapterEntries: [ChapterEntry] {
@@ -94,14 +128,64 @@ struct KavitaSeriesDetailDTO: Decodable, Sendable {
         let unscopedCandidates = ((chapters ?? []) + (storylineChapters ?? []) + (specials ?? []))
             .map { ChapterEntry(chapter: $0, volumeTitle: nil, volumeNumber: nil) }
         var seen = Set<Int>()
-        return (volumeCandidates + unscopedCandidates)
+        let uniqueIDs = (volumeCandidates + unscopedCandidates)
             .filter { seen.insert($0.chapter.id).inserted }
+        // Kavita can return the same archive twice under different chapter IDs:
+        // once as a whole-volume sentinel and once as an ordinary chapter.
+        // Collapse only those exact, same-volume file matches. Other chapters
+        // may intentionally share a volume and must remain separate.
+        var archiveGroups: [ArchiveKey: [ChapterEntry]] = [:]
+        for entry in uniqueIDs {
+            guard let paths = entry.chapter.archiveFileIdentity else { continue }
+            archiveGroups[ArchiveKey(volumeID: entry.chapter.volumeId, paths: paths), default: []].append(entry)
+        }
+        var collapsed = Set<Int>()
+        var entries: [ChapterEntry] = []
+        for candidate in uniqueIDs {
+            guard !collapsed.contains(candidate.chapter.id) else { continue }
+            guard let paths = candidate.chapter.archiveFileIdentity,
+                  let duplicates = archiveGroups[ArchiveKey(volumeID: candidate.chapter.volumeId, paths: paths)],
+                  duplicates.count > 1,
+                  let archive = duplicates.first(where: {
+                      KavitaBookNaming.isVolumeArchive(chapterNumber: $0.chapter.range, minNumber: $0.chapter.minNumber)
+                  }) else {
+                entries.append(candidate)
+                continue
+            }
+            duplicates.forEach { collapsed.insert($0.chapter.id) }
+            let chosen = duplicates.reduce(archive, Self.preferredProgressEntry)
+            entries.append(ChapterEntry(
+                chapter: chosen.chapter,
+                volumeTitle: archive.volumeTitle ?? chosen.volumeTitle,
+                volumeNumber: archive.volumeNumber ?? chosen.volumeNumber,
+                displaysAsVolume: true
+            ))
+        }
+        return entries
             .sorted { lhs, rhs in
-                let leftOrder = lhs.chapter.effectiveSortOrder(parentVolumeNumber: lhs.volumeNumber)
-                let rightOrder = rhs.chapter.effectiveSortOrder(parentVolumeNumber: rhs.volumeNumber)
+                let leftOrder = lhs.displaysAsVolume ? lhs.volumeNumber ?? lhs.chapter.sortOrder
+                    : lhs.chapter.effectiveSortOrder(parentVolumeNumber: lhs.volumeNumber)
+                let rightOrder = rhs.displaysAsVolume ? rhs.volumeNumber ?? rhs.chapter.sortOrder
+                    : rhs.chapter.effectiveSortOrder(parentVolumeNumber: rhs.volumeNumber)
                 if leftOrder == rightOrder { return lhs.chapter.id < rhs.chapter.id }
                 return leftOrder < rightOrder
             }
+    }
+
+    private static func preferredProgressEntry(_ lhs: ChapterEntry, _ rhs: ChapterEntry) -> ChapterEntry {
+        let leftHasProgress = lhs.chapter.pagesRead > 0
+        let rightHasProgress = rhs.chapter.pagesRead > 0
+        if leftHasProgress != rightHasProgress { return leftHasProgress ? lhs : rhs }
+        if leftHasProgress {
+            let leftDate = lhs.chapter.lastReadingProgressUtc ?? .distantPast
+            let rightDate = rhs.chapter.lastReadingProgressUtc ?? .distantPast
+            if leftDate != rightDate { return leftDate > rightDate ? lhs : rhs }
+            if lhs.chapter.pagesRead != rhs.chapter.pagesRead {
+                return lhs.chapter.pagesRead > rhs.chapter.pagesRead ? lhs : rhs
+            }
+        }
+        let leftIsVolume = KavitaBookNaming.isVolumeArchive(chapterNumber: lhs.chapter.range, minNumber: lhs.chapter.minNumber)
+        return leftIsVolume ? lhs : rhs
     }
 
     var allChapters: [KavitaChapterDTO] { allChapterEntries.map(\.chapter) }
@@ -147,6 +231,15 @@ struct KavitaChapterDTO: Decodable, Sendable {
     let volumeTitle: String?
     let format: Int
 
+    /// File IDs can change when Kavita rescans an archive. The source path is
+    /// the strongest identity available for duplicate rows in one volume.
+    var archiveFileIdentity: [String]? {
+        guard let files, !files.isEmpty else { return nil }
+        let paths = files.compactMap { $0.filePath?.nilIfEmpty }
+        guard paths.count == files.count else { return nil }
+        return paths.sorted()
+    }
+
     func domain(
         serverID: ServerID,
         seriesID: Int,
@@ -154,7 +247,8 @@ struct KavitaChapterDTO: Decodable, Sendable {
         libraryType: Int? = nil,
         sequence: ReaderSequence? = nil,
         parentVolumeTitle: String? = nil,
-        parentVolumeNumber: Double? = nil
+        parentVolumeNumber: Double? = nil,
+        displaysAsVolume: Bool = false
     ) -> Book {
         let file = files?.first
         let resolvedFormat = file?.format ?? format
@@ -176,7 +270,8 @@ struct KavitaChapterDTO: Decodable, Sendable {
             volumeTitle: volumeTitle?.nilIfEmpty ?? parentVolumeTitle?.nilIfEmpty,
             volumeNumber: parentVolumeNumber.map(KavitaBookNaming.displayNumber),
             fileName: file?.displayName,
-            fallbackID: String(id)
+            fallbackID: String(id),
+            forceVolume: displaysAsVolume
         )
         return Book(
             key: BookKey(serverID: serverID, remoteID: String(id)),
@@ -202,7 +297,9 @@ struct KavitaChapterDTO: Decodable, Sendable {
                 readingDirection: libraryType == KavitaLibraryType.manga.rawValue ? "RIGHT_TO_LEFT" : "LEFT_TO_RIGHT"
             ),
             contentRevision: revision,
-            trackerProgressUnit: label.trackerProgressUnit
+            trackerProgressUnit: label.trackerProgressUnit,
+            trackerFileName: file?.displayName,
+            trackerIsSpecial: isSpecial
         )
     }
 
@@ -251,13 +348,14 @@ enum KavitaBookNaming {
         volumeTitle: String?,
         volumeNumber: String?,
         fileName: String?,
-        fallbackID: String
+        fallbackID: String,
+        forceVolume: Bool = false
     ) -> KavitaBookLabel {
         let normalizedVolumeNumber = meaningfulValue(volumeNumber)
         let normalizedVolumeTitle = meaningfulValue(volumeTitle)
         // Kavita also uses -100000 for standalone books. Those entries have no
         // real volume metadata, so they must retain their book/file title.
-        let isVolume = isVolumeArchive(chapterNumber: chapterNumber, minNumber: minNumber)
+        let isVolume = (forceVolume || isVolumeArchive(chapterNumber: chapterNumber, minNumber: minNumber))
             && (normalizedVolumeNumber != nil || normalizedVolumeTitle != nil)
         if isVolume {
             let title = normalizedVolumeTitle

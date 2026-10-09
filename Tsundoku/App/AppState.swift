@@ -78,21 +78,46 @@ final class AppState {
     init(
         modelContainer: ModelContainer,
         credentials: CredentialStore = CredentialStore(),
+        trackerCredentials: (any TrackerCredentialStoring)? = nil,
         defaults: UserDefaults = .standard
     ) {
         self.modelContainer = modelContainer
         self.credentials = credentials
         self.defaults = defaults
         posters = PosterCache()
-        trackers = TrackerSyncEngine(modelContainer: modelContainer, credentials: credentials, defaults: defaults)
+        let resolvedTrackerCredentials: any TrackerCredentialStoring
+        if let trackerCredentials {
+            resolvedTrackerCredentials = trackerCredentials
+        } else if Self.isRunningUnitTests {
+            resolvedTrackerCredentials = InMemoryTrackerCredentialStore()
+        } else {
+            resolvedTrackerCredentials = credentials
+        }
+        trackers = TrackerSyncEngine(
+            modelContainer: modelContainer,
+            credentials: resolvedTrackerCredentials,
+            defaults: defaults,
+            performsStartupTasks: !Self.isRunningUnitTests
+        )
         progress = ProgressCoordinator(modelContainer: modelContainer)
         downloads = DownloadManager(modelContainer: modelContainer)
         presentedReader = ReaderPresentationPersistence.load(from: defaults)
+        trackers.setSnapshotLoader { [weak self] serverID, seriesID in
+            guard let serverID = ServerID(string: serverID),
+                  let client = self?.client(for: serverID) else { return nil }
+            let details = try await client.seriesDetails(id: seriesID)
+            return TrackerSeriesSnapshot.live(series: details.series, books: details.books)
+        }
+        trackers.setPostConnectHandler { [weak self] service in
+            await self?.scanTrackerLibrary(service: service)
+        }
         progress.onAcknowledged = { [weak self, weak trackers] checkpoint in
-            await trackers?.serverDidAcknowledge(checkpoint)
             if checkpoint.completed {
                 self?.clearCompletedReadingProgress(for: checkpoint.book)
             }
+            // Tracker work is downstream and best-effort. It must never delay
+            // provider acknowledgement, reader exit, or a Kavita/Komga toast.
+            Task { await trackers?.serverDidAcknowledge(checkpoint) }
         }
         refreshPinnedSeries()
         refreshAppAppearanceSettings()
@@ -389,6 +414,7 @@ final class AppState {
         let requestID = UUID()
         activationRequestID = requestID
         activeClient = nil
+        await trackers.activeServerDidChange(to: nil)
         do {
             guard let key = try await credentials.value(kind: credentialKind(for: profile.kind), account: profile.id.description) else {
                 if missingCredentialIsTransient {
@@ -418,6 +444,7 @@ final class AppState {
             guard activationRequestID == requestID else { return .superseded }
             activeClient = client
             activeProfile = profile
+            await trackers.activeServerDidChange(to: profile.id.description)
             downloads.register(client)
             let context = modelContainer.mainContext
             let records = try context.fetch(FetchDescriptor<ServerProfileRecord>())
@@ -494,7 +521,7 @@ final class AppState {
             await trackers.reconcileKeychainConfiguration()
             await trackers.reconcileKeychainLinks()
             await trackers.reconcileKeychainPromptState()
-            await trackers.refreshConnections()
+            await trackers.refreshConnections(force: false)
             await trackers.retryPending()
 
             guard let profile = activeProfile else {
@@ -550,10 +577,12 @@ final class AppState {
         try await credentials.delete(kind: credentialKind(for: profile.kind), account: id)
         defaults.removeObject(forKey: defaultLibraryKey(serverID: id))
         defaults.removeObject(forKey: cachedLibrariesKey(serverID: id))
+        defaults.removeObject(forKey: inProgressSeriesKey(serverID: id))
         if activeProfile?.id == profile.id {
             activationRequestID = UUID()
             activeClient = nil
             activeProfile = nil
+            await trackers.activeServerDidChange(to: nil)
         }
         if presentedReader?.book.key.serverID == profile.id {
             dismissReader()
@@ -569,6 +598,7 @@ final class AppState {
         pauseSetupReconciliation()
         activationRequestID = UUID()
         activeClient = nil
+        await trackers.activeServerDidChange(to: nil)
         dismissReader()
         progress.prepareForDeviceReset()
         await downloads.prepareForDeviceReset()
@@ -620,7 +650,7 @@ final class AppState {
         for profile in serverProfiles {
             try? await credentials.delete(kind: credentialKind(for: profile.kind), account: profile.id.description)
         }
-        for service in TrackerService.allCases { await trackers.disconnect(service) }
+        for service in TrackerService.allCases { try? await trackers.disconnect(service) }
         try await resetThisDevice()
     }
 
@@ -648,6 +678,25 @@ final class AppState {
         defaults.set(data, forKey: cachedLibrariesKey(serverID: serverID.description))
     }
 
+    func scanTrackerLibrary(
+        service: TrackerService? = nil,
+        force: Bool = false
+    ) async {
+        guard let profile = activeProfile,
+              profile.kind == .kavita,
+              activeClient?.profile.id == profile.id else { return }
+        let mangaLibraryIDs = cachedLibraries(for: profile.id)
+            .filter { !$0.unavailable && $0.contentType == .manga }
+            .map(\.id)
+        guard !mangaLibraryIDs.isEmpty else { return }
+        await trackers.scanLibrary(
+            serverID: profile.id.description,
+            mangaLibraryIDs: mangaLibraryIDs,
+            service: service,
+            force: force
+        )
+    }
+
     /// Kavita owns the Want to Read list. This device keeps only the last
     /// fetched series order so Home can render it from cache while refreshing.
     func cachedWantToReadSeriesIDs(for serverID: ServerID) -> [String] {
@@ -656,6 +705,17 @@ final class AppState {
 
     func cacheWantToReadSeriesIDs(_ seriesIDs: [String], for serverID: ServerID) {
         defaults.set(seriesIDs, forKey: wantToReadKey(serverID: serverID.description))
+    }
+
+    /// The provider owns Continue Reading order. Keeping the last acknowledged
+    /// order prevents a cached alphabetical rail from reshuffling when the same
+    /// live entries arrive after a tab switch.
+    func cachedInProgressSeriesIDs(for serverID: ServerID) -> [String] {
+        defaults.stringArray(forKey: inProgressSeriesKey(serverID: serverID.description)) ?? []
+    }
+
+    func cacheInProgressSeriesIDs(_ seriesIDs: [String], for serverID: ServerID) {
+        defaults.set(seriesIDs, forKey: inProgressSeriesKey(serverID: serverID.description))
     }
 
     func setWantToRead(_ included: Bool, series: Series, client: ServerClient) async throws {
@@ -1143,6 +1203,10 @@ final class AppState {
         "wantToRead.\(serverID)"
     }
 
+    private func inProgressSeriesKey(serverID: String) -> String {
+        "inProgressSeries.v1.\(serverID)"
+    }
+
     private var readerPreferencesDataKey: String { "readerPreferences.global.data" }
     private var readerPreferencesModifiedAtKey: String { "readerPreferences.global.modifiedAt" }
     private var legacyEPUBReaderPreferencesKey: String { "epubReaderPreferences.global.data" }
@@ -1528,6 +1592,7 @@ enum DeviceResetPolicy {
         try context.fetch(FetchDescriptor<ResumeCheckpointRecord>()).forEach(context.delete)
         try context.fetch(FetchDescriptor<DownloadRecord>()).forEach(context.delete)
         try context.fetch(FetchDescriptor<TrackerMutationRecord>()).forEach(context.delete)
+        try context.fetch(FetchDescriptor<TrackerMatchRecord>()).forEach(context.delete)
     }
 }
 
@@ -1717,6 +1782,44 @@ enum HomeSyncPolicy {
     ) -> [Series] {
         var seen = Set<String>()
         return Array((locallyActive + providerActive).filter { seen.insert($0.id).inserted }.prefix(limit))
+    }
+
+    /// Refreshes values and membership without moving cards that are already
+    /// visible. Newly discovered entries append in provider order; a fresh view
+    /// starts directly in the provider order cached alongside them.
+    static func stableRefresh(previous: [Series], refreshed: [Series]) -> [Series] {
+        let refreshedByID = Dictionary(refreshed.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
+        let retained = previous.compactMap { value -> Series? in
+            guard let updated = refreshedByID[value.id], seen.insert(value.id).inserted else { return nil }
+            return updated
+        }
+        return retained + refreshed.filter { seen.insert($0.id).inserted }
+    }
+
+    /// Catalog and batch endpoints carry fresh identity and aggregate progress
+    /// but may omit detail metadata and collapse book counts to one. Preserve
+    /// richer cached detail without hiding the provider's current in-progress
+    /// state used to reconcile Continue Reading.
+    static func preserveDetails(in fresh: Series, from cached: Series?) -> Series {
+        guard let cached, cached.key == fresh.key else { return fresh }
+        let hasDetailedBookCounts = cached.booksCount > 1
+        return Series(
+            key: fresh.key,
+            libraryID: fresh.libraryID,
+            title: fresh.title,
+            catalogSortTitle: fresh.catalogSortTitle ?? cached.catalogSortTitle,
+            summary: fresh.summary.isEmpty ? cached.summary : fresh.summary,
+            status: fresh.status.isEmpty ? cached.status : fresh.status,
+            readingDirection: fresh.readingDirection,
+            genres: fresh.genres.isEmpty ? cached.genres : fresh.genres,
+            tags: fresh.tags.isEmpty ? cached.tags : fresh.tags,
+            booksCount: hasDetailedBookCounts ? cached.booksCount : fresh.booksCount,
+            booksReadCount: hasDetailedBookCounts ? cached.booksReadCount : fresh.booksReadCount,
+            booksInProgressCount: fresh.booksInProgressCount,
+            lastModified: fresh.lastModified ?? cached.lastModified,
+            libraryContentType: fresh.libraryContentType ?? cached.libraryContentType
+        )
     }
 }
 

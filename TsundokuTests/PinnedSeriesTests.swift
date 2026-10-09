@@ -99,6 +99,109 @@ struct PinnedSeriesTests {
         #expect(merged[1].title == "Local Copy")
     }
 
+    @Test func cachedCatalogUsesProviderSortTitles() {
+        let serverID = ServerID()
+        let after = series(id: "after", title: "After", serverID: serverID)
+        let ancient = Series(
+            key: SeriesKey(serverID: serverID, remoteID: "ancient"),
+            libraryID: "library",
+            title: "The Ancient Magus' Bride",
+            catalogSortTitle: "Ancient Magus' Bride",
+            summary: "",
+            status: "",
+            readingDirection: "RIGHT_TO_LEFT",
+            genres: [],
+            tags: [],
+            booksCount: 1,
+            booksReadCount: 0,
+            booksInProgressCount: 0,
+            lastModified: nil
+        )
+
+        #expect(SeriesCatalogOrdering.sorted([ancient, after]).map(\.key.remoteID) == ["after", "ancient"])
+    }
+
+    @Test func legacyCatalogTitlesIgnoreLeadingArticles() {
+        let serverID = ServerID()
+        let berserk = series(id: "berserk", title: "Berserk", serverID: serverID)
+        let ancient = series(id: "ancient", title: "The Ancient Magus' Bride", serverID: serverID)
+
+        #expect(SeriesCatalogOrdering.sorted([berserk, ancient]).map(\.key.remoteID) == ["ancient", "berserk"])
+    }
+
+    @Test func continueReadingRefreshKeepsVisibleCardsStable() {
+        let serverID = ServerID()
+        let alpha = series(id: "alpha", title: "Alpha", serverID: serverID)
+        let onePiece = series(id: "one-piece", title: "One Piece", serverID: serverID)
+        let refreshedAlpha = series(id: "alpha", title: "Alpha Updated", serverID: serverID)
+
+        let refreshed = HomeSyncPolicy.stableRefresh(
+            previous: [alpha],
+            refreshed: [onePiece, refreshedAlpha]
+        )
+
+        #expect(refreshed.map(\.key.remoteID) == ["alpha", "one-piece"])
+        #expect(refreshed.first?.title == "Alpha Updated")
+    }
+
+    @MainActor
+    @Test func providerContinueReadingOrderPersistsPerServer() throws {
+        let suiteName = "ProviderContinueReadingOrderTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let state = AppState(modelContainer: try AppModelContainer.make(inMemory: true), defaults: defaults)
+        let serverID = ServerID()
+
+        state.cacheInProgressSeriesIDs(["one-piece", "ancient"], for: serverID)
+
+        #expect(state.cachedInProgressSeriesIDs(for: serverID) == ["one-piece", "ancient"])
+        #expect(state.cachedInProgressSeriesIDs(for: ServerID()).isEmpty)
+    }
+
+    @Test func catalogRefreshPreservesDetailedMetadataAndCounts() {
+        let serverID = ServerID()
+        let cached = Series(
+            key: SeriesKey(serverID: serverID, remoteID: "series"),
+            libraryID: "library",
+            title: "Old title",
+            summary: "Detailed summary",
+            status: "ongoing",
+            readingDirection: "RIGHT_TO_LEFT",
+            genres: ["Fantasy"],
+            tags: ["Favorite"],
+            booksCount: 12,
+            booksReadCount: 4,
+            booksInProgressCount: 0,
+            lastModified: .distantPast,
+            libraryContentType: .manga
+        )
+        let fresh = Series(
+            key: cached.key,
+            libraryID: "library",
+            title: "Current title",
+            summary: "",
+            status: "",
+            readingDirection: "RIGHT_TO_LEFT",
+            genres: [],
+            tags: [],
+            booksCount: 1,
+            booksReadCount: 0,
+            booksInProgressCount: 1,
+            lastModified: .now,
+            libraryContentType: .manga
+        )
+
+        let merged = HomeSyncPolicy.preserveDetails(in: fresh, from: cached)
+
+        #expect(merged.title == "Current title")
+        #expect(merged.summary == "Detailed summary")
+        #expect(merged.genres == ["Fantasy"])
+        #expect(merged.booksCount == 12)
+        #expect(merged.booksReadCount == 4)
+        #expect(merged.booksInProgressCount == 1)
+        #expect(merged.lastModified == fresh.lastModified)
+    }
+
     @Test func resumeSelectsTheNewestIncompleteBookForTheExactSeriesAndServer() {
         let now = Date.now
         let activities = [

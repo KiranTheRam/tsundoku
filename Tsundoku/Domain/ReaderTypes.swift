@@ -140,22 +140,200 @@ struct ReaderPreferences: Codable, Hashable, Sendable {
     }
 }
 
-enum TrackerProgressRule: Hashable, Codable, Sendable {
-    case bookNumber(offset: Int)
-    case completedBookCount(offset: Int)
-    case manualPerBook([String: Int])
+struct TrackerManualItemProgress: Hashable, Codable, Sendable {
+    var chapterProgress: Int?
+    var volumeProgress: Int?
 
-    func progress(completedBooks: [TrackerBookProgress]) -> Int {
+    init(chapterProgress: Int? = nil, volumeProgress: Int? = nil) {
+        self.chapterProgress = chapterProgress.map { max(0, $0) }
+        self.volumeProgress = volumeProgress.map { max(0, $0) }
+    }
+
+    var hasKnownDimension: Bool { chapterProgress != nil || volumeProgress != nil }
+}
+
+/// Rules name the tracker dimensions they control. Automatic rules store only
+/// exceptions; an empty override explicitly excludes an item. The legacy cases
+/// are decode-only migration markers: they are never evaluated or published
+/// until a complete provider snapshot recovers their persisted item intent.
+enum TrackerProgressRule: Hashable, Sendable {
+    static let schemaVersion = 3
+
+    case chaptersFromBookNumber(offset: Int)
+    case chaptersFromCompletedItemCount(offset: Int)
+    case volumesFromBookNumber(offset: Int)
+    case volumesFromCompletedItemCount(offset: Int)
+    case automatic(overrides: [String: TrackerManualItemProgress])
+    case manualPerItem([String: TrackerManualItemProgress])
+    case disabled
+    case legacyBookNumber(offset: Int)
+    case legacyCompletedBookCount(offset: Int)
+    case legacyManualPerBook([String: Int])
+
+    var needsMigration: Bool {
         switch self {
-        case .bookNumber(let offset):
-            let number = completedBooks.filter(\.completed).map(\.numberSort).max() ?? 0
-            return max(0, Int(floor(number)) + offset)
-        case .completedBookCount(let offset):
-            return max(0, completedBooks.filter(\.completed).count + offset)
-        case .manualPerBook(let mapping):
-            return completedBooks.filter(\.completed).compactMap { mapping[$0.bookID] }.max() ?? 0
+        case .legacyBookNumber, .legacyCompletedBookCount, .legacyManualPerBook: true
+        default: false
         }
     }
+
+    var isDisabled: Bool {
+        if case .disabled = self { return true }
+        return false
+    }
+
+    /// Legacy links did not persist a dimension in their rule. Book metadata
+    /// does, so a homogeneous complete live snapshot can recover that intent;
+    /// mixed or empty catalogs deliberately remain review-required.
+    func resolvingLegacyIntent(using books: [TrackerBookProgress]) -> TrackerProgressRule? {
+        guard needsMigration else { return self }
+        let units = Set(books.map(\.trackerProgressUnit))
+        guard units.count == 1, let unit = units.first else { return nil }
+        switch (self, unit) {
+        case (.legacyBookNumber(let offset), .chapter):
+            return .chaptersFromBookNumber(offset: offset)
+        case (.legacyBookNumber(let offset), .volume):
+            return .volumesFromBookNumber(offset: offset)
+        case (.legacyCompletedBookCount(let offset), .chapter):
+            return .chaptersFromCompletedItemCount(offset: offset)
+        case (.legacyCompletedBookCount(let offset), .volume):
+            return .volumesFromCompletedItemCount(offset: offset)
+        case (.legacyManualPerBook(let mapping), .chapter):
+            return .manualPerItem(mapping.mapValues { TrackerManualItemProgress(chapterProgress: $0) })
+        case (.legacyManualPerBook(let mapping), .volume):
+            return .manualPerItem(mapping.mapValues { TrackerManualItemProgress(volumeProgress: $0) })
+        default:
+            return nil
+        }
+    }
+}
+
+extension TrackerProgressRule: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, kind, offset, mappings
+    }
+
+    private enum Kind: String, Codable {
+        case chaptersFromBookNumber
+        case chaptersFromCompletedItemCount
+        case volumesFromBookNumber
+        case volumesFromCompletedItemCount
+        case automatic
+        case manualPerItem
+        case disabled
+        case legacyBookNumber
+        case legacyCompletedBookCount
+        case legacyManualPerBook
+    }
+
+    init(from decoder: Decoder) throws {
+        let current = try decoder.container(keyedBy: CodingKeys.self)
+        if current.contains(.schemaVersion) {
+            let version = try current.decode(Int.self, forKey: .schemaVersion)
+            guard version == 2 || version == Self.schemaVersion else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .schemaVersion,
+                    in: current,
+                    debugDescription: "Unsupported tracker progress rule version \(version)."
+                )
+            }
+            let kind = try current.decode(Kind.self, forKey: .kind)
+            let offset = try current.decodeIfPresent(Int.self, forKey: .offset) ?? 0
+            switch kind {
+            case .chaptersFromBookNumber: self = .chaptersFromBookNumber(offset: offset)
+            case .chaptersFromCompletedItemCount: self = .chaptersFromCompletedItemCount(offset: offset)
+            case .volumesFromBookNumber: self = .volumesFromBookNumber(offset: offset)
+            case .volumesFromCompletedItemCount: self = .volumesFromCompletedItemCount(offset: offset)
+            case .automatic:
+                self = .automatic(overrides: try current.decode([String: TrackerManualItemProgress].self, forKey: .mappings))
+            case .manualPerItem:
+                self = .manualPerItem(
+                    try current.decode([String: TrackerManualItemProgress].self, forKey: .mappings)
+                )
+            case .disabled: self = .disabled
+            case .legacyBookNumber: self = .legacyBookNumber(offset: offset)
+            case .legacyCompletedBookCount: self = .legacyCompletedBookCount(offset: offset)
+            case .legacyManualPerBook:
+                let values = try current.decode([String: TrackerManualItemProgress].self, forKey: .mappings)
+                self = .legacyManualPerBook(values.compactMapValues(\.chapterProgress))
+            }
+            return
+        }
+
+        // Swift's synthesized enum representation used by builds through 90.
+        let legacy = try decoder.container(keyedBy: TrackerRuleDynamicCodingKey.self)
+        if let key = TrackerRuleDynamicCodingKey(stringValue: "bookNumber"), legacy.contains(key) {
+            let value = try legacy.nestedContainer(keyedBy: TrackerRuleDynamicCodingKey.self, forKey: key)
+            self = .legacyBookNumber(offset: try value.decode(Int.self, forKey: .init(stringValue: "offset")!))
+            return
+        }
+        if let key = TrackerRuleDynamicCodingKey(stringValue: "completedBookCount"), legacy.contains(key) {
+            let value = try legacy.nestedContainer(keyedBy: TrackerRuleDynamicCodingKey.self, forKey: key)
+            self = .legacyCompletedBookCount(offset: try value.decode(Int.self, forKey: .init(stringValue: "offset")!))
+            return
+        }
+        if let key = TrackerRuleDynamicCodingKey(stringValue: "manualPerBook"), legacy.contains(key) {
+            let value = try legacy.nestedContainer(keyedBy: TrackerRuleDynamicCodingKey.self, forKey: key)
+            let mapping = try value.decode(
+                [String: Int].self,
+                forKey: .init(stringValue: "_0")!
+            )
+            self = .legacyManualPerBook(mapping)
+            return
+        }
+        throw DecodingError.dataCorrupted(
+            .init(codingPath: decoder.codingPath, debugDescription: "Unknown tracker progress rule.")
+        )
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        let version: Int
+        if case .automatic = self { version = Self.schemaVersion } else { version = 2 }
+        try container.encode(version, forKey: .schemaVersion)
+        switch self {
+        case .chaptersFromBookNumber(let offset):
+            try container.encode(Kind.chaptersFromBookNumber, forKey: .kind)
+            try container.encode(offset, forKey: .offset)
+        case .chaptersFromCompletedItemCount(let offset):
+            try container.encode(Kind.chaptersFromCompletedItemCount, forKey: .kind)
+            try container.encode(offset, forKey: .offset)
+        case .volumesFromBookNumber(let offset):
+            try container.encode(Kind.volumesFromBookNumber, forKey: .kind)
+            try container.encode(offset, forKey: .offset)
+        case .volumesFromCompletedItemCount(let offset):
+            try container.encode(Kind.volumesFromCompletedItemCount, forKey: .kind)
+            try container.encode(offset, forKey: .offset)
+        case .automatic(let overrides):
+            try container.encode(Kind.automatic, forKey: .kind)
+            try container.encode(overrides, forKey: .mappings)
+        case .manualPerItem(let mappings):
+            try container.encode(Kind.manualPerItem, forKey: .kind)
+            try container.encode(mappings, forKey: .mappings)
+        case .disabled:
+            try container.encode(Kind.disabled, forKey: .kind)
+        case .legacyBookNumber(let offset):
+            try container.encode(Kind.legacyBookNumber, forKey: .kind)
+            try container.encode(offset, forKey: .offset)
+        case .legacyCompletedBookCount(let offset):
+            try container.encode(Kind.legacyCompletedBookCount, forKey: .kind)
+            try container.encode(offset, forKey: .offset)
+        case .legacyManualPerBook(let mapping):
+            try container.encode(Kind.legacyManualPerBook, forKey: .kind)
+            try container.encode(
+                mapping.mapValues { TrackerManualItemProgress(chapterProgress: $0) },
+                forKey: .mappings
+            )
+        }
+    }
+}
+
+private struct TrackerRuleDynamicCodingKey: CodingKey {
+    let stringValue: String
+    let intValue: Int? = nil
+
+    init?(stringValue: String) { self.stringValue = stringValue }
+    init?(intValue: Int) { return nil }
 }
 
 struct TrackerBookProgress: Hashable, Codable, Sendable {
@@ -163,71 +341,209 @@ struct TrackerBookProgress: Hashable, Codable, Sendable {
     let numberSort: Double
     let completed: Bool
     let trackerProgressUnit: TrackerProgressUnit
+    let title: String?
+    let number: String?
+    let fileName: String?
+    let isSpecial: Bool?
 
     init(
         bookID: String,
         numberSort: Double,
         completed: Bool,
-        trackerProgressUnit: TrackerProgressUnit = .chapter
+        trackerProgressUnit: TrackerProgressUnit = .chapter,
+        title: String? = nil,
+        number: String? = nil,
+        fileName: String? = nil,
+        isSpecial: Bool? = nil
     ) {
         self.bookID = bookID
         self.numberSort = numberSort
         self.completed = completed
         self.trackerProgressUnit = trackerProgressUnit
+        self.title = title
+        self.number = number
+        self.fileName = fileName
+        self.isSpecial = isSpecial
+    }
+    init(book: Book) {
+        self.init(bookID: book.key.remoteID, numberSort: book.numberSort, completed: book.completed,
+                  trackerProgressUnit: book.trackerProgressUnit, title: book.title,
+                  number: book.number, fileName: book.trackerFileName, isSpecial: book.trackerIsSpecial)
     }
 }
 
-struct TrackerProgressUpdate: Equatable, Sendable {
-    let chapterProgress: Int
+struct TrackerDesiredState: Codable, Equatable, Sendable {
+    let chapterProgress: Int?
     let volumeProgress: Int?
-    let completed: Bool
+    let status: TrackerListStatus
+
+    var hasKnownProgress: Bool { chapterProgress != nil || volumeProgress != nil }
 }
 
-enum TrackerMatchPolicy {
-    static func confidentMatch(
-        for seriesTitle: String,
-        in candidates: [TrackerMedia]
-    ) -> TrackerMedia? {
-        let query = normalized(seriesTitle)
-        guard !query.isEmpty else { return nil }
+struct TrackerProgressIssue: Equatable, Sendable {
+    let message: String
+    let blocksPublishing: Bool
+}
 
-        let scored = candidates.map { candidate in
-            let titles = [candidate.title, candidate.alternateTitle].compactMap { $0 }
-            let values = titles.map { similarity(query, normalized($0)) }
-            return (candidate, values.max() ?? 0)
-        }
-        .sorted {
-            if $0.1 == $1.1 { return $0.0.id < $1.0.id }
-            return $0.1 > $1.1
-        }
+struct TrackerProgressEvaluation: Equatable, Sendable {
+    let desiredState: TrackerDesiredState?
+    let issues: [TrackerProgressIssue]
 
-        guard let best = scored.first else { return nil }
-        let runnerUp = scored.dropFirst().first?.1 ?? 0
-        if best.1 == 1 { return runnerUp < 1 ? best.0 : nil }
-        guard best.1 >= 0.82, best.1 - runnerUp >= 0.15 else { return nil }
-        return best.0
+    var canPublish: Bool {
+        desiredState != nil && !issues.contains(where: \.blocksPublishing)
     }
 
-    private static func normalized(_ title: String) -> String {
-        let folded = title
-            .replacingOccurrences(of: "&", with: " and ")
-            .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
-        let scalars = folded.unicodeScalars.map { scalar -> Character in
-            CharacterSet.alphanumerics.contains(scalar) ? Character(String(scalar)) : " "
-        }
-        return String(scalars)
-            .split(whereSeparator: \.isWhitespace)
-            .joined(separator: " ")
+    var notice: String? {
+        let messages = issues.map(\.message)
+        return messages.isEmpty ? nil : messages.joined(separator: " ")
+    }
+}
+
+struct TrackerSeriesBookSnapshot: Equatable, Sendable {
+    let bookID: String
+    let numberSort: Double
+    let currentPage: Int?
+    let pageCount: Int
+    let completed: Bool
+    let trackerProgressUnit: TrackerProgressUnit
+    var title: String? = nil
+    var number: String? = nil
+    var fileName: String? = nil
+    var isSpecial: Bool? = nil
+
+    var progress: TrackerBookProgress {
+        TrackerBookProgress(
+            bookID: bookID,
+            numberSort: numberSort,
+            completed: completed,
+            trackerProgressUnit: trackerProgressUnit,
+            title: title, number: number, fileName: fileName, isSpecial: isSpecial
+        )
+    }
+}
+
+/// A tracker update may only be calculated from this explicitly complete live
+/// provider result. Cached rows never manufacture this proof.
+struct TrackerSeriesSnapshot: Equatable, Sendable {
+    let serverID: String
+    let seriesID: String
+    let books: [TrackerSeriesBookSnapshot]
+    let expectedBookCount: Int
+    let providerRevision: Date?
+    let fetchedAt: Date
+    let cameFromCompleteLiveResponse: Bool
+
+    var canPublish: Bool {
+        cameFromCompleteLiveResponse
+            && expectedBookCount == books.count
+            && Set(books.map(\.bookID)).count == books.count
     }
 
-    private static func similarity(_ lhs: String, _ rhs: String) -> Double {
-        guard !lhs.isEmpty, !rhs.isEmpty else { return 0 }
-        if lhs == rhs { return 1 }
-        let left = Set(lhs.split(separator: " ").map(String.init))
-        let right = Set(rhs.split(separator: " ").map(String.init))
-        guard !left.isEmpty, !right.isEmpty else { return 0 }
-        let overlap = left.intersection(right).count
-        return (2 * Double(overlap)) / Double(left.count + right.count)
+    static func live(series: Series, books: [Book], fetchedAt: Date = .now) -> TrackerSeriesSnapshot? {
+        guard books.allSatisfy({ $0.seriesKey == series.key }) else { return nil }
+        let ordered = books.sorted {
+            if $0.numberSort != $1.numberSort { return $0.numberSort < $1.numberSort }
+            return $0.key.remoteID.localizedStandardCompare($1.key.remoteID) == .orderedAscending
+        }
+        let snapshot = TrackerSeriesSnapshot(
+            serverID: series.key.serverID.description,
+            seriesID: series.key.remoteID,
+            books: ordered.map {
+                TrackerSeriesBookSnapshot(
+                    bookID: $0.key.remoteID,
+                    numberSort: $0.numberSort,
+                    currentPage: $0.readPage,
+                    pageCount: $0.pageCount,
+                    completed: $0.completed,
+                    trackerProgressUnit: $0.trackerProgressUnit,
+                    title: $0.title, number: $0.number, fileName: $0.trackerFileName, isSpecial: $0.trackerIsSpecial
+                )
+            },
+            expectedBookCount: series.booksCount,
+            providerRevision: series.lastModified,
+            fetchedAt: fetchedAt,
+            cameFromCompleteLiveResponse: true
+        )
+        return snapshot.canPublish ? snapshot : nil
+    }
+}
+
+enum TrackerLinkState: String, Codable, Sendable {
+    case pendingReconciliation
+    case active
+    case reviewRequired
+    case needsRuleReview
+}
+
+enum TrackerInitialReconciliationDecision: String, Codable, Equatable, Sendable {
+    case createRemoteEntry
+    case alreadyEqual
+    case providerAhead
+    case reviewRequired
+}
+
+struct TrackerLinkReconciliation: Codable, Equatable, Sendable {
+    let desiredChapterProgress: Int?
+    let desiredVolumeProgress: Int?
+    let desiredStatus: TrackerListStatus
+    let remoteEntry: TrackerRemoteEntry?
+    let decision: TrackerInitialReconciliationDecision
+    let observedAt: Date
+}
+
+enum TrackerLinkOutcome: Equatable, Sendable {
+    case linked
+    case deferred
+    case reviewRequired(TrackerLinkReconciliation)
+    case ruleReviewRequired(String)
+}
+
+enum TrackerInitialReconciliationPolicy {
+    static func decision(
+        desired: TrackerDesiredState,
+        remote: TrackerRemoteEntryResult
+    ) -> TrackerInitialReconciliationDecision {
+        guard case .entry(let entry) = remote else { return .createRemoteEntry }
+        guard entry.status == .current || entry.status == .completed else { return .reviewRequired }
+
+        let chapterComparison = desired.chapterProgress.map { entry.chapterProgress.compare(to: $0) }
+        let volumeComparison = desired.volumeProgress.map { (entry.volumeProgress ?? 0).compare(to: $0) }
+        let statusComparison: ComparisonResult = {
+            if entry.status == desired.status { return .orderedSame }
+            return entry.status == .completed ? .orderedDescending : .orderedAscending
+        }()
+        let comparisons = [chapterComparison, volumeComparison, statusComparison].compactMap { $0 }
+        if comparisons.allSatisfy({ $0 == .orderedSame }) { return .alreadyEqual }
+        if comparisons.allSatisfy({ $0 != .orderedDescending }) { return .providerAhead }
+        return .reviewRequired
+    }
+}
+
+struct TrackerProgressFingerprint: Equatable, Sendable {
+    let value: String
+
+    init(
+        linkID: String,
+        service: TrackerService,
+        mediaID: Int,
+        update: TrackerDesiredState,
+        rule: TrackerProgressRule
+    ) {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let ruleRevision = ((try? encoder.encode(rule)) ?? Data()).base64EncodedString()
+        value = [
+            "v2", linkID, service.rawValue, String(mediaID), update.chapterProgress.map(String.init) ?? "-",
+            update.volumeProgress.map(String.init) ?? "-", update.status.rawValue, ruleRevision
+        ].joined(separator: "|")
+    }
+}
+
+private extension Int {
+    func compare(to other: Int) -> ComparisonResult {
+        if self < other { return .orderedAscending }
+        if self > other { return .orderedDescending }
+        return .orderedSame
     }
 }
 
@@ -260,15 +576,196 @@ enum TrackerPromptSyncPolicy {
 }
 
 enum TrackerProgressCalculator {
-    static func update(
+    private struct NumberProjection {
+        let current: Int
+        let total: Int
+        let fullyAccounted: Bool
+    }
+
+    static func evaluate(
         rule: TrackerProgressRule,
-        books: [TrackerBookProgress]
-    ) -> TrackerProgressUpdate {
-        let volumeBooks = books.filter { $0.trackerProgressUnit == .volume }
-        return TrackerProgressUpdate(
-            chapterProgress: rule.progress(completedBooks: books),
-            volumeProgress: volumeBooks.isEmpty ? nil : volumeBooks.filter(\.completed).count,
-            completed: !books.isEmpty && books.allSatisfy(\.completed)
+        books: [TrackerBookProgress],
+        trackerChapterTotal: Int? = nil,
+        trackerVolumeTotal: Int? = nil
+    ) -> TrackerProgressEvaluation {
+        guard !rule.isDisabled else { return TrackerProgressEvaluation(desiredState: nil, issues: []) }
+        guard !books.isEmpty else {
+            return TrackerProgressEvaluation(
+                desiredState: nil,
+                issues: [TrackerProgressIssue(
+                    message: "The live catalog has no eligible items, so progress cannot be derived safely.",
+                    blocksPublishing: true
+                )]
+            )
+        }
+        guard !rule.needsMigration else {
+            return TrackerProgressEvaluation(
+                desiredState: nil,
+                issues: [TrackerProgressIssue(
+                    message: "Choose whether each item represents a chapter or a volume before progress can sync.",
+                    blocksPublishing: true
+                )]
+            )
+        }
+
+        if case .automatic(let overrides) = rule {
+            return TrackerAutomaticMapping.evaluate(books: books, overrides: overrides,
+                chapterTotal: trackerChapterTotal, volumeTotal: trackerVolumeTotal)
+        }
+
+        var chapterProgress: Int?
+        var volumeProgress: Int?
+        var chapterTotal: Int?
+        var volumeTotal: Int?
+        var fullyAccounted = true
+        var issues: [TrackerProgressIssue] = []
+
+        switch rule {
+        case .chaptersFromBookNumber(let offset):
+            let projection = numberProjection(books: books, offset: offset)
+            chapterProgress = projection.current
+            chapterTotal = projection.total
+            fullyAccounted = projection.fullyAccounted
+        case .chaptersFromCompletedItemCount(let offset):
+            chapterProgress = prefixCompletionCount(books) + offset
+            chapterProgress = max(0, chapterProgress ?? 0)
+            chapterTotal = max(0, books.count + offset)
+        case .volumesFromBookNumber(let offset):
+            let projection = numberProjection(books: books, offset: offset)
+            volumeProgress = projection.current
+            volumeTotal = projection.total
+            fullyAccounted = projection.fullyAccounted
+        case .volumesFromCompletedItemCount(let offset):
+            volumeProgress = max(0, prefixCompletionCount(books) + offset)
+            volumeTotal = max(0, books.count + offset)
+        case .manualPerItem(let mapping):
+            let ordered = orderedBooks(books)
+            let currentMappings = ordered.compactMap { mapping[$0.bookID] }
+            let controlledChapters = currentMappings.contains { $0.chapterProgress != nil }
+            let controlledVolumes = currentMappings.contains { $0.volumeProgress != nil }
+            guard controlledChapters || controlledVolumes else {
+                return TrackerProgressEvaluation(
+                    desiredState: nil,
+                    issues: [TrackerProgressIssue(
+                        message: "Custom mapping must provide at least one chapter or volume value.",
+                        blocksPublishing: true
+                    )]
+                )
+            }
+            let completedPrefix = ordered.prefix { $0.completed }
+            let missingCompleted = completedPrefix.contains { mapping[$0.bookID]?.hasKnownDimension != true }
+            let missingAny = ordered.contains { mapping[$0.bookID]?.hasKnownDimension != true }
+            let completedMappings = completedPrefix.compactMap { mapping[$0.bookID] }
+            if controlledChapters {
+                chapterProgress = completedMappings.compactMap(\.chapterProgress).max() ?? 0
+                chapterTotal = currentMappings.compactMap(\.chapterProgress).max() ?? 0
+            }
+            if controlledVolumes {
+                volumeProgress = completedMappings.compactMap(\.volumeProgress).max() ?? 0
+                volumeTotal = currentMappings.compactMap(\.volumeProgress).max() ?? 0
+            }
+            fullyAccounted = !missingAny
+            if missingCompleted {
+                issues.append(TrackerProgressIssue(
+                    message: "A completed item has no custom tracker value.",
+                    blocksPublishing: true
+                ))
+            } else if missingAny {
+                issues.append(TrackerProgressIssue(
+                    message: "Every item needs a custom value before this series can be marked completed.",
+                    blocksPublishing: false
+                ))
+            }
+        case .automatic, .disabled, .legacyBookNumber, .legacyCompletedBookCount, .legacyManualPerBook:
+            break
+        }
+
+        if !fullyAccounted {
+            issues.append(TrackerProgressIssue(
+                message: "Gaps, duplicate numbers, or decimal/special items prevent automatic completion.",
+                blocksPublishing: false
+            ))
+        }
+        if let trackerChapterTotal, trackerChapterTotal > 0, let chapterTotal,
+           trackerChapterTotal != chapterTotal {
+            issues.append(totalMismatchIssue(
+                dimension: "chapter",
+                provider: chapterTotal,
+                tracker: trackerChapterTotal
+            ))
+        }
+        if let trackerVolumeTotal, trackerVolumeTotal > 0, let volumeTotal,
+           trackerVolumeTotal != volumeTotal {
+            issues.append(totalMismatchIssue(
+                dimension: "volume",
+                provider: volumeTotal,
+                tracker: trackerVolumeTotal
+            ))
+        }
+
+        let allComplete = !books.isEmpty && books.allSatisfy(\.completed)
+        let hasTotalMismatch = issues.contains { $0.message.contains("does not match the tracker total") }
+        let status: TrackerListStatus = allComplete && fullyAccounted && !hasTotalMismatch
+            ? .completed
+            : .current
+        return TrackerProgressEvaluation(
+            desiredState: TrackerDesiredState(
+                chapterProgress: chapterProgress,
+                volumeProgress: volumeProgress,
+                status: status
+            ),
+            issues: issues
+        )
+    }
+
+    private static func orderedBooks(_ books: [TrackerBookProgress]) -> [TrackerBookProgress] {
+        books.sorted {
+            if $0.numberSort != $1.numberSort { return $0.numberSort < $1.numberSort }
+            return $0.bookID.localizedStandardCompare($1.bookID) == .orderedAscending
+        }
+    }
+
+    private static func prefixCompletionCount(_ books: [TrackerBookProgress]) -> Int {
+        orderedBooks(books).prefix { $0.completed }.count
+    }
+
+    private static func numberProjection(
+        books: [TrackerBookProgress],
+        offset: Int
+    ) -> NumberProjection {
+        let mapped: [(book: TrackerBookProgress, value: Int)] = books.compactMap { book in
+            guard book.numberSort.isFinite,
+                  abs(book.numberSort.rounded() - book.numberSort) < 0.000_001 else { return nil }
+            let value = Int(book.numberSort.rounded()) + offset
+            return (book, value)
+        }
+        let grouped = Dictionary(grouping: mapped.filter { $0.value > 0 }, by: \.value)
+        let uniqueValues = Set(grouped.compactMap { $0.value.count == 1 ? $0.key : nil })
+        let maximum = uniqueValues.max() ?? 0
+        let firstExpected = max(1, 1 + offset)
+        let isSequential = maximum < firstExpected || uniqueValues == Set(firstExpected...maximum)
+        let fullyAccounted = mapped.count == books.count
+            && grouped.values.allSatisfy { $0.count == 1 }
+            && isSequential
+        var current = 0
+        let precedingItemsAreComplete = mapped.filter { $0.value <= 0 }.allSatisfy { $0.book.completed }
+        if precedingItemsAreComplete, maximum >= firstExpected {
+            for value in firstExpected...maximum {
+                guard let item = grouped[value]?.first, grouped[value]?.count == 1, item.book.completed else { break }
+                current = value
+            }
+        }
+        return NumberProjection(current: current, total: maximum, fullyAccounted: fullyAccounted)
+    }
+
+    private static func totalMismatchIssue(
+        dimension: String,
+        provider: Int,
+        tracker: Int
+    ) -> TrackerProgressIssue {
+        TrackerProgressIssue(
+            message: "The mapped \(dimension) total (\(provider)) does not match the tracker total (\(tracker)); progress can sync, but completion needs review.",
+            blocksPublishing: false
         )
     }
 }
@@ -368,6 +865,7 @@ enum EPUBFontFamily: String, Codable, CaseIterable, Sendable, Identifiable {
     case charter
     case iowanOldStyle
     case baskerville
+    case libron
 
     var id: String { rawValue }
     var title: String {
@@ -379,6 +877,7 @@ enum EPUBFontFamily: String, Codable, CaseIterable, Sendable, Identifiable {
         case .charter: "Charter"
         case .iowanOldStyle: "Iowan Old Style"
         case .baskerville: "Baskerville"
+        case .libron: "Libron"
         }
     }
 
@@ -391,6 +890,7 @@ enum EPUBFontFamily: String, Codable, CaseIterable, Sendable, Identifiable {
         case .charter: "Charter, \"Iowan Old Style\", Georgia, serif"
         case .iowanOldStyle: "\"Iowan Old Style\", Palatino, Georgia, serif"
         case .baskerville: "Baskerville, Georgia, serif"
+        case .libron: "\"Tsundoku Libron\", \"Iowan Old Style\", Georgia, serif"
         }
     }
 }

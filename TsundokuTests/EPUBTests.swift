@@ -45,6 +45,62 @@ final class EPUBTests: XCTestCase {
         }
     }
 
+    func testLibronPreferenceAndBundledFaces() throws {
+        let preferences = EPUBReaderPreferences(fontFamily: .libron)
+        let restored = try JSONDecoder().decode(
+            EPUBReaderPreferences.self,
+            from: JSONEncoder().encode(preferences)
+        )
+        XCTAssertEqual(restored.fontFamily, .libron)
+
+        let prepared = EPUBDocumentBuilder.prepare(
+            fragment: "<p>Libron <strong>bold</strong> <em>italic</em></p>",
+            preferences: preferences,
+            baseURL: try XCTUnwrap(URL(string: "https://kavita.example.com"))
+        )
+        XCTAssertEqual(prepared.html.components(separatedBy: "@font-face").count - 1, 4)
+        XCTAssertTrue(prepared.html.contains("font-family:\"Tsundoku Libron\""))
+        for name in ["Regular", "Italic", "Bold", "BoldItalic"] {
+            let url = try XCTUnwrap(URL(string: "tsundoku-font://bundle/Libron-\(name).woff2"))
+            XCTAssertTrue(prepared.html.contains(url.absoluteString))
+            XCTAssertNotNil(EPUBBundledFont.fileURL(for: url), "Missing bundled Libron \(name)")
+        }
+        XCTAssertNil(EPUBBundledFont.fileURL(for: URL(string: "tsundoku-font://bundle/other.woff2")!))
+        XCTAssertNil(EPUBBundledFont.fileURL(for: URL(string: "tsundoku-font://bundle/Libron-Regular.woff2?file=other")!))
+        XCTAssertNotNil(Bundle.main.url(forResource: "Libron-LICENSE", withExtension: "txt"))
+    }
+
+    @MainActor
+    func testLibronLoadsEveryStyleInEPUBWebView() async throws {
+        let prepared = EPUBDocumentBuilder.prepare(
+            fragment: "<p>Regular <em>Italic</em> <strong>Bold</strong> <strong><em>Bold italic</em></strong></p>",
+            preferences: EPUBReaderPreferences(fontFamily: .libron),
+            baseURL: URL(string: "https://kavita.example.com")!
+        )
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        configuration.setURLSchemeHandler(EPUBBundledFontSchemeHandler(), forURLScheme: "tsundoku-font")
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 700), configuration: configuration)
+        let loaded = expectation(description: "Libron EPUB loaded")
+        let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
+        webView.navigationDelegate = delegate
+        webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
+        await fulfillment(of: [loaded], timeout: 5)
+        let result = try await webView.callAsyncJavaScript(
+            """
+            await document.fonts.ready;
+            const faces = [...document.fonts].filter(face => face.family === 'Tsundoku Libron');
+            return faces.length === 4 && faces.every(face => face.status === 'loaded') &&
+                getComputedStyle(document.querySelector('p')).fontFamily.includes('Tsundoku Libron');
+            """,
+            arguments: [:],
+            in: nil,
+            contentWorld: .page
+        ) as? Bool
+        XCTAssertEqual(result, true)
+    }
+
     func testTypographyPreferencesProduceReaderCSS() throws {
         let prepared = EPUBDocumentBuilder.prepare(
             fragment: "<p>Reading typography</p>",

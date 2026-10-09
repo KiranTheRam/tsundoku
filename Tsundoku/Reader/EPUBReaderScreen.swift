@@ -1387,6 +1387,7 @@ private struct EPUBWebView: UIViewRepresentable {
         )
         context.coordinator.resourceHandler = handler
         configuration.setURLSchemeHandler(handler, forURLScheme: "tsundoku-resource")
+        configuration.setURLSchemeHandler(EPUBBundledFontSchemeHandler(), forURLScheme: "tsundoku-font")
 
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.isOpaque = false
@@ -1924,6 +1925,32 @@ private final class EPUBResourceSchemeHandler: NSObject, WKURLSchemeHandler, @un
     private func consumeTask(_ taskID: ObjectIdentifier) -> Bool {
         taskLock.withLock { activeTasks.remove(taskID) != nil }
     }
+}
+
+final class EPUBBundledFontSchemeHandler: NSObject, WKURLSchemeHandler {
+    func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
+        guard let resourceURL = urlSchemeTask.request.url,
+              let fileURL = EPUBBundledFont.fileURL(for: resourceURL) else {
+            urlSchemeTask.didFailWithError(KavitaClientError.invalidResponse)
+            return
+        }
+        do {
+            let data = try Data(contentsOf: fileURL)
+            let response = URLResponse(
+                url: resourceURL,
+                mimeType: "font/woff2",
+                expectedContentLength: data.count,
+                textEncodingName: nil
+            )
+            urlSchemeTask.didReceive(response)
+            urlSchemeTask.didReceive(data)
+            urlSchemeTask.didFinish()
+        } catch {
+            urlSchemeTask.didFailWithError(error)
+        }
+    }
+
+    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
 }
 
 private struct EPUBTableOfContentsSheet: View {

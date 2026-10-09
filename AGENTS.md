@@ -40,10 +40,259 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-09-28.
+- Snapshot date: 2026-10-05.
 - Marketing version on `main`: `1.0` (build 86, submitted for review). Branch
-  `claude/1.1-features` is marketing version `1.1`, build `89`, in both
+  `claude/1.1-features` is marketing version `1.1`, build `102`, in both
   `project.yml` and the checked-in Xcode project.
+- Build 102 defaults tracker progress mapping to automatic chapter/volume
+  detection from filenames and Kavita metadata, including mixed catalogs.
+  Users edit only exceptions or leave extras unlinked; new files are detected
+  by the saved rule. Existing manual values are preserved, with a one-action
+  option to fill remaining files automatically. Complete-live-snapshot and
+  remote-conflict gates remain intact. The final configured iPhone suite passed
+  346 tests with zero failures and two credential-gated skips; generic Release
+  simulator analysis was clean. In-memory exception flows passed on both
+  preserved simulators. The temporary fixture was removed, final-source signed
+  Debug builds launched at iPhone Home/iPad Add Server, and the signed archive
+  plus separate local App Store export passed distribution checks. App Store
+  Connect reported "Upload succeeded" at 14:50 EDT on 2026-10-05 and began
+  processing build 102. No live link, reader checkpoint, or tracker entry was
+  deliberately changed. See `Integration/AUTOMATIC_TRACKER_MAPPING_BUILD_102.md`.
+- Build 99 makes tracker progress-mapping Save visibly busy while its link and
+  reconciliation work completes, prevents a second action during that wait,
+  and closes the mapping sheet after a successful save. Errors keep the sheet
+  open. Match Review retains the specific saved-for-review explanation after
+  its nested mapping sheet closes. The configured-iPhone suite passed 325 tests
+  with zero failures and two credential-gated skips; generic Release simulator
+  analysis was clean. Signed Debug builds launched on the preserved iPhone and
+  iPad simulators; interactive UI inspection was unavailable because the host
+  exposed no simulator controls. The signed archive and separate local App Store
+  export passed distribution checks. App Store Connect reported "Upload
+  succeeded" at 08:58 EDT on 2026-10-05 and began processing build 99. No
+  tracker or content-server progress was changed. See
+  `Integration/TRACKER_MAPPING_SAVE_BUILD_99.md`.
+- Build 98 collapses duplicate Kavita chapter IDs that point to one physical
+  whole-volume archive within the same volume. This fixes the live 28-volume
+  `Yamada-kun to 7-nin no Majo` catalog showing 28 additional `Chapter 7`
+  rows and apparently missing later volumes. Existing progress on either
+  duplicate stays attached to its provider chapter ID, reader navigation skips
+  hidden duplicates, visible counts reflect the deduplicated list, and a
+  successful refresh removes obsolete cached rows. Settings' Setup and iCloud
+  metadata statuses now use compact text values. The complete configured-
+  iPhone suite passed 325 tests with zero failures and two credential-gated
+  skips; generic Release simulator analysis was clean. A signed Debug app
+  launched with preserved Home data, and a signed archive plus separate local
+  App Store export passed distribution checks. App Store Connect rejected the
+  initial build 95 upload because build 97 already existed; the identical
+  source was rearchived as build 98, and App Store Connect reported "Upload
+  succeeded" at 08:21 EDT on 2026-10-05 before beginning processing. The host
+  was locked, so an interactive Settings screenshot could not be captured.
+  See `Integration/DUPLICATE_KAVITA_VOLUME_BUILD_98.md`.
+- Build 94 adds Libron as an EPUB font choice with regular, italic, bold, and
+  bold italic WOFF2 faces bundled for offline reading. The four faces load through
+  a dedicated allowlisted WebKit scheme and EPUB CSP entry; the selected font
+  retains system fallbacks for characters outside Libron's coverage. The bundled
+  SIL OFL notice is included in the app. The two new font tests passed, including
+  WebKit loading all four styles. An initial focused run and a standalone run
+  encountered the documented offscreen WebKit positioning flake; the complete
+  configured-iPhone suite subsequently passed 323 tests with zero failures and
+  two credential-gated skips. Fresh generic Release simulator analysis passed.
+  A signed archive and separate local App Store export passed font/license
+  inclusion, ZIP integrity, Apple Distribution app/widget signatures,
+  production entitlements, version/build and dSYM UUID matching, raster icons,
+  encryption declaration, and private-file checks. App Store Connect reported
+  "Upload succeeded" at 13:05 EDT on 2026-10-04 and began processing version
+  1.1 build 94. No reader was opened and no provider or tracker state changed.
+  See `Integration/LIBRON_BUILD_94.md`.
+- Build 93 replaces the hard top scroll-edge cutoff throughout the app shell
+  with iOS 26's native soft scroll-edge effect. The modifier lives above the
+  configured and onboarding navigation branches, so Home, Library, Search,
+  Downloads, Settings, pushed screens, and Add Server inherit one consistent
+  progressive blur without per-screen overlays. The focused navigation suite
+  passed 3 tests; after the documented offscreen WebKit timing test passed alone,
+  the complete configured-iPhone suite passed 321 tests with zero failures and
+  two credential-gated skips. Fresh generic Release simulator analysis completed
+  without diagnostics. Signed final-source Debug builds launched on the preserved
+  iPhone and iPad simulators; the scrolled iPhone Library showed the progressive
+  top blur with its centered segmented control intact, and iPad Add Server kept
+  its native layout. The signed archive and separate local App Store export
+  passed integrity, Apple Distribution app/widget signatures, production push,
+  CloudKit, TestFlight and App Group entitlements, disabled debug entitlement,
+  matching app/widget versions and dSYM UUIDs, raster icons, encryption
+  declaration, and private-file checks. App Store Connect reported "Upload
+  succeeded" at 20:46 EDT on 2026-10-03 and began processing version 1.1 build
+  93. No reader was opened and no provider or tracker state changed. See
+  `Integration/SOFT_SCROLL_EDGE_BUILD_93.md`.
+- Build 92 prevents cached Home and Library cards from reordering when their
+  live refresh completes after a tab switch. Cached catalog rows now retain and
+  use Komga `titleSort` or Kavita `sortName`, with a leading-article fallback
+  for older cache payloads. Home persists the provider's last Continue Reading
+  identity order per server and updates already-visible cards in place, so new
+  provider entries append without shifting the rail. Focused coverage passed 33
+  tests; the complete configured-iPhone suite passed 321 tests with zero
+  failures and two credential-gated skips; fresh generic Release simulator
+  analysis completed without diagnostics. A signed final-source Debug build
+  kept the visible Home and Books ordering stable through repeated tab switches
+  with no app runtime errors. The signed archive and separate local App Store
+  export passed integrity, Apple Distribution app/widget signatures, production
+  push/CloudKit/TestFlight/App Group entitlements, disabled debug entitlement,
+  matching app/widget versions and dSYM UUIDs, raster icons, encryption
+  declaration, and private-file checks. App Store Connect reported "Upload
+  succeeded" at 11:29 EDT on 2026-10-03 and began processing version 1.1 build
+  92. No reader was opened and no provider or tracker state changed. See
+  `Integration/TAB_REFRESH_STABILITY_BUILD_92.md`.
+- For tracker continuation, read `anilist updates/IMPLEMENTATION_PROGRESS.md`
+  first: workstreams 01–05 are complete and 06 is final live validation.
+- Build 91 packages the complete PR 3 reader, catalog-optimization, and tracker
+  work through the guarded workstream-06 live harness. The exact committed tree
+  passed 317 tests with zero failures and two credential-gated skips, fresh
+  generic Release simulator analysis completed without diagnostics, and signed
+  final-source Debug builds launched at populated iPhone Home and iPad Add
+  Server without app/tracker runtime errors. The signed archive and separate
+  local App Store export passed integrity, Apple Distribution app/widget
+  signatures, production push/CloudKit/TestFlight/App Group entitlements,
+  disabled debug entitlement, matching app/widget versions and dSYM UUIDs,
+  raster icons, encryption declaration, and private-file checks. App Store
+  Connect reported "Upload succeeded" at 10:02 EDT on 2026-10-03 and began
+  processing version 1.1 build 91. No live workstream-06 tracker mutation was
+  enabled. See `Integration/TRACKER_BUILD_91.md`.
+- The unreleased `claude/1.1-features` working tree now implements tracker sync
+  safety workstream 01 without changing build 90. Tracker credentials are behind
+  an injected tracker-only store, AniList GraphQL and MAL updates require typed
+  semantic acknowledgements, and link progress can be published only from a
+  complete live provider snapshot after reading and reconciling the remote entry.
+  Tracker-ahead or status-conflict links remain review-required and write nothing.
+  Stable fingerprints coalesce per-link mutations, validated acknowledgements
+  alone advance link state, permanent failures stop automatic retry, and legacy
+  un-fingerprinted mutations wait for live reconstruction. The complete suite
+  passed 260 tests with zero failures and one credential-gated skip; 26 focused
+  tracker tests passed, generic Release simulator analysis was clean, and a signed
+  local Debug build launched with populated Home rails and no app/tracker runtime
+  errors. Nothing was uploaded. See `Integration/ANILIST_SYNC_SAFETY.md`.
+- The same working tree now implements one-tap tracker OAuth workstream 02
+  without changing build 90. Settings presents Connect/Connecting/Connected/
+  Reconnect/Unavailable states, keeps custom client IDs under Advanced, verifies
+  identity before storing credentials, persists expiry and account identity,
+  preserves single-flight MAL refresh/rotation, and keeps links on disconnect
+  unless they are separately removed. OAuth callbacks are service-bound,
+  state-bound, expiring, single-use, and cancellation-safe. A Release preflight
+  now blocks archives missing either public client ID without printing values.
+  At initial implementation validation, the provider registrations/IDs did not
+  yet exist in this checkout and were not created under that brief. The complete
+  suite passed 274 tests with zero failures
+  and one credential-gated skip; 19 focused OAuth/configuration tests passed and
+  generic Release simulator analysis was clean with redacted fixture IDs. A signed
+  local Debug build launched with populated Home rails and no tracker runtime
+  errors; the host locked before interactive Settings inspection. Nothing was
+  archived or uploaded. See `Integration/ANILIST_OAUTH_SETUP.md`.
+- The same working tree now implements automatic Kavita library matching
+  workstream 03 without changing build 90. A dedicated actor incrementally scans
+  only active Kavita Manga libraries after connection/catalog triggers, uses
+  deterministic explainable title and metadata scoring, persists per-service
+  checkpoints and retry state, and cancels stale server or disconnected work.
+  Only unambiguous identities proceed through workstream 01's complete-live-
+  snapshot and remote-entry reconciliation gates; ambiguity, failures, and
+  progress conflicts remain in a quiet Settings review queue and never interrupt
+  reading. Rich AniList/MAL candidate metadata, explicit reversible ignore,
+  manual search, site verification, and separate progress-conflict choices are
+  included. The complete suite passed 290 tests with zero failures and one
+  credential-gated skip; 19 focused matching/search tests passed and generic
+  Release simulator analysis was clean with non-production fixture IDs. The
+  production-source Debug app launched with populated Home rails and no
+  app/tracker runtime error; populated review layouts were also checked on the
+  configured iPhone and 13-inch iPad through a temporary in-memory fixture route
+  that was removed before the final rebuild. Initial validation did not contact
+  a real tracker. See `Integration/AUTOMATIC_TRACKER_MATCHING.md`.
+- On 2026-10-01, workstreams 01–03 received live AniList and MyAnimeList
+  validation with dedicated test accounts. The ignored
+  `Config/Personal.xcconfig` now holds both public client IDs, and the configured
+  iPhone simulator retains verified OAuth sessions in its Keychain for future
+  local sessions; do not erase/reset that simulator, change the bundle ID, or
+  disconnect the accounts without a test that requires it. Automatic matching
+  exercised rate-limit pause/resume, live candidate metadata, manual identity
+  selection, tracker-ahead and status-conflict no-write gates, explicit
+  Keep-unlinked, and one acknowledged explicit AniList update. A cold relaunch
+  retained both identities and scan/link state with zero sync problems. The final
+  complete iPad suite passed 289 tests with zero failures and one credential-
+  gated skip after the known offscreen WebKit test passed alone; a Release
+  simulator build passed with the real local public IDs. The host data volume had
+  less than 1 GiB free, so future XcodeBuildMCP sessions should set
+  `derivedDataPath` to `/Volumes/Samsung 2TB/AI/XcodeDerivedData/Tsundoku` before
+  building or testing. Build 90 is unchanged and nothing was archived or
+  uploaded. See
+  `Integration/TRACKER_WORKSTREAMS_01_03_LIVE_VALIDATION.md`.
+- The same working tree now implements independent tracker chapter and volume
+  mapping workstream 04 without changing build 90. Versioned explicit rules
+  publish only the dimension they control, preserve deliberate two-dimensional
+  custom mappings, and omit unknown fields from AniList and MAL requests.
+  Conservative legacy migration requires a complete homogeneous live snapshot;
+  mixed or empty catalogs retain their links, enter mapping review, and write
+  nothing. Completion, explicit zero resets, total mismatches, typed statuses,
+  acknowledgements, stable fingerprints, and coalesced per-link mutations all
+  retain workstream 01's authoritative-snapshot and conflict gates. The final
+  complete iPad suite passed 304 tests with zero failures and one credential-
+  gated skip; all 71 focused tracker tests passed, a 20-run concurrency stress
+  pass completed 20 of 20, and fresh generic Release simulator analysis was
+  clean. Final-source Debug builds launched on the configured iPhone and iPad;
+  chapter-only and volume-only live Kavita previews plus an Accessibility XXXL
+  fixture layout were checked without saving or changing provider/tracker state.
+  The temporary fixture route was removed and the iPad text size was restored.
+  Real tracker payload readback remains reserved for workstream 06. Nothing was
+  archived or uploaded. See
+  `Integration/CHAPTER_VOLUME_PROGRESS_MAPPING.md`.
+- The same working tree now implements tracker status, link management, and
+  recovery UX workstream 05 without changing build 90. Connection UI is backed
+  by verified health rather than token presence and distinguishes signed out,
+  checking, connected identity/time, reconnect required, temporary outage, and
+  rate limiting while preserving last-known identity, links, and queued work.
+  Settings has compact account/count cards, filtered review routes, titled sync
+  activity, redacted diagnostics, retry/reconnect actions, and precise discard
+  confirmation. Series detail has accessible link-state badges, direct
+  Link/Manage recovery, rule previews, and exact per-service unlink that sends
+  no remote reset and preserves the other service and content progress. The
+  final complete iPad suite passed 314 tests with zero failures and one
+  credential-gated skip after the documented offscreen WebKit test passed alone
+  and in the complete rerun; all 81 focused tracker tests passed and generic
+  Release simulator analysis was clean. Connected, signed-out, offline, reconnect,
+  pending/review, filtered navigation, and Accessibility XXXL layouts were
+  checked across the configured iPhone and 13-inch iPad. Temporary Debug fixture
+  routes were removed, text sizes were restored to Large, and final-source builds
+  launched at populated iPhone Home and iPad Add Server. No provider checkpoint,
+  OAuth session, link, or tracker entry changed. Real mutation/readback remains
+  workstream 06. Nothing was archived or uploaded. See
+  `Integration/TRACKER_STATUS_AND_RECOVERY_UX.md`.
+- Workstream 06 now has a credential-gated, test-target-only live validation
+  harness without a production route or backdoor. Separate read and mutation
+  flags, an explicit approval marker, approved tracker/Kavita identities, an
+  empty pending queue, atomic simulator-local baselines, redacted structured
+  logs, bounded timeouts, independent cleanup, real readback, omitted-dimension
+  checks, and field-level restoration verification are enforced. The focused
+  tracker suite passed twice with 84 tests, zero failures, and one expected
+  live skip;
+  the complete configured-iPad suite passed 317 tests with zero failures and
+  two credential-gated skips, and fresh Release simulator analysis was clean.
+  A signed final-source Debug build launched on both preserved simulators; the
+  iPhone retained both verified accounts with zero pending updates and was
+  returned to Home, while the iPad remained at Add Server.
+  No live tracker request or mutation was enabled because Ram has not yet named
+  and approved the sacrificial AniList/MAL entries and corresponding Kavita
+  series/book targets. Build 90 is unchanged and nothing was archived or
+  uploaded. See `Integration/TRACKER_WORKSTREAM_06_LIVE_VALIDATION.md`.
+- Build 90 reduces Home's Kavita request fan-out by using the provider's batch
+  series endpoint for pinned and Continue Reading rails, narrows cached-series
+  reads and updates to the selected library or requested identities, and makes
+  EPUB download byte accounting constant-time per completed file with exact
+  reconciliation at resume and completion. Batch catalog refreshes retain rich
+  cached metadata and multi-book counts while applying fresh provider progress.
+  The complete suite passed 245 tests
+  with zero failures and one credential-gated skip; focused optimization tests
+  passed 81. The configured iPhone simulator launched with populated Home rails
+  and no runtime errors, and generic Release simulator analysis completed
+  without diagnostics. The signed archive and local App Store export passed
+  integrity, production entitlements, app/widget signatures and versions, dSYM
+  matching, raster icons, encryption, and private-file checks. App Store Connect
+  reported "Upload succeeded" at 09:56 EDT on 2026-09-30 and began processing
+  build 90. See `Integration/OPTIMIZATION_BUILD_90.md`.
 - Build 89 centers a page selected from the image-reader grid in vertical
   scrolling, including when that page already crosses the reading line. Slider
   jumps and initial resume positioning keep their prior alignment, and paged
@@ -998,8 +1247,12 @@ Important UX preferences established through testing:
 - Live Kavita testing is authorized under the same constraints. The server now
   has EPUB, image/archive Manga, and Comics for live coverage; it still has no
   representative PDF content, so PDF retains deterministic unit coverage.
-- AniList and MyAnimeList can be configured in the app, but live tracker syncing
-  has intentionally been deferred by the user. Do not assume it is validated.
+- AniList and MyAnimeList OAuth, automatic matching, progress-conflict no-write
+  gates, and one explicit acknowledged AniList update were validated with
+  dedicated test accounts on 2026-10-01. Workstream 04's independently optional
+  chapter/volume payloads have not had real-provider readback; that and token-
+  expiry behavior remain reserved for workstream 06. Do not broaden live tracker
+  writes beyond an explicitly authorized validation.
 
 ## Architecture map
 
@@ -1019,6 +1272,12 @@ Start with these files:
   date parsing, format mapping, and zero/one-based progress policy.
 - `Tsundoku/Networking/ServerClient.swift`: provider-neutral client facade and
   capability flags used outside networking.
+- `Tsundoku/Services/TrackerSyncEngine.swift`: authoritative tracker snapshot
+  evaluation, reconciliation, durable mutation ordering, and acknowledgement.
+- `Tsundoku/Trackers/TrackerClients.swift`: AniList/MAL search, entry, typed
+  statuses, and independently optional progress fields.
+- `Tsundoku/UI/TrackerLinkView.swift` and `TrackerSettingsView.swift`: explicit
+  chapter/volume rules, previews, and mapping/progress review surfaces.
 - `Tsundoku/Reader/ReaderScreen.swift`: reader SwiftUI state, live Komga
   resume fetch, reader preferences, exit checkpoint.
 - `Tsundoku/Reader/ReaderCollectionController.swift`: UIKit collection reader,
@@ -1141,6 +1400,10 @@ Reader layout invariants:
   versioned CloudKit-backed global settings snapshot. Preserve migration from the
   build-75 preferences-only UserDefaults key and keep preset saves/deletes
   immediately durable and synchronized.
+- EPUB's optional Libron font uses four bundled WOFF2 files and its SIL OFL
+  notice in `Tsundoku/Resources/Fonts`. Serve only the allowlisted font URLs
+  through `tsundoku-font`, retain the system fallback chain, and wait for WebKit
+  font readiness before restoring a section's position.
 - Manga and EPUB bottom chrome share compact padding/spacing constants while
   preserving 44-point button hit targets.
 - Image-reader Live Text is off at every reader open. Attach VisionKit's
@@ -1205,9 +1468,12 @@ Reader layout invariants:
   storage controls and resumable task descriptors. Komga and Kavita transfers
   share the system background URLSession and request relaunch events. Active
   downloads expose progress through Lock Screen/Dynamic Island Live Activities.
-- AniList implicit OAuth and MAL PKCE scaffolding, Manga-only Kavita tracking,
-  confidence-gated automatic matching, manual link overrides, one-time ambiguous
-  match prompting, and queued outbound tracker updates.
+- Verified AniList implicit OAuth and MAL PKCE connection flows with bundled
+  public-ID resolution, advanced manual overrides, persisted account/expiry
+  state, reconnect handling, and link-preserving disconnect; Manga-only Kavita
+  tracking, confidence-gated automatic matching, manual link overrides, one-time
+  ambiguous match prompting, independently optional chapter/volume mappings,
+  mapping review, and queued outbound tracker updates.
 - Configure-once setup: CloudKit synchronizes server profiles, EPUB settings and
   presets, tracker Client IDs, tracker links, pins, history, and reading-statistics
   buckets while iCloud
@@ -1230,6 +1496,14 @@ Host state at handoff:
   - iPad Pro 13-inch (M5): `D3514670-5E11-4EC0-9841-CD519DA0160B`
 - iOS 26.5 simulator devices are available again. Build 51's full suite used
   iPhone 17 Pro `40142E86-EF3D-4E05-8844-533AA130D19D`.
+- Tracker workstreams 01–04 use iPhone 17 Pro
+  `01462DD3-FC6E-442E-A27D-4FDC23075B13`, whose Keychain retains the two test-
+  account OAuth sessions, and 13-inch iPad
+  `56AFE8F8-7D33-4A2C-B600-EEF0CA2E75C7`. Do not erase/reset the iPhone, change
+  the bundle identifier, or disconnect those accounts without a test requiring
+  reauthorization. Use external Derived Data under
+  `/Volumes/Samsung 2TB/AI/XcodeDerivedData/Tsundoku` because the host volume is
+  constrained.
 - On 2026-07-17 the simulator device set briefly lived on the Samsung 2TB
   external drive via a `~/Library/Developer/CoreSimulator` symlink; the
   simulator service cannot use that volume (macOS denies it removable-volume
@@ -1322,7 +1596,10 @@ session was expired when last checked; command-line upload does not depend on it
 
 ## Known validation gaps and caution areas
 
-- Live AniList/MAL end-to-end syncing and token expiry behavior remain deferred.
+- OAuth, automatic matching, conflict gating, and one explicit AniList mutation
+  have live coverage. Real-provider readback for workstream 04's independent
+  chapter/volume payload combinations and token-expiry behavior remain deferred
+  to workstream 06.
 - CloudKit entitlements and local configuration are verified, but the production
   schema was not recently audited in CloudKit Console because the web session
   expired. Content-server progress does not depend on CloudKit.

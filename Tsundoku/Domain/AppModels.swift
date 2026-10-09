@@ -187,6 +187,7 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
     let key: SeriesKey
     let libraryID: String
     let title: String
+    let catalogSortTitle: String?
     let summary: String
     let status: String
     let readingDirection: String
@@ -197,6 +198,10 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
     let booksInProgressCount: Int
     let lastModified: Date?
     let libraryContentType: LibraryContentType?
+    let alternateTitles: [String]
+    let publicationYear: Int?
+    let creators: [String]
+    let isHidden: Bool
 
     var id: String { key.id }
     var unreadCount: Int { max(0, booksCount - booksReadCount) }
@@ -206,6 +211,7 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
         key: SeriesKey,
         libraryID: String,
         title: String,
+        catalogSortTitle: String? = nil,
         summary: String,
         status: String,
         readingDirection: String,
@@ -215,11 +221,16 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
         booksReadCount: Int,
         booksInProgressCount: Int,
         lastModified: Date?,
-        libraryContentType: LibraryContentType? = nil
+        libraryContentType: LibraryContentType? = nil,
+        alternateTitles: [String] = [],
+        publicationYear: Int? = nil,
+        creators: [String] = [],
+        isHidden: Bool = false
     ) {
         self.key = key
         self.libraryID = libraryID
         self.title = title
+        self.catalogSortTitle = catalogSortTitle
         self.summary = summary
         self.status = status
         self.readingDirection = readingDirection
@@ -230,6 +241,64 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
         self.booksInProgressCount = booksInProgressCount
         self.lastModified = lastModified
         self.libraryContentType = libraryContentType
+        self.alternateTitles = alternateTitles
+        self.publicationYear = publicationYear
+        self.creators = creators
+        self.isHidden = isHidden
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case key, libraryID, title, catalogSortTitle, summary, status, readingDirection, genres, tags
+        case booksCount, booksReadCount, booksInProgressCount, lastModified, libraryContentType
+        case alternateTitles, publicationYear, creators, isHidden
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        key = try values.decode(SeriesKey.self, forKey: .key)
+        libraryID = try values.decode(String.self, forKey: .libraryID)
+        title = try values.decode(String.self, forKey: .title)
+        catalogSortTitle = try values.decodeIfPresent(String.self, forKey: .catalogSortTitle)
+        summary = try values.decode(String.self, forKey: .summary)
+        status = try values.decode(String.self, forKey: .status)
+        readingDirection = try values.decode(String.self, forKey: .readingDirection)
+        genres = try values.decode([String].self, forKey: .genres)
+        tags = try values.decode([String].self, forKey: .tags)
+        booksCount = try values.decode(Int.self, forKey: .booksCount)
+        booksReadCount = try values.decode(Int.self, forKey: .booksReadCount)
+        booksInProgressCount = try values.decode(Int.self, forKey: .booksInProgressCount)
+        lastModified = try values.decodeIfPresent(Date.self, forKey: .lastModified)
+        libraryContentType = try values.decodeIfPresent(LibraryContentType.self, forKey: .libraryContentType)
+        alternateTitles = try values.decodeIfPresent([String].self, forKey: .alternateTitles) ?? []
+        publicationYear = try values.decodeIfPresent(Int.self, forKey: .publicationYear)
+        creators = try values.decodeIfPresent([String].self, forKey: .creators) ?? []
+        isHidden = try values.decodeIfPresent(Bool.self, forKey: .isHidden) ?? false
+    }
+}
+
+enum SeriesCatalogOrdering {
+    static func sorted(_ values: [Series]) -> [Series] {
+        values.sorted(by: areInIncreasingOrder)
+    }
+
+    static func areInIncreasingOrder(_ lhs: Series, _ rhs: Series) -> Bool {
+        let left = effectiveTitle(for: lhs)
+        let right = effectiveTitle(for: rhs)
+        let order = left.localizedStandardCompare(right)
+        if order != .orderedSame { return order == .orderedAscending }
+        return lhs.id < rhs.id
+    }
+
+    private static func effectiveTitle(for series: Series) -> String {
+        if let catalogSortTitle = series.catalogSortTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !catalogSortTitle.isEmpty {
+            return catalogSortTitle
+        }
+        let title = series.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        for article in ["the ", "an ", "a "] where title.lowercased().hasPrefix(article) {
+            return String(title.dropFirst(article.count))
+        }
+        return title
     }
 }
 
@@ -251,6 +320,8 @@ struct Book: Hashable, Codable, Sendable, Identifiable {
     let remoteContext: RemoteBookContext
     let contentRevision: String
     let trackerProgressUnit: TrackerProgressUnit
+    let trackerFileName: String?
+    let trackerIsSpecial: Bool?
 
     var id: String { key.id }
     var displayTitle: String { title.isEmpty ? "Book \(number)" : title }
@@ -272,7 +343,9 @@ struct Book: Hashable, Codable, Sendable, Identifiable {
         contentKind: BookContentKind = .images,
         remoteContext: RemoteBookContext? = nil,
         contentRevision: String? = nil,
-        trackerProgressUnit: TrackerProgressUnit = .chapter
+        trackerProgressUnit: TrackerProgressUnit = .chapter,
+        trackerFileName: String? = nil,
+        trackerIsSpecial: Bool? = nil
     ) {
         self.key = key
         self.seriesKey = seriesKey
@@ -294,12 +367,14 @@ struct Book: Hashable, Codable, Sendable, Identifiable {
         )
         self.contentRevision = contentRevision ?? fileHash
         self.trackerProgressUnit = trackerProgressUnit
+        self.trackerFileName = trackerFileName
+        self.trackerIsSpecial = trackerIsSpecial
     }
 
     private enum CodingKeys: String, CodingKey {
         case key, seriesKey, title, number, numberSort, sizeBytes, fileHash, mediaType
         case pageCount, readPage, completed, readProgressModifiedAt, lastModified
-        case contentKind, remoteContext, contentRevision, trackerProgressUnit
+        case contentKind, remoteContext, contentRevision, trackerProgressUnit, trackerFileName, trackerIsSpecial
     }
 
     init(from decoder: Decoder) throws {
@@ -322,6 +397,8 @@ struct Book: Hashable, Codable, Sendable, Identifiable {
             ?? RemoteBookContext(seriesID: seriesKey.remoteID, chapterID: key.remoteID)
         contentRevision = try values.decodeIfPresent(String.self, forKey: .contentRevision) ?? fileHash
         trackerProgressUnit = try values.decodeIfPresent(TrackerProgressUnit.self, forKey: .trackerProgressUnit) ?? .chapter
+        trackerFileName = try values.decodeIfPresent(String.self, forKey: .trackerFileName)
+        trackerIsSpecial = try values.decodeIfPresent(Bool.self, forKey: .trackerIsSpecial)
     }
 
     func withSequence(_ sequence: ReaderSequence) -> Book {
@@ -349,7 +426,34 @@ struct Book: Hashable, Codable, Sendable, Identifiable {
                 readingDirection: remoteContext.readingDirection
             ),
             contentRevision: contentRevision,
-            trackerProgressUnit: trackerProgressUnit
+            trackerProgressUnit: trackerProgressUnit,
+            trackerFileName: trackerFileName,
+            trackerIsSpecial: trackerIsSpecial
+        )
+    }
+
+    func withCatalogLabel(from catalogBook: Book) -> Book {
+        guard key == catalogBook.key else { return self }
+        return Book(
+            key: key,
+            seriesKey: seriesKey,
+            title: catalogBook.title,
+            number: catalogBook.number,
+            numberSort: catalogBook.numberSort,
+            sizeBytes: sizeBytes,
+            fileHash: fileHash,
+            mediaType: mediaType,
+            pageCount: pageCount,
+            readPage: readPage,
+            completed: completed,
+            readProgressModifiedAt: readProgressModifiedAt,
+            lastModified: lastModified,
+            contentKind: contentKind,
+            remoteContext: remoteContext,
+            contentRevision: contentRevision,
+            trackerProgressUnit: catalogBook.trackerProgressUnit,
+            trackerFileName: catalogBook.trackerFileName ?? trackerFileName,
+            trackerIsSpecial: catalogBook.trackerIsSpecial ?? trackerIsSpecial
         )
     }
 }
