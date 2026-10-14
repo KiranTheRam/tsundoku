@@ -49,7 +49,8 @@ Important UX preferences established through testing:
   batch at a time, and preserves server-directed 429 cooldowns across relaunch.
   The final iPhone suite passed 364 tests with zero failures and two gated skips;
   populated iPhone/iPad and Accessibility XXXL checks passed. Temporary fixtures
-  were removed; Release analysis is clean. Distribution is in progress. See
+  were removed; Release analysis and signed distribution checks passed. App Store
+  Connect accepted build 105 at 11:54:22 EDT on 2026-10-14 and began processing. See
   `Integration/SETTINGS_RETRY_BUILD_105.md`.
 - Build 104 consolidates tracker matching, progress/mapping review, file
   exceptions, and pending/failed updates into a series-grouped Needs attention

@@ -12,7 +12,9 @@ series deduplicated across services. Content-server Retry All now exposes busy,
 processed/total, completion and paused states; it runs a single paced batch and
 persists server-directed cooldowns. The final suite passed 364 tests with two
 expected gated skips; populated phone/tablet and large-text checks passed.
-Release analysis is clean. Distribution is in progress. See
+Release analysis and signed archive/export checks passed. App Store Connect
+reported Upload succeeded at 11:54:22 EDT on 2026-10-14 and began TestFlight
+processing version 1.1/build 105. The branch is pushed to Forgejo. See
 `Integration/SETTINGS_RETRY_BUILD_105.md`.
 
 ## Unified tracker attention — build 104

@@ -58,4 +58,13 @@ keep their immediate behavior while respecting server-directed cooldowns.
 
 ## Distribution
 
-Version 1.1/build 105 is being archived and verified. Upload is pending.
+The signed archive and separate local App Store export passed ZIP integrity,
+Apple Distribution app/widget signatures, production push/CloudKit/TestFlight
+and App Group entitlements, disabled debug entitlement, matching app/widget
+versions and dSYM UUIDs, raster icons, encryption declaration, and private-file
+checks. Export options omit testFlightInternalTestingOnly.
+
+App Store Connect reported "Upload succeeded" at 11:54:22 EDT on 2026-10-14
+and began processing version 1.1/build 105. This confirms upload acceptance,
+not completed processing or availability to testers. The branch is pushed to
+Forgejo. No App Store public release was requested or performed.
