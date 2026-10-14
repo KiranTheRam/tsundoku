@@ -42,7 +42,15 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-10-14.
 - Freshly fetched Forgejo `main` at `c8d11a8` is version `1.1`, build `102`.
-  Branch `codex/tracker-needs-attention` is version `1.1`, build `107`.
+  Branch `codex/tracker-needs-attention` is version `1.1`, build `108`.
+- Build 108 combines build 103's exception ordering, bounded chapter/volume
+  choices, refreshed totals and series navigation with the unified attention
+  and simplified management work from builds 104–107. The initial iPhone suite
+  passed 391 tests with zero failures and two gated skips. All 11 populated UI
+  scenarios passed per device, including XXXL checks; Release analysis is clean.
+  Final-source Debug apps launched on both preserved simulators. TestFlight
+  packaging is in progress.
+  See `Integration/TRACKER_CHOICES_INTEGRATION_BUILD_108.md`.
 - Build 107 implements the five tracker-management UI simplifications: whole
   account cards, one filtered attention queue, collapsed Waiting/Skipped,
   concise series summaries with Resolve/manual review, and secondary More/
@@ -84,6 +92,20 @@ Important UX preferences established through testing:
   10:50:20 EDT on 2026-10-14. TestFlight processing follows upload acceptance.
   See `Integration/TRACKER_ATTENTION_BUILD_104.md`.
 
+- Build 103 surfaces unmatched tracker files first and replaces known-total
+  numeric entry with searchable chapter/volume choices. Exact-ID metadata reads
+  refresh the totals and unknown totals remain explicit. Settings Account and
+  Review now use explicit routes, fixing a reproduced shared-row double push;
+  review lists and details offer Open Series. The final configured iPhone suite
+  passed 351 tests with zero failures and two credential-gated skips. In-memory
+  mapping/navigation checks passed on iPhone and iPad; populated iPhone checks
+  confirmed both trackers' distinct account/review destinations. Temporary
+  fixture routes were removed and signed final-source builds launched at
+  iPhone Home/iPad Add Server. Release analysis was clean; the signed archive
+  and separate local App Store export passed distribution checks. App Store
+  Connect reported "Upload succeeded" at 19:11 EDT on 2026-10-05 and began
+  processing build 103. No live link or progress was deliberately changed. See
+  `Integration/TRACKER_EXCEPTION_NAVIGATION_BUILD_103.md`.
 - Build 102 defaults tracker progress mapping to automatic chapter/volume
   detection from filenames and Kavita metadata, including mixed catalogs.
   Users edit only exceptions or leave extras unlinked; new files are detected

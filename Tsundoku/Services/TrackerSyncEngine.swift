@@ -865,6 +865,18 @@ final class TrackerSyncEngine {
         }
     }
 
+    /// Read catalog metadata without changing a link, queue, or reading entry.
+    func media(_ service: TrackerService, mediaID: Int) async throws -> TrackerMedia {
+        do {
+            let client = try await client(for: service)
+            guard let media = try await client.media(mediaID: mediaID), media.id == mediaID else { throw TrackerClientError.invalidResponse }
+            return media
+        } catch {
+            if !Task.isCancelled { recordConnectionFailure(error, service: service) }
+            throw error
+        }
+    }
+
     private func configureLibraryScannerIfNeeded() async {
         guard !isLibraryScannerConfigured else { return }
         isLibraryScannerConfigured = true

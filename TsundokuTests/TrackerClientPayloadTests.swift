@@ -34,6 +34,56 @@ final class TrackerClientPayloadTests: XCTestCase {
         XCTAssertEqual(variables["status"] as? String, "CURRENT")
     }
 
+    func testAniListExactMediaLookupReadsTotalsWithoutListMutation() async throws {
+        TrackerMockURLProtocol.responseProvider = { _ in
+            (200, Data(#"{"data":{"Media":{"id":42,"chapters":18,"volumes":3,"title":{"userPreferred":"Primary"}}}}"#.utf8))
+        }
+        let result = try await AniListClient(token: "test-token", session: makeSession()).media(mediaID: 42)
+        let media = try XCTUnwrap(result)
+        XCTAssertEqual(media.id, 42)
+        XCTAssertEqual(media.chapterCount, 18)
+        XCTAssertEqual(media.volumeCount, 3)
+        let body = try XCTUnwrap(TrackerMockURLProtocol.requestBodies.first)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        let query = try XCTUnwrap(object["query"] as? String)
+        XCTAssertTrue(query.hasPrefix("query"))
+        XCTAssertFalse(query.contains("MediaList"))
+        XCTAssertEqual((object["variables"] as? [String: Int])?["id"], 42)
+    }
+
+    func testMALExactMediaLookupReadsTotalsWithoutListMutation() async throws {
+        TrackerMockURLProtocol.responseProvider = { _ in
+            (200, Data(#"{"id":42,"title":"Primary","num_chapters":18,"num_volumes":3}"#.utf8))
+        }
+        let result = try await MyAnimeListClient(token: "test-token", session: makeSession()).media(mediaID: 42)
+        let media = try XCTUnwrap(result)
+        XCTAssertEqual(media.chapterCount, 18)
+        XCTAssertEqual(media.volumeCount, 3)
+        let request = try XCTUnwrap(TrackerMockURLProtocol.requests.first)
+        XCTAssertEqual(request.httpMethod, "GET")
+        XCTAssertEqual(request.url?.path, "/v2/manga/42")
+        XCTAssertFalse(request.url?.query?.contains("my_list_status") == true)
+    }
+
+    func testExactMediaLookupsRejectOtherIdentityAndPreserveUnknownTotals() async throws {
+        TrackerMockURLProtocol.responseProvider = { _ in
+            (200, Data(#"{"data":{"Media":{"id":7,"title":{"userPreferred":"Other"}}}}"#.utf8))
+        }
+        await XCTAssertThrowsErrorAsync {
+            _ = try await AniListClient(token: "test-token", session: self.makeSession()).media(mediaID: 42)
+        }
+        TrackerMockURLProtocol.responseProvider = { _ in
+            (200, Data(#"{"id":7,"title":"Other","num_chapters":0,"num_volumes":0}"#.utf8))
+        }
+        await XCTAssertThrowsErrorAsync {
+            _ = try await MyAnimeListClient(token: "test-token", session: self.makeSession()).media(mediaID: 42)
+        }
+        let result = try await MyAnimeListClient(token: "test-token", session: makeSession()).media(mediaID: 7)
+        let unknown = try XCTUnwrap(result)
+        XCTAssertNil(TrackerProgressOptions(total: unknown.chapterCount).numbers)
+        XCTAssertNil(TrackerProgressOptions(total: unknown.volumeCount).numbers)
+    }
+
     func testMALSendsChapterAndVolumeProgress() async throws {
         let client = MyAnimeListClient(token: "test-token", session: makeSession())
         _ = try await client.update(

@@ -13,6 +13,11 @@ enum TrackerAutomaticMapping {
             return nil
         }
 
+        var needsChoice: Bool {
+            if case .unrecognized = self { return true }
+            return false
+        }
+
         var description: String {
             switch self {
             case .mapped(let value):
@@ -24,6 +29,28 @@ enum TrackerAutomaticMapping {
             case .unrecognized(let reason): return reason
             }
         }
+    }
+
+    /// Keep the catalog order within each group so unresolved files are easy
+    /// to find without shuffling the rest of the series.
+    static func prioritizingUnrecognized<Item>(
+        _ items: [Item],
+        progress: (Item) -> TrackerBookProgress,
+        overrides: [String: TrackerManualItemProgress],
+        chapterTotal: Int?,
+        volumeTotal: Int?
+    ) -> [Item] {
+        var unresolved: [Item] = []
+        var resolved: [Item] = []
+        for item in items {
+            if resolve(progress(item), overrides: overrides,
+                       chapterTotal: chapterTotal, volumeTotal: volumeTotal).needsChoice {
+                unresolved.append(item)
+            } else {
+                resolved.append(item)
+            }
+        }
+        return unresolved + resolved
     }
 
     static func resolve(

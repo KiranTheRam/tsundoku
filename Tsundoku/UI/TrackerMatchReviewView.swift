@@ -29,6 +29,7 @@ struct TrackerMatchReviewView: View {
                         } label: {
                             TrackerMatchReviewRow(record: record)
                         }
+                        openSeriesLink(for: record)
                     }
                 }
             }
@@ -41,6 +42,7 @@ struct TrackerMatchReviewView: View {
                         } label: {
                             TrackerMatchReviewRow(record: record)
                         }
+                        openSeriesLink(for: record)
                     }
                 }
             }
@@ -53,6 +55,7 @@ struct TrackerMatchReviewView: View {
                         } label: {
                             TrackerMatchReviewRow(record: record)
                         }
+                        openSeriesLink(for: record)
                     }
                 }
             }
@@ -65,6 +68,20 @@ struct TrackerMatchReviewView: View {
                     Task { await appState.scanTrackerLibrary(force: true) }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func openSeriesLink(for record: TrackerMatchRecord) -> some View {
+        if let series = record.series {
+            NavigationLink {
+                SeriesDetailView(series: series)
+            } label: {
+                Label("Open Series", systemImage: "books.vertical")
+                    .font(.subheadline)
+            }
+            .accessibilityLabel("Open series: \(record.seriesTitle)")
+            .accessibilityIdentifier("tracker.openSeries.\(record.id)")
         }
     }
 
@@ -177,6 +194,12 @@ struct TrackerMatchReviewDetailView: View {
                             )
                         }
                     }
+                    NavigationLink {
+                        SeriesDetailView(series: series)
+                    } label: {
+                        Label("Open Series", systemImage: "books.vertical")
+                    }
+                    .accessibilityIdentifier("tracker.reviewOpenSeries")
                 }
 
                 if record.outcome == .matchFoundNeedsProgressReview {

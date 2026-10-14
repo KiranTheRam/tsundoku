@@ -109,6 +109,7 @@
 		EB88F7AB3055D1C2E6636613 /* TrackerAttentionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11074ED1FE4E4A0CD040A6E7 /* TrackerAttentionTests.swift */; };
 		EBF6756C76AC5F757E9233A2 /* SystemSharedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84F6CBEF3DCD5CF51859F6A6 /* SystemSharedStore.swift */; };
 		F0263C708E741B10B18A4D41 /* TrackerResolution.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7879FA8EB7A9FB02A9C56FEB /* TrackerResolution.swift */; };
+		F0E7A2842578052D0377FFEF /* TrackerProgressValuePicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE00B04A82196223AB52C2C0 /* TrackerProgressValuePicker.swift */; };
 		F1EDD9524608482DB0A3257B /* TrackerProgressRuleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D9A0C0AE74C44126455B224 /* TrackerProgressRuleTests.swift */; };
 		F4367CFB237C90A51BAB2237 /* LibraryScopePickerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC8A1F198B2BF925C6836FDE /* LibraryScopePickerTests.swift */; };
 		F64E5255666446ED118FEA7C /* ReaderPageNavigator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1170B88DAD003C037700D3A7 /* ReaderPageNavigator.swift */; };
@@ -269,6 +270,7 @@
 		FBA0A2771EEF2FA31BC75262 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		FBD1CE5C91260D95EA80DD59 /* TrackerSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackerSettingsView.swift; sourceTree = "<group>"; };
 		FDB8D97828384D8B8A0B442E /* DesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystem.swift; sourceTree = "<group>"; };
+		FE00B04A82196223AB52C2C0 /* TrackerProgressValuePicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackerProgressValuePicker.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -463,6 +465,7 @@
 				3FBB101DA274F67B8718705C /* TrackerAttentionView.swift */,
 				8E3F39FE5E3D00EB380FBFE1 /* TrackerLinkView.swift */,
 				5236DC15EA0953C1C9FC1B1E /* TrackerMatchReviewView.swift */,
+				FE00B04A82196223AB52C2C0 /* TrackerProgressValuePicker.swift */,
 				B94D3338A9EBA14AB5CFF100 /* TrackerResolutionSheet.swift */,
 				FBD1CE5C91260D95EA80DD59 /* TrackerSettingsView.swift */,
 				C5BB5BBC4A56739A52A458B3 /* Shared */,
@@ -793,6 +796,7 @@
 				FD44F7A6832986ADD85C0CF5 /* TrackerMatchReviewView.swift in Sources */,
 				64B4A38ABB4C45670C74769D /* TrackerMatching.swift in Sources */,
 				24DD1C08F6A380593257B057 /* TrackerOAuth.swift in Sources */,
+				F0E7A2842578052D0377FFEF /* TrackerProgressValuePicker.swift in Sources */,
 				F0263C708E741B10B18A4D41 /* TrackerResolution.swift in Sources */,
 				300844B521B418461BC29DED /* TrackerResolutionSheet.swift in Sources */,
 				9FAE86C5045895888A9D16D1 /* TrackerSettingsView.swift in Sources */,
@@ -856,7 +860,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 107;
+				CURRENT_PROJECT_VERSION = 108;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = "$(PERSONAL_DEVELOPMENT_TEAM)";
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -948,7 +952,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 107;
+				CURRENT_PROJECT_VERSION = 108;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = "$(PERSONAL_DEVELOPMENT_TEAM)";
 				ENABLE_NS_ASSERTIONS = NO;

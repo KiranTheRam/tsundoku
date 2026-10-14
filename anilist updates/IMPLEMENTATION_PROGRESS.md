@@ -3,7 +3,16 @@
 Updated: 2026-10-14
 Branch: `codex/tracker-needs-attention`
 Implementation baseline: Forgejo main `c8d11a8`
-Current version/build: 1.1 (107)
+Current version/build: 1.1 (108)
+
+## Combined tracker choices — build 108
+
+Build 103's uncommitted exception ordering, searchable bounded progress choices,
+metadata refresh and review navigation are integrated with the unified attention
+queue, conservative resolution and compact management UI. The original checkout
+is preserved. Final tests passed 391 with zero failures and two gated skips; all
+11 UI scenarios passed per device. Release analysis is clean and final-source
+Debug apps launched on both simulators. TestFlight packaging is in progress; see `Integration/TRACKER_CHOICES_INTEGRATION_BUILD_108.md`.
 
 ## Tracker management UI — build 107
 
@@ -54,6 +63,19 @@ UI flows passed on iPhone and iPad. Release analysis is clean. The signed archiv
 and local export passed distribution checks. App Store Connect reported Upload
 succeeded at 10:50:20 EDT on 2026-10-14; TestFlight processing follows acceptance.
 See `Integration/TRACKER_ATTENTION_BUILD_104.md`.
+
+## Exception choices and navigation — build 103
+
+Unmatched files appear first. Known tracker totals supply searchable chapter and
+volume choices; exact-ID read-only lookups refresh metadata and unknown totals
+remain explicit. Account and Review now have separate explicit routes after a
+populated check reproduced both NavigationLinks firing from the same list row.
+Review lists/details offer Open Series. The final iPhone suite passed 351 tests
+with zero failures and two credential-gated skips. In-memory iPhone/iPad UI
+checks and populated iPhone account/review checks passed. Release analysis and
+distribution verification passed. App Store Connect accepted build 103 at 19:11
+EDT on 2026-10-05 and began processing it. Workstream 06 was not enabled. See
+`Integration/TRACKER_EXCEPTION_NAVIGATION_BUILD_103.md`.
 
 ## Mapping UX follow-up — build 102
 
