@@ -69,4 +69,3 @@ The upload command completed successfully. Apple processing/install availability
 is separate from upload acceptance. No public App Store release was submitted.
 The implementation and verification notes are pushed to Forgejo on
 `codex/tracker-needs-attention`.
-
