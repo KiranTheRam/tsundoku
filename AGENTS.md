@@ -50,7 +50,8 @@ Important UX preferences established through testing:
   The final iPhone suite passed 386 tests with zero failures and two gated
   skips; eight in-memory UI scenarios passed per device including XXXL layouts.
   Release analysis is clean and final-source Debug apps launched on both
-  preserved simulators. TestFlight packaging is in progress. See
+  preserved simulators. Signed distribution checks passed; App Store Connect
+  accepted build 107 at 18:23:00 EDT on 2026-10-14 and began processing. See
   `Integration/TRACKER_MANAGEMENT_UI_BUILD_107.md`.
 - Build 106 adds scoped Resolve for me/Resolve all for me actions with ranked
   plausible matching, explicit file exclusions, remembered future exclusions,

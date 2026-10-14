@@ -58,4 +58,13 @@ changed in this build.
 
 ## Distribution
 
-Version 1.1/build 107 is being prepared for TestFlight. Upload is not yet confirmed.
+The final source is committed at `e5b397a`. The signed archive and separate local
+App Store export passed ZIP integrity, Apple Distribution app/widget signatures,
+production push/CloudKit/TestFlight and App Group entitlements, disabled debug
+entitlement, matching versions and dSYM UUIDs, raster icons, encryption declaration
+and private-file checks. Export options omit `testFlightInternalTestingOnly`.
+
+App Store Connect reported "Upload succeeded" at 18:23:00 EDT on 2026-10-14
+and began processing version 1.1/build 107. Upload acceptance is confirmed;
+completed processing and tester availability were not independently verified.
+The branch is pushed to Forgejo. No public App Store release was performed.
