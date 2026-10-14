@@ -51,4 +51,16 @@ record in `TRACKER_EXCEPTION_NAVIGATION_BUILD_103.md`.
 
 ## Distribution
 
-Version 1.1/build 108 is being prepared for TestFlight. Upload is not yet confirmed.
+The final source is committed at `1b71ed0` and included in
+[Forgejo PR #4](https://forgejo.ram-home.org/kiran/tsundoku/pulls/4). The
+signed archive and separate local App Store export passed ZIP integrity, Apple
+Distribution app/widget signatures, production push/CloudKit/TestFlight and App
+Group entitlements, disabled debug entitlement, matching versions and dSYM UUIDs,
+raster icons, encryption declaration and private-file checks. Export options omit
+`testFlightInternalTestingOnly`.
+
+App Store Connect reported "Upload succeeded" at 19:25:30 EDT on 2026-10-14
+and began processing version 1.1/build 108. Upload acceptance is confirmed;
+completed processing and tester availability were not independently verified.
+The branch is pushed to Forgejo and PR #4 remains open for review. No public
+App Store release was performed.

@@ -12,7 +12,9 @@ metadata refresh and review navigation are integrated with the unified attention
 queue, conservative resolution and compact management UI. The original checkout
 is preserved. Final tests passed 391 with zero failures and two gated skips; all
 11 UI scenarios passed per device. Release analysis is clean and final-source
-Debug apps launched on both simulators. TestFlight packaging is in progress; see `Integration/TRACKER_CHOICES_INTEGRATION_BUILD_108.md`.
+Debug apps launched on both simulators. Signed distribution checks passed;
+App Store Connect reported Upload succeeded at 19:25:30 EDT on 2026-10-14 and
+began processing build 108. Forgejo PR #4 includes the combined changes; see `Integration/TRACKER_CHOICES_INTEGRATION_BUILD_108.md`.
 
 ## Tracker management UI — build 107
 

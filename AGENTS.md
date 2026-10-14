@@ -49,7 +49,9 @@ Important UX preferences established through testing:
   passed 391 tests with zero failures and two gated skips. All 11 populated UI
   scenarios passed per device, including XXXL checks; Release analysis is clean.
   Final-source Debug apps launched on both preserved simulators. TestFlight
-  packaging is in progress.
+  distribution checks passed; App Store Connect accepted build 108 at 19:25:30
+  EDT on 2026-10-14 and began processing. Forgejo PR #4 includes the combined
+  changes.
   See `Integration/TRACKER_CHOICES_INTEGRATION_BUILD_108.md`.
 - Build 107 implements the five tracker-management UI simplifications: whole
   account cards, one filtered attention queue, collapsed Waiting/Skipped,
