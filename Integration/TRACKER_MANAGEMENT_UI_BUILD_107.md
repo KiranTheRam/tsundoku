@@ -34,12 +34,13 @@ changed in this build.
 - Final production-source iPhone suite: 386 passed, zero failed, two expected
   credential-gated skips. The added regression covers differing AniList/MAL
   categories while retaining the other tracker's context.
-- Seven populated in-memory UI scenarios passed on each device (six together
-  and the corrected native-popover dismissal check separately). These cover the
+- Eight populated in-memory UI scenarios passed on each device (six together
+  and the corrected native-popover dismissal and focused unlink checks separately). These cover the
   single counted queue, distinct account destinations, collapsed quiet sections,
   service filtering, primary resolution/manual review, fixed-service headers,
   saved offsets of 5 and 9 across save/reopen, change-match cancellation, unlink
-  confirmation dismissal and Accessibility XXXL reachability. Screenshots were
+  confirmation dismissal, immediate new-search access after unlinking a fixed
+  mapping, preservation of the other tracker link, and Accessibility XXXL reachability. Screenshots were
   inspected on iPhone in dark appearance and iPad in light appearance.
 - Initial UI harness failures came from inherited identifiers on disclosure
   containers, tapping behind native menus, and device-specific popover dismissal.

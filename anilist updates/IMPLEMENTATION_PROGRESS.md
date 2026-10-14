@@ -11,7 +11,7 @@ All five simplification recommendations are implemented: tappable account cards,
 one filtered queue, collapsed Waiting/Skipped, one series summary and primary
 Resolve path, and secondary More/Advanced controls. Tracker-specific mapping
 values are preserved. Final-source tests passed 386 with zero failures and two
-gated skips; seven populated UI scenarios passed per device including XXXL.
+gated skips; eight populated UI scenarios passed per device including XXXL.
 Release analysis is clean. TestFlight packaging is in progress. See
 `Integration/TRACKER_MANAGEMENT_UI_BUILD_107.md`.
 

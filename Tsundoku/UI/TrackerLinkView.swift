@@ -494,6 +494,7 @@ struct TrackerLinkView: View {
                 try await appState.trackers.unlink(series: series, service: service)
                 savedMessage = "\(service.title) was unlinked. Its remote entry was not changed."
                 selected = nil
+                isChoosingEntry = true
                 didLoadRule = false
                 loadRuleSuggestionIfNeeded()
             } catch {

@@ -48,7 +48,7 @@ Important UX preferences established through testing:
   concise series summaries with Resolve/manual review, and secondary More/
   Advanced controls. Saved mapping values remain independent per tracker.
   The final iPhone suite passed 386 tests with zero failures and two gated
-  skips; seven in-memory UI scenarios passed per device including XXXL layouts.
+  skips; eight in-memory UI scenarios passed per device including XXXL layouts.
   Release analysis is clean and final-source Debug apps launched on both
   preserved simulators. TestFlight packaging is in progress. See
   `Integration/TRACKER_MANAGEMENT_UI_BUILD_107.md`.
