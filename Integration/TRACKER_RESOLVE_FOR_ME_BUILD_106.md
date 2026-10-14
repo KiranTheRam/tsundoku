@@ -58,6 +58,8 @@ The existing typed acknowledgement and per-link coalescing gates remain intact.
 - Temporary app-startup and AppState fixture hooks were removed before final
   production testing and packaging. The fake clients/stores and UI harness remain
   ignored under Build. No simulator was erased or account disconnected.
+- Generic Release simulator analysis completed without diagnostics. Final-source
+  signed Debug apps launched at Add Server on both simulators.
 - No live tracker mutation harness or provider checkpoint write was enabled.
   The workstream-06 live mutation/readback limitations remain unchanged.
 
@@ -84,4 +86,13 @@ These are proposals for a separate pass, beyond build 106's compact resolve flow
 
 ## Distribution
 
-Version 1.1/build 106 is being signed and verified; upload is pending.
+The signed archive and separate local App Store export passed ZIP integrity,
+Apple Distribution app/widget signatures, production push/CloudKit/TestFlight
+and App Group entitlements, disabled debug entitlement, matching app/widget
+versions and dSYM UUIDs, raster icons, encryption declaration and private-file
+checks. Export options omit testFlightInternalTestingOnly.
+
+App Store Connect reported "Upload succeeded" at 17:49:17 EDT on 2026-10-14
+and began processing version 1.1/build 106. Upload acceptance is confirmed;
+completed processing and availability to testers were not independently verified.
+The branch is pushed to Forgejo. No public App Store release was performed.

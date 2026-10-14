@@ -50,7 +50,8 @@ Important UX preferences established through testing:
   later resolved-link writes also check remote progress before sending. Link
   intent and cooldowns survive restoration. The final iPhone suite passed 385
   tests with zero failures and two gated skips; in-memory phone/iPad and XXXL
-  checks passed. Distribution verification is in progress. See
+  checks passed. Release analysis and signed distribution checks passed. App Store
+  Connect accepted build 106 at 17:49:17 EDT on 2026-10-14 and began processing. See
   `Integration/TRACKER_RESOLVE_FOR_ME_BUILD_106.md` for behavior and UI suggestions.
 - Build 105 gives each tracker a separate native Settings card with full-width
   Account/Needs attention rows and live attention counts beside their chevrons.

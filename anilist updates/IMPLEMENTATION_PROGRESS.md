@@ -13,7 +13,9 @@ the remote entry. Future-exclusion preferences, reversible pauses and deferred
 metadata/reconciliation mirror with the link. Cooldowns survive restart; waiting
 work resumes through eligible refresh/retry paths. Final-source tests passed
 385 with zero failures and two gated skips; populated iPhone/iPad and largest-
-text checks passed. Signing/distribution checks are in progress. UI simplification
+text checks passed. Release analysis and signed archive/export checks passed.
+App Store Connect reported Upload succeeded at 17:49:17 EDT on 2026-10-14 and
+began processing build 106. The branch is pushed to Forgejo. UI simplification
 ideas are recorded in `Integration/TRACKER_RESOLVE_FOR_ME_BUILD_106.md`.
 
 ## Settings actions and retry feedback — build 105
