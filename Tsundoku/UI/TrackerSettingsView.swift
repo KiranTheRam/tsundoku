@@ -5,19 +5,40 @@ struct TrackerSettingsView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Query private var mutations: [TrackerMutationRecord]
+    @Query private var links: [TrackerLinkRecord]
+    @Query private var cachedSeries: [CachedSeriesRecord]
+    @Query private var cachedBooks: [CachedBookRecord]
     @Query(sort: \TrackerMatchRecord.attemptedAt, order: .reverse) private var matchRecords: [TrackerMatchRecord]
     @State private var serviceDestination: TrackerSettingsDestination?
 
+    private var attentionCounts: TrackerAttentionCounts {
+        _ = mutations.count
+        let serverID = appState.activeProfile?.id.description
+        let updates = appState.trackers.pendingUpdateSummaries()
+        let groups = TrackerAttentionBuilder.groups(serverID: serverID, matches: matchRecords, links: links,
+            updates: updates,
+            series: cachedSeries.filter { $0.serverID == serverID }.compactMap { try? JSONDecoder().decode(Series.self, from: $0.payload) },
+            books: cachedBooks.filter { $0.serverID == serverID }.compactMap { try? JSONDecoder().decode(Book.self, from: $0.payload) })
+        return .init(groups: groups, unassigned: updates.filter { $0.serverID == nil })
+    }
+
     var body: some View {
+        let attention = attentionCounts
         List {
-            Section {
-                ForEach(TrackerService.allCases) { service in
+            ForEach(TrackerService.allCases) { service in
+                Section {
                     serviceCard(service)
+                    primaryAction(service: service, presentation: TrackerConnectionPresentation.make(
+                        service: service, state: appState.trackers.connectionState(for: service)))
+                    Button { serviceDestination = .attention(service) } label: {
+                        actionLabel("Needs attention", symbol: "exclamationmark.bubble", count: attention.count(for: service))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("tracker.attention.\(service.rawValue)")
+                    .accessibilityValue(attentionDescription(attention.count(for: service)))
+                } header: {
+                    if service == TrackerService.allCases.first { Text("Accounts") }
                 }
-            } header: {
-                Text("Accounts")
-            } footer: {
-                Text("Connect each tracker in one tap. Tsundoku verifies the account before storing credentials, which remain in Keychain.")
             }
 
             Section {
@@ -25,9 +46,14 @@ struct TrackerSettingsView: View {
                 NavigationLink {
                     TrackerAttentionView()
                 } label: {
-                    Label("Needs attention", systemImage: "exclamationmark.bubble")
+                    HStack {
+                        Label("Needs attention", systemImage: "exclamationmark.bubble")
+                        Spacer()
+                        Text("\(attention.total)").monospacedDigit().foregroundStyle(.secondary)
+                    }
                 }
                 .accessibilityIdentifier("tracker.needsAttention")
+                .accessibilityValue(attentionDescription(attention.total))
                 Button("Scan library again", systemImage: "arrow.clockwise") {
                     Task { await appState.scanTrackerLibrary(force: true) }
                 }
@@ -37,8 +63,6 @@ struct TrackerSettingsView: View {
             } footer: {
                 Text("Automatic matching includes only active Kavita Manga libraries. Uncertain matches wait here quietly and never interrupt reading.")
             }
-
-
         }
         .themedScrollContent()
         .navigationTitle("Trackers")
@@ -65,7 +89,7 @@ struct TrackerSettingsView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 8) {
                         serviceIcon(service)
-                        Text(service.title).font(.headline)
+                        Text(service.title).font(.title3.weight(.semibold))
                     }
                     connectionDetails(service: service, presentation: presentation)
                 }
@@ -73,7 +97,7 @@ struct TrackerSettingsView: View {
                 HStack(alignment: .top, spacing: 12) {
                     serviceIcon(service)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(service.title).font(.headline)
+                        Text(service.title).font(.title3.weight(.semibold))
                         connectionDetails(service: service, presentation: presentation)
                     }
                     Spacer(minLength: 8)
@@ -93,15 +117,7 @@ struct TrackerSettingsView: View {
                     VStack(alignment: .leading, spacing: 4) { serviceCounts(counts) }
                 }
             }
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 8) {
-                    serviceActions(service: service, presentation: presentation, counts: counts)
-                }
-            } else {
-                HStack {
-                    serviceActions(service: service, presentation: presentation, counts: counts)
-                }
-            }
+
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .contain)
@@ -109,9 +125,10 @@ struct TrackerSettingsView: View {
 
     private func serviceIcon(_ service: TrackerService) -> some View {
         Image(systemName: service.symbol)
-            .font(.title2)
-            .frame(width: 32)
+            .font(.system(size: 22, weight: .medium))
+            .frame(width: 42, height: 42)
             .foregroundStyle(.tint)
+            .background(.tint.opacity(0.12), in: .rect(cornerRadius: 10))
             .accessibilityHidden(true)
     }
 
@@ -140,46 +157,46 @@ struct TrackerSettingsView: View {
 
     @ViewBuilder
     private func serviceCounts(_ counts: TrackerServiceCounts) -> some View {
-        Label("\(counts.linked) linked", systemImage: "link")
-        Label("\(counts.pending) pending", systemImage: "clock")
+        Label("\(counts.linked) linked", systemImage: "link").font(.subheadline).foregroundStyle(.secondary)
+        Label("\(counts.pending) pending", systemImage: "clock").font(.subheadline).foregroundStyle(.secondary)
+    }
+
+    private func attentionDescription(_ count: Int) -> String {
+        "\(count) series \(count == 1 ? "needs" : "need") attention"
+    }
+
+    private func actionLabel(_ title: String, symbol: String, count: Int? = nil) -> some View {
+        HStack(spacing: 12) {
+            Label(title, systemImage: symbol)
+            Spacer(minLength: 8)
+            if let count { Text("\(count)").monospacedDigit().foregroundStyle(.secondary) }
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+        }
+        .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     @ViewBuilder
-    private func serviceActions(
-        service: TrackerService,
-        presentation: TrackerConnectionPresentation,
-        counts: TrackerServiceCounts
-    ) -> some View {
-        primaryAction(service: service, presentation: presentation)
-        if !dynamicTypeSize.isAccessibilitySize { Spacer() }
-        Button("Needs attention") { serviceDestination = .attention(service) }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("tracker.attention.\(service.rawValue)")
-    }
-
-    @ViewBuilder
-    private func primaryAction(
-        service: TrackerService,
-        presentation: TrackerConnectionPresentation
-    ) -> some View {
+    private func primaryAction(service: TrackerService, presentation: TrackerConnectionPresentation) -> some View {
         switch presentation.primaryAction {
         case .connect:
-            Button("Connect") { connect(service) }
-                .buttonStyle(.borderedProminent)
+            Button { connect(service) } label: { actionLabel("Connect", symbol: "person.crop.circle.badge.plus") }
+                .buttonStyle(.plain).foregroundStyle(.tint)
                 .accessibilityIdentifier("tracker.connect.\(service.rawValue)")
         case .reconnect:
-            Button("Reconnect") { connect(service) }
-                .buttonStyle(.borderedProminent)
+            Button { connect(service) } label: { actionLabel("Reconnect", symbol: "arrow.clockwise.circle") }
+                .buttonStyle(.plain).foregroundStyle(.tint)
                 .accessibilityIdentifier("tracker.reconnect.\(service.rawValue)")
         case .retry:
-            Button("Retry") { retryConnection(service) }
-                .buttonStyle(.borderedProminent)
-        case .manage:
-            Button("Account") { serviceDestination = .account(service) }
-                .buttonStyle(.bordered)
-        case .none:
-            Button("Details") { serviceDestination = .account(service) }
-                .buttonStyle(.bordered)
+            Button { retryConnection(service) } label: { actionLabel("Retry connection", symbol: "arrow.clockwise") }
+                .buttonStyle(.plain).foregroundStyle(.tint)
+        case .manage, .none:
+            Button { serviceDestination = .account(service) } label: {
+                actionLabel("Account", symbol: "person.crop.circle")
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("tracker.account.\(service.rawValue)")
         }
     }
 

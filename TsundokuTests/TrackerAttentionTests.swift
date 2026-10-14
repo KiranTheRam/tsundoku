@@ -94,6 +94,21 @@ struct TrackerAttentionTests {
         #expect(record.outcome == .noMatch)
     }
 
+    @Test func attentionCountsDeduplicateSeriesAndExcludeWaitingAndIgnored() {
+        let a = series("a"), b = series("b"), c = series("c")
+        let records = [match(a, .aniList, .noMatch), match(a, .myAnimeList, .ambiguous),
+                       match(b, .myAnimeList, .noMatch), match(c, .aniList, .ignored)]
+        let counts = TrackerAttentionCounts(groups: groups(matches: records, updates: [update(c, canRetry: true)]))
+        #expect(counts.total == 2)
+        #expect(counts.count(for: .aniList) == 1)
+        #expect(counts.count(for: .myAnimeList) == 2)
+        records[0].outcome = .ignored
+        records[1].outcome = .ignored
+        let updated = TrackerAttentionCounts(groups: groups(matches: records))
+        #expect(updated.total == 1)
+        #expect(updated.count(for: .aniList) == 0)
+    }
+
     private static let server = ServerID(string: "10400000-0000-0000-0000-000000000001")!
 
     private func groups(matches: [TrackerMatchRecord] = [], links: [TrackerLinkRecord] = [],

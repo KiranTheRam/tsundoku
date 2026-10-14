@@ -150,6 +150,9 @@ import SwiftData
     var nextAttemptAt: Date = Date()
     var lastError: String?
 
+    // A server-directed cooldown survives navigation and app relaunch.
+    var rateLimitedUntil: Date?
+
     init(checkpoint: ReadingCheckpoint) {
         id = checkpoint.book.id
         serverID = checkpoint.book.serverID.description

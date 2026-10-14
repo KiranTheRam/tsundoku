@@ -3,7 +3,17 @@
 Updated: 2026-10-14
 Branch: `codex/tracker-needs-attention`
 Implementation baseline: Forgejo main `c8d11a8`
-Current version/build: 1.1 (104)
+Current version/build: 1.1 (105)
+
+## Settings actions and retry feedback — build 105
+
+Tracker cards use native full-width action rows and live attention counts, with
+series deduplicated across services. Content-server Retry All now exposes busy,
+processed/total, completion and paused states; it runs a single paced batch and
+persists server-directed cooldowns. The final suite passed 364 tests with two
+expected gated skips; populated phone/tablet and large-text checks passed.
+Release analysis is clean. Distribution is in progress. See
+`Integration/SETTINGS_RETRY_BUILD_105.md`.
 
 ## Unified tracker attention — build 104
 

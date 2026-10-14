@@ -422,30 +422,75 @@ struct SyncProblemsView: View {
     @Environment(AppState.self) private var appState
     @Query(sort: \PendingProgressRecord.nextAttemptAt) private var pending: [PendingProgressRecord]
 
+    private var activePending: [PendingProgressRecord] {
+        pending.filter { $0.serverID == appState.activeProfile?.id.description }
+    }
+
     var body: some View {
         List {
+            if let activity = appState.progress.manualRetryActivity {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            ProgressView()
+                            Text("Retrying \(activity.processed) of \(activity.total)…")
+                        }
+                        ProgressView(value: Double(activity.processed), total: Double(max(1, activity.total)))
+                        Text("\(activity.providerName) updates are sent one at a time.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .accessibilityIdentifier("sync.retryActivity")
+                }
+            } else if let result = appState.progress.manualRetryResult,
+                      result.serverID == appState.activeProfile?.id {
+                Section {
+                    Label("\(result.cleared) \(result.cleared == 1 ? "update synced" : "updates synced") · \(activePending.count) still queued",
+                          systemImage: activePending.isEmpty ? "checkmark.circle" : "clock")
+                        .accessibilityIdentifier("sync.retryResult")
+                }
+            }
+            if !activePending.isEmpty, appState.activeClient == nil {
+                Label("Connect to your content server to retry these updates.", systemImage: "wifi.exclamationmark")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
             if pending.isEmpty {
                 ContentUnavailableView("Everything is synced", systemImage: "checkmark.icloud")
             } else {
-                ForEach(pending) { item in
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("Book \(item.bookID)").font(.headline)
-                        Text(item.lastError ?? "Waiting to sync")
-                            .foregroundStyle(item.lastError == nil ? Color.secondary : Color.red)
-                        Text("Attempt \(item.attempts + 1) · next \(item.nextAttemptAt.formatted(.relative(presentation: .named)))")
-                            .font(.caption).foregroundStyle(.secondary)
+                Section {
+                    ForEach(pending) { item in
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("Book \(item.bookID)").font(.headline)
+                            Text(item.lastError ?? "Waiting to sync")
+                                .foregroundStyle(item.lastError == nil ? Color.secondary : Color.red)
+                            Text("Attempt \(item.attempts + 1) · next \(item.nextAttemptAt.formatted(.relative(presentation: .named)))")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
+                } footer: {
+                    Text("Retry All applies to the active content server. Updates for other servers wait for their connection.")
                 }
             }
         }
         .themedScrollContent()
         .navigationTitle("Sync Problems")
         .toolbar {
-            Button("Retry All") {
-                guard let client = appState.activeClient else { return }
-                Task { await appState.progress.retryAll(client: client) }
+            ToolbarItem(placement: .topBarTrailing) {
+                TimelineView(.periodic(from: .now, by: 1)) { timeline in
+                    let until = activePending.compactMap(\.rateLimitedUntil).filter { $0 > timeline.date }.max()
+                    Button {
+                        guard let client = appState.activeClient else { return }
+                        Task { await appState.progress.retryAllManually(client: client) }
+                    } label: {
+                        if appState.progress.manualRetryActivity != nil {
+                            HStack { ProgressView(); Text("Retrying…") }
+                        } else if until != nil { Text("Paused") }
+                        else { Text("Retry All") }
+                    }
+                    .disabled(activePending.isEmpty || appState.activeClient == nil ||
+                              appState.progress.manualRetryActivity != nil || until != nil)
+                    .accessibilityIdentifier("sync.retryAll")
+                }
             }
-            .disabled(pending.isEmpty)
         }
     }
 }

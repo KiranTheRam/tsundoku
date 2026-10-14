@@ -49,6 +49,23 @@ struct TrackerAttentionSeries: Identifiable {
     }
 }
 
+struct TrackerAttentionCounts {
+    let total: Int
+    private let services: [TrackerService: Int]
+
+    init(groups: [TrackerAttentionSeries], unassigned: [TrackerPendingUpdateSummary] = []) {
+        let orphaned = unassigned.filter { $0.needsReconnect || !$0.canRetry }
+        total = groups.filter { $0.category == .needsAttention }.count + orphaned.count
+        services = Dictionary(uniqueKeysWithValues: TrackerService.allCases.map { service in
+            (service, groups.filter { group in
+                group.services.contains { $0.service == service && $0.tasks.contains { $0.category == .needsAttention } }
+            }.count + orphaned.filter { $0.service == service }.count)
+        })
+    }
+
+    func count(for service: TrackerService) -> Int { services[service] ?? 0 }
+}
+
 /// A read-only projection. Link state takes precedence over older scanner
 /// results, and server/series identity (never title) determines grouping.
 @MainActor
@@ -70,8 +87,14 @@ enum TrackerAttentionBuilder {
             .map { ($0.key.remoteID, $0) }, uniquingKeysWith: { first, _ in first })
         let bookGroups = Dictionary(grouping: books.filter { $0.key.serverID.description == serverID },
                                     by: { $0.seriesKey.remoteID })
-        let ids = Set(matches.map(\.seriesID) + links.map(\.seriesID) + updates.compactMap(\.seriesID))
+        let matchGroups = Dictionary(grouping: matches, by: \.seriesID)
+        let linkGroups = Dictionary(grouping: links, by: \.seriesID)
+        let updateGroups = Dictionary(grouping: updates, by: { $0.seriesID! })
+        let ids = Set(matchGroups.keys).union(linkGroups.keys).union(updateGroups.keys)
         return ids.compactMap { seriesID in
+            let matches = matchGroups[seriesID] ?? []
+            let links = linkGroups[seriesID] ?? []
+            let updates = updateGroups[seriesID] ?? []
             let local = cached[seriesID] ?? matches.first { $0.seriesID == seriesID }?.series
                 ?? updates.first { $0.seriesID == seriesID }?.series
             let serviceRows = TrackerService.allCases.compactMap { service -> TrackerAttentionService? in

@@ -153,8 +153,13 @@ enum TrackerAutomaticMapping {
     private static let volumePattern = #"(?i)(?:^|[^a-z0-9])(?:volumes?|vol|v)[\s._#-]*([0-9]+(?:\.[0-9]+)?(?:[-–][0-9]+)?[a-z]?)(?![a-z0-9])"#
     private static let specialPattern = #"(?i)(?:^|[^a-z])(?:specials?|extras?|bonus|omake|prologue|epilogue|one[ -]?shot)(?:$|[^a-z])"#
 
+    private static let regexes = Dictionary(uniqueKeysWithValues:
+        [chapterPattern, volumePattern, specialPattern].compactMap { pattern in
+            (try? NSRegularExpression(pattern: pattern)).map { (pattern, $0) }
+        })
+
     private static func matches(_ pattern: String, in text: String) -> [String] {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        guard let regex = regexes[pattern] else { return [] }
         return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).map { match in
             let range = match.numberOfRanges > 1 ? match.range(at: 1) : match.range
             return Range(range, in: text).map { String(text[$0]) } ?? ""

@@ -42,7 +42,15 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-10-14.
 - Freshly fetched Forgejo `main` at `c8d11a8` is version `1.1`, build `102`.
-  Branch `codex/tracker-needs-attention` is version `1.1`, build `104`.
+  Branch `codex/tracker-needs-attention` is version `1.1`, build `105`.
+- Build 105 gives each tracker a separate native Settings card with full-width
+  Account/Needs attention rows and live attention counts beside their chevrons.
+  Sync Problems Retry All shows busy/progress/result feedback, runs one paced
+  batch at a time, and preserves server-directed 429 cooldowns across relaunch.
+  The final iPhone suite passed 364 tests with zero failures and two gated skips;
+  populated iPhone/iPad and Accessibility XXXL checks passed. Temporary fixtures
+  were removed; Release analysis is clean. Distribution is in progress. See
+  `Integration/SETTINGS_RETRY_BUILD_105.md`.
 - Build 104 consolidates tracker matching, progress/mapping review, file
   exceptions, and pending/failed updates into a series-grouped Needs attention
   destination with both trackers visible. Manual conflict links no longer need
