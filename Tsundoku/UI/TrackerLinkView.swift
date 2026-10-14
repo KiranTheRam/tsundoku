@@ -18,6 +18,7 @@ struct TrackerLinkView: View {
     @State private var formula: TrackerLinkFormula = .bookNumber
     @State private var offset = 0
     @State private var customMappings: [String: TrackerManualItemProgress] = [:]
+    @State private var automaticallyExcludeUnrecognizedFiles = false
     @State private var didLoadRule = false
     @State private var errorMessage: String?
     @State private var savedMessage: String?
@@ -261,6 +262,7 @@ struct TrackerLinkView: View {
                 NavigationLink("Review files and exceptions") {
                     TrackerAutomaticMappingView(books: cachedBooks, media: media, overrides: $customMappings)
                 }
+                Toggle("Leave future unrecognized files unlinked", isOn: $automaticallyExcludeUnrecognizedFiles)
                 Text("Chapter and volume numbers are detected from file names and Kavita metadata. Only read files update the matching tracker progress. Change or exclude individual files when needed; new files are detected automatically.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -346,9 +348,11 @@ struct TrackerLinkView: View {
         })
         if let record = try? appState.modelContainer.mainContext.fetch(descriptor).first,
            let stored = try? JSONDecoder().decode(TrackerProgressRule.self, from: record.encodedRule) {
+            automaticallyExcludeUnrecognizedFiles = record.automaticallyExcludeUnrecognizedFiles
             apply(stored.resolvingLegacyIntent(using: cachedBooks.map {
                 TrackerBookProgress(book: $0)
             }) ?? stored)
+            if record.progressSyncPaused { mappingKind = .disabled }
             if selected == nil {
                 selected = TrackerMedia(
                     id: record.mediaID,
@@ -424,7 +428,8 @@ struct TrackerLinkView: View {
                     series: series,
                     service: service,
                     media: selected,
-                    rule: rule
+                    rule: rule,
+                    automaticallyExcludeUnrecognizedFiles: automaticallyExcludeUnrecognizedFiles
                 )
                 onSaved?(service, outcome)
                 appState.trackers.announceManualLink(

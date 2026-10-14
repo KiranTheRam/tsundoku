@@ -42,7 +42,16 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-10-14.
 - Freshly fetched Forgejo `main` at `c8d11a8` is version `1.1`, build `102`.
-  Branch `codex/tracker-needs-attention` is version `1.1`, build `105`.
+  Branch `codex/tracker-needs-attention` is version `1.1`, build `106`.
+- Build 106 adds scoped Resolve for me/Resolve all for me actions with ranked
+  plausible matching, explicit file exclusions, remembered future exclusions,
+  reversible progress pauses, conservative completion, and queued recovery from
+  temporary outages/rate limits. Tracker conflicts preserve the remote entry;
+  later resolved-link writes also check remote progress before sending. Link
+  intent and cooldowns survive restoration. The final iPhone suite passed 385
+  tests with zero failures and two gated skips; in-memory phone/iPad and XXXL
+  checks passed. Distribution verification is in progress. See
+  `Integration/TRACKER_RESOLVE_FOR_ME_BUILD_106.md` for behavior and UI suggestions.
 - Build 105 gives each tracker a separate native Settings card with full-width
   Account/Needs attention rows and live attention counts beside their chevrons.
   Sync Problems Retry All shows busy/progress/result feedback, runs one paced

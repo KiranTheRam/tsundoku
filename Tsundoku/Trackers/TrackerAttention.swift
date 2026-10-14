@@ -105,7 +105,10 @@ enum TrackerAttentionBuilder {
                 let pending = updates.filter { $0.seriesID == seriesID && $0.service == service }
                 guard link != nil || match != nil || !pending.isEmpty else { return nil }
                 var tasks: [TrackerAttentionTask] = []
-                if let link {
+                if let link, link.progressSyncPaused {
+                    tasks.append(.init(id: "paused:\(link.id)", title: "Reconsider paused progress sync",
+                        detail: link.mappingNotice, category: .ignored, action: .mapping(link.id)))
+                } else if let link {
                     switch TrackerLinkState(rawValue: link.stateRaw) {
                     case .reviewRequired:
                         tasks.append(.init(id: "progress:\(link.id)", title: "Review progress difference",
@@ -114,8 +117,8 @@ enum TrackerAttentionBuilder {
                     case .needsRuleReview:
                         tasks.append(mappingTask(link, title: "Choose chapter or volume mapping"))
                     case .pendingReconciliation, .none:
-                        tasks.append(.init(id: "refresh:\(link.id)", title: "Open series to refresh progress",
-                            detail: "The saved link needs a complete live content-server refresh.",
+                        tasks.append(.init(id: "refresh:\(link.id)", title: link.resolutionNeedsMetadataRefresh ? "Waiting for tracker resolution" : "Open series to refresh progress",
+                            detail: link.resolutionNeedsMetadataRefresh ? link.mappingNotice : "The saved link needs a complete live content-server refresh.",
                             category: .waiting, action: .refresh(link.id)))
                     case .active:
                         if let rule = try? JSONDecoder().decode(TrackerProgressRule.self, from: link.encodedRule),
@@ -133,10 +136,10 @@ enum TrackerAttentionBuilder {
                                 trackerChapterTotal: link.mediaChapterCount, trackerVolumeTotal: link.mediaVolumeCount)
                             if unresolved > 0 {
                                 tasks.append(mappingTask(link, title: "Resolve \(unresolved) file \(unresolved == 1 ? "exception" : "exceptions")"))
-                            } else if evaluation.notice != nil {
+                            } else if evaluation.notice != nil && (!link.resolutionPolicyEnabled || !evaluation.canPublish) {
                                 tasks.append(mappingTask(link, title: "Review chapter or volume mapping"))
                             }
-                        } else if link.mappingNotice?.contains("does not match the tracker total") == true {
+                        } else if !link.resolutionPolicyEnabled && link.mappingNotice?.contains("does not match the tracker total") == true {
                             tasks.append(mappingTask(link, title: "Review tracker total difference"))
                         }
                     }
@@ -147,7 +150,9 @@ enum TrackerAttentionBuilder {
                     case .linked: return nil
                     case .ambiguous: title = "Choose a matching entry"; category = .needsAttention
                     case .noMatch: title = "Find an entry or leave unlinked"; category = .needsAttention
-                    case .temporarilyFailed: title = "Retry interrupted matching"; category = .needsAttention
+                    case .temporarilyFailed:
+                        title = match.nextRetryAt == nil ? "Retry interrupted matching" : "Matching will retry"
+                        category = match.nextRetryAt == nil ? .needsAttention : .waiting
                     case .matchFoundNeedsProgressReview: title = "Review saved match"; category = .needsAttention
                     case .matchFoundNeedsRuleReview: title = "Choose chapter or volume mapping"; category = .needsAttention
                     case .ignored: title = "Reconsider ignored series"; category = .ignored
@@ -155,12 +160,13 @@ enum TrackerAttentionBuilder {
                     tasks.append(.init(id: "match:\(match.id)", title: title, detail: match.lastError,
                                        category: category, action: .match(match.id)))
                 }
-                for update in pending {
+                for update in pending where link?.progressSyncPaused != true {
                     tasks.append(.init(id: "update:\(update.id)",
                         title: update.needsReconnect ? "Reconnect to send update"
                             : update.canRetry ? "Update waiting to sync" : "Review failed update",
                         detail: update.detail,
-                        category: update.needsReconnect || !update.canRetry ? .needsAttention : .waiting,
+                        category: link?.resolutionNeedsMetadataRefresh == true && !update.needsReconnect
+                            ? .waiting : update.needsReconnect || !update.canRetry ? .needsAttention : .waiting,
                         action: .update(update)))
                 }
                 return .init(service: service, status: link?.mediaTitle ?? "Not linked", tasks: tasks)

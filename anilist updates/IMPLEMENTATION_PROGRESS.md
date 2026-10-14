@@ -3,7 +3,18 @@
 Updated: 2026-10-14
 Branch: `codex/tracker-needs-attention`
 Implementation baseline: Forgejo main `c8d11a8`
-Current version/build: 1.1 (105)
+Current version/build: 1.1 (106)
+
+## Resolve tracker tasks for me — build 106
+
+Scoped, single-flight resolution selects plausible candidates, excludes uncertain
+files, preserves manual values, and pauses unsafe progress sync without changing
+the remote entry. Future-exclusion preferences, reversible pauses and deferred
+metadata/reconciliation mirror with the link. Cooldowns survive restart; waiting
+work resumes through eligible refresh/retry paths. Final-source tests passed
+385 with zero failures and two gated skips; populated iPhone/iPad and largest-
+text checks passed. Signing/distribution checks are in progress. UI simplification
+ideas are recorded in `Integration/TRACKER_RESOLVE_FOR_ME_BUILD_106.md`.
 
 ## Settings actions and retry feedback — build 105
 

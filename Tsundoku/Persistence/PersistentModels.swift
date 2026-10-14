@@ -236,6 +236,14 @@ enum DownloadState: String, Codable, CaseIterable {
     var stateRaw: String = TrackerLinkState.active.rawValue
     var reconciliationPayload: Data = Data()
     var mappingNotice: String?
+    /// Resolve-for-me choices are mirrored with the link; paused links retain
+    /// their original rule so users can reconsider without losing mappings.
+    var resolutionPolicyEnabled: Bool = false
+    var automaticallyExcludeUnrecognizedFiles: Bool = false
+    var excludesCurrentUnrecognizedFiles: Bool = false
+    var progressSyncPaused: Bool = false
+    var resolutionNeedsMetadataRefresh: Bool = false
+    var resolutionRetryAt: Date?
     var updatedAt: Date = Date()
 
     init(

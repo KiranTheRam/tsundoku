@@ -52,11 +52,17 @@ final class TrackerSyncEngine {
         let stateRaw: String?
         let reconciliation: TrackerLinkReconciliation?
         let mappingNotice: String?
+        var resolutionPolicyEnabled: Bool? = nil
+        var automaticallyExcludeUnrecognizedFiles: Bool? = nil
+        var excludesCurrentUnrecognizedFiles: Bool? = nil
+        var progressSyncPaused: Bool? = nil
+        var resolutionNeedsMetadataRefresh: Bool? = nil
+        var resolutionRetryAt: Date? = nil
         let updatedAt: Date
     }
 
     private struct LinkSnapshot: Codable, Equatable {
-        var version = 3
+        var version = 4
         let links: [LinkValue]
         let modifiedAt: Date
     }
@@ -66,6 +72,7 @@ final class TrackerSyncEngine {
     private let defaults: UserDefaults
     private let clientIDConfiguration: TrackerClientIDConfiguration
     private let now: @Sendable () -> Date
+    private let resolutionPause: @Sendable () async throws -> Void
     private let oauthFactory: () -> any TrackerOAuthAuthorizing
     private let malTokenRefresher: @Sendable (String, String) async throws -> TrackerOAuthTokens
     private let clientFactory: (
@@ -89,6 +96,10 @@ final class TrackerSyncEngine {
     private(set) var lastSuccessfulConnectionChecks: [TrackerService: Date] = [:]
     private(set) var connected: Set<TrackerService> = []
     private(set) var libraryScanActivities: [TrackerService: TrackerLibraryScanActivity] = [:]
+    @ObservationIgnored private var resolutionHeldLinkIDs: Set<String> = []
+    @ObservationIgnored private var resolutionRunID: UUID?
+    private(set) var resolutionActivity: TrackerResolutionActivity?
+    private(set) var resolutionReport: TrackerResolutionReport?
     private(set) var syncNotice: TrackerSyncNotice?
 
     static let healthCheckInterval: TimeInterval = 5 * 60
@@ -113,6 +124,7 @@ final class TrackerSyncEngine {
             case .myAnimeList: MyAnimeListClient(token: token, refreshAccessToken: refresh)
             }
         },
+        resolutionPause: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1)) },
         performsStartupTasks: Bool = true
     ) {
         self.container = modelContainer
@@ -120,6 +132,7 @@ final class TrackerSyncEngine {
         self.defaults = defaults
         self.clientIDConfiguration = clientIDConfiguration
         self.now = now
+        self.resolutionPause = resolutionPause
         self.oauthFactory = oauthFactory
         self.malTokenRefresher = malTokenRefresher
         self.clientFactory = clientFactory
@@ -155,6 +168,7 @@ final class TrackerSyncEngine {
 
     func verifyHealthOnForeground() async {
         await refreshConnections(force: false)
+        await retryDeferredResolutionLinks()
     }
 
     func connectionState(for service: TrackerService) -> TrackerConnectionState {
@@ -486,6 +500,11 @@ final class TrackerSyncEngine {
     }
 
     func activeServerDidChange(to serverID: String?) async {
+        if resolutionActivity?.scope.serverID != serverID {
+            resolutionRunID = nil
+            resolutionActivity = nil
+            resolutionReport = nil
+        }
         await configureLibraryScannerIfNeeded()
         await libraryScanner.setActiveServer(serverID)
     }
@@ -965,7 +984,9 @@ final class TrackerSyncEngine {
         series: Series,
         service: TrackerService,
         media: TrackerMedia,
-        rule: TrackerProgressRule
+        rule: TrackerProgressRule,
+        resolutionPolicyEnabled: Bool = false,
+        automaticallyExcludeUnrecognizedFiles: Bool? = nil
     ) async throws -> TrackerLinkOutcome {
         let context = container.mainContext
         let id = "\(series.key.serverID):\(series.key.remoteID):\(service.rawValue)"
@@ -1000,6 +1021,15 @@ final class TrackerSyncEngine {
             )
             context.insert(record)
         }
+        record.resolutionPolicyEnabled = resolutionPolicyEnabled
+        record.progressSyncPaused = false
+        record.resolutionNeedsMetadataRefresh = false
+        record.resolutionRetryAt = nil
+        record.excludesCurrentUnrecognizedFiles = resolutionPolicyEnabled
+        if let automaticallyExcludeUnrecognizedFiles {
+            record.automaticallyExcludeUnrecognizedFiles = automaticallyExcludeUnrecognizedFiles
+        }
+        record.resolutionPolicyEnabled = resolutionPolicyEnabled || record.automaticallyExcludeUnrecognizedFiles
         let mutations = (try? context.fetch(FetchDescriptor<TrackerMutationRecord>())) ?? []
         for mutation in mutations where mutation.linkID == id
             || (mutation.linkID.isEmpty
@@ -1135,7 +1165,8 @@ final class TrackerSyncEngine {
         }
         guard let snapshotLoader else { return nil }
         do {
-            guard let loaded = try await snapshotLoader(serverID, seriesID), loaded.canPublish else { return nil }
+            guard let loaded = try await snapshotLoader(serverID, seriesID), loaded.canPublish,
+                  loaded.serverID == serverID, loaded.seriesID == seriesID else { return nil }
             authoritativeSnapshots[key] = loaded
             return loaded
         } catch {
@@ -1180,7 +1211,44 @@ final class TrackerSyncEngine {
     ) async throws -> TrackerLinkOutcome {
         guard let service = TrackerService(rawValue: link.service),
               snapshot.canPublish else { throw TrackerClientError.invalidResponse }
+        guard linkRecord(id: link.id) === link else { throw CancellationError() }
+        if link.resolutionPolicyEnabled {
+            guard (link.resolutionRetryAt ?? .distantPast) <= now(),
+                  await resolutionServiceIsReady(service) else { return .deferred }
+            guard linkRecord(id: link.id) === link else { throw CancellationError() }
+            if link.resolutionNeedsMetadataRefresh {
+                do {
+                    if let media = try await client(for: service).media(mediaID: link.mediaID) {
+                        guard linkRecord(id: link.id) === link else { throw CancellationError() }
+                        link.mediaTitle = media.title
+                        link.mediaChapterCount = media.chapterCount
+                        link.mediaVolumeCount = media.volumeCount
+                    }
+                    link.resolutionNeedsMetadataRefresh = false
+                    link.resolutionRetryAt = nil
+                    link.updatedAt = now()
+                    try container.mainContext.save()
+                } catch is CancellationError { throw CancellationError() }
+                catch {
+                    guard linkRecord(id: link.id) === link else { throw CancellationError() }
+                    let kind = trackerFailureKind(for: error)
+                    if kind == .permanent || kind == .validation {
+                        try await pauseResolvedLink(link, reason: "Progress sync paused: the tracker entry is unavailable. Your tracker entry is unchanged.")
+                        return .linked
+                    }
+                    recordConnectionFailure(error, service: service)
+                    link.resolutionRetryAt = resolutionRetryDate(service)
+                    try container.mainContext.save()
+                    try? await saveKeychainLinks()
+                    return .deferred
+                }
+            }
+        }
         guard let rule = resolvedRule(for: link, snapshot: snapshot) else {
+            if link.resolutionPolicyEnabled {
+                try await pauseResolvedLink(link, reason: "Progress sync paused: no safe mapping. Your tracker entry is unchanged.")
+                return .linked
+            }
             let message = link.mappingNotice ?? "Choose a progress mapping before syncing."
             try container.mainContext.save()
             try? await saveKeychainLinks()
@@ -1188,32 +1256,38 @@ final class TrackerSyncEngine {
         }
         if rule.isDisabled {
             link.stateRaw = TrackerLinkState.active.rawValue
-            link.mappingNotice = "Progress syncing is disabled for this link."
+            if !link.progressSyncPaused { link.mappingNotice = "Progress syncing is disabled for this link." }
             try container.mainContext.save()
             try? await saveKeychainLinks()
             return .linked
         }
-        let evaluation = TrackerProgressCalculator.evaluate(
-            rule: rule,
-            books: snapshot.books.map(\.progress),
-            trackerChapterTotal: link.mediaChapterCount,
-            trackerVolumeTotal: link.mediaVolumeCount
-        )
+        let evaluation = progressEvaluation(link, rule: rule, books: snapshot.books.map(\.progress))
         link.mappingNotice = evaluation.notice
         guard evaluation.canPublish, let update = evaluation.desiredState else {
             let message = evaluation.notice ?? "Choose a complete progress mapping before syncing."
+            if link.resolutionPolicyEnabled {
+                try await pauseResolvedLink(link, reason: "Progress sync paused: no safe mapping. Your tracker entry is unchanged.")
+                return .linked
+            }
             markRuleReview(link, message: message)
             try container.mainContext.save()
             try? await saveKeychainLinks()
             return .ruleReviewRequired(message)
         }
+        if link.resolutionPolicyEnabled, !(await resolutionServiceIsReady(service)) { return .deferred }
         let remote: TrackerRemoteEntryResult
         do {
             remote = try await client(for: service).entry(mediaID: link.mediaID)
         } catch {
             recordConnectionFailure(error, service: service)
+            if link.resolutionPolicyEnabled {
+                link.resolutionRetryAt = resolutionRetryDate(service)
+                try? container.mainContext.save()
+                try? await saveKeychainLinks()
+            }
             throw error
         }
+        guard linkRecord(id: link.id) === link else { throw CancellationError() }
         let decision = TrackerInitialReconciliationPolicy.decision(desired: update, remote: remote)
         let remoteEntry: TrackerRemoteEntry? = if case .entry(let value) = remote { value } else { nil }
         let reconciliation = TrackerLinkReconciliation(
@@ -1250,6 +1324,10 @@ final class TrackerSyncEngine {
             await publish(snapshot: snapshot, links: [link])
             return .linked
         case .reviewRequired:
+            if link.resolutionPolicyEnabled {
+                try await pauseResolvedLink(link, reason: "Progress sync paused to preserve the tracker’s existing progress and status.")
+                return .linked
+            }
             link.stateRaw = TrackerLinkState.reviewRequired.rawValue
             try container.mainContext.save()
             try? await saveKeychainLinks()
@@ -1261,22 +1339,18 @@ final class TrackerSyncEngine {
         guard snapshot.canPublish else { return }
         let context = container.mainContext
         for link in links {
-            guard link.stateRaw == TrackerLinkState.active.rawValue,
+            guard linkRecord(id: link.id) === link, link.stateRaw == TrackerLinkState.active.rawValue,
                   let service = TrackerService(rawValue: link.service),
                   let rule = resolvedRule(for: link, snapshot: snapshot),
                   !rule.isDisabled else { continue }
-            let evaluation = TrackerProgressCalculator.evaluate(
-                rule: rule,
-                books: snapshot.books.map(\.progress),
-                trackerChapterTotal: link.mediaChapterCount,
-                trackerVolumeTotal: link.mediaVolumeCount
-            )
+            let evaluation = progressEvaluation(link, rule: rule, books: snapshot.books.map(\.progress))
             link.mappingNotice = evaluation.notice
             guard evaluation.canPublish, let update = evaluation.desiredState else {
-                markRuleReview(
-                    link,
-                    message: evaluation.notice ?? "Choose a complete progress mapping before syncing."
-                )
+                if link.resolutionPolicyEnabled {
+                    try? await pauseResolvedLink(link, reason: "Progress sync paused: no safe mapping. Your tracker entry is unchanged.")
+                } else {
+                    markRuleReview(link, message: evaluation.notice ?? "Choose a complete progress mapping before syncing.")
+                }
                 try? context.save()
                 continue
             }
@@ -1366,10 +1440,17 @@ final class TrackerSyncEngine {
             }
         }
         try? context.save()
+        await retryDeferredResolutionLinks()
     }
 
     private func flushLink(_ linkID: String, userInitiated: Bool = false) async {
-        guard suppressedLinkIDs[linkID] == nil else { return }
+        guard suppressedLinkIDs[linkID] == nil, !resolutionHeldLinkIDs.contains(linkID),
+              linkRecord(id: linkID)?.progressSyncPaused != true else { return }
+        if let link = linkRecord(id: linkID), link.resolutionPolicyEnabled,
+           link.stateRaw == TrackerLinkState.pendingReconciliation.rawValue {
+            await syncSeries(serverID: link.serverID, seriesID: link.seriesID)
+            return
+        }
         if flushingLinkIDs.contains(linkID) {
             await withCheckedContinuation { continuation in
                 flushWaiters[linkID, default: []].append(continuation)
@@ -1386,7 +1467,10 @@ final class TrackerSyncEngine {
         while let mutation = newestMutation(for: linkID) {
             guard userInitiated || (!mutation.automaticRetryStopped && mutation.nextAttemptAt <= .now),
                   let service = TrackerService(rawValue: mutation.service) else { return }
-            guard suppressedLinkIDs[linkID] == nil,
+            if linkRecord(id: linkID)?.resolutionPolicyEnabled == true,
+               resolutionCooldownUntil(service) != nil { return }
+            guard suppressedLinkIDs[linkID] == nil, !resolutionHeldLinkIDs.contains(linkID),
+                  linkRecord(id: linkID)?.progressSyncPaused != true,
                   await connectionIsReadyForFlush(service, userInitiated: userInitiated) else { return }
             let capturedFingerprint = mutation.fingerprint
             let capturedProgress = mutation.progress
@@ -1402,6 +1486,16 @@ final class TrackerSyncEngine {
                     volumeProgress: capturedVolumeProgress,
                     status: status
                 )
+                if let link = linkRecord(id: linkID), link.resolutionPolicyEnabled {
+                    let remote = try await client(for: service).entry(mediaID: capturedMediaID)
+                    guard mutation.fingerprint == capturedFingerprint, linkRecord(id: linkID) === link,
+                          !link.progressSyncPaused, suppressedLinkIDs[linkID] == nil,
+                          !resolutionHeldLinkIDs.contains(linkID) else { return }
+                    if TrackerInitialReconciliationPolicy.decision(desired: desiredState, remote: remote) == .reviewRequired {
+                        try await pauseResolvedLink(link, reason: "Progress sync paused to preserve the tracker’s existing progress and status.")
+                        return
+                    }
+                }
                 let acknowledgement = try await client(for: service).update(
                     mediaID: capturedMediaID,
                     desiredState: desiredState
@@ -1417,7 +1511,7 @@ final class TrackerSyncEngine {
                 // A newer desired state may have replaced this row while the
                 // request was in flight. Never acknowledge or delete that row;
                 // loop and send it after the older request completes.
-                guard suppressedLinkIDs[linkID] == nil,
+                guard suppressedLinkIDs[linkID] == nil, linkRecord(id: linkID)?.progressSyncPaused != true,
                       mutation.fingerprint == capturedFingerprint else { return }
                 if let link = linkRecord(id: linkID) {
                     link.lastAcknowledgedFingerprint = capturedFingerprint
@@ -1428,7 +1522,7 @@ final class TrackerSyncEngine {
                 try? container.mainContext.save()
                 try? await saveKeychainLinks()
             } catch {
-                guard suppressedLinkIDs[linkID] == nil,
+                guard suppressedLinkIDs[linkID] == nil, linkRecord(id: linkID)?.progressSyncPaused != true,
                       mutation.fingerprint == capturedFingerprint else { return }
                 let kind = trackerFailureKind(for: error)
                 recordConnectionFailure(error, service: service)
@@ -1444,6 +1538,9 @@ final class TrackerSyncEngine {
                     mutation.nextAttemptAt = now().addingTimeInterval(
                         min(pow(2, Double(mutation.attempts)) * 30, 21_600)
                     )
+                }
+                if kind == .rateLimit, linkRecord(id: linkID)?.resolutionPolicyEnabled == true {
+                    mutation.nextAttemptAt = resolutionRetryDate(service)
                 }
                 try? container.mainContext.save()
                 return
@@ -1478,9 +1575,30 @@ final class TrackerSyncEngine {
         for link: TrackerLinkRecord,
         snapshot: TrackerSeriesSnapshot
     ) -> TrackerProgressRule? {
-        guard let stored = try? JSONDecoder().decode(TrackerProgressRule.self, from: link.encodedRule) else {
+        if link.progressSyncPaused { return .disabled }
+        guard var stored = try? JSONDecoder().decode(TrackerProgressRule.self, from: link.encodedRule) else {
             markRuleReview(link, message: "The saved progress rule could not be read. Choose a new mapping before syncing.")
             return nil
+        }
+        if link.resolutionPolicyEnabled && stored.needsMigration {
+            if let migrated = stored.resolvingLegacyIntent(using: snapshot.books.map(\.progress)) {
+                stored = migrated
+            } else if case .legacyManualPerBook = stored {
+                return nil
+            } else {
+                stored = .automatic(overrides: [:])
+            }
+        }
+        if link.excludesCurrentUnrecognizedFiles || link.automaticallyExcludeUnrecognizedFiles {
+            let updated = TrackerResolutionPolicy.excludingUnrecognizedFiles(rule: stored,
+                books: snapshot.books.map(\.progress), chapterTotal: link.mediaChapterCount, volumeTotal: link.mediaVolumeCount)
+            if updated != stored || link.excludesCurrentUnrecognizedFiles {
+                stored = updated
+                link.encodedRule = (try? JSONEncoder().encode(updated)) ?? link.encodedRule
+                link.updatedAt = now()
+                link.lastAcknowledgedFingerprint = nil
+                link.excludesCurrentUnrecognizedFiles = false
+            }
         }
         guard stored.needsMigration else { return stored }
         guard let migrated = stored.resolvingLegacyIntent(using: snapshot.books.map(\.progress)) else {
@@ -1849,6 +1967,12 @@ final class TrackerSyncEngine {
                     from: record.reconciliationPayload
                 ),
                 mappingNotice: record.mappingNotice,
+                resolutionPolicyEnabled: record.resolutionPolicyEnabled,
+                automaticallyExcludeUnrecognizedFiles: record.automaticallyExcludeUnrecognizedFiles,
+                excludesCurrentUnrecognizedFiles: record.excludesCurrentUnrecognizedFiles,
+                progressSyncPaused: record.progressSyncPaused,
+                resolutionNeedsMetadataRefresh: record.resolutionNeedsMetadataRefresh,
+                resolutionRetryAt: record.resolutionRetryAt,
                 updatedAt: record.updatedAt
             )
             if (newest[value.id]?.updatedAt ?? .distantPast) < value.updatedAt { newest[value.id] = value }
@@ -1884,6 +2008,12 @@ final class TrackerSyncEngine {
                         try? JSONEncoder().encode($0)
                     } ?? Data()
                     record.mappingNotice = value.mappingNotice
+                    record.resolutionPolicyEnabled = value.resolutionPolicyEnabled ?? false
+                    record.automaticallyExcludeUnrecognizedFiles = value.automaticallyExcludeUnrecognizedFiles ?? false
+                    record.excludesCurrentUnrecognizedFiles = value.excludesCurrentUnrecognizedFiles ?? false
+                    record.progressSyncPaused = value.progressSyncPaused ?? false
+                    record.resolutionNeedsMetadataRefresh = value.resolutionNeedsMetadataRefresh ?? false
+                    record.resolutionRetryAt = value.resolutionRetryAt
                     record.updatedAt = value.updatedAt
                     changed = true
                 }
@@ -1905,10 +2035,22 @@ final class TrackerSyncEngine {
                     try? JSONEncoder().encode($0)
                 } ?? Data()
                 record.mappingNotice = value.mappingNotice
+                record.resolutionPolicyEnabled = value.resolutionPolicyEnabled ?? false
+                record.automaticallyExcludeUnrecognizedFiles = value.automaticallyExcludeUnrecognizedFiles ?? false
+                record.excludesCurrentUnrecognizedFiles = value.excludesCurrentUnrecognizedFiles ?? false
+                record.progressSyncPaused = value.progressSyncPaused ?? false
+                record.resolutionNeedsMetadataRefresh = value.resolutionNeedsMetadataRefresh ?? false
+                record.resolutionRetryAt = value.resolutionRetryAt
                 record.updatedAt = value.updatedAt
                 context.insert(record)
                 changed = true
             }
+        }
+        let pausedIDs = Set(values.filter { $0.progressSyncPaused == true }.map(\.id))
+        let mutations = (try? context.fetch(FetchDescriptor<TrackerMutationRecord>())) ?? []
+        for mutation in mutations where pausedIDs.contains(normalizedLinkID(for: mutation)) {
+            context.delete(mutation)
+            changed = true
         }
         return changed
     }
@@ -2084,5 +2226,330 @@ final class TrackerSyncEngine {
 
     private func clientIDKey(for service: TrackerService) -> String {
         "trackerClientID.\(service.rawValue)"
+    }
+}
+
+extension TrackerSyncEngine {
+    private func progressEvaluation(_ link: TrackerLinkRecord, rule: TrackerProgressRule,
+                                    books: [TrackerBookProgress]) -> TrackerProgressEvaluation {
+        if link.resolutionPolicyEnabled {
+            return TrackerResolutionPolicy.evaluation(rule: rule, books: books,
+                chapterTotal: link.mediaChapterCount, volumeTotal: link.mediaVolumeCount)
+        }
+        return TrackerProgressCalculator.evaluate(rule: rule, books: books,
+            trackerChapterTotal: link.mediaChapterCount, trackerVolumeTotal: link.mediaVolumeCount)
+    }
+
+    private func pauseResolvedLink(_ link: TrackerLinkRecord, reason: String) async throws {
+        link.progressSyncPaused = true
+        link.resolutionPolicyEnabled = true
+        link.stateRaw = TrackerLinkState.active.rawValue
+        link.mappingNotice = reason
+        link.updatedAt = now()
+        let mutations = try container.mainContext.fetch(FetchDescriptor<TrackerMutationRecord>())
+        mutations.filter { normalizedLinkID(for: $0) == link.id }.forEach(container.mainContext.delete)
+        try markResolvedMatches(for: link)
+        try container.mainContext.save()
+        try await saveKeychainLinks()
+    }
+
+    private func markResolvedMatches(for link: TrackerLinkRecord) throws {
+        let records = try container.mainContext.fetch(FetchDescriptor<TrackerMatchRecord>())
+        for record in records where record.serverID == link.serverID && record.seriesID == link.seriesID && record.service == link.service {
+            record.outcome = .linked
+            record.matchedMediaID = link.mediaID
+            record.userDecisionRaw = TrackerMatchUserDecision.accepted.rawValue
+            record.userDecisionAt = now()
+            record.lastError = nil
+            record.nextRetryAt = nil
+        }
+    }
+
+    /// One batch spans navigation; targets are captured once and re-read before
+    /// each decision. Only this scope's actionable series are changed.
+    func resolveAttention(scope: TrackerResolutionScope, rememberExclusions: Bool) async {
+        guard resolutionRunID == nil else { return }
+        let runID = UUID()
+        resolutionRunID = runID
+        let context = container.mainContext
+        let matches = (try? context.fetch(FetchDescriptor<TrackerMatchRecord>())) ?? []
+        let links = (try? context.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? []
+        let series = ((try? context.fetch(FetchDescriptor<CachedSeriesRecord>())) ?? [])
+            .compactMap { try? JSONDecoder().decode(Series.self, from: $0.payload) }
+        let books = ((try? context.fetch(FetchDescriptor<CachedBookRecord>())) ?? [])
+            .compactMap { try? JSONDecoder().decode(Book.self, from: $0.payload) }
+        let updates = pendingUpdateSummaries()
+        let groups = TrackerAttentionBuilder.groups(serverID: scope.serverID, serviceFilter: scope.service,
+            matches: matches, links: links, updates: updates, series: series, books: books)
+            .filter { ($0.seriesID == scope.seriesID || scope.seriesID == nil)
+                && $0.services.contains { (scope.service == nil || $0.service == scope.service)
+                    && $0.tasks.contains { $0.category == .needsAttention } } }
+        let orphans = scope.seriesID == nil ? updates.filter {
+            $0.serverID == nil && (scope.service == nil || $0.service == scope.service) && !$0.canRetry
+        } : []
+        resolutionActivity = .init(scope: scope, total: groups.count + orphans.count, title: "Preparing…")
+        resolutionReport = nil
+        var report = TrackerResolutionReport(scope: scope)
+        defer {
+            if resolutionRunID == runID {
+                resolutionReport = report
+                resolutionActivity = nil
+                resolutionRunID = nil
+            }
+        }
+        var hasProcessed = false
+        do {
+            for group in groups {
+                try checkResolutionRun(runID)
+                resolutionActivity?.title = group.title
+                for row in group.services where scope.service == nil || scope.service == row.service {
+                    guard row.tasks.contains(where: { $0.category == .needsAttention }) else { continue }
+                    if hasProcessed { try await resolutionPause(); try checkResolutionRun(runID) }
+                    do {
+                        try await resolveService(group: group, service: row.service, rememberExclusions: rememberExclusions,
+                            runID: runID, report: &report)
+                    } catch is CancellationError { throw CancellationError() }
+                    catch { report.failed += 1 }
+                    hasProcessed = true
+                }
+                report.handled += 1
+                resolutionActivity?.processed += 1
+            }
+            for orphan in orphans {
+                try checkResolutionRun(runID)
+                if orphan.needsReconnect { report.reconnect.insert(orphan.service) }
+                else { try discardPendingMutationQuietly(id: orphan.id); report.leftUnlinked += 1 }
+                resolutionActivity?.processed += 1
+            }
+        } catch is CancellationError {
+            report.waiting += max(0, (resolutionActivity?.total ?? 0) - (resolutionActivity?.processed ?? 0))
+        } catch { report.failed += 1 }
+    }
+
+    private func checkResolutionRun(_ runID: UUID) throws {
+        guard resolutionRunID == runID, !Task.isCancelled else { throw CancellationError() }
+    }
+
+    private func resolveService(group: TrackerAttentionSeries, service: TrackerService,
+                                rememberExclusions: Bool, runID: UUID,
+                                report: inout TrackerResolutionReport) async throws {
+        let linkID = "\(group.serverID):\(group.seriesID):\(service.rawValue)"
+        let context = container.mainContext
+        var existing = linkRecord(id: linkID)
+        if existing?.progressSyncPaused == true { return }
+        let pending = try context.fetch(FetchDescriptor<TrackerMutationRecord>())
+            .filter { normalizedLinkID(for: $0) == linkID }
+        if let existing, existing.stateRaw == TrackerLinkState.reviewRequired.rawValue {
+            try await pauseResolvedLink(existing, reason: "Progress sync paused to preserve the tracker’s existing progress and status.")
+            report.paused += 1
+            return
+        }
+        if let existing, pending.contains(where: { $0.failureKindRaw == TrackerFailureKind.permanent.rawValue }) {
+            try await pauseResolvedLink(existing, reason: "Progress sync paused after a permanently invalid tracker update. Your tracker entry is unchanged.")
+            report.paused += 1
+            return
+        }
+        let matchID = TrackerMatchRecord.id(serverID: group.serverID, seriesID: group.seriesID, service: service)
+        let record = try context.fetch(FetchDescriptor<TrackerMatchRecord>(predicate: #Predicate { $0.id == matchID })).first
+        let chosen = record.flatMap { TrackerResolutionPolicy.candidate(in: $0.candidates) }
+        if existing == nil, let record, record.outcome != .temporarilyFailed, chosen == nil {
+            try ignoreMatch(recordID: record.id)
+            report.leftUnlinked += 1
+            return
+        }
+        guard let series = group.series, trackingAllowed(serverID: group.serverID, seriesID: group.seriesID) else {
+            report.waiting += 1
+            return
+        }
+        let connectionReady = await resolutionServiceIsReady(service)
+        try checkResolutionRun(runID)
+        guard connectionReady else {
+            switch connectionState(for: service) {
+            case .signedOut, .reconnectRequired, .notConfigured: break
+            default:
+                if existing != nil || chosen != nil {
+                    try await deferResolution(series: series, service: service, existing: existing, chosen: chosen,
+                        rememberExclusions: rememberExclusions)
+                }
+            }
+            recordResolutionWaiting(service, report: &report)
+            return
+        }
+        try checkResolutionRun(runID)
+        if existing == nil, chosen == nil {
+            // Interrupted searches are retried by the scanner; lack of results
+            // during an outage is never treated as a no-match decision.
+            report.waiting += 1
+            return
+        }
+        resolutionHeldLinkIDs.insert(linkID)
+        defer { resolutionHeldLinkIDs.remove(linkID) }
+        if flushingLinkIDs.contains(linkID) {
+            await withCheckedContinuation { flushWaiters[linkID, default: []].append($0) }
+            try checkResolutionRun(runID)
+            existing = linkRecord(id: linkID)
+        }
+        let mediaID = existing?.mediaID ?? chosen!.media.id
+        let originalUpdateTime = existing?.updatedAt
+        let fallback = existing.map { TrackerMedia(id: $0.mediaID, title: $0.mediaTitle, alternateTitle: nil,
+            total: $0.mediaChapterCount, chapterCount: $0.mediaChapterCount, volumeCount: $0.mediaVolumeCount) } ?? chosen!.media
+        let media: TrackerMedia
+        do {
+            media = try await client(for: service).media(mediaID: mediaID) ?? fallback
+        } catch {
+            try checkResolutionRun(runID)
+            let kind = trackerFailureKind(for: error)
+            if kind == .permanent || kind == .validation {
+                if let existing {
+                    try await pauseResolvedLink(existing, reason: "Progress sync paused: the tracker entry is unavailable. Your tracker entry is unchanged.")
+                    report.paused += 1
+                } else if let record {
+                    try ignoreMatch(recordID: record.id)
+                    report.leftUnlinked += 1
+                }
+            } else {
+                recordConnectionFailure(error, service: service)
+                if kind != .authentication {
+                    try await deferResolution(series: series, service: service, existing: existing, chosen: chosen,
+                        rememberExclusions: rememberExclusions)
+                }
+                recordResolutionWaiting(service, report: &report)
+            }
+            return
+        }
+        try checkResolutionRun(runID)
+        existing = linkRecord(id: linkID)
+        guard existing?.updatedAt == originalUpdateTime else { report.waiting += 1; return }
+        if existing == nil {
+            let fresh = TrackerMatchPolicy.evaluate(identity: record?.identity ?? .init(series: series), candidates: [media])
+            guard TrackerResolutionPolicy.candidate(in: fresh.candidates) != nil else {
+                if let record { try ignoreMatch(recordID: record.id) }
+                report.leftUnlinked += 1
+                return
+            }
+        }
+        let rule: TrackerProgressRule
+        if let existing {
+            guard let stored = try? JSONDecoder().decode(TrackerProgressRule.self, from: existing.encodedRule) else {
+                try await pauseResolvedLink(existing, reason: "Progress sync paused: the saved mapping could not be read.")
+                report.paused += 1
+                return
+            }
+            rule = stored
+        } else { rule = .automatic(overrides: [:]) }
+        let beforeExcluded = excludedFileIDs(rule)
+        do {
+            let outcome = try await link(series: series, service: service, media: media, rule: rule,
+                resolutionPolicyEnabled: true, automaticallyExcludeUnrecognizedFiles: rememberExclusions)
+            try checkResolutionRun(runID)
+            guard let saved = linkRecord(id: linkID) else { return }
+            resolutionHeldLinkIDs.remove(linkID)
+            if !saved.progressSyncPaused { await flushLink(linkID) }
+            try checkResolutionRun(runID)
+            let queued = try context.fetch(FetchDescriptor<TrackerMutationRecord>())
+                .filter { normalizedLinkID(for: $0) == linkID }
+            if queued.contains(where: { $0.failureKindRaw == TrackerFailureKind.permanent.rawValue
+                || $0.failureKindRaw == TrackerFailureKind.validation.rawValue }) {
+                try await pauseResolvedLink(saved, reason: "Progress sync paused after an invalid tracker update. Your tracker entry is unchanged.")
+            }
+            let afterExcluded = excludedFileIDs((try? JSONDecoder().decode(TrackerProgressRule.self, from: saved.encodedRule)) ?? rule)
+            for bookID in afterExcluded.subtracting(beforeExcluded) {
+                report.newlyUnlinkedFiles.insert("\(group.serverID):\(group.seriesID):\(bookID)")
+            }
+            if saved.progressSyncPaused { report.paused += 1 }
+            else if outcome == .deferred { report.waiting += 1 }
+            else {
+                if existing == nil { report.linked += 1 }
+                if pendingUpdateSummaries().contains(where: { $0.serverID == group.serverID && $0.seriesID == group.seriesID && $0.service == service }) {
+                    recordResolutionWaiting(service, report: &report)
+                }
+            }
+            if outcome != .deferred { try markResolvedMatches(for: saved) }
+            try context.save()
+        } catch is CancellationError { throw CancellationError() }
+        catch {
+            try checkResolutionRun(runID)
+            let kind = trackerFailureKind(for: error)
+            if let saved = linkRecord(id: linkID), kind == .permanent || kind == .validation {
+                try await pauseResolvedLink(saved, reason: "Progress sync paused after an invalid tracker response. Your tracker entry is unchanged.")
+                report.paused += 1
+            } else { recordResolutionWaiting(service, report: &report) }
+        }
+    }
+
+    private func resolutionCooldownUntil(_ service: TrackerService) -> Date? {
+        let links = (try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? []
+        let linkDates = links.filter { $0.service == service.rawValue && $0.resolutionPolicyEnabled && !$0.progressSyncPaused }
+            .compactMap(\.resolutionRetryAt)
+        let mutations = (try? container.mainContext.fetch(FetchDescriptor<TrackerMutationRecord>())) ?? []
+        let queuedDates = mutations.filter { $0.service == service.rawValue && $0.failureKindRaw == TrackerFailureKind.rateLimit.rawValue }
+            .map(\.nextAttemptAt)
+        return (linkDates + queuedDates).filter { $0 > now() }.max()
+    }
+
+    private func resolutionServiceIsReady(_ service: TrackerService) async -> Bool {
+        guard resolutionCooldownUntil(service) == nil else { return false }
+        return await connectionIsReadyForFlush(service, userInitiated: false)
+    }
+
+    private func resolutionRetryDate(_ service: TrackerService) -> Date {
+        let fallback: Date
+        if case .rateLimited(_, let retryAt) = connectionState(for: service) { fallback = retryAt }
+        else { fallback = now().addingTimeInterval(60) }
+        return max(resolutionCooldownUntil(service) ?? .distantPast, fallback)
+    }
+
+    private func deferResolution(series: Series, service: TrackerService, existing: TrackerLinkRecord?,
+                                 chosen: TrackerMatchCandidate?, rememberExclusions: Bool) async throws {
+        let link: TrackerLinkRecord
+        if let existing { link = existing }
+        else if let chosen {
+            link = TrackerLinkRecord(serverID: series.key.serverID, seriesID: series.key.remoteID, service: service.rawValue,
+                mediaID: chosen.media.id, mediaTitle: chosen.media.title, mediaChapterCount: chosen.media.chapterCount,
+                mediaVolumeCount: chosen.media.volumeCount, rule: .automatic(overrides: [:]))
+            container.mainContext.insert(link)
+        } else { return }
+        link.resolutionPolicyEnabled = true
+        link.automaticallyExcludeUnrecognizedFiles = rememberExclusions
+        link.excludesCurrentUnrecognizedFiles = true
+        link.resolutionNeedsMetadataRefresh = true
+        link.resolutionRetryAt = resolutionRetryDate(service)
+        link.stateRaw = TrackerLinkState.pendingReconciliation.rawValue
+        link.mappingNotice = "Waiting for the tracker before resolving this series."
+        link.updatedAt = now()
+        try container.mainContext.save()
+        try await saveKeychainLinks()
+    }
+
+    private func retryDeferredResolutionLinks() async {
+        let links = ((try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? [])
+            .filter { $0.resolutionPolicyEnabled && !$0.progressSyncPaused
+                && $0.stateRaw == TrackerLinkState.pendingReconciliation.rawValue
+                && ($0.resolutionRetryAt ?? .distantPast) <= now() }
+        for (index, link) in links.enumerated() {
+            if Task.isCancelled { return }
+            if index > 0 { try? await resolutionPause() }
+            guard linkRecord(id: link.id) === link, !Task.isCancelled else { continue }
+            await syncSeries(serverID: link.serverID, seriesID: link.seriesID)
+        }
+    }
+
+    private func recordResolutionWaiting(_ service: TrackerService, report: inout TrackerResolutionReport) {
+        switch connectionState(for: service) {
+        case .signedOut, .reconnectRequired, .notConfigured: report.reconnect.insert(service)
+        default: report.waiting += 1
+        }
+    }
+
+    private func excludedFileIDs(_ rule: TrackerProgressRule) -> Set<String> {
+        if case .automatic(let values) = rule { return Set(values.filter { !$0.value.hasKnownDimension }.keys) }
+        return []
+    }
+
+    private func discardPendingMutationQuietly(id: String) throws {
+        let context = container.mainContext
+        let records = try context.fetch(FetchDescriptor<TrackerMutationRecord>(predicate: #Predicate { $0.id == id }))
+        records.forEach(context.delete)
+        try context.save()
     }
 }

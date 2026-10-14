@@ -209,6 +209,30 @@ final class TrackerClientPayloadTests: XCTestCase {
         }
     }
 
+    func testExactAniListMetadataRefreshesTotalsWithoutTitleSearch() async throws {
+        TrackerMockURLProtocol.responseProvider = { _ in
+            (200, Data(#"{"data":{"Media":{"id":42,"chapters":99,"volumes":12,"title":{"userPreferred":"Fixture"}}}}"#.utf8))
+        }
+        let media = try await AniListClient(token: "fixture", session: makeSession()).media(mediaID: 42)
+        XCTAssertEqual(media?.chapterCount, 99)
+        XCTAssertEqual(media?.volumeCount, 12)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(TrackerMockURLProtocol.requestBodies.first)) as? [String: Any])
+        XCTAssertEqual((object["variables"] as? [String: Int])?["id"], 42)
+        XCTAssertFalse((object["query"] as? String)?.contains("search:") ?? true)
+    }
+
+    func testExactMALMetadataChecksIdentityAndPreservesUnknownTotals() async throws {
+        TrackerMockURLProtocol.responseProvider = { _ in (200, Data(#"{"id":42,"title":"Fixture","num_chapters":0,"num_volumes":0}"#.utf8)) }
+        let client = MyAnimeListClient(token: "fixture", session: makeSession())
+        let media = try await client.media(mediaID: 42)
+        XCTAssertEqual(media?.chapterCount, 0)
+        XCTAssertEqual(media?.volumeCount, 0)
+        XCTAssertEqual(TrackerMockURLProtocol.requests.first?.url?.path, "/v2/manga/42")
+        TrackerMockURLProtocol.responseProvider = { _ in (200, Data(#"{"id":43,"title":"Wrong entry"}"#.utf8)) }
+        do { _ = try await client.media(mediaID: 42); XCTFail("Expected identity check") }
+        catch { XCTAssertEqual((error as? TrackerClientError)?.failureKind, .transient) }
+    }
+
     private func makeSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [TrackerMockURLProtocol.self]

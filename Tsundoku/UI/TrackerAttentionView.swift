@@ -13,6 +13,7 @@ struct TrackerAttentionView: View {
     let seriesID: String?
     @State private var route: TrackerAttentionRoute?
     @State private var mapping: TrackerAttentionMapping?
+    @State private var resolutionScope: TrackerResolutionScope?
     @State private var pendingDiscard: TrackerPendingUpdateSummary?
 
     init(serviceFilter: TrackerService? = nil, seriesID: String? = nil) {
@@ -42,6 +43,7 @@ struct TrackerAttentionView: View {
     var body: some View {
         let groups = groups
         List {
+            resolutionSection(groups)
             if let seriesID {
                 if let group = groups.first(where: { $0.seriesID == seriesID }) {
                     seriesDetail(group)
@@ -92,10 +94,12 @@ struct TrackerAttentionView: View {
         .toolbar {
             if seriesID == nil {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Scan again", systemImage: "arrow.clockwise") {
-                        Task { await appState.scanTrackerLibrary(service: serviceFilter, force: true) }
+                    Menu("More", systemImage: "ellipsis") {
+                        Button("Scan again", systemImage: "arrow.clockwise") {
+                            Task { await appState.scanTrackerLibrary(service: serviceFilter, force: true) }
+                        }
+                        .disabled(appState.trackers.connected.isEmpty || appState.trackers.resolutionActivity != nil)
                     }
-                    .disabled(appState.trackers.connected.isEmpty)
                 }
             }
         }
@@ -108,6 +112,9 @@ struct TrackerAttentionView: View {
             case .progress(let id): TrackerAttentionProgressView(linkID: id)
             case .account(let service): TrackerServiceSettingsView(service: service)
             }
+        }
+        .sheet(item: $resolutionScope) { scope in
+            TrackerResolutionSheet(scope: scope)
         }
         .sheet(item: $mapping) { destination in
             TrackerLinkView(series: destination.series, initialService: destination.service,
@@ -129,6 +136,52 @@ struct TrackerAttentionView: View {
             Button("Cancel", role: .cancel) { pendingDiscard = nil }
         } message: { update in
             Text("This removes only the queued \(update.service.title) update for \(update.title). Content-server progress and the remote entry stay unchanged. Future reading may create another update.")
+        }
+    }
+
+    @ViewBuilder
+    private func resolutionSection(_ groups: [TrackerAttentionSeries]) -> some View {
+        if let serverID = appState.activeProfile?.id.description {
+            let scope = TrackerResolutionScope(serverID: serverID, service: serviceFilter, seriesID: seriesID)
+            if let activity = appState.trackers.resolutionActivity {
+                Section {
+                    HStack {
+                        ProgressView()
+                        Text("Resolving \(activity.processed) of \(activity.total)…")
+                    }
+                    Text(activity.title).font(.caption).foregroundStyle(.secondary)
+                    ProgressView(value: Double(activity.processed), total: Double(max(1, activity.total)))
+                }
+                .accessibilityIdentifier("tracker.resolutionActivity")
+            } else {
+                if let report = appState.trackers.resolutionReport, report.scope == scope {
+                    Section {
+                        Text(report.summary).font(.subheadline)
+                            .accessibilityIdentifier("tracker.resolutionResult")
+                        ForEach(report.reconnect.sorted { $0.rawValue < $1.rawValue }) { service in
+                            Button("Reconnect \(service.title)", systemImage: "person.crop.circle.badge.exclamationmark") {
+                                route = .account(service)
+                            }
+                        }
+                    }
+                }
+                let actionable = groups.contains { group in
+                    (seriesID == nil || group.seriesID == seriesID) && group.services.contains { row in
+                        (serviceFilter == nil || row.service == serviceFilter)
+                            && row.tasks.contains { $0.category == .needsAttention }
+                    }
+                } || (seriesID == nil && unassignedUpdates.contains { !$0.canRetry })
+                if actionable {
+                    Section {
+                        Button(seriesID == nil ? "Resolve all for me" : "Resolve for me", systemImage: "wand.and.stars") {
+                            resolutionScope = scope
+                        }
+                        .accessibilityIdentifier("tracker.resolveForMe")
+                    } footer: {
+                        Text("Choose plausible matches and leave uncertain files unlinked. Conflicting tracker entries are preserved.")
+                    }
+                }
+            }
         }
     }
 
