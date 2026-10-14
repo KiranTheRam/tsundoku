@@ -8,6 +8,7 @@ struct TrackerLinkView: View {
     let series: Series
     let onSaved: ((TrackerService, TrackerLinkOutcome) -> Void)?
     let allowsServiceSelection: Bool
+    let focusesOnMapping: Bool
     @State private var service: TrackerService = .aniList
     @State private var query: String
     @State private var searchState = TrackerSearchState()
@@ -29,11 +30,13 @@ struct TrackerLinkView: View {
         initialService: TrackerService = .aniList,
         initialMedia: TrackerMedia? = nil,
         allowsServiceSelection: Bool = true,
+        focusesOnMapping: Bool = false,
         onSaved: ((TrackerService, TrackerLinkOutcome) -> Void)? = nil
     ) {
         self.series = series
         self.onSaved = onSaved
         self.allowsServiceSelection = allowsServiceSelection
+        self.focusesOnMapping = focusesOnMapping
         _service = State(initialValue: initialService)
         _query = State(initialValue: series.title)
         _selected = State(initialValue: initialMedia)
@@ -42,35 +45,42 @@ struct TrackerLinkView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Linked trackers") {
-                    if linkDetails.isEmpty {
-                        Label("No tracker links", systemImage: "link.badge.plus")
-                            .foregroundStyle(.secondary)
+                if focusesOnMapping {
+                    Section("Tracker entry") {
+                        Text(series.title).font(.headline)
+                        if let selected { LabeledContent(service.title, value: selected.title) }
                     }
-                    ForEach(linkDetails) { detail in
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack {
-                                Label(detail.service.title, systemImage: detail.service.symbol)
-                                    .font(.headline)
-                                Spacer()
-                                Button("Unlink", role: .destructive) {
-                                    pendingUnlink = detail
-                                }
-                            }
-                            Text(detail.mediaTitle)
-                            Text(detail.ruleDescription)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Text(detail.stateDescription)
-                                .font(.caption)
+                } else {
+                    Section("Linked trackers") {
+                        if linkDetails.isEmpty {
+                            Label("No tracker links", systemImage: "link.badge.plus")
                                 .foregroundStyle(.secondary)
                         }
-                        .padding(.vertical, 3)
-                        .accessibilityElement(children: .contain)
+                        ForEach(linkDetails) { detail in
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack {
+                                    Label(detail.service.title, systemImage: detail.service.symbol)
+                                        .font(.headline)
+                                    Spacer()
+                                    Button("Unlink", role: .destructive) {
+                                        pendingUnlink = detail
+                                    }
+                                }
+                                Text(detail.mediaTitle)
+                                Text(detail.ruleDescription)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Text(detail.stateDescription)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.vertical, 3)
+                            .accessibilityElement(children: .contain)
+                        }
+                        Text("Signing in connects the account. Link this series to its matching entry on each tracker once; the links then sync to your other devices.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
-                    Text("Signing in connects the account. Link this series to its matching entry on each tracker once; the links then sync to your other devices.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
                 }
                 if allowsServiceSelection {
                     Picker("Service", selection: $service) {
@@ -82,27 +92,29 @@ struct TrackerLinkView: View {
                 if !appState.trackers.connectionState(for: service).isConnected {
                     connectionRecoverySection
                 }
-                Section("Find entry") {
-                    TextField("Title", text: $query)
-                    Button("Search", systemImage: "magnifyingglass") { search() }
-                        .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty || searchState.isSearching)
-                    if searchState.isSearching { ProgressView() }
-                    ForEach(searchState.results) { media in
-                        Button { selected = media } label: {
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text(media.title)
-                                    if let alternate = media.alternateTitle { Text(alternate).font(.caption).foregroundStyle(.secondary) }
-                                    let details = [media.year.map(String.init), media.format]
-                                        .compactMap { $0 }
-                                        .joined(separator: " · ")
-                                    if !details.isEmpty {
-                                        Text(details).font(.caption2).foregroundStyle(.secondary)
+                if !focusesOnMapping {
+                    Section("Find entry") {
+                        TextField("Title", text: $query)
+                        Button("Search", systemImage: "magnifyingglass") { search() }
+                            .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty || searchState.isSearching)
+                        if searchState.isSearching { ProgressView() }
+                        ForEach(searchState.results) { media in
+                            Button { selected = media } label: {
+                                HStack {
+                                    VStack(alignment: .leading) {
+                                        Text(media.title)
+                                        if let alternate = media.alternateTitle { Text(alternate).font(.caption).foregroundStyle(.secondary) }
+                                        let details = [media.year.map(String.init), media.format]
+                                            .compactMap { $0 }
+                                            .joined(separator: " · ")
+                                        if !details.isEmpty {
+                                            Text(details).font(.caption2).foregroundStyle(.secondary)
+                                        }
                                     }
+                                    Spacer()
+                                    if let total = media.total { Text("\(total)").foregroundStyle(.secondary) }
+                                    if selected?.id == media.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint) }
                                 }
-                                Spacer()
-                                if let total = media.total { Text("\(total)").foregroundStyle(.secondary) }
-                                if selected?.id == media.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint) }
                             }
                         }
                     }
@@ -127,7 +139,8 @@ struct TrackerLinkView: View {
                         .accessibilityIdentifier("tracker.linkSaving")
                 }
             }
-            .navigationTitle(linkDetails.isEmpty ? "Link Trackers" : "Manage Tracker Links")
+            .navigationTitle(focusesOnMapping ? "Progress mapping" : linkDetails.isEmpty ? "Link Trackers" : "Manage Tracker Links")
+            .navigationBarTitleDisplayMode(focusesOnMapping ? .inline : .automatic)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }

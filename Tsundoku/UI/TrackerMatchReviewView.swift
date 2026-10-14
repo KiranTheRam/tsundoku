@@ -143,7 +143,7 @@ private struct TrackerMatchReviewRow: View {
     }
 }
 
-private struct TrackerMatchReviewDetailView: View {
+struct TrackerMatchReviewDetailView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
     let record: TrackerMatchRecord

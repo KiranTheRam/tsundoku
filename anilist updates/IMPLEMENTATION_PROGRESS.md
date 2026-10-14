@@ -1,9 +1,20 @@
 # Tracker implementation progress
 
-Updated: 2026-10-05
-Branch: `claude/1.1-features`
-Implementation baseline: `b3564e5`
-Current version/build: 1.1 (102)
+Updated: 2026-10-14
+Branch: `codex/tracker-needs-attention`
+Implementation baseline: Forgejo main `c8d11a8`
+Current version/build: 1.1 (104)
+
+## Unified tracker attention — build 104
+
+One Needs attention destination groups identity, mapping/file exceptions,
+progress conflicts, and queued/failed updates by local series, with both
+trackers visible together. Account shortcuts retain service filtering. Manual
+progress-conflict links can be resolved without a scanner record, retaining
+existing live-snapshot and no-write gates. The final iPhone suite passed 357
+tests with two credential-gated skips; populated standard and Accessibility XXXL
+UI flows passed on iPhone and iPad. Release analysis is clean. Distribution is
+in progress. See `Integration/TRACKER_ATTENTION_BUILD_104.md`.
 
 ## Mapping UX follow-up — build 102
 

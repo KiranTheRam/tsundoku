@@ -578,45 +578,68 @@ final class TrackerSyncEngine {
             throw TrackerClientError.validation("This review item is no longer available.")
         }
         let linkID = "\(initial.serverID):\(initial.seriesID):\(service.rawValue)"
-        guard let link = linkRecord(id: linkID) else {
-            throw TrackerClientError.validation("The saved tracker link is no longer available.")
-        }
+        try await resolveLinkedProgressConflict(linkID: linkID, useProviderProgress: useProviderProgress)
+    }
 
+    /// Manual links may have no library-scan record. Resolve the saved link
+    /// itself so every conflict has the same recovery path.
+    func resolveLinkedProgressConflict(linkID: String, useProviderProgress: Bool) async throws {
+        guard let link = linkRecord(id: linkID),
+              link.stateRaw == TrackerLinkState.reviewRequired.rawValue else {
+            throw TrackerClientError.validation("The saved tracker conflict is no longer available.")
+        }
+        let serverID = link.serverID
+        let seriesID = link.seriesID
+        let service = link.service
+        let matchDescriptor = FetchDescriptor<TrackerMatchRecord>(predicate: #Predicate {
+            $0.serverID == serverID && $0.seriesID == seriesID && $0.service == service
+        })
+        var matches = try container.mainContext.fetch(matchDescriptor)
+        if !useProviderProgress, matches.isEmpty,
+           let trackerService = TrackerService(rawValue: service) {
+            let descriptor = FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate {
+                $0.serverID == serverID && $0.remoteID == seriesID
+            })
+            if let cached = try container.mainContext.fetch(descriptor).first,
+               let series = try? JSONDecoder().decode(Series.self, from: cached.payload) {
+                let record = TrackerMatchRecord(series: series, service: trackerService,
+                    identity: TrackerSeriesIdentity(series: series), outcome: .ignored)
+                container.mainContext.insert(record)
+                matches = [record]
+            }
+        }
         if useProviderProgress {
-            guard let snapshot = await authoritativeSnapshot(
-                serverID: initial.serverID,
-                seriesID: initial.seriesID
-            ) else {
-                throw TrackerClientError.transient("Refresh this Kavita series before resolving its tracker progress.")
+            guard let snapshot = await authoritativeSnapshot(serverID: serverID, seriesID: seriesID) else {
+                throw TrackerClientError.transient("Refresh this series before resolving its tracker progress.")
             }
             link.stateRaw = TrackerLinkState.active.rawValue
             link.updatedAt = now()
             try container.mainContext.save()
             try? await saveKeychainLinks()
             await publish(snapshot: snapshot, links: [link])
-            if let record = try container.mainContext.fetch(matchDescriptor).first {
-                record.outcome = .linked
+            for record in matches {
+                record.outcome = link.stateRaw == TrackerLinkState.needsRuleReview.rawValue
+                    ? .matchFoundNeedsRuleReview : .linked
                 record.userDecisionRaw = TrackerMatchUserDecision.useProviderProgress.rawValue
                 record.userDecisionAt = now()
                 record.lastError = nil
                 record.nextRetryAt = nil
-                try container.mainContext.save()
             }
         } else {
-            let mutations = try container.mainContext.fetch(FetchDescriptor<TrackerMutationRecord>(predicate: #Predicate {
-                $0.linkID == linkID
-            }))
+            suppressedLinkIDs[linkID] = now()
+            let mutations = try container.mainContext.fetch(FetchDescriptor<TrackerMutationRecord>())
+                .filter { normalizedLinkID(for: $0) == linkID }
             mutations.forEach(container.mainContext.delete)
             container.mainContext.delete(link)
-            if let record = try container.mainContext.fetch(matchDescriptor).first {
+            for record in matches {
                 record.outcome = .ignored
                 record.userDecisionRaw = TrackerMatchUserDecision.keepUnlinked.rawValue
                 record.userDecisionAt = now()
                 record.nextRetryAt = nil
             }
-            try container.mainContext.save()
-            try? await saveKeychainLinks()
         }
+        try container.mainContext.save()
+        try? await saveKeychainLinks()
     }
 
     func recordManualMatchOutcome(recordID: String, outcome: TrackerLinkOutcome) throws {

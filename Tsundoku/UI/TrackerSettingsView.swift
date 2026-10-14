@@ -1,15 +1,12 @@
 import SwiftData
 import SwiftUI
-import UIKit
 
 struct TrackerSettingsView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Query private var mutations: [TrackerMutationRecord]
-    @Query private var links: [TrackerLinkRecord]
     @Query(sort: \TrackerMatchRecord.attemptedAt, order: .reverse) private var matchRecords: [TrackerMatchRecord]
-    @State private var selectedMapping: TrackerMappingDestination?
-    @State private var pendingDiscard: TrackerPendingUpdateSummary?
+    @State private var serviceDestination: TrackerSettingsDestination?
 
     var body: some View {
         List {
@@ -25,30 +22,12 @@ struct TrackerSettingsView: View {
 
             Section {
                 LabeledContent("Status", value: libraryScanStatus)
-                LabeledContent("Linked", value: String(matchCounts.linked))
-                LabeledContent("Needs review", value: String(matchCounts.needsReview))
-                LabeledContent("No match", value: String(matchCounts.noMatch))
-                LabeledContent("Failed", value: String(matchCounts.failed))
-
-                if !reviewableMatchRecords.isEmpty {
-                    NavigationLink {
-                        TrackerMatchReviewView()
-                    } label: {
-                        HStack {
-                            Label("Review matches", systemImage: "rectangle.stack.badge.person.crop")
-                            Spacer()
-                            if matchCounts.needsReview > 0 {
-                                Text("\(matchCounts.needsReview)")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(.tint, in: Capsule())
-                            }
-                        }
-                    }
+                NavigationLink {
+                    TrackerAttentionView()
+                } label: {
+                    Label("Needs attention", systemImage: "exclamationmark.bubble")
                 }
-
+                .accessibilityIdentifier("tracker.needsAttention")
                 Button("Scan library again", systemImage: "arrow.clockwise") {
                     Task { await appState.scanTrackerLibrary(force: true) }
                 }
@@ -59,74 +38,16 @@ struct TrackerSettingsView: View {
                 Text("Automatic matching includes only active Kavita Manga libraries. Uncertain matches wait here quietly and never interrupt reading.")
             }
 
-            if !mappingReviewLinks.isEmpty {
-                Section("Progress mappings") {
-                    ForEach(mappingReviewLinks) { link in
-                        Button {
-                            selectedMapping = mappingDestination(for: link)
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(link.mediaTitle)
-                                    Text(link.mappingNotice ?? "Choose a chapter or volume mapping.")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(2)
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
 
-            if !pendingUpdates.isEmpty {
-                Section {
-                    ForEach(pendingUpdates) { update in
-                        pendingUpdateRow(update)
-                    }
-                } header: {
-                    Text("Sync activity")
-                } footer: {
-                    Text("Tracker updates are separate from Kavita and Komga progress. Reading and content-server sync remain available while a tracker is offline.")
-                }
-            }
         }
         .themedScrollContent()
         .navigationTitle("Trackers")
         .task { await appState.trackers.refreshConnections(force: false) }
-        .sheet(item: $selectedMapping) { destination in
-            TrackerLinkView(
-                series: destination.series,
-                initialService: destination.service,
-                initialMedia: destination.media,
-                allowsServiceSelection: false
-            )
-        }
-        .confirmationDialog(
-            "Discard pending tracker update?",
-            isPresented: Binding(
-                get: { pendingDiscard != nil },
-                set: { if !$0 { pendingDiscard = nil } }
-            ),
-            presenting: pendingDiscard
-        ) { update in
-            Button("Discard Pending Update", role: .destructive) {
-                do {
-                    try appState.trackers.discardPendingMutation(id: update.id)
-                } catch {
-                    appState.trackers.announceManualFailure("Couldn’t discard update", error: error)
-                }
-                pendingDiscard = nil
+        .navigationDestination(item: $serviceDestination) { destination in
+            switch destination {
+            case .account(let service): TrackerServiceSettingsView(service: service)
+            case .attention(let service): TrackerAttentionView(serviceFilter: service)
             }
-            Button("Cancel", role: .cancel) { pendingDiscard = nil }
-        } message: { update in
-            Text("This removes only the queued \(update.service.title) update for \(update.title). It does not change content-server progress or reset the remote tracker entry. Future reading may create a new update.")
         }
     }
 
@@ -221,7 +142,6 @@ struct TrackerSettingsView: View {
     private func serviceCounts(_ counts: TrackerServiceCounts) -> some View {
         Label("\(counts.linked) linked", systemImage: "link")
         Label("\(counts.pending) pending", systemImage: "clock")
-        Label("\(counts.review) review", systemImage: "exclamationmark.bubble")
     }
 
     @ViewBuilder
@@ -232,11 +152,9 @@ struct TrackerSettingsView: View {
     ) -> some View {
         primaryAction(service: service, presentation: presentation)
         if !dynamicTypeSize.isAccessibilitySize { Spacer() }
-        if counts.review > 0 {
-            NavigationLink("Review \(counts.review)") {
-                TrackerMatchReviewView(serviceFilter: service)
-            }
-        }
+        Button("Needs attention") { serviceDestination = .attention(service) }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("tracker.attention.\(service.rawValue)")
     }
 
     @ViewBuilder
@@ -257,77 +175,12 @@ struct TrackerSettingsView: View {
             Button("Retry") { retryConnection(service) }
                 .buttonStyle(.borderedProminent)
         case .manage:
-            NavigationLink("Manage") { TrackerServiceSettingsView(service: service) }
+            Button("Account") { serviceDestination = .account(service) }
                 .buttonStyle(.bordered)
         case .none:
-            NavigationLink("Details") { TrackerServiceSettingsView(service: service) }
+            Button("Details") { serviceDestination = .account(service) }
                 .buttonStyle(.bordered)
         }
-    }
-
-    @ViewBuilder
-    private func pendingUpdateRow(_ update: TrackerPendingUpdateSummary) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let series = update.series {
-                NavigationLink {
-                    SeriesDetailView(series: series)
-                } label: {
-                    pendingUpdateLabel(update, showsChevron: true)
-                }
-            } else {
-                pendingUpdateLabel(update, showsChevron: false)
-            }
-            HStack {
-                if update.canRetry {
-                    Button("Retry now") {
-                        Task { await appState.trackers.retryPendingMutation(id: update.id) }
-                    }
-                }
-                if update.needsReconnect {
-                    NavigationLink("Reconnect") {
-                        TrackerServiceSettingsView(service: update.service)
-                    }
-                }
-                Spacer()
-                Menu("More", systemImage: "ellipsis.circle") {
-                    Button("Copy diagnostics", systemImage: "doc.on.doc") {
-                        UIPasteboard.general.string = update.diagnostics
-                    }
-                    Button("Discard pending update", systemImage: "trash", role: .destructive) {
-                        pendingDiscard = update
-                    }
-                }
-            }
-            .font(.subheadline)
-        }
-        .padding(.vertical, 3)
-    }
-
-    private func pendingUpdateLabel(
-        _ update: TrackerPendingUpdateSummary,
-        showsChevron: Bool
-    ) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: update.needsReconnect ? "person.crop.circle.badge.exclamationmark" : "clock.arrow.trianglehead.2.counterclockwise.rotate.90")
-                .foregroundStyle(update.needsReconnect ? Color.orange : Color.secondary)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("\(update.title) · \(update.service.title)")
-                Text(update.detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 4)
-            if showsChevron {
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-            }
-        }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
     }
 
     private func connect(_ service: TrackerService) {
@@ -358,74 +211,6 @@ struct TrackerSettingsView: View {
                 appState.trackers.announceManualFailure("\(service.title) is still unavailable", error: error)
             }
         }
-    }
-
-    private var pendingUpdates: [TrackerPendingUpdateSummary] {
-        appState.trackers.pendingUpdateSummaries()
-    }
-
-    private var visibleMatchRecords: [TrackerMatchRecord] {
-        guard let serverID = appState.activeProfile?.id.description else { return [] }
-        return matchRecords.filter { $0.serverID == serverID }
-    }
-
-    private var reviewableMatchRecords: [TrackerMatchRecord] {
-        visibleMatchRecords.filter { $0.outcome != .linked }
-    }
-
-    private var matchCounts: (linked: Int, needsReview: Int, noMatch: Int, failed: Int) {
-        visibleMatchRecords.reduce(into: (0, 0, 0, 0)) { counts, record in
-            switch record.outcome {
-            case .linked: counts.0 += 1
-            case .ambiguous, .matchFoundNeedsProgressReview, .matchFoundNeedsRuleReview: counts.1 += 1
-            case .noMatch: counts.2 += 1
-            case .ignored: break
-            case .temporarilyFailed: counts.3 += 1
-            }
-        }
-    }
-
-    private var mappingReviewLinks: [TrackerLinkRecord] {
-        guard let serverID = appState.activeProfile?.id.description else { return [] }
-        return links.filter {
-            guard $0.serverID == serverID else { return false }
-            return $0.stateRaw == TrackerLinkState.needsRuleReview.rawValue
-                || $0.mappingNotice?.contains("does not match the tracker total") == true
-        }
-        .sorted { $0.mediaTitle.localizedStandardCompare($1.mediaTitle) == .orderedAscending }
-    }
-
-    private func series(for link: TrackerLinkRecord) -> Series? {
-        let serverID = link.serverID
-        let seriesID = link.seriesID
-        let descriptor = FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate {
-            $0.serverID == serverID && $0.remoteID == seriesID
-        })
-        return (try? appState.modelContainer.mainContext.fetch(descriptor).first)
-            .flatMap { try? JSONDecoder().decode(Series.self, from: $0.payload) }
-    }
-
-    private func mappingDestination(for link: TrackerLinkRecord) -> TrackerMappingDestination? {
-        guard let series = series(for: link), let service = TrackerService(rawValue: link.service) else {
-            appState.trackers.announceManualFailure(
-                "Series unavailable",
-                error: TrackerClientError.validation("Refresh the library and try again.")
-            )
-            return nil
-        }
-        return TrackerMappingDestination(
-            id: link.id,
-            series: series,
-            service: service,
-            media: TrackerMedia(
-                id: link.mediaID,
-                title: link.mediaTitle,
-                alternateTitle: nil,
-                total: link.mediaChapterCount,
-                chapterCount: link.mediaChapterCount,
-                volumeCount: link.mediaVolumeCount
-            )
-        )
     }
 
     private var isScanning: Bool {
@@ -461,7 +246,7 @@ struct TrackerSettingsView: View {
         }) {
             return "Idle"
         }
-        return visibleMatchRecords.isEmpty ? "Not scanned" : "Idle"
+        return matchRecords.isEmpty ? "Not scanned" : "Idle"
     }
 
     private var canScanLibrary: Bool {
@@ -472,14 +257,18 @@ struct TrackerSettingsView: View {
     }
 }
 
-private struct TrackerMappingDestination: Identifiable {
-    let id: String
-    let series: Series
-    let service: TrackerService
-    let media: TrackerMedia
+private enum TrackerSettingsDestination: Hashable, Identifiable {
+    case account(TrackerService)
+    case attention(TrackerService)
+    var id: String {
+        switch self {
+        case .account(let service): "account:\(service.rawValue)"
+        case .attention(let service): "attention:\(service.rawValue)"
+        }
+    }
 }
 
-private struct TrackerServiceSettingsView: View {
+struct TrackerServiceSettingsView: View {
     @Environment(AppState.self) private var appState
     let service: TrackerService
 

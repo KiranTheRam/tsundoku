@@ -40,10 +40,19 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-10-05.
-- Marketing version on `main`: `1.0` (build 86, submitted for review). Branch
-  `claude/1.1-features` is marketing version `1.1`, build `102`, in both
-  `project.yml` and the checked-in Xcode project.
+- Snapshot date: 2026-10-14.
+- Freshly fetched Forgejo `main` at `c8d11a8` is version `1.1`, build `102`.
+  Branch `codex/tracker-needs-attention` is version `1.1`, build `104`.
+- Build 104 consolidates tracker matching, progress/mapping review, file
+  exceptions, and pending/failed updates into a series-grouped Needs attention
+  destination with both trackers visible. Manual conflict links no longer need
+  a scanner record to access recovery. Final-source iPhone tests passed 357
+  with zero failures and two credential-gated skips. Populated standard and
+  Accessibility XXXL checks passed on iPhone and iPad; release analysis is clean.
+  Temporary fixtures were removed and signed final-source builds launched at
+  Add Server on both current simulators. Distribution is in progress. See
+  `Integration/TRACKER_ATTENTION_BUILD_104.md`.
+
 - Build 102 defaults tracker progress mapping to automatic chapter/volume
   detection from filenames and Kavita metadata, including mixed catalogs.
   Users edit only exceptions or leave extras unlinked; new files are detected
