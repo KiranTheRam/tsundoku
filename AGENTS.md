@@ -50,8 +50,10 @@ Important UX preferences established through testing:
   with zero failures and two credential-gated skips. Populated standard and
   Accessibility XXXL checks passed on iPhone and iPad; release analysis is clean.
   Temporary fixtures were removed and signed final-source builds launched at
-  Add Server on both current simulators. Distribution is in progress. See
-  `Integration/TRACKER_ATTENTION_BUILD_104.md`.
+  Add Server on both current simulators. The signed archive and local export
+  passed distribution checks; App Store Connect reported Upload succeeded at
+  10:50:20 EDT on 2026-10-14. TestFlight processing follows upload acceptance.
+  See `Integration/TRACKER_ATTENTION_BUILD_104.md`.
 
 - Build 102 defaults tracker progress mapping to automatic chapter/volume
   detection from filenames and Kavita metadata, including mixed catalogs.

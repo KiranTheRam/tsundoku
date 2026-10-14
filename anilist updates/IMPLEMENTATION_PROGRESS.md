@@ -13,8 +13,10 @@ trackers visible together. Account shortcuts retain service filtering. Manual
 progress-conflict links can be resolved without a scanner record, retaining
 existing live-snapshot and no-write gates. The final iPhone suite passed 357
 tests with two credential-gated skips; populated standard and Accessibility XXXL
-UI flows passed on iPhone and iPad. Release analysis is clean. Distribution is
-in progress. See `Integration/TRACKER_ATTENTION_BUILD_104.md`.
+UI flows passed on iPhone and iPad. Release analysis is clean. The signed archive
+and local export passed distribution checks. App Store Connect reported Upload
+succeeded at 10:50:20 EDT on 2026-10-14; TestFlight processing follows acceptance.
+See `Integration/TRACKER_ATTENTION_BUILD_104.md`.
 
 ## Mapping UX follow-up — build 102
 

@@ -57,4 +57,16 @@ The current progress reconciliation choices and tracker payload policy remain.
 
 ## Distribution
 
-Version 1.1/build 104 is being signed and verified. Upload is pending.
+The signed archive and separate local App Store export passed ZIP integrity,
+Apple Distribution app/widget signatures, matching 1.1/104 versions and dSYM
+UUIDs, production CloudKit/push/TestFlight/App Group entitlements, disabled
+debug entitlement, raster icons, encryption declaration, and private-file
+checks. Export options allow external TestFlight testing and retain the selected
+build number.
+
+App Store Connect reported `Upload succeeded` at 10:50:20 EDT on 2026-10-14.
+The upload command completed successfully. Apple processing/install availability
+is separate from upload acceptance. No public App Store release was submitted.
+The implementation and verification notes are pushed to Forgejo on
+`codex/tracker-needs-attention`.
+
