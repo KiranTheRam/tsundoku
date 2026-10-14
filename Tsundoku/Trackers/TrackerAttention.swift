@@ -8,7 +8,7 @@ enum TrackerAttentionCategory: Int, CaseIterable {
         switch self {
         case .needsAttention: "Needs attention"
         case .waiting: "Waiting to sync"
-        case .ignored: "Ignored"
+        case .ignored: "Skipped"
         }
     }
 }
@@ -44,8 +44,11 @@ struct TrackerAttentionSeries: Identifiable {
     let services: [TrackerAttentionService]
 
     var tasks: [TrackerAttentionTask] { services.flatMap(\.tasks) }
-    var category: TrackerAttentionCategory {
-        tasks.map(\.category).min(by: { $0.rawValue < $1.rawValue }) ?? .waiting
+    var category: TrackerAttentionCategory { category(for: nil) }
+
+    func category(for service: TrackerService?) -> TrackerAttentionCategory {
+        services.filter { service == nil || $0.service == service }.flatMap(\.tasks)
+            .map(\.category).min(by: { $0.rawValue < $1.rawValue }) ?? .waiting
     }
 }
 
@@ -155,7 +158,7 @@ enum TrackerAttentionBuilder {
                         category = match.nextRetryAt == nil ? .needsAttention : .waiting
                     case .matchFoundNeedsProgressReview: title = "Review saved match"; category = .needsAttention
                     case .matchFoundNeedsRuleReview: title = "Choose chapter or volume mapping"; category = .needsAttention
-                    case .ignored: title = "Reconsider ignored series"; category = .ignored
+                    case .ignored: title = "Reconsider skipped series"; category = .ignored
                     }
                     tasks.append(.init(id: "match:\(match.id)", title: title, detail: match.lastError,
                                        category: category, action: .match(match.id)))

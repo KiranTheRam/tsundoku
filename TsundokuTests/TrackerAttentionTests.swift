@@ -83,6 +83,16 @@ struct TrackerAttentionTests {
         #expect(result[0].services.count == 2)
     }
 
+    @Test func filteredQueueUsesSelectedTrackerCategoryAndRetainsOtherContext() {
+        let a = series("a")
+        let records = [match(a, .aniList, .ambiguous), match(a, .myAnimeList, .ignored)]
+        let result = groups(matches: records, series: [a])
+        #expect(result[0].category == .needsAttention)
+        #expect(result[0].category(for: .aniList) == .needsAttention)
+        #expect(result[0].category(for: .myAnimeList) == .ignored)
+        #expect(result[0].services.count == 2)
+    }
+
     @Test func missingCacheKeepsSavedSeriesAndTasksVisibleWithoutChangingRecords() {
         let a = series("a")
         let record = match(a, .aniList, .noMatch)

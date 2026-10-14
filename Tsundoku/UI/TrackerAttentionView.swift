@@ -4,21 +4,25 @@ import UIKit
 
 struct TrackerAttentionView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Query private var matches: [TrackerMatchRecord]
     @Query private var links: [TrackerLinkRecord]
     @Query private var mutations: [TrackerMutationRecord]
     @Query private var cachedSeries: [CachedSeriesRecord]
     @Query private var cachedBooks: [CachedBookRecord]
-    let serviceFilter: TrackerService?
+    @State private var serviceFilter: TrackerService?
     let seriesID: String?
+    let reviewsManually: Bool
+    @State private var expandedCategories: Set<TrackerAttentionCategory> = []
     @State private var route: TrackerAttentionRoute?
     @State private var mapping: TrackerAttentionMapping?
     @State private var resolutionScope: TrackerResolutionScope?
     @State private var pendingDiscard: TrackerPendingUpdateSummary?
 
-    init(serviceFilter: TrackerService? = nil, seriesID: String? = nil) {
-        self.serviceFilter = serviceFilter
+    init(serviceFilter: TrackerService? = nil, seriesID: String? = nil, reviewsManually: Bool = false) {
+        _serviceFilter = State(initialValue: serviceFilter)
         self.seriesID = seriesID
+        self.reviewsManually = reviewsManually
     }
 
     private var groups: [TrackerAttentionSeries] {
@@ -43,10 +47,11 @@ struct TrackerAttentionView: View {
     var body: some View {
         let groups = groups
         List {
-            resolutionSection(groups)
+            if seriesID == nil { resolutionSection(groups) }
             if let seriesID {
                 if let group = groups.first(where: { $0.seriesID == seriesID }) {
-                    seriesDetail(group)
+                    if reviewsManually { seriesDetail(group) }
+                    else { seriesOverview(group) }
                 } else {
                     ContentUnavailableView("Nothing left to resolve", systemImage: "checkmark.circle",
                         description: Text("This series has no remaining tracker tasks in this list."))
@@ -70,39 +75,59 @@ struct TrackerAttentionView: View {
                     }
                 }
                 ForEach(TrackerAttentionCategory.allCases, id: \.rawValue) { category in
-                    let items = groups.filter { $0.category == category }
+                    let items = groups.filter { $0.category(for: serviceFilter) == category }
+                        .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
                     if !items.isEmpty {
                         Section {
-                            ForEach(items) { group in
-                                NavigationLink {
-                                    TrackerAttentionView(serviceFilter: serviceFilter, seriesID: group.seriesID)
+                            if category == .needsAttention {
+                                seriesRows(items)
+                            } else {
+                                DisclosureGroup(isExpanded: categoryBinding(category)) {
+                                    seriesRows(items)
                                 } label: {
-                                    TrackerAttentionSeriesRow(group: group)
+                                    Text("\(category.title) · \(items.count) series")
+                                        .accessibilityIdentifier("tracker.category.\(category == .waiting ? "waiting" : "skipped")")
                                 }
-                                .accessibilityIdentifier("tracker.attentionSeries.\(group.seriesID)")
                             }
                         } header: {
-                            Text("\(category.title) · \(items.count) series")
+                            if category == .needsAttention { Text("Needs attention · \(items.count) series") }
                         }
                     }
                 }
             }
         }
         .themedScrollContent()
-        .navigationTitle(seriesID == nil ? "Needs attention" : "Series tracker tasks")
+        .navigationTitle(seriesID == nil ? "Needs attention" : reviewsManually ? "Review tracking" : "Series tracking")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if seriesID == nil {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu("More", systemImage: "ellipsis") {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    if seriesID == nil {
+                        Picker("Tracker", selection: $serviceFilter) {
+                            Text("All trackers").tag(TrackerService?.none)
+                            ForEach(TrackerService.allCases) { service in
+                                Text(service.title).tag(TrackerService?.some(service))
+                            }
+                        }
+                        Divider()
                         Button("Scan again", systemImage: "arrow.clockwise") {
                             Task { await appState.scanTrackerLibrary(service: serviceFilter, force: true) }
                         }
                         .disabled(appState.trackers.connected.isEmpty || appState.trackers.resolutionActivity != nil)
+                    } else if let seriesID, groups.first(where: { $0.seriesID == seriesID })?.series != nil {
+                        Button("Open Series", systemImage: "books.vertical") { route = .series(seriesID) }
                     }
+                } label: {
+                    if seriesID == nil && !dynamicTypeSize.isAccessibilitySize {
+                        Text(serviceFilter?.title ?? "All trackers")
+                    } else { Image(systemName: "ellipsis") }
                 }
+                .accessibilityLabel(seriesID == nil ? "Filter trackers and more" : "More")
+                .accessibilityValue(serviceFilter?.title ?? "All trackers")
+                .accessibilityIdentifier(seriesID == nil ? "tracker.filter" : "tracker.seriesMore")
             }
         }
+        .onChange(of: serviceFilter) { expandedCategories = [] }
         .navigationDestination(item: $route) { route in
             switch route {
             case .match(let id):
@@ -111,6 +136,9 @@ struct TrackerAttentionView: View {
                 } else { ContentUnavailableView("Review resolved", systemImage: "checkmark.circle") }
             case .progress(let id): TrackerAttentionProgressView(linkID: id)
             case .account(let service): TrackerServiceSettingsView(service: service)
+            case .series(let id):
+                if let series = groups.first(where: { $0.seriesID == id })?.series { SeriesDetailView(series: series) }
+                else { ContentUnavailableView("Series unavailable", systemImage: "books.vertical") }
             }
         }
         .sheet(item: $resolutionScope) { scope in
@@ -185,15 +213,47 @@ struct TrackerAttentionView: View {
         }
     }
 
+    private func categoryBinding(_ category: TrackerAttentionCategory) -> Binding<Bool> {
+        Binding(get: { expandedCategories.contains(category) }, set: { expanded in
+            if expanded { expandedCategories.insert(category) } else { expandedCategories.remove(category) }
+        })
+    }
+
+    @ViewBuilder
+    private func seriesRows(_ items: [TrackerAttentionSeries]) -> some View {
+        ForEach(items) { group in
+            NavigationLink {
+                TrackerAttentionView(serviceFilter: serviceFilter, seriesID: group.seriesID)
+            } label: {
+                TrackerAttentionSeriesRow(group: group, serviceFilter: serviceFilter)
+            }
+            .accessibilityIdentifier("tracker.attentionSeries.\(group.seriesID)")
+        }
+    }
+
+    @ViewBuilder
+    private func seriesOverview(_ group: TrackerAttentionSeries) -> some View {
+        Section {
+            Text(group.title).font(.headline)
+            TrackerAttentionServiceIndicators(services: group.services)
+        }
+        resolutionSection([group])
+        Section {
+            NavigationLink {
+                TrackerAttentionView(serviceFilter: serviceFilter, seriesID: group.seriesID, reviewsManually: true)
+            } label: {
+                Label("Review manually", systemImage: "slider.horizontal.3")
+            }
+            .disabled(appState.trackers.resolutionActivity != nil)
+            .accessibilityIdentifier("tracker.manualReview")
+        }
+    }
+
     @ViewBuilder
     private func seriesDetail(_ group: TrackerAttentionSeries) -> some View {
         Section {
             Text(group.title).font(.headline)
-            if let series = group.series {
-                NavigationLink { SeriesDetailView(series: series) } label: {
-                    Label("Open Series", systemImage: "books.vertical")
-                }
-            } else {
+            if group.series == nil {
                 Text("This series is missing from the cache. Refresh its library to restore navigation and mapping.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
@@ -217,10 +277,7 @@ struct TrackerAttentionView: View {
         if case .update(let update) = task.action {
             VStack(alignment: .leading, spacing: 8) {
                 taskLabel(task)
-                ViewThatFits(in: .horizontal) {
-                    HStack { updateActions(update) }
-                    VStack(alignment: .leading) { updateActions(update) }
-                }
+                updateActions(update)
             }
         } else if case .refresh = task.action, let series = group.series {
             NavigationLink { SeriesDetailView(series: series) } label: { taskLabel(task) }
@@ -254,25 +311,26 @@ struct TrackerAttentionView: View {
         .contentShape(Rectangle())
     }
 
-    @ViewBuilder
     private func updateActions(_ update: TrackerPendingUpdateSummary) -> some View {
-        if update.canRetry {
-            Button("Retry now") { Task { await appState.trackers.retryPendingMutation(id: update.id) } }
-        } else if !update.needsReconnect && update.seriesID != nil {
-            Button("Review link") {
-                if let group = groups.first(where: { $0.seriesID == update.seriesID }),
-                   let link = links.first(where: {
-                       $0.serverID == group.serverID && $0.seriesID == group.seriesID && $0.service == update.service.rawValue
-                   }) { openMapping(link.id, group: group, service: update.service) }
-            }
-        }
-        if update.needsReconnect {
-            Button("Reconnect") { route = .account(update.service) }
-        }
         Menu("More", systemImage: "ellipsis.circle") {
+            if update.canRetry {
+                Button("Retry now", systemImage: "arrow.clockwise") {
+                    Task { await appState.trackers.retryPendingMutation(id: update.id) }
+                }
+            } else if update.needsReconnect {
+                Button("Reconnect \(update.service.title)", systemImage: "person.crop.circle") { route = .account(update.service) }
+            } else if update.seriesID != nil {
+                Button("Review link", systemImage: "slider.horizontal.3") {
+                    if let group = groups.first(where: { $0.seriesID == update.seriesID }),
+                       let link = links.first(where: {
+                           $0.serverID == group.serverID && $0.seriesID == group.seriesID && $0.service == update.service.rawValue
+                       }) { openMapping(link.id, group: group, service: update.service) }
+                }
+            }
             Button("Copy diagnostics", systemImage: "doc.on.doc") { UIPasteboard.general.string = update.diagnostics }
             Button("Discard pending update", systemImage: "trash", role: .destructive) { pendingDiscard = update }
         }
+        .accessibilityIdentifier("tracker.updateMore.\(update.id)")
     }
 
     private func isSeriesAction(_ task: TrackerAttentionTask) -> Bool {
@@ -295,6 +353,17 @@ struct TrackerAttentionView: View {
 
 private struct TrackerAttentionSeriesRow: View {
     let group: TrackerAttentionSeries
+    let serviceFilter: TrackerService?
+
+    private var summary: String {
+        let tasks = group.services.filter { serviceFilter == nil || $0.service == serviceFilter }.flatMap(\.tasks)
+            .filter { $0.category == group.category(for: serviceFilter) }
+        let titles = tasks.map(\.title)
+        guard let first = titles.first else { return "No action needed" }
+        let more = Set(titles).count - 1
+        return more > 0 ? "\(first) · \(more) more" : first
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             if let series = group.series {
@@ -303,27 +372,44 @@ private struct TrackerAttentionSeriesRow: View {
             }
             VStack(alignment: .leading, spacing: 5) {
                 Text(group.title).font(.headline)
-                ForEach(group.services) { service in
-                    if !service.tasks.isEmpty {
-                        Text(service.service.title).font(.caption.weight(.semibold))
-                        Text(service.tasks.map(\.title).joined(separator: " · "))
-                            .font(.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
+                TrackerAttentionServiceIndicators(services: group.services)
+                Text(summary).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .accessibilityElement(children: .combine)
     }
 }
 
+private struct TrackerAttentionServiceIndicators: View {
+    let services: [TrackerAttentionService]
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { indicators }
+            VStack(alignment: .leading, spacing: 5) { indicators }
+        }
+        .font(.caption).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private var indicators: some View {
+        ForEach(services) { service in
+            let category = service.tasks.map(\.category).min { $0.rawValue < $1.rawValue }
+            Label(service.service.title, systemImage: category == .needsAttention ? "exclamationmark.circle"
+                : category == .waiting ? "clock" : category == .ignored ? "minus.circle" : "checkmark.circle")
+                .accessibilityLabel("\(service.service.title): \(category?.title ?? "Up to date")")
+        }
+    }
+}
+
 private enum TrackerAttentionRoute: Hashable, Identifiable {
-    case match(String), progress(String), account(TrackerService)
+    case match(String), progress(String), account(TrackerService), series(String)
     var id: String {
         switch self {
         case .match(let id): "match:\(id)"
         case .progress(let id): "progress:\(id)"
         case .account(let service): "account:\(service.rawValue)"
+        case .series(let id): "series:\(id)"
         }
     }
 }

@@ -27,15 +27,20 @@ struct TrackerSettingsView: View {
         List {
             ForEach(TrackerService.allCases) { service in
                 Section {
-                    serviceCard(service)
-                    primaryAction(service: service, presentation: TrackerConnectionPresentation.make(
-                        service: service, state: appState.trackers.connectionState(for: service)))
-                    Button { serviceDestination = .attention(service) } label: {
-                        actionLabel("Needs attention", symbol: "exclamationmark.bubble", count: attention.count(for: service))
+                    Button { serviceDestination = .account(service) } label: {
+                        HStack(alignment: .top, spacing: 12) {
+                            serviceCard(service)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                                .padding(.top, 16)
+                        }
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityIdentifier("tracker.attention.\(service.rawValue)")
-                    .accessibilityValue(attentionDescription(attention.count(for: service)))
+                    .accessibilityElement(children: .combine)
+                    .accessibilityHint("Manage \(service.title) account")
+                    .accessibilityIdentifier("tracker.account.\(service.rawValue)")
                 } header: {
                     if service == TrackerService.allCases.first { Text("Accounts") }
                 }
@@ -54,23 +59,29 @@ struct TrackerSettingsView: View {
                 }
                 .accessibilityIdentifier("tracker.needsAttention")
                 .accessibilityValue(attentionDescription(attention.total))
-                Button("Scan library again", systemImage: "arrow.clockwise") {
-                    Task { await appState.scanTrackerLibrary(force: true) }
-                }
-                .disabled(!canScanLibrary || isScanning)
             } header: {
                 Text("Library matching")
             } footer: {
-                Text("Automatic matching includes only active Kavita Manga libraries. Uncertain matches wait here quietly and never interrupt reading.")
+                Text("Automatic matching supports Kavita Manga libraries. Uncertain matches wait here without interrupting reading.")
             }
         }
         .themedScrollContent()
         .navigationTitle("Trackers")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu("More", systemImage: "ellipsis") {
+                    Button("Scan library again", systemImage: "arrow.clockwise") {
+                        Task { await appState.scanTrackerLibrary(force: true) }
+                    }
+                    .disabled(!canScanLibrary || isScanning || appState.trackers.resolutionActivity != nil)
+                }
+                .accessibilityIdentifier("tracker.settingsMore")
+            }
+        }
         .task { await appState.trackers.refreshConnections(force: false) }
         .navigationDestination(item: $serviceDestination) { destination in
             switch destination {
             case .account(let service): TrackerServiceSettingsView(service: service)
-            case .attention(let service): TrackerAttentionView(serviceFilter: service)
             }
         }
     }
@@ -165,71 +176,6 @@ struct TrackerSettingsView: View {
         "\(count) series \(count == 1 ? "needs" : "need") attention"
     }
 
-    private func actionLabel(_ title: String, symbol: String, count: Int? = nil) -> some View {
-        HStack(spacing: 12) {
-            Label(title, systemImage: symbol)
-            Spacer(minLength: 8)
-            if let count { Text("\(count)").monospacedDigit().foregroundStyle(.secondary) }
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-        }
-        .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-        .contentShape(Rectangle())
-    }
-
-    @ViewBuilder
-    private func primaryAction(service: TrackerService, presentation: TrackerConnectionPresentation) -> some View {
-        switch presentation.primaryAction {
-        case .connect:
-            Button { connect(service) } label: { actionLabel("Connect", symbol: "person.crop.circle.badge.plus") }
-                .buttonStyle(.plain).foregroundStyle(.tint)
-                .accessibilityIdentifier("tracker.connect.\(service.rawValue)")
-        case .reconnect:
-            Button { connect(service) } label: { actionLabel("Reconnect", symbol: "arrow.clockwise.circle") }
-                .buttonStyle(.plain).foregroundStyle(.tint)
-                .accessibilityIdentifier("tracker.reconnect.\(service.rawValue)")
-        case .retry:
-            Button { retryConnection(service) } label: { actionLabel("Retry connection", symbol: "arrow.clockwise") }
-                .buttonStyle(.plain).foregroundStyle(.tint)
-        case .manage, .none:
-            Button { serviceDestination = .account(service) } label: {
-                actionLabel("Account", symbol: "person.crop.circle")
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("tracker.account.\(service.rawValue)")
-        }
-    }
-
-    private func connect(_ service: TrackerService) {
-        Task {
-            do {
-                let account = try await appState.trackers.connect(service)
-                appState.trackers.announceManualSuccess(
-                    "Connected to \(service.title)",
-                    detail: "Verified as \(account)."
-                )
-            } catch is CancellationError {
-                return
-            } catch {
-                appState.trackers.announceManualFailure("Couldn’t connect \(service.title)", error: error)
-            }
-        }
-    }
-
-    private func retryConnection(_ service: TrackerService) {
-        Task {
-            do {
-                let account = try await appState.trackers.testConnection(service)
-                appState.trackers.announceManualSuccess(
-                    "\(service.title) is available",
-                    detail: "Verified as \(account)."
-                )
-            } catch {
-                appState.trackers.announceManualFailure("\(service.title) is still unavailable", error: error)
-            }
-        }
-    }
-
     private var isScanning: Bool {
         appState.trackers.libraryScanActivities.values.contains {
             if case .scanning = $0 { return true }
@@ -276,11 +222,9 @@ struct TrackerSettingsView: View {
 
 private enum TrackerSettingsDestination: Hashable, Identifiable {
     case account(TrackerService)
-    case attention(TrackerService)
     var id: String {
         switch self {
         case .account(let service): "account:\(service.rawValue)"
-        case .attention(let service): "attention:\(service.rawValue)"
         }
     }
 }
@@ -358,6 +302,18 @@ struct TrackerServiceSettingsView: View {
         .themedScrollContent()
         .navigationTitle(service.title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if canDisconnect {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu("More", systemImage: "ellipsis") {
+                        Button("Disconnect", systemImage: "person.crop.circle.badge.minus", role: .destructive) {
+                            isConfirmingDisconnect = true
+                        }
+                    }
+                    .accessibilityIdentifier("tracker.accountMore")
+                }
+            }
+        }
         .task {
             customClientID = appState.trackers.manualClientIDOverride(for: service)
             await appState.trackers.refreshConnection(service)
@@ -381,6 +337,13 @@ struct TrackerServiceSettingsView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(errorMessage ?? "Unknown error")
+        }
+    }
+
+    private var canDisconnect: Bool {
+        switch connectionState {
+        case .connected, .reconnectRequired, .temporarilyUnavailable, .rateLimited: true
+        default: connectionState.identity != nil
         }
     }
 
@@ -429,22 +392,17 @@ struct TrackerServiceSettingsView: View {
             }
             .accessibilityIdentifier("tracker.cancel.\(service.rawValue)")
         case .connected:
-            Button("Disconnect", systemImage: "person.crop.circle.badge.minus", role: .destructive) {
-                isConfirmingDisconnect = true
-            }
+            EmptyView()
         case .reconnectRequired:
             Button("Reconnect \(service.title)", systemImage: "arrow.clockwise.circle") {
                 connect()
             }
             .disabled(clientIDResolution.source == .unavailable)
             .accessibilityIdentifier("tracker.reconnect.\(service.rawValue)")
-            Button("Disconnect", role: .destructive) { isConfirmingDisconnect = true }
         case .temporarilyUnavailable:
             Button("Retry Connection", systemImage: "arrow.clockwise") { retryConnection() }
-            Button("Disconnect", role: .destructive) { isConfirmingDisconnect = true }
         case .rateLimited:
             Button("Retry Connection", systemImage: "arrow.clockwise") { retryConnection() }
-            Button("Disconnect", role: .destructive) { isConfirmingDisconnect = true }
         }
     }
 

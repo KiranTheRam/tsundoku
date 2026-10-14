@@ -42,7 +42,16 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-10-14.
 - Freshly fetched Forgejo `main` at `c8d11a8` is version `1.1`, build `102`.
-  Branch `codex/tracker-needs-attention` is version `1.1`, build `106`.
+  Branch `codex/tracker-needs-attention` is version `1.1`, build `107`.
+- Build 107 implements the five tracker-management UI simplifications: whole
+  account cards, one filtered attention queue, collapsed Waiting/Skipped,
+  concise series summaries with Resolve/manual review, and secondary More/
+  Advanced controls. Saved mapping values remain independent per tracker.
+  The final iPhone suite passed 386 tests with zero failures and two gated
+  skips; seven in-memory UI scenarios passed per device including XXXL layouts.
+  Release analysis is clean and final-source Debug apps launched on both
+  preserved simulators. TestFlight packaging is in progress. See
+  `Integration/TRACKER_MANAGEMENT_UI_BUILD_107.md`.
 - Build 106 adds scoped Resolve for me/Resolve all for me actions with ranked
   plausible matching, explicit file exclusions, remembered future exclusions,
   reversible progress pauses, conservative completion, and queued recovery from

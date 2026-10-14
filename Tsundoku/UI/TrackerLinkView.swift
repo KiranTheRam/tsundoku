@@ -25,6 +25,8 @@ struct TrackerLinkView: View {
     @State private var isSaving = false
     @State private var isRecoveringConnection = false
     @State private var pendingUnlink: TrackerLinkDetail?
+    @State private var isChoosingEntry = false
+    @State private var isAdvancedExpanded = false
 
     init(
         series: Series,
@@ -46,82 +48,32 @@ struct TrackerLinkView: View {
     var body: some View {
         NavigationStack {
             Form {
-                if focusesOnMapping {
-                    Section("Tracker entry") {
-                        Text(series.title).font(.headline)
-                        if let selected { LabeledContent(service.title, value: selected.title) }
-                    }
-                } else {
-                    Section("Linked trackers") {
-                        if linkDetails.isEmpty {
-                            Label("No tracker links", systemImage: "link.badge.plus")
-                                .foregroundStyle(.secondary)
+                Section {
+                    if allowsServiceSelection {
+                        Picker("Tracker", selection: $service) {
+                            ForEach(TrackerService.allCases) { Text($0.title).tag($0) }
                         }
-                        ForEach(linkDetails) { detail in
-                            VStack(alignment: .leading, spacing: 5) {
-                                HStack {
-                                    Label(detail.service.title, systemImage: detail.service.symbol)
-                                        .font(.headline)
-                                    Spacer()
-                                    Button("Unlink", role: .destructive) {
-                                        pendingUnlink = detail
-                                    }
-                                }
-                                Text(detail.mediaTitle)
-                                Text(detail.ruleDescription)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Text(detail.stateDescription)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(.vertical, 3)
-                            .accessibilityElement(children: .contain)
-                        }
-                        Text("Signing in connects the account. Link this series to its matching entry on each tracker once; the links then sync to your other devices.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("tracker.linkService")
                     }
-                }
-                if allowsServiceSelection {
-                    Picker("Service", selection: $service) {
-                        ForEach(TrackerService.allCases) { Text($0.title).tag($0) }
+                    Text(selected?.title ?? series.title).font(.headline)
+                    if let selected, selected.title != series.title {
+                        Text("For \(series.title)").font(.caption).foregroundStyle(.secondary)
                     }
-                } else {
-                    LabeledContent("Service", value: service.title)
+                    if let detail = linkDetails.first(where: { $0.service == service }), selected?.id == detail.mediaID {
+                        Text(detail.stateDescription).font(.caption).foregroundStyle(.secondary)
+                    }
+                } header: {
+                    if !allowsServiceSelection { Text(service.title) }
                 }
                 if !appState.trackers.connectionState(for: service).isConnected {
                     connectionRecoverySection
                 }
-                if !focusesOnMapping {
-                    Section("Find entry") {
-                        TextField("Title", text: $query)
-                        Button("Search", systemImage: "magnifyingglass") { search() }
-                            .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty || searchState.isSearching)
-                        if searchState.isSearching { ProgressView() }
-                        ForEach(searchState.results) { media in
-                            Button { selected = media } label: {
-                                HStack {
-                                    VStack(alignment: .leading) {
-                                        Text(media.title)
-                                        if let alternate = media.alternateTitle { Text(alternate).font(.caption).foregroundStyle(.secondary) }
-                                        let details = [media.year.map(String.init), media.format]
-                                            .compactMap { $0 }
-                                            .joined(separator: " · ")
-                                        if !details.isEmpty {
-                                            Text(details).font(.caption2).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    Spacer()
-                                    if let total = media.total { Text("\(total)").foregroundStyle(.secondary) }
-                                    if selected?.id == media.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint) }
-                                }
-                            }
-                        }
-                    }
+                if isChoosingEntry || (selected == nil && !focusesOnMapping) {
+                    entrySearchSection
                 }
                 if let selected {
                     progressMappingSection(for: selected)
+                    advancedMappingSection(for: selected)
                 }
                 if let savedMessage {
                     Section {
@@ -140,12 +92,30 @@ struct TrackerLinkView: View {
                         .accessibilityIdentifier("tracker.linkSaving")
                 }
             }
-            .navigationTitle(focusesOnMapping ? "Progress mapping" : linkDetails.isEmpty ? "Link Trackers" : "Manage Tracker Links")
-            .navigationBarTitleDisplayMode(focusesOnMapping ? .inline : .automatic)
+            .navigationTitle(focusesOnMapping ? "Progress mapping" : linkDetails.isEmpty ? "Link tracker" : "Manage trackers")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
+                if selected != nil || linkDetails.contains(where: { $0.service == service }) {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu("More", systemImage: "ellipsis") {
+                            Button("Change match", systemImage: "magnifyingglass") {
+                                isChoosingEntry = true
+                                selected = nil
+                                searchState.reset()
+                            }
+                            if let detail = linkDetails.first(where: { $0.service == service }) {
+                                Button("Unlink \(service.title)", systemImage: "link.badge.minus", role: .destructive) {
+                                    pendingUnlink = detail
+                                }
+                            }
+                        }
                         .disabled(isSaving)
+                        .accessibilityIdentifier("tracker.linkMore")
+                    }
+                }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done", systemImage: "xmark") { dismiss() }
+                        .labelStyle(.iconOnly).disabled(isSaving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(action: save) {
@@ -168,6 +138,8 @@ struct TrackerLinkView: View {
                 didLoadRule = false
                 cancelSearch()
                 savedMessage = nil
+                isChoosingEntry = false
+                isAdvancedExpanded = false
                 loadRuleSuggestionIfNeeded()
             }
             .onChange(of: query) {
@@ -192,7 +164,7 @@ struct TrackerLinkView: View {
                 }
                 Button("Cancel", role: .cancel) { pendingUnlink = nil }
             } message: { detail in
-                Text("This stops future \(detail.service.title) sync for \(series.title) and removes only its queued updates. It does not delete or reset the remote tracker entry, disconnect the account, or affect other tracker links.")
+                Text("Removes this \(detail.service.title) link and its pending updates. Your tracker entry, reading progress, and other links are kept.")
             }
         }
         .presentationDetents([.large])
@@ -205,6 +177,35 @@ struct TrackerLinkView: View {
             }
         }
         .animation(.snappy(duration: 0.3), value: appState.trackers.syncNotice)
+    }
+
+    @ViewBuilder
+    private var entrySearchSection: some View {
+        Section("Find entry") {
+            TextField("Title", text: $query)
+            Button("Search", systemImage: "magnifyingglass") { search() }
+                .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty || searchState.isSearching)
+            if searchState.isSearching { ProgressView() }
+            ForEach(searchState.results) { media in
+                Button { selected = media; isChoosingEntry = false } label: {
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(media.title)
+                            if let alternate = media.alternateTitle { Text(alternate).font(.caption).foregroundStyle(.secondary) }
+                            let details = [media.year.map(String.init), media.format]
+                                .compactMap { $0 }
+                                .joined(separator: " · ")
+                            if !details.isEmpty {
+                                Text(details).font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        if let total = media.total { Text("\(total)").foregroundStyle(.secondary) }
+                        if selected?.id == media.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint) }
+                    }
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -250,48 +251,67 @@ struct TrackerLinkView: View {
 
     @ViewBuilder
     private func progressMappingSection(for media: TrackerMedia) -> some View {
-        Section("Progress mapping") {
-            Picker("Mapping", selection: $mappingKind) {
-                ForEach(TrackerLinkMappingKind.allCases) { kind in
-                    Text(kind.title).tag(kind)
-                }
-            }
-            .pickerStyle(.menu)
-
-            if mappingKind == .automatic {
-                NavigationLink("Review files and exceptions") {
-                    TrackerAutomaticMappingView(books: cachedBooks, media: media, overrides: $customMappings)
-                }
-                Toggle("Leave future unrecognized files unlinked", isOn: $automaticallyExcludeUnrecognizedFiles)
-                Text("Chapter and volume numbers are detected from file names and Kavita metadata. Only read files update the matching tracker progress. Change or exclude individual files when needed; new files are detected automatically.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            } else if mappingKind == .chapter || mappingKind == .volume {
-                Picker("Calculate from", selection: $formula) {
-                    ForEach(TrackerLinkFormula.allCases) { value in
-                        Text(value.title).tag(value)
-                    }
-                }
-                Stepper("Offset: \(offset)", value: $offset, in: -100...100)
-            } else if mappingKind == .custom {
-                NavigationLink("Edit item mappings") {
-                    TrackerManualMappingView(books: cachedBooks, mappings: $customMappings)
-                }
-                Button("Fill remaining files automatically") { mappingKind = .automatic }
-                Text("Your saved manual values are preserved. Automatic mapping fills the remaining files and handles new files.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-
-            let previewText = previewDescription(for: media)
-            LabeledContent("Preview", value: previewText)
+        Section("Progress sync") {
+            LabeledContent("Mapping", value: mappingKind.title)
+            LabeledContent("Preview", value: previewDescription(for: media))
             if let notice = previewEvaluation.notice {
-                let canPublish = previewEvaluation.canPublish
-                Label(notice, systemImage: canPublish ? "info.circle" : "exclamationmark.triangle")
-                    .font(.footnote)
-                    .foregroundStyle(canPublish ? Color.secondary : Color.orange)
+                Label(notice, systemImage: previewEvaluation.canPublish ? "info.circle" : "exclamationmark.triangle")
+                    .font(.footnote).foregroundStyle(previewEvaluation.canPublish ? Color.secondary : Color.orange)
+            }
+            if mappingKind == .automatic && unresolvedFileCount(for: media) > 0 {
+                fileExceptionsLink(for: media)
             }
         }
+    }
+
+    @ViewBuilder
+    private func advancedMappingSection(for media: TrackerMedia) -> some View {
+        Section {
+            DisclosureGroup(isExpanded: $isAdvancedExpanded) {
+                Picker("Mapping", selection: $mappingKind) {
+                    ForEach(TrackerLinkMappingKind.allCases) { kind in Text(kind.title).tag(kind) }
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("tracker.mappingKind")
+                if mappingKind == .automatic {
+                    if unresolvedFileCount(for: media) == 0 { fileExceptionsLink(for: media) }
+                    Toggle("Skip future unrecognized files", isOn: $automaticallyExcludeUnrecognizedFiles)
+                        .accessibilityIdentifier("tracker.skipFutureFiles")
+                    Text("Completed files update their detected chapter or volume. Saved exceptions are preserved.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else if mappingKind == .chapter || mappingKind == .volume {
+                    Picker("Calculate from", selection: $formula) {
+                        ForEach(TrackerLinkFormula.allCases) { Text($0.title).tag($0) }
+                    }
+                    Stepper("Offset: \(offset)", value: $offset, in: -100...100)
+                        .accessibilityIdentifier("tracker.mappingOffset")
+                } else if mappingKind == .custom {
+                    NavigationLink("Edit item mappings") {
+                        TrackerManualMappingView(books: cachedBooks, mappings: $customMappings)
+                    }
+                    Button("Fill remaining files automatically") { mappingKind = .automatic }
+                    Text("Saved manual values are preserved. Automatic mapping fills remaining and new files.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            } label: {
+                Text("Advanced").accessibilityIdentifier("tracker.mappingAdvanced")
+            }
+        }
+    }
+
+    private func fileExceptionsLink(for media: TrackerMedia) -> some View {
+        NavigationLink("Review files and exceptions") {
+            TrackerAutomaticMappingView(books: cachedBooks, media: media, overrides: $customMappings)
+        }
+        .accessibilityIdentifier("tracker.fileExceptions")
+    }
+
+    private func unresolvedFileCount(for media: TrackerMedia) -> Int {
+        cachedBooks.filter {
+            if case .unrecognized = TrackerAutomaticMapping.resolve(TrackerBookProgress(book: $0), overrides: customMappings,
+                chapterTotal: media.chapterCount, volumeTotal: media.volumeCount) { return true }
+            return false
+        }.count
     }
 
     private var cachedBooks: [Book] {
@@ -367,6 +387,7 @@ struct TrackerLinkView: View {
         }
         mappingKind = .automatic
         customMappings = [:]
+        automaticallyExcludeUnrecognizedFiles = false
     }
 
     private func apply(_ rule: TrackerProgressRule) {
@@ -472,6 +493,9 @@ struct TrackerLinkView: View {
             do {
                 try await appState.trackers.unlink(series: series, service: service)
                 savedMessage = "\(service.title) was unlinked. Its remote entry was not changed."
+                selected = nil
+                didLoadRule = false
+                loadRuleSuggestionIfNeeded()
             } catch {
                 errorMessage = error.localizedDescription
                 appState.trackers.announceManualFailure("Couldn’t unlink \(service.title)", error: error)

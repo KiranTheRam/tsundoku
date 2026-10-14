@@ -3,7 +3,17 @@
 Updated: 2026-10-14
 Branch: `codex/tracker-needs-attention`
 Implementation baseline: Forgejo main `c8d11a8`
-Current version/build: 1.1 (106)
+Current version/build: 1.1 (107)
+
+## Tracker management UI — build 107
+
+All five simplification recommendations are implemented: tappable account cards,
+one filtered queue, collapsed Waiting/Skipped, one series summary and primary
+Resolve path, and secondary More/Advanced controls. Tracker-specific mapping
+values are preserved. Final-source tests passed 386 with zero failures and two
+gated skips; seven populated UI scenarios passed per device including XXXL.
+Release analysis is clean. TestFlight packaging is in progress. See
+`Integration/TRACKER_MANAGEMENT_UI_BUILD_107.md`.
 
 ## Resolve tracker tasks for me — build 106
 
