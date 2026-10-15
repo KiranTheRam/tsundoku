@@ -200,14 +200,16 @@ struct TrackerAttentionView: View {
                             && row.tasks.contains { $0.category == .needsAttention }
                     }
                 } || (seriesID == nil && unassignedUpdates.contains { !$0.canRetry })
-                if actionable {
+                let canResume = appState.trackers.pendingResolutionScope == scope
+                if actionable || canResume {
                     Section {
-                        Button(seriesID == nil ? "Resolve all for me" : "Resolve for me", systemImage: "wand.and.stars") {
+                        Button(canResume ? "Resume resolving" : seriesID == nil ? "Resolve all for me" : "Resolve for me", systemImage: "wand.and.stars") {
                             resolutionScope = scope
                         }
                         .accessibilityIdentifier("tracker.resolveForMe")
                     } footer: {
-                        Text("Choose plausible matches and leave uncertain files unlinked. Conflicting tracker entries are preserved.")
+                        Text(canResume ? "Resolution was interrupted. Continue the remaining batch with your saved choices."
+                            : "Choose plausible matches and leave uncertain files unlinked. Conflicting tracker entries are preserved.")
                     }
                 }
             }

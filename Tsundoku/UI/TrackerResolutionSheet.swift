@@ -15,8 +15,12 @@ struct TrackerResolutionSheet: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section {
-                    Toggle("Skip future unrecognized files", isOn: $rememberExclusions)
-                        .accessibilityIdentifier("tracker.rememberExclusions")
+                    if appState.trackers.pendingResolutionScope == scope {
+                        Text("Continue the remaining batch using your original choices.")
+                    } else {
+                        Toggle("Skip future unrecognized files", isOn: $rememberExclusions)
+                            .accessibilityIdentifier("tracker.rememberExclusions")
+                    }
                 } footer: {
                     Text("Remember this choice for the series handled in this run. Saved manual file mappings are preserved.")
                 }
@@ -29,7 +33,7 @@ struct TrackerResolutionSheet: View {
                     Button("Cancel", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Resolve") {
+                    Button(appState.trackers.pendingResolutionScope == scope ? "Resume" : "Resolve") {
                         let engine = appState.trackers
                         let remember = rememberExclusions
                         Task { await engine.resolveAttention(scope: scope, rememberExclusions: remember) }

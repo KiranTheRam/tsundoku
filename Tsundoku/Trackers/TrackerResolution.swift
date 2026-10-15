@@ -1,6 +1,6 @@
 import Foundation
 
-struct TrackerResolutionScope: Equatable, Sendable, Identifiable {
+struct TrackerResolutionScope: Equatable, Sendable, Identifiable, Codable {
     var id: String { "\(serverID):\(service?.rawValue ?? "all"):\(seriesID ?? "all")" }
     let serverID: String
     var service: TrackerService? = nil
@@ -14,7 +14,7 @@ struct TrackerResolutionActivity: Equatable, Sendable {
     var title: String
 }
 
-struct TrackerResolutionReport: Equatable, Sendable {
+struct TrackerResolutionReport: Equatable, Sendable, Codable {
     let scope: TrackerResolutionScope
     var handled = 0
     var linked = 0
@@ -132,5 +132,38 @@ enum TrackerResolutionPolicy {
     private static func hasKnownTotals(_ desired: TrackerDesiredState, _ chapters: Int?, _ volumes: Int?) -> Bool {
         (desired.chapterProgress == nil || (chapters ?? 0) > 0)
             && (desired.volumeProgress == nil || (volumes ?? 0) > 0)
+    }
+}
+
+/// Device-local checkpoint of the user's original scope and choices. Remaining
+/// service identities are captured once; resumption never adds newly arriving tasks.
+struct TrackerResolutionJob: Codable, Sendable {
+    struct Target: Codable, Sendable {
+        let seriesID: String
+        var services: [TrackerService]
+    }
+    let id: UUID
+    let scope: TrackerResolutionScope
+    let rememberExclusions: Bool
+    var targets: [Target]?
+    var orphanIDs: [String] = []
+    var processed = 0
+    var total = 0
+    var report: TrackerResolutionReport
+
+    init(scope: TrackerResolutionScope, rememberExclusions: Bool) {
+        id = UUID()
+        self.scope = scope
+        self.rememberExclusions = rememberExclusions
+        report = .init(scope: scope)
+    }
+
+    static let storageKey = "tracker.resolution.pending.v1"
+    static func load(from defaults: UserDefaults) -> Self? {
+        guard let data = defaults.data(forKey: storageKey), let job = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
+        return job
+    }
+    func save(to defaults: UserDefaults) throws {
+        defaults.set(try JSONEncoder().encode(self), forKey: Self.storageKey)
     }
 }

@@ -100,6 +100,9 @@ final class TrackerSyncEngine {
     private(set) var libraryScanActivities: [TrackerService: TrackerLibraryScanActivity] = [:]
     @ObservationIgnored private var resolutionHeldLinkIDs: Set<String> = []
     @ObservationIgnored private var resolutionRunID: UUID?
+    @ObservationIgnored private var resolutionTask: Task<Void, Never>?
+    @ObservationIgnored private let resolutionBackground: (any TrackerResolutionBackgroundExecuting)?
+    private(set) var pendingResolutionScope: TrackerResolutionScope?
     let attention: TrackerAttentionStore
     private(set) var isResolvingAttention = false
     private(set) var resolutionActivity: TrackerResolutionActivity?
@@ -129,7 +132,8 @@ final class TrackerSyncEngine {
             }
         },
         resolutionPause: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1)) },
-        performsStartupTasks: Bool = true
+        performsStartupTasks: Bool = true,
+        resolutionBackground: (any TrackerResolutionBackgroundExecuting)? = nil
     ) {
         self.container = modelContainer
         self.credentials = credentials
@@ -137,6 +141,8 @@ final class TrackerSyncEngine {
         self.clientIDConfiguration = clientIDConfiguration
         self.now = now
         self.resolutionPause = resolutionPause
+        self.resolutionBackground = resolutionBackground
+        pendingResolutionScope = TrackerResolutionJob.load(from: defaults)?.scope
         self.oauthFactory = oauthFactory
         self.malTokenRefresher = malTokenRefresher
         self.clientFactory = clientFactory
@@ -506,10 +512,13 @@ final class TrackerSyncEngine {
 
     func activeServerDidChange(to serverID: String?) async {
         if resolutionActivity?.scope.serverID != serverID {
+            resolutionTask?.cancel()
+            if let resolutionRunID { resolutionBackground?.finish(id: resolutionRunID, success: false) }
             resolutionRunID = nil
             resolutionActivity = nil
             isResolvingAttention = false
             resolutionReport = nil
+            pendingResolutionScope = TrackerResolutionJob.load(from: defaults)?.scope
         }
         await configureLibraryScannerIfNeeded()
         await libraryScanner.setActiveServer(serverID)
@@ -2289,69 +2298,125 @@ extension TrackerSyncEngine {
         }
     }
 
-    /// One batch spans navigation; targets are captured once and re-read before
-    /// each decision. Only this scope's actionable series are changed.
+    /// The engine owns the worker so navigation and scene changes do not own its
+    /// lifetime. A system continued-processing lease keeps it runnable after Home.
     func resolveAttention(scope: TrackerResolutionScope, rememberExclusions: Bool) async {
-        guard resolutionRunID == nil else { return }
+        guard resolutionTask == nil else { return }
+        let saved = TrackerResolutionJob.load(from: defaults)
+        let job = saved?.scope == scope ? saved! : TrackerResolutionJob(scope: scope, rememberExclusions: rememberExclusions)
         let runID = UUID()
         resolutionRunID = runID
-        let context = container.mainContext
         isResolvingAttention = true
-        resolutionActivity = .init(scope: scope, total: 0, title: "Preparing…")
+        resolutionActivity = .init(scope: scope, processed: job.processed, total: job.total, title: "Preparing…")
         resolutionReport = nil
-        var report = TrackerResolutionReport(scope: scope)
+        pendingResolutionScope = nil
+        let worker = Task { await performResolution(job: job, runID: runID) }
+        resolutionTask = worker
+        await worker.value
+    }
+
+    private func performResolution(job initialJob: TrackerResolutionJob, runID: UUID) async {
+        var job = initialJob
+        let scope = job.scope
+        let context = container.mainContext
+        var completed = false
         defer {
+            resolutionBackground?.finish(id: runID, success: completed)
+            resolutionTask = nil
             if resolutionRunID == runID {
-                resolutionReport = report
+                resolutionReport = job.report
                 resolutionActivity = nil
                 isResolvingAttention = false
                 resolutionRunID = nil
+                pendingResolutionScope = completed ? nil : job.scope
             }
         }
-        var hasProcessed = false
+        var hasProcessed = job.processed > 0 || job.targets != nil
         do {
+            try checkResolutionRun(runID)
+            try job.save(to: defaults)
+            await resolutionBackground?.begin(id: runID) { [weak self] in
+                guard self?.resolutionRunID == runID else { return }
+                self?.resolutionTask?.cancel()
+            }
+            try checkResolutionRun(runID)
             try context.save()
             let updates = pendingUpdateSummaries()
             let prepared = try await TrackerAttentionLoader.load(container: container, serverID: scope.serverID,
                 seriesID: scope.seriesID, updates: updates)
             try checkResolutionRun(runID)
-            let groups = prepared.groups.filter { ($0.seriesID == scope.seriesID || scope.seriesID == nil)
-                && $0.services.contains { (scope.service == nil || $0.service == scope.service)
-                    && $0.tasks.contains { $0.category == .needsAttention } } }
-            let orphans = scope.seriesID == nil ? updates.filter {
-                $0.serverID == nil && (scope.service == nil || $0.service == scope.service) && !$0.canRetry
-            } : []
-            resolutionActivity = .init(scope: scope, total: groups.count + orphans.count, title: "Preparing…")
-            for group in groups {
-                try checkResolutionRun(runID)
-                resolutionActivity?.title = group.title
-                for row in group.services where scope.service == nil || scope.service == row.service {
-                    guard row.tasks.contains(where: { $0.category == .needsAttention }) else { continue }
-                    if hasProcessed { try await resolutionPause(); try checkResolutionRun(runID) }
-                    do {
-                        try await resolveService(group: group, service: row.service, rememberExclusions: rememberExclusions,
-                            runID: runID, report: &report)
-                    } catch is CancellationError { throw CancellationError() }
-                    catch { report.failed += 1 }
-                    hasProcessed = true
+            if job.targets == nil {
+                job.targets = prepared.groups.compactMap { group in
+                    let services = group.services.filter { (scope.service == nil || $0.service == scope.service)
+                        && $0.tasks.contains { $0.category == .needsAttention } }.map(\.service)
+                    return services.isEmpty ? nil : .init(seriesID: group.seriesID, services: services)
                 }
-                report.handled += 1
-                resolutionActivity?.processed += 1
-                await Task.yield()
+                job.orphanIDs = scope.seriesID == nil ? updates.filter {
+                    $0.serverID == nil && (scope.service == nil || $0.service == scope.service) && !$0.canRetry
+                }.map(\.id) : []
+                job.total = (job.targets?.count ?? 0) + job.orphanIDs.count
+                try job.save(to: defaults)
             }
-            for orphan in orphans {
+            resolutionActivity = .init(scope: scope, processed: job.processed, total: job.total, title: "Preparing…")
+            publishResolutionProgress(runID)
+            while let target = job.targets?.first {
                 try checkResolutionRun(runID)
-                if orphan.needsReconnect { report.reconnect.insert(orphan.service) }
-                else { try discardPendingMutationQuietly(id: orphan.id); report.leftUnlinked += 1 }
-                resolutionActivity?.processed += 1
+                let group = prepared.groups.first { $0.seriesID == target.seriesID }
+                resolutionActivity?.title = group?.title ?? "Series unavailable"
+                while let service = job.targets?.first?.services.first {
+                    try checkResolutionRun(runID)
+                    if let group, group.services.contains(where: { $0.service == service && $0.tasks.contains { $0.category == .needsAttention } }) {
+                        if hasProcessed { try await resolutionPause(); try checkResolutionRun(runID) }
+                        var report = job.report
+                        do {
+                            try await resolveService(group: group, service: service, rememberExclusions: job.rememberExclusions,
+                                runID: runID, report: &report)
+                        } catch is CancellationError { throw CancellationError() }
+                        catch { report.failed += 1 }
+                        try checkResolutionRun(runID)
+                        job.report = report
+                        hasProcessed = true
+                    }
+                    job.targets?[0].services.removeFirst()
+                    try job.save(to: defaults)
+                }
+                job.targets?.removeFirst()
+                job.report.handled += 1
+                job.processed += 1
+                try job.save(to: defaults)
+                resolutionActivity?.processed = job.processed
+                publishResolutionProgress(runID)
                 await Task.yield()
             }
+            while let id = job.orphanIDs.first {
+                try checkResolutionRun(runID)
+                if let orphan = updates.first(where: { $0.id == id && $0.serverID == nil }) {
+                    if orphan.needsReconnect { job.report.reconnect.insert(orphan.service) }
+                    else { try discardPendingMutationQuietly(id: orphan.id); job.report.leftUnlinked += 1 }
+                }
+                job.orphanIDs.removeFirst()
+                job.processed += 1
+                try job.save(to: defaults)
+                resolutionActivity?.processed = job.processed
+                publishResolutionProgress(runID)
+                await Task.yield()
+            }
+            // A cancellation after the final checkpoint has no remaining work
+            // to pause. Still reject completion after a server/scope change.
+            guard resolutionRunID == runID else { throw CancellationError() }
+            defaults.removeObject(forKey: TrackerResolutionJob.storageKey)
+            completed = true
         } catch is CancellationError {
-            report.waiting += max(0, (resolutionActivity?.total ?? 0) - (resolutionActivity?.processed ?? 0))
-        } catch { report.failed += 1 }
+            // Last committed target remains resumable, including a partially handled
+            // series. Resolver gates re-read its saved decisions before doing more work.
+        } catch { job.report.failed += 1 }
         if resolutionRunID == runID, attention.hasLoaded {
             await attention.refresh(serverID: scope.serverID, updates: pendingUpdateSummaries())
         }
+    }
+
+    private func publishResolutionProgress(_ runID: UUID) {
+        if let activity = resolutionActivity { resolutionBackground?.update(id: runID, activity: activity) }
     }
 
     private func checkResolutionRun(_ runID: UUID) throws {

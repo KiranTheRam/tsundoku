@@ -314,6 +314,108 @@ struct TrackerResolutionTests {
         #expect(record.outcome == .ignored)
     }
 
+    @Test func expirationCheckpointsBatchAndRestoredRunExcludesNewAndCompletedTargets() async throws {
+        let background = ResolutionBackgroundProbe()
+        background.expireAtProcessed = 1
+        let fixture = try Fixture(background: background)
+        let a = fixture.match("a", candidates: [])
+        let b = fixture.match("b", candidates: [])
+        await fixture.resolve()
+        let saved = try #require(TrackerResolutionJob.load(from: fixture.defaults))
+        #expect(saved.processed == 1 && saved.total == 2)
+        #expect(saved.targets?.map(\.seriesID) == ["b"])
+        #expect(a.outcome == .ignored && b.outcome == .ambiguous)
+        #expect(fixture.engine.pendingResolutionScope == saved.scope)
+        #expect(!fixture.engine.isResolvingAttention && fixture.engine.resolutionActivity == nil)
+        #expect(background.finishes == [false])
+        // A reconsidered completed target and a newly arriving task are outside
+        // the captured remainder, even though they now need attention again.
+        try fixture.engine.reconsiderMatch(recordID: a.id)
+        let c = fixture.match("c", candidates: [])
+        let restored = TrackerSyncEngine(modelContainer: fixture.container, credentials: fixture.credentials,
+            defaults: fixture.defaults, resolutionPause: {}, performsStartupTasks: false)
+        #expect(restored.pendingResolutionScope == saved.scope)
+        await restored.resolveAttention(scope: saved.scope, rememberExclusions: true)
+        #expect(a.outcome == .temporarilyFailed && b.outcome == .ignored && c.outcome == .ambiguous)
+        #expect(restored.resolutionReport?.handled == 2)
+        #expect(TrackerResolutionJob.load(from: fixture.defaults) == nil)
+        #expect(restored.pendingResolutionScope == nil)
+    }
+
+    @Test func partialSeriesResumesOnlyRemainingServiceWithOriginalExclusionChoice() async throws {
+        let background = ResolutionBackgroundProbe()
+        let fixture = try Fixture(background: background, pause: {
+            await background.expire()
+            try Task.checkCancellation()
+        })
+        for service in TrackerService.allCases { fixture.match("match", service: service, candidates: [candidate(42, score: 0.7)]) }
+        let value = fixture.series("match", count: 2)
+        fixture.engine.setSnapshotLoader { _, _ in TrackerSeriesSnapshot.live(series: value, books: fixture.books(value, numbers: [1, 1.5])) }
+        await fixture.resolve(remember: false)
+        let saved = try #require(TrackerResolutionJob.load(from: fixture.defaults))
+        #expect(saved.processed == 0 && saved.total == 1 && !saved.rememberExclusions)
+        #expect(saved.targets?.first?.services == [.myAnimeList])
+        #expect(await fixture.ani.updates.count == 1)
+        #expect(await fixture.mal.updates.isEmpty)
+        let ani = fixture.ani, mal = fixture.mal
+        let restored = TrackerSyncEngine(modelContainer: fixture.container, credentials: fixture.credentials,
+            defaults: fixture.defaults, clientFactory: { service, _, _ in service == .aniList ? ani : mal },
+            resolutionPause: {}, performsStartupTasks: false)
+        restored.setSnapshotLoader { _, _ in TrackerSeriesSnapshot.live(series: value, books: fixture.books(value, numbers: [1, 1.5])) }
+        await restored.resolveAttention(scope: saved.scope, rememberExclusions: true)
+        #expect(await ani.updates.count == 1)
+        #expect(await mal.updates.count == 1)
+        #expect(fixture.links.count == 2 && fixture.links.allSatisfy { !$0.automaticallyExcludeUnrecognizedFiles })
+        #expect(TrackerResolutionJob.load(from: fixture.defaults) == nil)
+    }
+
+    @Test func cancellingNavigationCallerDoesNotCancelEngineOwnedBatch() async throws {
+        let fixture = try Fixture()
+        let record = fixture.match("match", candidates: [candidate(42, score: 0.7)])
+        let value = fixture.series("match", count: 1)
+        fixture.engine.setSnapshotLoader { _, _ in TrackerSeriesSnapshot.live(series: value, books: fixture.books(value, numbers: [1])) }
+        let gate = ResolutionGate()
+        await fixture.ani.setGate(gate)
+        let caller = Task { await fixture.resolve() }
+        await gate.waitUntilStarted()
+        caller.cancel()
+        await gate.open()
+        await caller.value
+        #expect(record.outcome == .linked)
+        #expect(await fixture.ani.updates.count == 1)
+        #expect(TrackerResolutionJob.load(from: fixture.defaults) == nil)
+    }
+
+    @Test func checkpointExistsBeforeBackgroundAdmissionAndEarlyExpirationSendsNothing() async throws {
+        let background = ResolutionBackgroundProbe()
+        background.expireOnBegin = true
+        let fixture = try Fixture(background: background)
+        let record = fixture.match("match", candidates: [candidate(42, score: 0.7)])
+        background.onBegin = { #expect(TrackerResolutionJob.load(from: fixture.defaults)?.targets == nil) }
+        await fixture.resolve()
+        #expect(record.outcome == .ambiguous)
+        #expect(await fixture.ani.calls.isEmpty)
+        #expect(TrackerResolutionJob.load(from: fixture.defaults) != nil)
+        #expect(fixture.engine.pendingResolutionScope != nil)
+    }
+
+    @Test func expirationAfterFinalCheckpointDoesNotLeaveAnEmptyResumeAction() async throws {
+        let background = ResolutionBackgroundProbe()
+        background.expireAtProcessed = 1
+        let fixture = try Fixture(background: background)
+        fixture.match("only", candidates: [])
+        await fixture.resolve()
+        #expect(TrackerResolutionJob.load(from: fixture.defaults) == nil)
+        #expect(fixture.engine.pendingResolutionScope == nil)
+        #expect(background.finishes == [true])
+    }
+
+    @Test func corruptJournalDoesNotCreateBackgroundWork() throws {
+        let defaults = UserDefaults(suiteName: "ResolutionCorrupt.\(UUID())")!
+        defaults.set(Data("broken".utf8), forKey: TrackerResolutionJob.storageKey)
+        #expect(TrackerResolutionJob.load(from: defaults) == nil)
+    }
+
     private func candidate(_ id: Int, score: Double, contradictions: [String] = []) -> TrackerMatchCandidate {
         .init(media: .init(id: id, title: "Fixture", alternateTitle: nil, total: 2), score: score,
               matchedLocalTitle: "Fixture", matchedRemoteTitle: "Fixture", signals: [], contradictions: contradictions)
@@ -331,16 +433,18 @@ struct TrackerResolutionTests {
         let credentials: InMemoryTrackerCredentialStore
         let ani = ResolutionClient(service: .aniList)
         let mal = ResolutionClient(service: .myAnimeList)
-        init(token: Bool = true) throws {
+        let defaults = UserDefaults(suiteName: "Resolution.\(UUID())")!
+        init(token: Bool = true, background: (any TrackerResolutionBackgroundExecuting)? = nil,
+             pause: @escaping @Sendable () async throws -> Void = {}) throws {
             container = try AppModelContainer.make(inMemory: true)
             credentials = InMemoryTrackerCredentialStore(values: token ? [.aniListToken: "fixture", .myAnimeListToken: "fixture"] : [:])
             let ani = ani, mal = mal, clock = clock
             engine = TrackerSyncEngine(modelContainer: container, credentials: credentials,
-                defaults: UserDefaults(suiteName: "Resolution.\(UUID())")!,
+                defaults: defaults,
                 clientIDConfiguration: .init(aniList: "fixture", myAnimeList: "fixture"),
                 now: { clock.value },
                 clientFactory: { service, _, _ in service == .aniList ? ani : mal },
-                resolutionPause: {}, performsStartupTasks: false)
+                resolutionPause: pause, performsStartupTasks: false, resolutionBackground: background)
         }
         var links: [TrackerLinkRecord] { (try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? [] }
         var matches: [TrackerMatchRecord] { (try? container.mainContext.fetch(FetchDescriptor<TrackerMatchRecord>())) ?? [] }
@@ -423,4 +527,23 @@ private final class ResolutionClock: @unchecked Sendable {
     private var date = Date.now
     var value: Date { lock.lock(); defer { lock.unlock() }; return date }
     func advance(_ interval: TimeInterval) { lock.lock(); defer { lock.unlock() }; date = date.addingTimeInterval(interval) }
+}
+
+@MainActor
+private final class ResolutionBackgroundProbe: TrackerResolutionBackgroundExecuting {
+    var expireAtProcessed: Int?
+    var expireOnBegin = false
+    var onBegin: (() -> Void)?
+    var expiration: (() -> Void)?
+    var finishes: [Bool] = []
+    func begin(id: UUID, expiration: @escaping @MainActor () -> Void) async {
+        self.expiration = expiration
+        onBegin?()
+        if expireOnBegin { expiration() }
+    }
+    func update(id: UUID, activity: TrackerResolutionActivity) {
+        if activity.processed == expireAtProcessed { expiration?() }
+    }
+    func finish(id: UUID, success: Bool) { finishes.append(success) }
+    func expire() { expiration?() }
 }
