@@ -2334,7 +2334,7 @@ extension TrackerSyncEngine {
         var hasProcessed = job.processed > 0 || job.targets != nil
         do {
             try checkResolutionRun(runID)
-            try job.save(to: defaults)
+            try await checkpointResolution(job, runID: runID)
             await resolutionBackground?.begin(id: runID) { [weak self] in
                 guard self?.resolutionRunID == runID else { return }
                 self?.resolutionTask?.cancel()
@@ -2355,7 +2355,7 @@ extension TrackerSyncEngine {
                     $0.serverID == nil && (scope.service == nil || $0.service == scope.service) && !$0.canRetry
                 }.map(\.id) : []
                 job.total = (job.targets?.count ?? 0) + job.orphanIDs.count
-                try job.save(to: defaults)
+                try await checkpointResolution(job, runID: runID)
             }
             resolutionActivity = .init(scope: scope, processed: job.processed, total: job.total, title: "Preparing…")
             publishResolutionProgress(runID)
@@ -2378,12 +2378,12 @@ extension TrackerSyncEngine {
                         hasProcessed = true
                     }
                     job.targets?[0].services.removeFirst()
-                    try job.save(to: defaults)
+                    try await checkpointResolution(job, runID: runID)
                 }
                 job.targets?.removeFirst()
                 job.report.handled += 1
                 job.processed += 1
-                try job.save(to: defaults)
+                try await checkpointResolution(job, runID: runID)
                 resolutionActivity?.processed = job.processed
                 publishResolutionProgress(runID)
                 await Task.yield()
@@ -2396,7 +2396,7 @@ extension TrackerSyncEngine {
                 }
                 job.orphanIDs.removeFirst()
                 job.processed += 1
-                try job.save(to: defaults)
+                try await checkpointResolution(job, runID: runID)
                 resolutionActivity?.processed = job.processed
                 publishResolutionProgress(runID)
                 await Task.yield()
@@ -2413,6 +2413,14 @@ extension TrackerSyncEngine {
         if resolutionRunID == runID, attention.hasLoaded {
             await attention.refresh(serverID: scope.serverID, updates: pendingUpdateSummaries())
         }
+    }
+
+    private func checkpointResolution(_ job: TrackerResolutionJob, runID: UUID) async throws {
+        let data = try await Task.detached(priority: .utility) { try JSONEncoder().encode(job) }.value
+        // Encoding can outlive cancellation or a server switch. An obsolete
+        // worker must never replace the current durable checkpoint.
+        try checkResolutionRun(runID)
+        defaults.set(data, forKey: TrackerResolutionJob.storageKey)
     }
 
     private func publishResolutionProgress(_ runID: UUID) {
