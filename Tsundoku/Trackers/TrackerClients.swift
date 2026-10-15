@@ -205,11 +205,16 @@ struct TrackerUpdateAcknowledgement: Equatable, Sendable {
 protocol TrackerClient: Sendable {
     func search(title: String) async throws -> [TrackerMedia]
     func entry(mediaID: Int) async throws -> TrackerRemoteEntryResult
+    func media(mediaID: Int) async throws -> TrackerMedia?
     func update(
         mediaID: Int,
         desiredState: TrackerDesiredState
     ) async throws -> TrackerUpdateAcknowledgement
     func identity() async throws -> TrackerIdentity
+}
+
+extension TrackerClient {
+    func media(mediaID: Int) async throws -> TrackerMedia? { nil }
 }
 
 actor AniListClient: TrackerClient {
@@ -224,28 +229,15 @@ actor AniListClient: TrackerClient {
     func search(title: String) async throws -> [TrackerMedia] {
         let query = "query ($search: String) { Page(perPage: 15) { media(search: $search, type: MANGA) { id chapters volumes format status siteUrl startDate { year } coverImage { medium } synonyms title { userPreferred romaji english native } staff(sort: RELEVANCE, perPage: 8) { edges { role node { name { full } } } } } } }"
         let response: AniListSearchResponse.Payload = try await graphQL(query: query, variables: ["search": title])
-        return response.Page.media.map {
-            TrackerMedia(
-                id: $0.id,
-                title: $0.title.userPreferred,
-                alternateTitle: $0.title.english ?? $0.title.romaji,
-                total: $0.chapters,
-                nativeTitle: $0.title.native,
-                alternateTitles: ($0.synonyms ?? []) + [$0.title.romaji].compactMap { $0 },
-                coverURL: $0.coverImage?.medium.flatMap(URL.init(string:)),
-                year: $0.startDate?.year,
-                format: $0.format,
-                status: $0.status,
-                chapterCount: $0.chapters,
-                volumeCount: $0.volumes,
-                siteURL: $0.siteUrl.flatMap(URL.init(string:)),
-                authors: $0.staff?.edges.compactMap { edge in
-                    guard edge.role?.localizedCaseInsensitiveContains("story") == true
-                        || edge.role?.localizedCaseInsensitiveContains("art") == true else { return nil }
-                    return edge.node.name.full
-                } ?? []
-            )
-        }
+        return response.Page.media.map(\.trackerMedia)
+    }
+
+    func media(mediaID: Int) async throws -> TrackerMedia? {
+        let query = "query ($id: Int) { Media(id: $id, type: MANGA) { id chapters volumes format status siteUrl startDate { year } coverImage { medium } synonyms title { userPreferred romaji english native } staff(sort: RELEVANCE, perPage: 8) { edges { role node { name { full } } } } } }"
+        let response: AniListMediaResponse = try await graphQL(query: query, variables: ["id": mediaID])
+        guard let media = response.Media else { throw TrackerClientError.permanent("This tracker entry is no longer available.") }
+        guard media.id == mediaID else { throw TrackerClientError.invalidResponse }
+        return media.trackerMedia
     }
 
     func entry(mediaID: Int) async throws -> TrackerRemoteEntryResult {
@@ -349,29 +341,16 @@ actor MyAnimeListClient: TrackerClient {
         ]
         let (data, _) = try await perform(URLRequest(url: components.url!))
         let result = try JSONDecoder().decode(MALSearchResponse.self, from: data)
-        return result.data.map {
-            TrackerMedia(
-                id: $0.node.id,
-                title: $0.node.title,
-                alternateTitle: $0.node.alternativeTitles?.en ?? $0.node.alternativeTitles?.ja,
-                total: $0.node.numChapters,
-                nativeTitle: $0.node.alternativeTitles?.ja,
-                alternateTitles: $0.node.alternativeTitles?.synonyms ?? [],
-                coverURL: ($0.node.mainPicture?.medium ?? $0.node.mainPicture?.large).flatMap(URL.init(string:)),
-                year: $0.node.startDate.flatMap { Int($0.prefix(4)) },
-                format: $0.node.mediaType,
-                status: $0.node.status,
-                chapterCount: $0.node.numChapters,
-                volumeCount: $0.node.numVolumes,
-                siteURL: URL(string: "https://myanimelist.net/manga/\($0.node.id)"),
-                authors: $0.node.authors?.map { author in
-                    [author.node.firstName, author.node.lastName]
-                        .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-                        .filter { !$0.isEmpty }
-                        .joined(separator: " ")
-                }.filter { !$0.isEmpty } ?? []
-            )
-        }
+        return result.data.map { $0.node.trackerMedia }
+    }
+
+    func media(mediaID: Int) async throws -> TrackerMedia? {
+        var components = URLComponents(string: "https://api.myanimelist.net/v2/manga/\(mediaID)")!
+        components.queryItems = [.init(name: "fields", value: "alternative_titles,main_picture,start_date,media_type,status,num_chapters,num_volumes,authors")]
+        let (data, _) = try await perform(URLRequest(url: components.url!))
+        let media = try JSONDecoder().decode(MALSearchResponse.Node.self, from: data)
+        guard media.id == mediaID else { throw TrackerClientError.invalidResponse }
+        return media.trackerMedia
     }
 
     func entry(mediaID: Int) async throws -> TrackerRemoteEntryResult {
@@ -649,4 +628,57 @@ private struct MALListStatus: Decodable {
 
 private func parseTrackerDate(_ value: String) -> Date? {
     ISO8601DateFormatter().date(from: value)
+}
+
+private struct AniListMediaResponse: Decodable { let Media: AniListSearchResponse.Media? }
+
+private extension AniListSearchResponse.Media {
+    var trackerMedia: TrackerMedia {
+        TrackerMedia(
+                id: self.id,
+                title: self.title.userPreferred,
+                alternateTitle: self.title.english ?? self.title.romaji,
+                total: self.chapters,
+                nativeTitle: self.title.native,
+                alternateTitles: (self.synonyms ?? []) + [self.title.romaji].compactMap { $0 },
+                coverURL: self.coverImage?.medium.flatMap(URL.init(string:)),
+                year: self.startDate?.year,
+                format: self.format,
+                status: self.status,
+                chapterCount: self.chapters,
+                volumeCount: self.volumes,
+                siteURL: self.siteUrl.flatMap(URL.init(string:)),
+                authors: self.staff?.edges.compactMap { edge in
+                    guard edge.role?.localizedCaseInsensitiveContains("story") == true
+                        || edge.role?.localizedCaseInsensitiveContains("art") == true else { return nil }
+                    return edge.node.name.full
+                } ?? []
+            )
+    }
+}
+
+private extension MALSearchResponse.Node {
+    var trackerMedia: TrackerMedia {
+        TrackerMedia(
+                id: self.id,
+                title: self.title,
+                alternateTitle: self.alternativeTitles?.en ?? self.alternativeTitles?.ja,
+                total: self.numChapters,
+                nativeTitle: self.alternativeTitles?.ja,
+                alternateTitles: self.alternativeTitles?.synonyms ?? [],
+                coverURL: (self.mainPicture?.medium ?? self.mainPicture?.large).flatMap(URL.init(string:)),
+                year: self.startDate.flatMap { Int($0.prefix(4)) },
+                format: self.mediaType,
+                status: self.status,
+                chapterCount: self.numChapters,
+                volumeCount: self.numVolumes,
+                siteURL: URL(string: "https://myanimelist.net/manga/\(self.id)"),
+                authors: self.authors?.map { author in
+                    [author.node.firstName, author.node.lastName]
+                        .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                        .joined(separator: " ")
+                }.filter { !$0.isEmpty } ?? []
+            )
+    }
 }

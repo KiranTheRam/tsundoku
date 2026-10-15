@@ -150,6 +150,9 @@ import SwiftData
     var nextAttemptAt: Date = Date()
     var lastError: String?
 
+    // A server-directed cooldown survives navigation and app relaunch.
+    var rateLimitedUntil: Date?
+
     init(checkpoint: ReadingCheckpoint) {
         id = checkpoint.book.id
         serverID = checkpoint.book.serverID.description
@@ -233,6 +236,14 @@ enum DownloadState: String, Codable, CaseIterable {
     var stateRaw: String = TrackerLinkState.active.rawValue
     var reconciliationPayload: Data = Data()
     var mappingNotice: String?
+    /// Resolve-for-me choices are mirrored with the link; paused links retain
+    /// their original rule so users can reconsider without losing mappings.
+    var resolutionPolicyEnabled: Bool = false
+    var automaticallyExcludeUnrecognizedFiles: Bool = false
+    var excludesCurrentUnrecognizedFiles: Bool = false
+    var progressSyncPaused: Bool = false
+    var resolutionNeedsMetadataRefresh: Bool = false
+    var resolutionRetryAt: Date?
     var updatedAt: Date = Date()
 
     init(
@@ -256,6 +267,19 @@ enum DownloadState: String, Codable, CaseIterable {
         self.mediaVolumeCount = mediaVolumeCount
         encodedRule = (try? JSONEncoder().encode(rule)) ?? Data()
         stateRaw = state.rawValue
+    }
+}
+
+/// CloudKit may temporarily contain duplicate logical links. All readers and
+/// writers use the newest complete decision; never merge fields from older rows.
+extension TrackerLinkRecord {
+    static func authoritative(_ records: [TrackerLinkRecord]) -> [TrackerLinkRecord] {
+        Dictionary(grouping: records, by: \.id).values.compactMap { rows in
+            rows.max {
+                if $0.updatedAt != $1.updatedAt { return $0.updatedAt < $1.updatedAt }
+                return String(describing: $0.persistentModelID) < String(describing: $1.persistentModelID)
+            }
+        }.sorted { $0.id < $1.id }
     }
 }
 

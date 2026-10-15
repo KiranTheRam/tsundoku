@@ -2,6 +2,31 @@ import XCTest
 @testable import Tsundoku
 
 final class TrackerAutomaticMappingTests: XCTestCase {
+    func testUnrecognizedFilesMoveFirstWithoutChangingCatalogOrderWithinGroups() {
+        let items = [book("c1", number: 1), book("extra", number: 1.5),
+                     book("c2", number: 2), book("outside", number: 9)]
+        let ordered = TrackerAutomaticMapping.prioritizingUnrecognized(
+            items, progress: { $0 }, overrides: [:], chapterTotal: 2, volumeTotal: nil
+        )
+        XCTAssertEqual(ordered.map(\.bookID), ["extra", "outside", "c1", "c2"])
+        let resolved = TrackerAutomaticMapping.prioritizingUnrecognized(
+            items, progress: { $0 }, overrides: ["extra": .init(), "outside": .init(chapterProgress: 2)],
+            chapterTotal: 2, volumeTotal: nil
+        )
+        XCTAssertEqual(resolved.map(\.bookID), items.map(\.bookID))
+    }
+
+    func testTrackerOptionsRespectKnownTotalsAndDoNotInventUnknownRanges() {
+        let options = TrackerProgressOptions(total: 12)
+        XCTAssertEqual(options.numbers, 0...12)
+        XCTAssertEqual(options.matchingNumber(" 12 "), 12)
+        for query in ["13", "-1", "1.5", "extra", ""] { XCTAssertNil(options.matchingNumber(query)) }
+        for total in [nil, 0, -1, 100_001] as [Int?] {
+            XCTAssertNil(TrackerProgressOptions(total: total).numbers)
+            XCTAssertNil(TrackerProgressOptions(total: total).matchingNumber("1"))
+        }
+    }
+
     func testCommonFilenameNumbersAndMetadataFallback() {
         for name in ["Manga v03.cbz", "Manga Vol. 03.cbz", "Volume 3", "Manga_volume_003.zip"] {
             XCTAssertEqual(resolve(name).mapping, TrackerManualItemProgress(volumeProgress: 3), name)

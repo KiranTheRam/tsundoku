@@ -27,7 +27,9 @@ enum AppModelContainer {
     static func make(inMemory: Bool = false) throws -> ModelContainer {
         let schema = Schema(cloudTypes + localTypes)
         if inMemory {
-            return try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+            return try ModelContainer(for: schema, configurations: ModelConfiguration(
+                isStoredInMemoryOnly: true, cloudKitDatabase: .none
+            ))
         }
 
         let cloudSchema = Schema(cloudTypes)

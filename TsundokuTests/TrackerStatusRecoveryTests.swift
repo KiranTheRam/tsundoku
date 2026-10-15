@@ -302,6 +302,49 @@ struct TrackerStatusRecoveryTests {
         #expect(!detail.stateDescription.isEmpty)
     }
 
+    @Test func manualConflictCanBeKeptUnlinkedWithoutScanRecordOrRemoteWrite() async throws {
+        let client = RecoveryTrackerClient(service: .aniList)
+        let fixture = try makeFixture(client: client)
+        let series = makeSeries()
+        let aniLink = makeLink(series: series, service: .aniList, mediaID: 42)
+        aniLink.stateRaw = TrackerLinkState.reviewRequired.rawValue
+        let malLink = makeLink(series: series, service: .myAnimeList, mediaID: 43)
+        fixture.container.mainContext.insert(CachedSeriesRecord(series: series))
+        fixture.container.mainContext.insert(aniLink)
+        fixture.container.mainContext.insert(malLink)
+        fixture.container.mainContext.insert(makeMutation(link: aniLink, service: .aniList, mediaID: 42))
+        fixture.container.mainContext.insert(makeMutation(link: malLink, service: .myAnimeList, mediaID: 43))
+        try fixture.container.mainContext.save()
+
+        try await fixture.engine.resolveLinkedProgressConflict(linkID: aniLink.id, useProviderProgress: false)
+
+        let links = try fixture.container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>())
+        let updates = try fixture.container.mainContext.fetch(FetchDescriptor<TrackerMutationRecord>())
+        let ignored = try #require(fixture.container.mainContext.fetch(FetchDescriptor<TrackerMatchRecord>()).first)
+        #expect(links.map(\.service) == [TrackerService.myAnimeList.rawValue])
+        #expect(updates.map(\.service) == [TrackerService.myAnimeList.rawValue])
+        #expect(ignored.outcome == .ignored)
+        #expect(ignored.userDecisionRaw == TrackerMatchUserDecision.keepUnlinked.rawValue)
+        #expect(await client.updateCallCount == 0)
+    }
+
+    @Test func manualConflictCannotPublishWithoutCompleteLiveSnapshot() async throws {
+        let client = RecoveryTrackerClient(service: .aniList)
+        let fixture = try makeFixture(client: client)
+        let series = makeSeries()
+        let link = makeLink(series: series, service: .aniList, mediaID: 42)
+        link.stateRaw = TrackerLinkState.reviewRequired.rawValue
+        fixture.container.mainContext.insert(link)
+        try fixture.container.mainContext.save()
+        do {
+            try await fixture.engine.resolveLinkedProgressConflict(linkID: link.id, useProviderProgress: true)
+            Issue.record("Expected live-snapshot gate")
+        } catch {}
+        #expect(link.stateRaw == TrackerLinkState.reviewRequired.rawValue)
+        #expect(await client.updateCallCount == 0)
+        #expect(try fixture.container.mainContext.fetchCount(FetchDescriptor<TrackerMutationRecord>()) == 0)
+    }
+
     private func makeFixture(
         now: @escaping @Sendable () -> Date = Date.init,
         client: RecoveryTrackerClient,

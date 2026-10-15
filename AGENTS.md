@@ -40,10 +40,114 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-10-05.
-- Marketing version on `main`: `1.0` (build 86, submitted for review). Branch
-  `claude/1.1-features` is marketing version `1.1`, build `102`, in both
-  `project.yml` and the checked-in Xcode project.
+- Snapshot date: 2026-10-15.
+- Freshly fetched Forgejo `main` at `c8d11a8` is version `1.1`, build `102`.
+  Branch `codex/tracker-needs-attention` is version `1.1`, build `111`.
+- Build 111 repairs Resolve-for-me leftovers: interrupted searches retry with
+  pacing, persisted cooldowns and original choices; duplicate links use one
+  newest saved decision; exact complete live catalogs reconcile stale cached
+  file exceptions. Newer manual decisions and remote-conflict safety remain
+  intact. The result says series checked and reports remaining attention.
+  Final-source iPhone tests passed 414 with zero failures and two gated skips;
+  three isolated phone and four iPad UI scenarios passed. Final Release analysis,
+  signed Debug launches and separate archive/export checks passed. App Store
+  Connect accepted build 111 at 10:04:24 EDT on 2026-10-15 and began processing;
+  tester availability is unverified. PR #4 remains unmerged and the original
+  checkout is preserved. See
+  `Integration/TRACKER_RESOLUTION_LEFTOVERS_BUILD_111.md`.
+- Build 110 requests iOS 26 continued processing for user-started tracker
+  resolution, with system progress/cancellation and a finite UIKit fallback.
+  Engine-owned workers span navigation/backgrounding; utility-encoded local
+  checkpoints preserve remaining targets and original choices. The existing
+  action becomes Resume resolving after interruption, without automatically
+  overriding system cancellation. Final-source iPhone tests passed 402 with zero
+  failures and two gated skips. All 13 existing phone UI scenarios plus background
+  fallback and Resume passed; five focused iPad UI scenarios passed. Simulator
+  continued-processing admission returned documented unavailable error 1, so
+  sustained native background execution/system Live Activity/lock-screen behavior
+  still need physical-device TestFlight verification. Release analysis, final
+  Debug launches and signed distribution checks passed. App Store Connect accepted
+  build 110 at 09:26:03 EDT on 2026-10-15 and began processing. PR #4 is updated;
+  the original checkout remains untouched.
+  See `Integration/TRACKER_BACKGROUND_RESOLUTION_BUILD_110.md`.
+- Build 109 adds compact resolution progress above the native tab bar across
+  tabs and series screens, hidden in the reader and removed at completion.
+  Scoped catalog preparation and ordered link encoding run off the main actor;
+  coalesced background projections replace repeated view-body catalog decoding.
+  A focused 12,000-file simulator preparation workload reduced the longest main-
+  actor heartbeat gap from 243.8 to 12.0 ms (not a device frame-rate guarantee).
+  Final production-source tests passed 396 with zero failures and two gated
+  skips; all 13 populated UI scenarios passed on iPhone and iPad, including
+  reader hiding, completion and XXXL. Release analysis and signed distribution
+  checks passed; final-source Debug apps launched on both preserved simulators.
+  App Store Connect accepted build 109 at 08:37:39 EDT on 2026-10-15 and began
+  processing. Forgejo PR #4 is updated; the original checkout remains untouched.
+  See `Integration/TRACKER_RESOLUTION_RESPONSIVENESS_BUILD_109.md`.
+- Build 108 combines build 103's exception ordering, bounded chapter/volume
+  choices, refreshed totals and series navigation with the unified attention
+  and simplified management work from builds 104–107. The initial iPhone suite
+  passed 391 tests with zero failures and two gated skips. All 11 populated UI
+  scenarios passed per device, including XXXL checks; Release analysis is clean.
+  Final-source Debug apps launched on both preserved simulators. TestFlight
+  distribution checks passed; App Store Connect accepted build 108 at 19:25:30
+  EDT on 2026-10-14 and began processing. Forgejo PR #4 includes the combined
+  changes.
+  See `Integration/TRACKER_CHOICES_INTEGRATION_BUILD_108.md`.
+- Build 107 implements the five tracker-management UI simplifications: whole
+  account cards, one filtered attention queue, collapsed Waiting/Skipped,
+  concise series summaries with Resolve/manual review, and secondary More/
+  Advanced controls. Saved mapping values remain independent per tracker.
+  The final iPhone suite passed 386 tests with zero failures and two gated
+  skips; eight in-memory UI scenarios passed per device including XXXL layouts.
+  Release analysis is clean and final-source Debug apps launched on both
+  preserved simulators. Signed distribution checks passed; App Store Connect
+  accepted build 107 at 18:23:00 EDT on 2026-10-14 and began processing. See
+  `Integration/TRACKER_MANAGEMENT_UI_BUILD_107.md`.
+- Build 106 adds scoped Resolve for me/Resolve all for me actions with ranked
+  plausible matching, explicit file exclusions, remembered future exclusions,
+  reversible progress pauses, conservative completion, and queued recovery from
+  temporary outages/rate limits. Tracker conflicts preserve the remote entry;
+  later resolved-link writes also check remote progress before sending. Link
+  intent and cooldowns survive restoration. The final iPhone suite passed 385
+  tests with zero failures and two gated skips; in-memory phone/iPad and XXXL
+  checks passed. Release analysis and signed distribution checks passed. App Store
+  Connect accepted build 106 at 17:49:17 EDT on 2026-10-14 and began processing. See
+  `Integration/TRACKER_RESOLVE_FOR_ME_BUILD_106.md` for behavior and UI suggestions.
+- Build 105 gives each tracker a separate native Settings card with full-width
+  Account/Needs attention rows and live attention counts beside their chevrons.
+  Sync Problems Retry All shows busy/progress/result feedback, runs one paced
+  batch at a time, and preserves server-directed 429 cooldowns across relaunch.
+  The final iPhone suite passed 364 tests with zero failures and two gated skips;
+  populated iPhone/iPad and Accessibility XXXL checks passed. Temporary fixtures
+  were removed; Release analysis and signed distribution checks passed. App Store
+  Connect accepted build 105 at 11:54:22 EDT on 2026-10-14 and began processing. See
+  `Integration/SETTINGS_RETRY_BUILD_105.md`.
+- Build 104 consolidates tracker matching, progress/mapping review, file
+  exceptions, and pending/failed updates into a series-grouped Needs attention
+  destination with both trackers visible. Manual conflict links no longer need
+  a scanner record to access recovery. Final-source iPhone tests passed 357
+  with zero failures and two credential-gated skips. Populated standard and
+  Accessibility XXXL checks passed on iPhone and iPad; release analysis is clean.
+  Temporary fixtures were removed and signed final-source builds launched at
+  Add Server on both current simulators. The signed archive and local export
+  passed distribution checks; App Store Connect reported Upload succeeded at
+  10:50:20 EDT on 2026-10-14. TestFlight processing follows upload acceptance.
+  See `Integration/TRACKER_ATTENTION_BUILD_104.md`.
+
+- Build 103 surfaces unmatched tracker files first and replaces known-total
+  numeric entry with searchable chapter/volume choices. Exact-ID metadata reads
+  refresh the totals and unknown totals remain explicit. Settings Account and
+  Review now use explicit routes, fixing a reproduced shared-row double push;
+  review lists and details offer Open Series. The final configured iPhone suite
+  passed 351 tests with zero failures and two credential-gated skips. In-memory
+  mapping/navigation checks passed on iPhone and iPad; populated iPhone checks
+  confirmed both trackers' distinct account/review destinations. Temporary
+  fixture routes were removed and signed final-source builds launched at
+  iPhone Home/iPad Add Server. Release analysis was clean; the signed archive
+  and separate local App Store export passed distribution checks. App Store
+  Connect reported "Upload succeeded" at 19:11 EDT on 2026-10-05 and began
+  processing build 103. No live link or progress was deliberately changed. See
+  `Integration/TRACKER_EXCEPTION_NAVIGATION_BUILD_103.md`.
 - Build 102 defaults tracker progress mapping to automatic chapter/volume
   detection from filenames and Kavita metadata, including mixed catalogs.
   Users edit only exceptions or leave extras unlinked; new files are detected

@@ -29,6 +29,7 @@ struct TrackerMatchReviewView: View {
                         } label: {
                             TrackerMatchReviewRow(record: record)
                         }
+                        openSeriesLink(for: record)
                     }
                 }
             }
@@ -41,6 +42,7 @@ struct TrackerMatchReviewView: View {
                         } label: {
                             TrackerMatchReviewRow(record: record)
                         }
+                        openSeriesLink(for: record)
                     }
                 }
             }
@@ -53,6 +55,7 @@ struct TrackerMatchReviewView: View {
                         } label: {
                             TrackerMatchReviewRow(record: record)
                         }
+                        openSeriesLink(for: record)
                     }
                 }
             }
@@ -65,6 +68,20 @@ struct TrackerMatchReviewView: View {
                     Task { await appState.scanTrackerLibrary(force: true) }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func openSeriesLink(for record: TrackerMatchRecord) -> some View {
+        if let series = record.series {
+            NavigationLink {
+                SeriesDetailView(series: series)
+            } label: {
+                Label("Open Series", systemImage: "books.vertical")
+                    .font(.subheadline)
+            }
+            .accessibilityLabel("Open series: \(record.seriesTitle)")
+            .accessibilityIdentifier("tracker.openSeries.\(record.id)")
         }
     }
 
@@ -143,7 +160,7 @@ private struct TrackerMatchReviewRow: View {
     }
 }
 
-private struct TrackerMatchReviewDetailView: View {
+struct TrackerMatchReviewDetailView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
     let record: TrackerMatchRecord
@@ -177,6 +194,12 @@ private struct TrackerMatchReviewDetailView: View {
                             )
                         }
                     }
+                    NavigationLink {
+                        SeriesDetailView(series: series)
+                    } label: {
+                        Label("Open Series", systemImage: "books.vertical")
+                    }
+                    .accessibilityIdentifier("tracker.reviewOpenSeries")
                 }
 
                 if record.outcome == .matchFoundNeedsProgressReview {

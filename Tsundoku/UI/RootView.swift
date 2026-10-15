@@ -129,27 +129,32 @@ private struct TabShell: View {
                             .id(launch.id)
                         }
                 }
+                .modifier(TrackerResolutionProgressInset())
                 .environment(\.horizontalSizeClass, horizontalSizeClass)
             }
             Tab("Library", systemImage: "books.vertical", value: .library) {
                 NavigationStack(path: $libraryPath) {
                     LibraryView(scope: $libraryScope)
                 }
+                .modifier(TrackerResolutionProgressInset())
                 .environment(\.horizontalSizeClass, horizontalSizeClass)
             }
             Tab("Search", systemImage: "magnifyingglass", value: .search, role: .search) {
                 NavigationStack(path: $searchPath) {
                     SearchView(activationID: searchActivationID, requestedQuery: requestedSearchQuery)
                 }
+                .modifier(TrackerResolutionProgressInset())
                 .environment(\.horizontalSizeClass, horizontalSizeClass)
             }
             Tab("Downloads", systemImage: "arrow.down.circle", value: .downloads) {
                 NavigationStack(path: $downloadsPath) { DownloadsView() }
+                    .modifier(TrackerResolutionProgressInset())
                     .environment(\.horizontalSizeClass, horizontalSizeClass)
             }
             .badge(appState.downloads.activeCount)
             Tab("Settings", systemImage: "gearshape", value: .settings) {
                 NavigationStack(path: $settingsPath) { SettingsView() }
+                    .modifier(TrackerResolutionProgressInset())
                     .environment(\.horizontalSizeClass, horizontalSizeClass)
             }
         }

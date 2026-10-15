@@ -266,6 +266,7 @@ actor KomgaClient {
         case 200..<300: return
         case 401: throw KomgaClientError.unauthorized
         case 403: throw KomgaClientError.forbidden
+        case 429: throw ContentServerRateLimitError(providerName: "Komga", response: http)
         default:
             let raw = String(data: data, encoding: .utf8) ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
             let message = secrets.reduce(raw) { value, secret in redact(value, secret: secret) }

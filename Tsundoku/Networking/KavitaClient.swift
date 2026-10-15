@@ -896,6 +896,7 @@ actor KavitaClient {
         case 200..<300: return
         case 401: throw KavitaClientError.unauthorized
         case 403: throw KavitaClientError.forbidden
+        case 429: throw ContentServerRateLimitError(providerName: "Kavita", response: http)
         default:
             let fallback = HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
             let raw = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["message"] as? String

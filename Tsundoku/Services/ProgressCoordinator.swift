@@ -48,6 +48,20 @@ enum ProgressNoticePolicy: Equatable, Sendable {
     case afterReaderExit
 }
 
+struct ManualProgressRetryActivity: Equatable {
+    let serverID: ServerID
+    let providerName: String
+    let processed: Int
+    let total: Int
+}
+
+struct ManualProgressRetryResult: Equatable {
+    let serverID: ServerID
+    let cleared: Int
+    let remaining: Int
+    let pausedUntil: Date?
+}
+
 @MainActor @Observable
 final class ProgressCoordinator {
     private let container: ModelContainer
@@ -60,11 +74,18 @@ final class ProgressCoordinator {
     @ObservationIgnored private var noticeCheckpoints: [String: ReadingCheckpoint] = [:]
     @ObservationIgnored private var suspendedBulkBookIDs: Set<String> = []
     @ObservationIgnored var onAcknowledged: ((ReadingCheckpoint) async -> Void)?
+    @ObservationIgnored private var flushingBookIDs: Set<String> = []
+    @ObservationIgnored private var manualRetryGeneration = UUID()
+    private let manualRetryPause: @Sendable () async throws -> Void
+    private(set) var manualRetryActivity: ManualProgressRetryActivity?
+    private(set) var manualRetryResult: ManualProgressRetryResult?
     private(set) var syncProblemCount = 0
     private(set) var syncNotice: ProgressSyncNotice?
 
-    init(modelContainer: ModelContainer) {
+    init(modelContainer: ModelContainer,
+         manualRetryPause: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1)) }) {
         container = modelContainer
+        self.manualRetryPause = manualRetryPause
         refreshProblemCount()
     }
 
@@ -108,9 +129,69 @@ final class ProgressCoordinator {
         }
     }
 
+    /// Explicit Settings action: one batch at a time, one checkpoint at a
+    /// time, with a pause between checkpoints. Reader-exit flushes stay immediate.
+    func retryAllManually(client: ServerClient) async {
+        guard manualRetryActivity == nil else { return }
+        let generation = manualRetryGeneration
+        let records = (try? container.mainContext.fetch(FetchDescriptor<PendingProgressRecord>(
+            sortBy: [SortDescriptor(\.nextAttemptAt), SortDescriptor(\.id)]))) ?? []
+        let checkpoints = records.filter { $0.serverID == client.profile.id.description }
+            .compactMap { try? JSONDecoder().decode(ReadingCheckpoint.self, from: $0.payload) }
+        let ids = Set(checkpoints.map { $0.book.id })
+        manualRetryResult = nil
+        manualRetryActivity = .init(serverID: client.profile.id, providerName: client.providerName,
+                                    processed: 0, total: checkpoints.count)
+        defer {
+            if generation == manualRetryGeneration {
+                let remaining = (try? container.mainContext.fetch(FetchDescriptor<PendingProgressRecord>())) ?? []
+                let scoped = remaining.filter { $0.serverID == client.profile.id.description }
+                manualRetryResult = .init(serverID: client.profile.id,
+                    cleared: ids.count - scoped.filter { ids.contains($0.id) }.count,
+                    remaining: scoped.count, pausedUntil: rateLimitUntil(for: client.profile.id))
+                manualRetryActivity = nil
+                // Restore only the batch's remaining timers. Other servers and new
+                // reading checkpoints retain their independently owned retries.
+                for (index, record) in scoped.filter({ ids.contains($0.id) }).enumerated() {
+                    if let checkpoint = try? JSONDecoder().decode(ReadingCheckpoint.self, from: record.payload) {
+                        scheduleRetry(checkpoint, client: client,
+                            at: max(record.nextAttemptAt, Date().addingTimeInterval(Double(index + 1))))
+                    }
+                }
+            }
+        }
+        guard rateLimitUntil(for: client.profile.id) == nil else { return }
+        for checkpoint in checkpoints {
+            retryTasks[checkpoint.book.id]?.cancel()
+            retryTasks[checkpoint.book.id] = nil
+        }
+        for (index, captured) in checkpoints.enumerated() {
+            guard generation == manualRetryGeneration, !Task.isCancelled, rateLimitUntil(for: client.profile.id) == nil else { break }
+            if index > 0 {
+                do { try await manualRetryPause() } catch { break }
+            }
+            guard generation == manualRetryGeneration, !Task.isCancelled, rateLimitUntil(for: client.profile.id) == nil else { break }
+            if let current = pendingCheckpoint(for: captured.book) {
+                await flush(current, client: client)
+            }
+            guard generation == manualRetryGeneration else { break }
+            manualRetryActivity = .init(serverID: client.profile.id, providerName: client.providerName,
+                                        processed: index + 1, total: checkpoints.count)
+        }
+    }
+
+    func rateLimitUntil(for serverID: ServerID, now: Date = .now) -> Date? {
+        let id = serverID.description
+        let records = (try? container.mainContext.fetch(FetchDescriptor<PendingProgressRecord>(predicate: #Predicate {
+            $0.serverID == id
+        }))) ?? []
+        return records.compactMap(\.rateLimitedUntil).filter { $0 > now }.max()
+    }
+
     /// Restores durable retry timers without bypassing the persisted backoff.
-    /// Explicit Retry All and final reader-exit flushes intentionally use
-    /// `retryAll(client:)` to force an immediate attempt.
+    /// Reader-exit flushes use `retryAll(client:)` for immediate attempts.
+    /// Settings retries are paced by `retryAllManually(client:)`. Both respect
+    /// a persisted content-server cooldown.
     func retryPending(client: ServerClient, now: Date = .now) async {
         let records = (try? container.mainContext.fetch(FetchDescriptor<PendingProgressRecord>())) ?? []
         for record in records {
@@ -378,6 +459,7 @@ final class ProgressCoordinator {
     }
 
     func prepareForDeviceReset() {
+        manualRetryGeneration = UUID()
         debounceTasks.values.forEach { $0.cancel() }
         retryTasks.values.forEach { $0.cancel() }
         debounceTasks.removeAll()
@@ -388,11 +470,14 @@ final class ProgressCoordinator {
         syncNotice = nil
         finishBackgroundFlush(cancel: true)
         syncProblemCount = 0
+        manualRetryActivity = nil
+        manualRetryResult = nil
     }
 
     private func persist(_ checkpoint: ReadingCheckpoint) {
         let context = container.mainContext
         let id = checkpoint.book.id
+        let cooldown = rateLimitUntil(for: checkpoint.book.serverID)
         let descriptor = FetchDescriptor<PendingProgressRecord>(predicate: #Predicate { $0.id == id })
         if let existing = try? context.fetch(descriptor).first {
             if let prior = try? JSONDecoder().decode(ReadingCheckpoint.self, from: existing.payload), prior.observedAt > checkpoint.observedAt {
@@ -400,10 +485,14 @@ final class ProgressCoordinator {
             }
             existing.payload = (try? JSONEncoder().encode(checkpoint)) ?? existing.payload
             existing.attempts = 0
-            existing.nextAttemptAt = .now
+            existing.nextAttemptAt = cooldown ?? .now
+            existing.rateLimitedUntil = cooldown
             existing.lastError = nil
         } else {
-            context.insert(PendingProgressRecord(checkpoint: checkpoint))
+            let record = PendingProgressRecord(checkpoint: checkpoint)
+            record.rateLimitedUntil = cooldown
+            record.nextAttemptAt = cooldown ?? .now
+            context.insert(record)
         }
         saveResumeCheckpoint(checkpoint)
         try? context.save()
@@ -453,6 +542,19 @@ final class ProgressCoordinator {
     }
 
     private func flush(_ checkpoint: ReadingCheckpoint, client: ServerClient) async {
+        guard !flushingBookIDs.contains(checkpoint.book.id) else {
+            scheduleRetry(checkpoint, client: client, at: Date().addingTimeInterval(1))
+            return
+        }
+        if let until = rateLimitUntil(for: checkpoint.book.serverID) {
+            let id = checkpoint.book.id
+            let descriptor = FetchDescriptor<PendingProgressRecord>(predicate: #Predicate { $0.id == id })
+            let recordedDate = (try? container.mainContext.fetch(descriptor).first)?.nextAttemptAt ?? until
+            scheduleRetry(checkpoint, client: client, at: max(until, recordedDate))
+            return
+        }
+        flushingBookIDs.insert(checkpoint.book.id)
+        defer { flushingBookIDs.remove(checkpoint.book.id) }
         do {
             guard isCurrent(checkpoint), !suspendedBulkBookIDs.contains(checkpoint.book.id) else { return }
             if shouldShowNotice(for: checkpoint) {
@@ -509,6 +611,9 @@ final class ProgressCoordinator {
             // coordination, not a content-server failure, and must never flash an error
             // before the replacement request succeeds.
             guard ProgressSyncFailurePolicy.shouldReport(error) else { return }
+            if let limit = error as? ContentServerRateLimitError {
+                pauseServerRetries(serverID: checkpoint.book.serverID.description, limit: limit)
+            }
             if isCurrent(checkpoint) {
                 if let nextAttemptAt = updateFailure(id: checkpoint.book.id, error: error) {
                     scheduleRetry(checkpoint, client: client, at: nextAttemptAt)
@@ -609,12 +714,29 @@ final class ProgressCoordinator {
             record.lastError = error.localizedDescription
             let seconds = ProgressRetryPolicy.delay(attempts: record.attempts)
             record.nextAttemptAt = Date().addingTimeInterval(seconds)
+            if let limit = error as? ContentServerRateLimitError {
+                record.nextAttemptAt = max(record.nextAttemptAt, limit.retryAt)
+            }
             try? context.save()
             refreshProblemCount()
             return record.nextAttemptAt
         }
         refreshProblemCount()
         return nil
+    }
+
+    private func pauseServerRetries(serverID: String, limit: ContentServerRateLimitError) {
+        let context = container.mainContext
+        let pending = (try? context.fetch(FetchDescriptor<PendingProgressRecord>(predicate: #Predicate {
+            $0.serverID == serverID
+        }, sortBy: [SortDescriptor(\.id)]))) ?? []
+        for (index, item) in pending.enumerated() {
+            item.rateLimitedUntil = max(item.rateLimitedUntil ?? .distantPast, limit.retryAt)
+            item.nextAttemptAt = max(item.nextAttemptAt, limit.retryAt.addingTimeInterval(Double(index)))
+            item.lastError = limit.localizedDescription
+        }
+        try? context.save()
+        refreshProblemCount()
     }
 
     private func scheduleRetry(_ checkpoint: ReadingCheckpoint, client: ServerClient, at date: Date) {

@@ -97,7 +97,8 @@ final class AppState {
             modelContainer: modelContainer,
             credentials: resolvedTrackerCredentials,
             defaults: defaults,
-            performsStartupTasks: !Self.isRunningUnitTests
+            performsStartupTasks: !Self.isRunningUnitTests,
+            resolutionBackground: Self.isRunningUnitTests ? nil : TrackerResolutionBackground.shared
         )
         progress = ProgressCoordinator(modelContainer: modelContainer)
         downloads = DownloadManager(modelContainer: modelContainer)
