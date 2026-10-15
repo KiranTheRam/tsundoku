@@ -42,7 +42,22 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-10-15.
 - Freshly fetched Forgejo `main` at `c8d11a8` is version `1.1`, build `102`.
-  Branch `codex/tracker-needs-attention` is version `1.1`, build `109`.
+  Branch `codex/tracker-needs-attention` is version `1.1`, build `110`.
+- Build 110 requests iOS 26 continued processing for user-started tracker
+  resolution, with system progress/cancellation and a finite UIKit fallback.
+  Engine-owned workers span navigation/backgrounding; utility-encoded local
+  checkpoints preserve remaining targets and original choices. The existing
+  action becomes Resume resolving after interruption, without automatically
+  overriding system cancellation. Final-source iPhone tests passed 402 with zero
+  failures and two gated skips. All 13 existing phone UI scenarios plus background
+  fallback and Resume passed; five focused iPad UI scenarios passed. Simulator
+  continued-processing admission returned documented unavailable error 1, so
+  sustained native background execution/system Live Activity/lock-screen behavior
+  still need physical-device TestFlight verification. Release analysis, final
+  Debug launches and signed distribution checks passed. App Store Connect accepted
+  build 110 at 09:26:03 EDT on 2026-10-15 and began processing. PR #4 is updated;
+  the original checkout remains untouched.
+  See `Integration/TRACKER_BACKGROUND_RESOLUTION_BUILD_110.md`.
 - Build 109 adds compact resolution progress above the native tab bar across
   tabs and series screens, hidden in the reader and removed at completion.
   Scoped catalog preparation and ordered link encoding run off the main actor;

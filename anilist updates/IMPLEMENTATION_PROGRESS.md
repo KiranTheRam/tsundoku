@@ -3,7 +3,22 @@
 Updated: 2026-10-15
 Branch: `codex/tracker-needs-attention`
 Implementation baseline: Forgejo main `c8d11a8`
-Current version/build: 1.1 (109)
+Current version/build: 1.1 (110)
+
+## Background resolution and durable resumption — build 110
+
+User-started batches request iOS 26 continued processing with system progress,
+expiration/cancellation and finite UIKit fallback. The engine owns the worker;
+remaining service targets and original choices are checkpointed off the UI actor.
+Interrupted batches use the existing Resume resolving action, preserving scope
+and completed work. Final-source tests passed 402 with zero failures and two gated
+skips. All 13 existing phone UI scenarios plus background fallback and Resume
+passed; five focused iPad scenarios passed. Simulator native admission returns
+Apple's documented unavailable error, so sustained native background execution,
+system Live Activity and lock-screen behavior need physical-device validation.
+Release analysis, final Debug launches and signed distribution checks passed.
+App Store Connect accepted build 110 at 09:26:03 EDT on 2026-10-15 and began
+processing. See `Integration/TRACKER_BACKGROUND_RESOLUTION_BUILD_110.md`.
 
 ## Responsive resolution and global progress — build 109
 
