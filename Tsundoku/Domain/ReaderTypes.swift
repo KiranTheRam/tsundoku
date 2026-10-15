@@ -432,6 +432,10 @@ struct TrackerSeriesSnapshot: Equatable, Sendable {
     let providerRevision: Date?
     let fetchedAt: Date
     let cameFromCompleteLiveResponse: Bool
+    // Retain the actual provider catalog for presentation reconciliation only.
+    // Publishing still requires the independently validated snapshot above.
+    var liveSeries: Series? = nil
+    var liveBooks: [Book]? = nil
 
     var canPublish: Bool {
         cameFromCompleteLiveResponse
@@ -462,7 +466,7 @@ struct TrackerSeriesSnapshot: Equatable, Sendable {
             expectedBookCount: series.booksCount,
             providerRevision: series.lastModified,
             fetchedAt: fetchedAt,
-            cameFromCompleteLiveResponse: true
+            cameFromCompleteLiveResponse: true, liveSeries: series, liveBooks: books
         )
         return snapshot.canPublish ? snapshot : nil
     }

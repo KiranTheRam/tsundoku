@@ -268,7 +268,7 @@ actor TrackerLibraryScanner {
             $0.serverID == serverID
         }))
         let linksBySeries = Dictionary(
-            linkRecords.filter { $0.service == service.rawValue }.map { ($0.seriesID, $0.stateRaw) },
+            TrackerLinkRecord.authoritative(linkRecords).filter { $0.service == service.rawValue }.map { ($0.seriesID, $0.stateRaw) },
             uniquingKeysWith: { _, newest in newest }
         )
 
@@ -349,6 +349,9 @@ actor TrackerLibraryScanner {
         guard let existing else { return true }
         let changed = existing.identityRevision != identityRevision
             || existing.policyVersion != TrackerMatchPolicy.version
+        // Engine-owned resolution retries preserve the user's original choices.
+        if existing.userDecision?.resolutionRememberExclusions != nil { return false }
+        if existing.outcome == .temporarilyFailed, let retryAt = existing.nextRetryAt, retryAt > now() { return false }
         if changed { return true }
         if existing.outcome == .ignored { return false }
         if force { return true }
@@ -356,7 +359,7 @@ actor TrackerLibraryScanner {
         case .linked, .matchFoundNeedsProgressReview, .matchFoundNeedsRuleReview, .ambiguous, .noMatch, .ignored:
             return false
         case .temporarilyFailed:
-            guard let nextRetryAt = existing.nextRetryAt else { return false }
+            guard let nextRetryAt = existing.nextRetryAt else { return true }
             return nextRetryAt <= now()
         }
     }

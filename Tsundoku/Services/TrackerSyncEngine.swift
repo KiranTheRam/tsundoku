@@ -180,6 +180,7 @@ final class TrackerSyncEngine {
     func verifyHealthOnForeground() async {
         await refreshConnections(force: false)
         await retryDeferredResolutionLinks()
+        await retryDeferredResolutionMatches()
     }
 
     func connectionState(for service: TrackerService) -> TrackerConnectionState {
@@ -703,7 +704,7 @@ final class TrackerSyncEngine {
 
     func counts(for service: TrackerService, serverID: String? = nil) -> TrackerServiceCounts {
         let serviceRaw = service.rawValue
-        let links = ((try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? [])
+        let links = TrackerLinkRecord.authoritative(((try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? []))
             .filter { $0.service == serviceRaw && (serverID == nil || $0.serverID == serverID) }
         let linkIDs = Set(links.map(\.id))
         let mutations = ((try? container.mainContext.fetch(FetchDescriptor<TrackerMutationRecord>())) ?? [])
@@ -724,9 +725,9 @@ final class TrackerSyncEngine {
     func linkDetails(for series: Series) -> [TrackerLinkDetail] {
         let serverID = series.key.serverID.description
         let seriesID = series.key.remoteID
-        let records = ((try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate {
+        let records = TrackerLinkRecord.authoritative(((try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate {
             $0.serverID == serverID && $0.seriesID == seriesID
-        }))) ?? [])
+        }))) ?? []))
         return records.compactMap { record in
             guard let service = TrackerService(rawValue: record.service),
                   let rule = try? JSONDecoder().decode(TrackerProgressRule.self, from: record.encodedRule) else {
@@ -746,9 +747,9 @@ final class TrackerSyncEngine {
     func seriesLinkStatus(for series: Series) -> TrackerSeriesLinkStatus {
         let serverID = series.key.serverID.description
         let seriesID = series.key.remoteID
-        let links = ((try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate {
+        let links = TrackerLinkRecord.authoritative(((try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate {
             $0.serverID == serverID && $0.seriesID == seriesID
-        }))) ?? [])
+        }))) ?? []))
         guard !links.isEmpty else { return .notLinked }
 
         let services = links.compactMap { TrackerService(rawValue: $0.service) }
@@ -819,7 +820,7 @@ final class TrackerSyncEngine {
         let mutations = (try? context.fetch(FetchDescriptor<TrackerMutationRecord>())) ?? []
         guard !mutations.isEmpty else { return [] }
         let linkIDs = mutations.map { normalizedLinkID(for: $0) }
-        let links = (try? context.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate { linkIDs.contains($0.id) }))) ?? []
+        let links = TrackerLinkRecord.authoritative((try? context.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate { linkIDs.contains($0.id) }))) ?? [])
         let seriesKeys = links.map { "\($0.serverID):series:\($0.seriesID)" }
         let cached = (try? context.fetch(FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate {
             seriesKeys.contains($0.id)
@@ -879,6 +880,9 @@ final class TrackerSyncEngine {
 
     func search(_ service: TrackerService, title: String) async throws -> [TrackerMedia] {
         do {
+            if let retryAt = defaults.object(forKey: "tracker.resolution.cooldown.\(service.rawValue)") as? Date, retryAt > now() {
+                throw TrackerClientError.rateLimited(retryAt)
+            }
             let client = try await client(for: service)
             return try await client.search(title: title)
         } catch {
@@ -941,9 +945,9 @@ final class TrackerSyncEngine {
         let serverID = series.key.serverID.description
         let seriesID = series.key.remoteID
         let serviceRaw = service.rawValue
-        return try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate {
+        return TrackerLinkRecord.authoritative((try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate {
             $0.serverID == serverID && $0.seriesID == seriesID && $0.service == serviceRaw
-        })).first?.mediaTitle
+        }))) ?? []).first?.mediaTitle
     }
 
     func prepareAutomaticTracking(
@@ -1028,7 +1032,7 @@ final class TrackerSyncEngine {
         let descriptor = FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate { $0.id == id })
         let record: TrackerLinkRecord
         var previousServiceAndMedia: (service: String, mediaID: Int)?
-        if let existing = try context.fetch(descriptor).first {
+        if let existing = TrackerLinkRecord.authoritative(try context.fetch(descriptor)).first {
             previousServiceAndMedia = (existing.service, existing.mediaID)
             existing.service = service.rawValue
             existing.mediaID = media.id
@@ -1165,9 +1169,9 @@ final class TrackerSyncEngine {
     ) async {
         guard trackingAllowed(serverID: serverID, seriesID: seriesID) else { return }
         let context = container.mainContext
-        let links = (try? context.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate {
+        let links = TrackerLinkRecord.authoritative((try? context.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate {
             $0.serverID == serverID && $0.seriesID == seriesID
-        }))) ?? []
+        }))) ?? [])
         guard !links.isEmpty else { return }
         let resolvedSnapshot: TrackerSeriesSnapshot?
         if let suppliedSnapshot {
@@ -1201,6 +1205,7 @@ final class TrackerSyncEngine {
         do {
             guard let loaded = try await snapshotLoader(serverID, seriesID), loaded.canPublish,
                   loaded.serverID == serverID, loaded.seriesID == seriesID else { return nil }
+            try await TrackerAttentionLoader.reconcileCatalog(container: container, snapshot: loaded)
             authoritativeSnapshots[key] = loaded
             return loaded
         } catch {
@@ -1475,6 +1480,7 @@ final class TrackerSyncEngine {
         }
         try? context.save()
         await retryDeferredResolutionLinks()
+        await retryDeferredResolutionMatches()
     }
 
     private func flushLink(_ linkID: String, userInitiated: Bool = false) async {
@@ -1600,9 +1606,9 @@ final class TrackerSyncEngine {
     }
 
     private func linkRecord(id: String) -> TrackerLinkRecord? {
-        try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate {
+        TrackerLinkRecord.authoritative((try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate {
             $0.id == id
-        })).first
+        }))) ?? []).first
     }
 
     private func resolvedRule(
@@ -1980,7 +1986,7 @@ final class TrackerSyncEngine {
     }
 
     private func linkValues() -> [LinkValue] {
-        let records = (try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? []
+        let records = TrackerLinkRecord.authoritative((try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? [])
         var newest: [String: LinkValue] = [:]
         for record in records {
             guard let rule = try? JSONDecoder().decode(TrackerProgressRule.self, from: record.encodedRule) else { continue }
@@ -2026,7 +2032,7 @@ final class TrackerSyncEngine {
             changed = true
         }
         for value in values {
-            if let record = byID[value.id]?.max(by: { $0.updatedAt < $1.updatedAt }) {
+            if let record = TrackerLinkRecord.authoritative(byID[value.id] ?? []).first {
                 if record.updatedAt < value.updatedAt {
                     record.serverID = value.serverID
                     record.seriesID = value.seriesID
@@ -2255,6 +2261,9 @@ final class TrackerSyncEngine {
         }
         lastHealthCheckAt[service] = now()
         setConnectionState(failureState(for: error, previous: previous), for: service)
+        if case .rateLimited(_, let retryAt) = connectionState(for: service) {
+            defaults.set(retryAt, forKey: "tracker.resolution.cooldown.\(service.rawValue)")
+        }
     }
 
     private func clientIDKey(for service: TrackerService) -> String {
@@ -2300,9 +2309,10 @@ extension TrackerSyncEngine {
 
     /// The engine owns the worker so navigation and scene changes do not own its
     /// lifetime. A system continued-processing lease keeps it runnable after Home.
-    func resolveAttention(scope: TrackerResolutionScope, rememberExclusions: Bool) async {
+    func resolveAttention(scope: TrackerResolutionScope, rememberExclusions: Bool, retryingMatch: Bool = false) async {
         guard resolutionTask == nil else { return }
         let saved = TrackerResolutionJob.load(from: defaults)
+        if retryingMatch, saved != nil { return }
         let job = saved?.scope == scope ? saved! : TrackerResolutionJob(scope: scope, rememberExclusions: rememberExclusions)
         let runID = UUID()
         resolutionRunID = runID
@@ -2310,12 +2320,12 @@ extension TrackerSyncEngine {
         resolutionActivity = .init(scope: scope, processed: job.processed, total: job.total, title: "Preparing…")
         resolutionReport = nil
         pendingResolutionScope = nil
-        let worker = Task { await performResolution(job: job, runID: runID) }
+        let worker = Task { await performResolution(job: job, runID: runID, retryingMatch: retryingMatch) }
         resolutionTask = worker
         await worker.value
     }
 
-    private func performResolution(job initialJob: TrackerResolutionJob, runID: UUID) async {
+    private func performResolution(job initialJob: TrackerResolutionJob, runID: UUID, retryingMatch: Bool) async {
         var job = initialJob
         let scope = job.scope
         let context = container.mainContext
@@ -2335,9 +2345,11 @@ extension TrackerSyncEngine {
         do {
             try checkResolutionRun(runID)
             try await checkpointResolution(job, runID: runID)
-            await resolutionBackground?.begin(id: runID) { [weak self] in
-                guard self?.resolutionRunID == runID else { return }
-                self?.resolutionTask?.cancel()
+            if !retryingMatch {
+                await resolutionBackground?.begin(id: runID) { [weak self] in
+                    guard self?.resolutionRunID == runID else { return }
+                    self?.resolutionTask?.cancel()
+                }
             }
             try checkResolutionRun(runID)
             try context.save()
@@ -2348,7 +2360,7 @@ extension TrackerSyncEngine {
             if job.targets == nil {
                 job.targets = prepared.groups.compactMap { group in
                     let services = group.services.filter { (scope.service == nil || $0.service == scope.service)
-                        && $0.tasks.contains { $0.category == .needsAttention } }.map(\.service)
+                        && ($0.tasks.contains { $0.category == .needsAttention } || retryingMatch) }.map(\.service)
                     return services.isEmpty ? nil : .init(seriesID: group.seriesID, services: services)
                 }
                 job.orphanIDs = scope.seriesID == nil ? updates.filter {
@@ -2365,12 +2377,14 @@ extension TrackerSyncEngine {
                 resolutionActivity?.title = group?.title ?? "Series unavailable"
                 while let service = job.targets?.first?.services.first {
                     try checkResolutionRun(runID)
-                    if let group, group.services.contains(where: { $0.service == service && $0.tasks.contains { $0.category == .needsAttention } }) {
+                    let deferredMatch = hasDeferredResolutionMatch(serverID: scope.serverID, seriesID: target.seriesID, service: service)
+                    if let group, group.services.contains(where: { $0.service == service
+                        && ($0.tasks.contains { $0.category == .needsAttention } || retryingMatch || deferredMatch) }) {
                         if hasProcessed { try await resolutionPause(); try checkResolutionRun(runID) }
                         var report = job.report
                         do {
                             try await resolveService(group: group, service: service, rememberExclusions: job.rememberExclusions,
-                                runID: runID, report: &report)
+                                runID: runID, retryingMatch: retryingMatch, report: &report)
                         } catch is CancellationError { throw CancellationError() }
                         catch { report.failed += 1 }
                         try checkResolutionRun(runID)
@@ -2410,8 +2424,13 @@ extension TrackerSyncEngine {
             // Last committed target remains resumable, including a partially handled
             // series. Resolver gates re-read its saved decisions before doing more work.
         } catch { job.report.failed += 1 }
-        if resolutionRunID == runID, attention.hasLoaded {
+        if resolutionRunID == runID {
             await attention.refresh(serverID: scope.serverID, updates: pendingUpdateSummaries())
+            if attention.errorMessage == nil {
+                job.report.remainingAttention = attention.snapshot.groups.filter {
+                    (scope.seriesID == nil || $0.seriesID == scope.seriesID) && $0.category(for: scope.service) == .needsAttention
+                }.count
+            } else { job.report.failed += 1 }
         }
     }
 
@@ -2432,11 +2451,12 @@ extension TrackerSyncEngine {
     }
 
     private func resolveService(group: TrackerAttentionSeries, service: TrackerService,
-                                rememberExclusions: Bool, runID: UUID,
+                                rememberExclusions: Bool, runID: UUID, retryingMatch: Bool,
                                 report: inout TrackerResolutionReport) async throws {
         let linkID = "\(group.serverID):\(group.seriesID):\(service.rawValue)"
         let context = container.mainContext
         var existing = linkRecord(id: linkID)
+        if retryingMatch, existing != nil { return }
         if existing?.progressSyncPaused == true { return }
         let pending = try context.fetch(FetchDescriptor<TrackerMutationRecord>(predicate: #Predicate {
             $0.linkID == linkID || $0.linkID == ""
@@ -2453,18 +2473,26 @@ extension TrackerSyncEngine {
         }
         let matchID = TrackerMatchRecord.id(serverID: group.serverID, seriesID: group.seriesID, service: service)
         let record = try context.fetch(FetchDescriptor<TrackerMatchRecord>(predicate: #Predicate { $0.id == matchID })).first
-        let chosen = record.flatMap { TrackerResolutionPolicy.candidate(in: $0.candidates) }
+        var chosen = record.flatMap { TrackerResolutionPolicy.candidate(in: $0.candidates) }
+        if retryingMatch {
+            guard existing == nil, record?.outcome == .temporarilyFailed,
+                  record?.userDecisionRaw.flatMap(TrackerMatchUserDecision.init(rawValue:))?.resolutionRememberExclusions == rememberExclusions else { return }
+        }
         if existing == nil, let record, record.outcome != .temporarilyFailed, chosen == nil {
             try ignoreMatch(recordID: record.id)
             report.leftUnlinked += 1
             return
         }
         guard let series = group.series, trackingAllowed(serverID: group.serverID, seriesID: group.seriesID) else {
-            report.waiting += 1
+            report.failed += 1
             return
         }
+        let initialLinkUpdateAt = existing?.updatedAt
+        let initialMatchDecisionAt = record?.userDecisionAt
         let connectionReady = await resolutionServiceIsReady(service)
         try checkResolutionRun(runID)
+        guard linkRecord(id: linkID) === existing, existing?.updatedAt == initialLinkUpdateAt,
+              record?.userDecisionAt == initialMatchDecisionAt else { report.waiting += 1; return }
         guard connectionReady else {
             switch connectionState(for: service) {
             case .signedOut, .reconnectRequired, .notConfigured: break
@@ -2474,16 +2502,80 @@ extension TrackerSyncEngine {
                         rememberExclusions: rememberExclusions)
                 }
             }
+            if existing == nil, chosen == nil, let record {
+                try deferMatchResolution(record, service: service, rememberExclusions: rememberExclusions)
+            }
             recordResolutionWaiting(service, report: &report)
             return
         }
         try checkResolutionRun(runID)
-        if existing == nil, chosen == nil {
-            // Interrupted searches are retried by the scanner; lack of results
-            // during an outage is never treated as a no-match decision.
-            report.waiting += 1
-            return
+        if existing == nil, chosen == nil, let record {
+            if let retryAt = record.nextRetryAt, retryAt > now() {
+                try deferMatchResolution(record, service: service, rememberExclusions: rememberExclusions)
+                report.waiting += 1
+                return
+            }
+            let decisionAt = record.userDecisionAt
+            let identity = TrackerSeriesIdentity(series: series)
+            var searchedTitles: Set<String> = []
+            let queries = Array(identity.allTitles.filter {
+                let title = TrackerMatchPolicy.normalized($0)
+                return title.count >= 2 && searchedTitles.insert(title).inserted
+            }.prefix(3))
+            guard !queries.isEmpty else {
+                record.lastError = "No searchable title is available. Find an entry manually or leave this series unlinked."
+                try context.save()
+                report.failed += 1
+                return
+            }
+            var results: [Int: TrackerMedia] = [:]
+            do {
+                for query in queries {
+                    try await resolutionPause()
+                    try checkResolutionRun(runID)
+                    for media in try await search(service, title: query) { results[media.id] = media }
+                    try checkResolutionRun(runID)
+                    // A manual decision or a new link made while searching wins.
+                    guard record.userDecisionAt == decisionAt, linkRecord(id: linkID) == nil else {
+                        report.waiting += 1
+                        return
+                    }
+                }
+                let evaluation = TrackerMatchPolicy.evaluate(identity: identity, candidates: Array(results.values))
+                record.candidatesPayload = try JSONEncoder().encode(evaluation.candidates)
+                record.outcome = evaluation.outcome
+                record.attemptedAt = now()
+                record.nextRetryAt = nil
+                record.lastError = nil
+                chosen = TrackerResolutionPolicy.candidate(in: evaluation.candidates)
+                try context.save()
+                if chosen == nil {
+                    try ignoreMatch(recordID: record.id)
+                    report.leftUnlinked += 1
+                    return
+                }
+            } catch is CancellationError { throw CancellationError() }
+            catch {
+                try checkResolutionRun(runID)
+                guard record.userDecisionAt == decisionAt, linkRecord(id: linkID) == nil else { report.waiting += 1; return }
+                recordConnectionFailure(error, service: service)
+                let kind = trackerFailureKind(for: error)
+                record.lastError = kind == .authentication ? "Reconnect \(service.title) to retry matching."
+                    : kind == .permanent || kind == .validation ? "Matching could not finish. Retry or find an entry manually."
+                    : "Matching will retry after \(service.title) is available."
+                if kind == .permanent || kind == .validation {
+                    record.userDecisionRaw = nil
+                    record.nextRetryAt = nil
+                    try context.save()
+                    report.failed += 1
+                } else {
+                    try deferMatchResolution(record, service: service, rememberExclusions: rememberExclusions)
+                    recordResolutionWaiting(service, report: &report)
+                }
+                return
+            }
         }
+        guard existing != nil || chosen != nil else { report.failed += 1; return }
         resolutionHeldLinkIDs.insert(linkID)
         defer { resolutionHeldLinkIDs.remove(linkID) }
         if flushingLinkIDs.contains(linkID) {
@@ -2493,6 +2585,7 @@ extension TrackerSyncEngine {
         }
         let mediaID = existing?.mediaID ?? chosen!.media.id
         let originalUpdateTime = existing?.updatedAt
+        let originalMatchDecisionAt = record?.userDecisionAt
         let fallback = existing.map { TrackerMedia(id: $0.mediaID, title: $0.mediaTitle, alternateTitle: nil,
             total: $0.mediaChapterCount, chapterCount: $0.mediaChapterCount, volumeCount: $0.mediaVolumeCount) } ?? chosen!.media
         let media: TrackerMedia
@@ -2500,6 +2593,8 @@ extension TrackerSyncEngine {
             media = try await client(for: service).media(mediaID: mediaID) ?? fallback
         } catch {
             try checkResolutionRun(runID)
+            guard linkRecord(id: linkID) === existing, existing?.updatedAt == originalUpdateTime,
+                  existing != nil || record?.userDecisionAt == originalMatchDecisionAt else { report.waiting += 1; return }
             let kind = trackerFailureKind(for: error)
             if kind == .permanent || kind == .validation {
                 if let existing {
@@ -2521,7 +2616,8 @@ extension TrackerSyncEngine {
         }
         try checkResolutionRun(runID)
         existing = linkRecord(id: linkID)
-        guard existing?.updatedAt == originalUpdateTime else { report.waiting += 1; return }
+        guard existing?.updatedAt == originalUpdateTime,
+              existing != nil || record?.userDecisionAt == originalMatchDecisionAt else { report.waiting += 1; return }
         if existing == nil {
             let fresh = TrackerMatchPolicy.evaluate(identity: record?.identity ?? .init(series: series), candidates: [media])
             guard TrackerResolutionPolicy.candidate(in: fresh.candidates) != nil else {
@@ -2541,6 +2637,7 @@ extension TrackerSyncEngine {
         } else { rule = .automatic(overrides: [:]) }
         let beforeExcluded = excludedFileIDs(rule)
         do {
+            authoritativeSnapshots.removeValue(forKey: snapshotKey(serverID: group.serverID, seriesID: group.seriesID))
             let outcome = try await link(series: series, service: service, media: media, rule: rule,
                 resolutionPolicyEnabled: true, automaticallyExcludeUnrecognizedFiles: rememberExclusions)
             try checkResolutionRun(runID)
@@ -2580,13 +2677,14 @@ extension TrackerSyncEngine {
     }
 
     private func resolutionCooldownUntil(_ service: TrackerService) -> Date? {
-        let links = (try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? []
+        let links = TrackerLinkRecord.authoritative((try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? [])
         let linkDates = links.filter { $0.service == service.rawValue && $0.resolutionPolicyEnabled && !$0.progressSyncPaused }
             .compactMap(\.resolutionRetryAt)
         let mutations = (try? container.mainContext.fetch(FetchDescriptor<TrackerMutationRecord>())) ?? []
         let queuedDates = mutations.filter { $0.service == service.rawValue && $0.failureKindRaw == TrackerFailureKind.rateLimit.rawValue }
             .map(\.nextAttemptAt)
-        return (linkDates + queuedDates).filter { $0 > now() }.max()
+        let saved = defaults.object(forKey: "tracker.resolution.cooldown.\(service.rawValue)") as? Date
+        return (linkDates + queuedDates + [saved].compactMap { $0 }).filter { $0 > now() }.max()
     }
 
     private func resolutionServiceIsReady(_ service: TrackerService) async -> Bool {
@@ -2623,8 +2721,57 @@ extension TrackerSyncEngine {
         try await saveKeychainLinks()
     }
 
+    private func hasDeferredResolutionMatch(serverID: String, seriesID: String, service: TrackerService) -> Bool {
+        let id = TrackerMatchRecord.id(serverID: serverID, seriesID: seriesID, service: service)
+        guard linkRecord(id: id) == nil,
+              let record = try? container.mainContext.fetch(FetchDescriptor<TrackerMatchRecord>(predicate: #Predicate { $0.id == id })).first else { return false }
+        return record.outcome == .temporarilyFailed
+            && record.userDecisionRaw.flatMap(TrackerMatchUserDecision.init(rawValue:))?.resolutionRememberExclusions != nil
+    }
+
+    private func deferMatchResolution(_ record: TrackerMatchRecord, service: TrackerService, rememberExclusions: Bool) throws {
+        record.outcome = .temporarilyFailed
+        record.retryCount += 1
+        record.userDecisionRaw = (rememberExclusions ? TrackerMatchUserDecision.resolveRememberingExclusions : .resolveCurrentExclusions).rawValue
+        record.userDecisionAt = now()
+        record.attemptedAt = now()
+        let serviceCooldown = resolutionCooldownUntil(service)
+        if let previous = record.nextRetryAt, previous > now() {
+            record.nextRetryAt = max(previous, serviceCooldown ?? .distantPast)
+        } else {
+            record.nextRetryAt = resolutionRetryDate(service)
+        }
+        switch connectionState(for: service) {
+        case .signedOut, .reconnectRequired, .notConfigured:
+            record.lastError = "Reconnect \(service.title) to retry matching."
+            record.nextRetryAt = nil
+        default:
+            record.lastError = "Matching will retry on refresh after \(record.nextRetryAt!.formatted(date: .omitted, time: .shortened))."
+        }
+        try container.mainContext.save()
+    }
+
+    private func retryDeferredResolutionMatches() async {
+        guard resolutionTask == nil, pendingResolutionScope == nil else { return }
+        let records = (try? container.mainContext.fetch(FetchDescriptor<TrackerMatchRecord>())) ?? []
+        for record in records where record.outcome == .temporarilyFailed {
+            guard resolutionTask == nil, pendingResolutionScope == nil, !Task.isCancelled,
+                  let choice = record.userDecisionRaw.flatMap(TrackerMatchUserDecision.init(rawValue:))?.resolutionRememberExclusions,
+                  let service = TrackerService(rawValue: record.service),
+                  (record.nextRetryAt ?? .distantPast) <= now(),
+                  await resolutionServiceIsReady(service) else { continue }
+            // Connection checks yield. A newer user decision made during that
+            // wait must not become an automatic resolution target.
+            guard record.outcome == .temporarilyFailed,
+                  record.userDecisionRaw.flatMap(TrackerMatchUserDecision.init(rawValue:))?.resolutionRememberExclusions == choice,
+                  linkRecord(id: record.id) == nil else { continue }
+            await resolveAttention(scope: .init(serverID: record.serverID, service: service, seriesID: record.seriesID),
+                rememberExclusions: choice, retryingMatch: true)
+        }
+    }
+
     private func retryDeferredResolutionLinks() async {
-        let links = ((try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? [])
+        let links = TrackerLinkRecord.authoritative(((try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? []))
             .filter { $0.resolutionPolicyEnabled && !$0.progressSyncPaused
                 && $0.stateRaw == TrackerLinkState.pendingReconciliation.rawValue
                 && ($0.resolutionRetryAt ?? .distantPast) <= now() }

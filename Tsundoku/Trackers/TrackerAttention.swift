@@ -83,7 +83,7 @@ enum TrackerAttentionBuilder {
     ) -> [TrackerAttentionSeries] {
         guard let serverID else { return [] }
         let matches = matches.filter { $0.serverID == serverID }
-        let links = links.filter { $0.serverID == serverID }
+        let links = TrackerLinkRecord.authoritative(links.filter { $0.serverID == serverID })
         let updates = updates.filter { $0.serverID == serverID && $0.seriesID != nil }
         let cached = Dictionary(series.filter { $0.key.serverID.description == serverID }
             .map { ($0.key.remoteID, $0) }, uniquingKeysWith: { first, _ in first })

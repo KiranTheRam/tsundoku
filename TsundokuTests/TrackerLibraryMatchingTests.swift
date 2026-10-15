@@ -257,7 +257,7 @@ final class TrackerLibraryScannerTests: XCTestCase {
         XCTAssertFalse(observedMainThread)
     }
 
-    func testRateLimitPausesAutomaticRetryButForcedScanRetries() async throws {
+    func testRateLimitAlsoBlocksForcedScanUntilCooldownExpires() async throws {
         let container = try AppModelContainer.make(inMemory: true)
         let serverID = ServerID()
         let value = series(serverID: serverID, id: "one", libraryID: "1", title: "Rate Limited")
@@ -280,7 +280,29 @@ final class TrackerLibraryScannerTests: XCTestCase {
 
         await scanner.scan(service: .aniList, scope: scope, force: true)
         let retriedQueries = await probe.queries()
-        XCTAssertEqual(retriedQueries.count, 2)
+        XCTAssertEqual(retriedQueries.count, 1)
+        let resumed = TrackerLibraryScanner(modelContainer: container, now: { retryAt.addingTimeInterval(1) })
+        await configure(resumed, searchProbe: probe)
+        await resumed.scan(service: .aniList, scope: scope)
+        let resumedQueries = await probe.queries()
+        XCTAssertEqual(resumedQueries.count, 2)
+    }
+
+    func testInterruptedMatchingWithoutRetryDateHasARealRetryPath() async throws {
+        let container = try AppModelContainer.make(inMemory: true)
+        let value = series(serverID: ServerID(), id: "interrupted", libraryID: "1", title: "Interrupted")
+        container.mainContext.insert(CachedSeriesRecord(series: value))
+        container.mainContext.insert(TrackerMatchRecord(series: value, service: .aniList,
+            identity: .init(series: value), outcome: .temporarilyFailed))
+        try container.mainContext.save()
+        let probe = SearchProbe(response: [])
+        let scanner = TrackerLibraryScanner(modelContainer: container)
+        await configure(scanner, searchProbe: probe)
+        await scanner.scan(service: .aniList, scope: .init(serverID: value.key.serverID.description, mangaLibraryIDs: ["1"]))
+        let queries = await probe.queries()
+        XCTAssertEqual(queries, ["Interrupted"])
+        let context = ModelContext(container)
+        XCTAssertEqual(try context.fetch(FetchDescriptor<TrackerMatchRecord>()).first?.outcome, .noMatch)
     }
 
     func testCancellationPersistsCompletedCheckpointAndRelaunchResumesRemainingWork() async throws {

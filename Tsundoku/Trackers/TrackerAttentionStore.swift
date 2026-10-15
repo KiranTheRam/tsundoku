@@ -11,6 +11,48 @@ struct TrackerAttentionSnapshot: Sendable {
 /// Each read owns its context on the utility executor. SwiftData models never
 /// cross the actor boundary; only presentation values leave this worker.
 enum TrackerAttentionLoader {
+    /// Replace this series' cached catalog only with an exact complete live
+    /// response. Partial/failed responses cannot prune files or clear exceptions.
+    static func reconcileCatalog(container: ModelContainer, snapshot: TrackerSeriesSnapshot) async throws {
+        guard snapshot.canPublish, let series = snapshot.liveSeries, let books = snapshot.liveBooks else { return }
+        try await Task.detached(priority: .utility) {
+            guard TrackerSeriesSnapshot.live(series: series, books: books, fetchedAt: snapshot.fetchedAt) == snapshot else { return }
+            let context = ModelContext(container)
+            context.autosaveEnabled = false
+            let serverID = snapshot.serverID, seriesID = snapshot.seriesID
+            let rows = try context.fetch(FetchDescriptor<CachedBookRecord>(predicate: #Predicate {
+                $0.serverID == serverID && $0.seriesID == seriesID
+            }))
+            let byID = Dictionary(grouping: rows, by: \.remoteID)
+            let liveIDs = Set(books.map { $0.key.remoteID })
+            for row in rows where !liveIDs.contains(row.remoteID) && row.cachedAt <= snapshot.fetchedAt {
+                context.delete(row)
+            }
+            for book in books {
+                if let existing = byID[book.key.remoteID]?.max(by: { $0.cachedAt < $1.cachedAt }) {
+                    guard existing.cachedAt <= snapshot.fetchedAt else { continue }
+                    existing.payload = try JSONEncoder().encode(book)
+                    existing.cachedAt = snapshot.fetchedAt
+                    for duplicate in byID[book.key.remoteID] ?? [] where duplicate !== existing {
+                        context.delete(duplicate)
+                    }
+                } else {
+                    let row = CachedBookRecord(book: book)
+                    row.cachedAt = snapshot.fetchedAt
+                    context.insert(row)
+                }
+            }
+            let seriesRows = try context.fetch(FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate {
+                $0.serverID == serverID && $0.remoteID == seriesID
+            }))
+            for row in seriesRows where row.cachedAt <= snapshot.fetchedAt {
+                row.payload = try JSONEncoder().encode(series)
+                row.cachedAt = snapshot.fetchedAt
+            }
+            try context.save()
+        }.value
+    }
+
     static func load(container: ModelContainer, serverID: String?, seriesID: String? = nil,
                      updates: [TrackerPendingUpdateSummary]) async throws -> TrackerAttentionSnapshot {
         try await Task.detached(priority: .utility) {
@@ -31,7 +73,7 @@ enum TrackerAttentionLoader {
             })).compactMap { try? JSONDecoder().decode(Series.self, from: $0.payload) }
             // Only active mappings inspect files. Unmatched/waiting/paused
             // series do not need a decoded copy of the entire library.
-            let activeIDs = Array(Set(links.filter {
+            let activeIDs = Array(Set(TrackerLinkRecord.authoritative(links).filter {
                 !$0.progressSyncPaused && $0.stateRaw == TrackerLinkState.active.rawValue
             }.map(\.seriesID)))
             let books = try context.fetch(FetchDescriptor<CachedBookRecord>(predicate: #Predicate {

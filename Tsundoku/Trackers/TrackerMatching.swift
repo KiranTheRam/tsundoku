@@ -23,6 +23,16 @@ enum TrackerMatchUserDecision: String, Codable, Sendable {
     case useProviderProgress
     case keepUnlinked
     case reconsider
+    case resolveRememberingExclusions
+    case resolveCurrentExclusions
+
+    var resolutionRememberExclusions: Bool? {
+        switch self {
+        case .resolveRememberingExclusions: true
+        case .resolveCurrentExclusions: false
+        default: nil
+        }
+    }
 }
 
 struct TrackerSeriesIdentity: Codable, Equatable, Sendable {

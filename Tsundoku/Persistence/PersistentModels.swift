@@ -270,6 +270,19 @@ enum DownloadState: String, Codable, CaseIterable {
     }
 }
 
+/// CloudKit may temporarily contain duplicate logical links. All readers and
+/// writers use the newest complete decision; never merge fields from older rows.
+extension TrackerLinkRecord {
+    static func authoritative(_ records: [TrackerLinkRecord]) -> [TrackerLinkRecord] {
+        Dictionary(grouping: records, by: \.id).values.compactMap { rows in
+            rows.max {
+                if $0.updatedAt != $1.updatedAt { return $0.updatedAt < $1.updatedAt }
+                return String(describing: $0.persistentModelID) < String(describing: $1.persistentModelID)
+            }
+        }.sorted { $0.id < $1.id }
+    }
+}
+
 @Model final class TrackerMutationRecord {
     var id: String = UUID().uuidString
     var service: String = ""

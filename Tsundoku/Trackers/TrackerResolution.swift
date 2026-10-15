@@ -25,9 +25,10 @@ struct TrackerResolutionReport: Equatable, Sendable, Codable {
     var waiting = 0
     var failed = 0
     var reconnect: Set<TrackerService> = []
+    var remainingAttention: Int? = nil
 
     var summary: String {
-        var parts = ["\(handled) series handled"]
+        var parts = ["\(handled) series checked"]
         if linked > 0 { parts.append("\(linked) linked") }
         if leftUnlinked > 0 { parts.append("\(leftUnlinked) left unlinked") }
         if paused > 0 { parts.append("\(paused) progress sync paused") }
@@ -35,6 +36,7 @@ struct TrackerResolutionReport: Equatable, Sendable, Codable {
         if waiting > 0 { parts.append("\(waiting) waiting") }
         if failed > 0 { parts.append("\(failed) could not be resolved") }
         if !reconnect.isEmpty { parts.append("Reconnect " + reconnect.map(\.title).sorted().joined(separator: " and ")) }
+        if let remainingAttention, remainingAttention > 0 { parts.append("\(remainingAttention) still need attention") }
         return parts.joined(separator: " · ")
     }
 }

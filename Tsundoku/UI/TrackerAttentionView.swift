@@ -40,7 +40,7 @@ struct TrackerAttentionView: View {
         (try? appState.modelContainer.mainContext.fetch(FetchDescriptor<TrackerMatchRecord>())) ?? []
     }
     private var links: [TrackerLinkRecord] {
-        (try? appState.modelContainer.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? []
+        TrackerLinkRecord.authoritative((try? appState.modelContainer.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? [])
     }
 
     var body: some View {

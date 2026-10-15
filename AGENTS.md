@@ -42,7 +42,19 @@ Important UX preferences established through testing:
 
 - Snapshot date: 2026-10-15.
 - Freshly fetched Forgejo `main` at `c8d11a8` is version `1.1`, build `102`.
-  Branch `codex/tracker-needs-attention` is version `1.1`, build `110`.
+  Branch `codex/tracker-needs-attention` is version `1.1`, build `111`.
+- Build 111 repairs Resolve-for-me leftovers: interrupted searches retry with
+  pacing, persisted cooldowns and original choices; duplicate links use one
+  newest saved decision; exact complete live catalogs reconcile stale cached
+  file exceptions. Newer manual decisions and remote-conflict safety remain
+  intact. The result says series checked and reports remaining attention.
+  Final-source iPhone tests passed 414 with zero failures and two gated skips;
+  three isolated phone and four iPad UI scenarios passed. Final Release analysis,
+  signed Debug launches and separate archive/export checks passed. App Store
+  Connect accepted build 111 at 10:04:24 EDT on 2026-10-15 and began processing;
+  tester availability is unverified. PR #4 remains unmerged and the original
+  checkout is preserved. See
+  `Integration/TRACKER_RESOLUTION_LEFTOVERS_BUILD_111.md`.
 - Build 110 requests iOS 26 continued processing for user-started tracker
   resolution, with system progress/cancellation and a finite UIKit fallback.
   Engine-owned workers span navigation/backgrounding; utility-encoded local

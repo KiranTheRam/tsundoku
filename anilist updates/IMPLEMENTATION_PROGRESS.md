@@ -3,7 +3,23 @@
 Updated: 2026-10-15
 Branch: `codex/tracker-needs-attention`
 Implementation baseline: Forgejo main `c8d11a8`
-Current version/build: 1.1 (110)
+Current version/build: 1.1 (111)
+
+## Resolver leftovers — build 111
+
+Interrupted matching retries with pacing, preserved cooldowns and the original
+exclusion choice, including after relaunch. Resolution and presentation select
+the same newest duplicate link. Complete live catalogs reconcile stale cached
+files without treating cache/partial data as publishing authority. Manual
+mappings, newer decisions and progress-conflict pauses are preserved; summaries
+say series checked and count remaining attention. Final-source iPhone tests
+passed 414 with zero failures and two gated skips. Three isolated iPhone and four
+iPad UI scenarios passed, including a five-series queue-to-empty flow, global
+progress, XXXL and saved-choice Resume. Final Release analysis, signed Debug
+launches and signed archive/export checks passed. App Store Connect accepted
+build 111 at 10:04:24 EDT on 2026-10-15 and began processing. Tester availability
+is unverified; PR #4 remains open and unmerged. See
+`Integration/TRACKER_RESOLUTION_LEFTOVERS_BUILD_111.md`.
 
 ## Background resolution and durable resumption — build 110
 

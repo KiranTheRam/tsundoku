@@ -416,6 +416,245 @@ struct TrackerResolutionTests {
         #expect(TrackerResolutionJob.load(from: defaults) == nil)
     }
 
+    @Test func interruptedMatchingSearchesThenClearsTheActualAttentionQueue() async throws {
+        let fixture = try Fixture()
+        let record = fixture.match("interrupted", candidates: [])
+        record.outcome = .temporarilyFailed
+        await fixture.ani.setSearchResults([.init(id: 42, title: "Fixture", alternateTitle: nil, total: 2)])
+        let series = fixture.series("interrupted")
+        fixture.engine.setSnapshotLoader { _, _ in .live(series: series, books: fixture.books(series, numbers: [1, 2])) }
+        await fixture.resolve()
+        #expect(await fixture.ani.calls.filter { $0 == "search" }.count == 1)
+        #expect(record.outcome == .linked)
+        #expect(fixture.engine.attention.snapshot.groups.isEmpty)
+        #expect(TrackerAttentionCounts(groups: fixture.engine.attention.snapshot.groups).total == 0)
+        #expect(fixture.engine.resolutionReport?.remainingAttention == 0)
+        #expect(fixture.engine.resolutionReport?.summary.contains("series checked") == true)
+    }
+
+    @Test func completedEmptySearchSkipsButFailedSearchNeverBecomesNoMatch() async throws {
+        let empty = try Fixture()
+        let skipped = empty.match("empty", candidates: [])
+        skipped.outcome = .temporarilyFailed
+        await empty.resolve()
+        #expect(skipped.outcome == .ignored)
+        #expect(empty.engine.attention.snapshot.groups.first?.category == .ignored)
+        #expect(empty.engine.resolutionReport?.leftUnlinked == 1)
+
+        let failed = try Fixture()
+        let interrupted = failed.match("failure", candidates: [])
+        interrupted.outcome = .temporarilyFailed
+        await failed.ani.setSearchError(.transient("Offline"))
+        await failed.resolve(remember: false)
+        #expect(interrupted.outcome == .temporarilyFailed)
+        #expect(interrupted.nextRetryAt != nil && interrupted.lastError != nil)
+        #expect(failed.engine.attention.snapshot.groups.first?.category == .waiting)
+        #expect(failed.engine.resolutionReport?.waiting == 1)
+        #expect(failed.links.isEmpty)
+        let count = await failed.ani.calls.count
+        await failed.resolve()
+        #expect(await failed.ani.calls.count == count)
+        await failed.ani.setSearchError(nil)
+        await failed.ani.setSearchResults([.init(id: 42, title: "Fixture", alternateTitle: nil, total: 2)])
+        let series = failed.series("failure")
+        let client = failed.ani, clock = failed.clock
+        let restored = TrackerSyncEngine(modelContainer: failed.container, credentials: failed.credentials,
+            defaults: failed.defaults, now: { clock.value }, clientFactory: { _, _, _ in client },
+            resolutionPause: {}, performsStartupTasks: false)
+        restored.setSnapshotLoader { _, _ in .live(series: series, books: failed.books(series, numbers: [1, 1.5])) }
+        failed.clock.advance(600)
+        await restored.verifyHealthOnForeground()
+        #expect(failed.links.count == 1)
+        #expect(failed.links.first?.automaticallyExcludeUnrecognizedFiles == false)
+        #expect(restored.attention.snapshot.groups.isEmpty)
+    }
+
+    @Test func searchRateLimitPersistsWithoutLinkAndStopsTheNextSeriesAndRestart() async throws {
+        let fixture = try Fixture()
+        for id in ["a", "b"] { fixture.match(id, candidates: []).outcome = .temporarilyFailed }
+        await fixture.ani.setSearchError(.rateLimited(fixture.clock.value.addingTimeInterval(600)))
+        await fixture.resolve()
+        #expect(await fixture.ani.calls.filter { $0 == "search" }.count == 1)
+        #expect(fixture.engine.resolutionReport?.waiting == 2)
+        #expect(fixture.engine.attention.snapshot.groups.allSatisfy { $0.category == .waiting })
+        #expect(fixture.links.isEmpty)
+        // A healthy identity after relaunch must not bypass the persisted 429.
+        fixture.match("new", candidates: []).outcome = .temporarilyFailed
+        await fixture.ani.setSearchError(nil)
+        let client = fixture.ani, clock = fixture.clock
+        let restored = TrackerSyncEngine(modelContainer: fixture.container, credentials: fixture.credentials,
+            defaults: fixture.defaults, now: { clock.value }, clientFactory: { _, _, _ in client },
+            resolutionPause: {}, performsStartupTasks: false)
+        await restored.refreshConnection(.aniList)
+        await restored.resolveAttention(scope: .init(serverID: fixture.server.description, seriesID: "new"), rememberExclusions: true)
+        #expect(await client.calls.filter { $0 == "search" }.count == 1)
+        #expect(restored.resolutionReport?.waiting == 1)
+    }
+
+    @Test func searchAuthenticationAndPermanentErrorsShowRequiredAction() async throws {
+        for error in [TrackerClientError.authentication("Expired"), .validation("Invalid query")] {
+            let fixture = try Fixture()
+            fixture.match("failed", candidates: []).outcome = .temporarilyFailed
+            await fixture.ani.setSearchError(error)
+            await fixture.resolve()
+            let record = try #require(fixture.matches.first)
+            #expect(record.outcome == .temporarilyFailed && record.nextRetryAt == nil)
+            #expect(record.lastError != nil)
+            #expect(fixture.engine.attention.snapshot.groups.first?.category == .needsAttention)
+            #expect(fixture.engine.resolutionReport?.remainingAttention == 1)
+            #expect(fixture.engine.resolutionReport?.summary.contains("still need attention") == true)
+            #expect(fixture.links.isEmpty)
+            #expect(await fixture.ani.updates.isEmpty)
+        }
+    }
+
+    @Test func newestDuplicateLinkResolvesExceptionsAndKeepsManualOverridesAndOtherTracker() async throws {
+        let fixture = try Fixture()
+        let series = fixture.series("duplicate", count: 3)
+        fixture.container.mainContext.insert(CachedSeriesRecord(series: series))
+        let older = TrackerLinkRecord(serverID: fixture.server, seriesID: "duplicate", service: TrackerService.aniList.rawValue,
+            mediaID: 99, mediaTitle: "Obsolete", rule: .automatic(overrides: [:]), state: .active)
+        older.progressSyncPaused = true
+        older.updatedAt = .distantPast
+        let newest = TrackerLinkRecord(serverID: fixture.server, seriesID: "duplicate", service: TrackerService.aniList.rawValue,
+            mediaID: 42, mediaTitle: "Fixture", mediaChapterCount: 2,
+            rule: .automatic(overrides: ["b1.5": .init(chapterProgress: 1)]), state: .active)
+        let other = TrackerLinkRecord(serverID: fixture.server, seriesID: "duplicate", service: TrackerService.myAnimeList.rawValue,
+            mediaID: 7, mediaTitle: "Other tracker", rule: .disabled, state: .active)
+        for link in [older, newest, other] { fixture.container.mainContext.insert(link) }
+        let books = fixture.books(series, numbers: [1, 1.5, 2.5])
+        for book in books { fixture.container.mainContext.insert(CachedBookRecord(book: book)) }
+        fixture.engine.setSnapshotLoader { _, _ in .live(series: series, books: books) }
+        try fixture.container.mainContext.save()
+        let before = try await TrackerAttentionLoader.load(container: fixture.container, serverID: fixture.server.description, updates: [])
+        #expect(TrackerAttentionCounts(groups: before.groups).total == 1)
+        await fixture.resolve(service: .aniList)
+        #expect(try JSONDecoder().decode(TrackerProgressRule.self, from: newest.encodedRule)
+            == .automatic(overrides: ["b1.5": .init(chapterProgress: 1), "b2.5": .init()]))
+        #expect(older.progressSyncPaused && older.mediaID == 99)
+        #expect(other.mediaID == 7 && other.resolutionPolicyEnabled == false)
+        #expect(fixture.engine.counts(for: .aniList).linked == 1)
+        #expect(fixture.engine.linkDetails(for: series).count == 2)
+        #expect(fixture.engine.attention.snapshot.groups.isEmpty)
+        #expect(fixture.engine.resolutionReport?.remainingAttention == 0)
+    }
+
+    @Test func newestManualPauseWinsOverOlderAutomaticDuplicate() async throws {
+        let fixture = try Fixture()
+        let series = fixture.series("paused", count: 1)
+        fixture.container.mainContext.insert(CachedSeriesRecord(series: series))
+        let old = TrackerLinkRecord(serverID: fixture.server, seriesID: "paused", service: TrackerService.aniList.rawValue,
+            mediaID: 99, mediaTitle: "Old", rule: .automatic(overrides: [:]), state: .needsRuleReview)
+        old.updatedAt = .distantPast
+        let manual = TrackerLinkRecord(serverID: fixture.server, seriesID: "paused", service: TrackerService.aniList.rawValue,
+            mediaID: 42, mediaTitle: "Manual", rule: .manualPerItem(["b1.0": .init(volumeProgress: 3)]), state: .active)
+        manual.progressSyncPaused = true
+        fixture.container.mainContext.insert(old); fixture.container.mainContext.insert(manual)
+        let rule = manual.encodedRule
+        await fixture.resolve()
+        #expect(manual.encodedRule == rule && manual.progressSyncPaused)
+        #expect(await fixture.ani.calls.isEmpty)
+        #expect(fixture.engine.attention.snapshot.groups.first?.category == .ignored)
+        #expect(TrackerAttentionCounts(groups: fixture.engine.attention.snapshot.groups).total == 0)
+    }
+
+    @Test(arguments: [[1.0, 1.5], [1.0, 2.0]])
+    func completeLiveCatalogRemovesStaleCachedExtraButExcludesRealLiveExtra(numbers: [Double]) async throws {
+        let fixture = try Fixture()
+        let series = fixture.series("stale", count: 2)
+        fixture.container.mainContext.insert(CachedSeriesRecord(series: series))
+        let link = TrackerLinkRecord(serverID: fixture.server, seriesID: "stale", service: TrackerService.aniList.rawValue,
+            mediaID: 42, mediaTitle: "Fixture", mediaChapterCount: 2, rule: .automatic(overrides: [:]), state: .active)
+        fixture.container.mainContext.insert(link)
+        let live = fixture.books(series, numbers: numbers)
+        for book in fixture.books(series, numbers: numbers + [2.5]) { fixture.container.mainContext.insert(CachedBookRecord(book: book)) }
+        fixture.engine.setSnapshotLoader { _, _ in .live(series: series, books: live) }
+        await fixture.resolve()
+        let rule = try JSONDecoder().decode(TrackerProgressRule.self, from: link.encodedRule)
+        let hasLiveExtra = numbers.contains(1.5)
+        #expect(rule == .automatic(overrides: hasLiveExtra ? ["b1.5": .init()] : [:]))
+        #expect(fixture.engine.resolutionReport?.filesUnlinked == (hasLiveExtra ? 1 : 0))
+        #expect(fixture.engine.attention.snapshot.groups.isEmpty)
+        let context = ModelContext(fixture.container)
+        #expect(Set(try context.fetch(FetchDescriptor<CachedBookRecord>()).map(\.remoteID)) == Set(live.map { $0.key.remoteID }))
+    }
+
+    @Test func incompleteLiveCatalogCannotPruneCachedExceptionsOrPublish() async throws {
+        let fixture = try Fixture()
+        let series = fixture.series("partial", count: 3)
+        fixture.container.mainContext.insert(CachedSeriesRecord(series: series))
+        let link = TrackerLinkRecord(serverID: fixture.server, seriesID: "partial", service: TrackerService.aniList.rawValue,
+            mediaID: 42, mediaTitle: "Fixture", mediaChapterCount: 2, rule: .automatic(overrides: [:]), state: .active)
+        fixture.container.mainContext.insert(link)
+        for book in fixture.books(series, numbers: [1, 2.5]) { fixture.container.mainContext.insert(CachedBookRecord(book: book)) }
+        fixture.engine.setSnapshotLoader { _, _ in .live(series: series, books: fixture.books(series, numbers: [1])) }
+        await fixture.resolve()
+        let context = ModelContext(fixture.container)
+        #expect(try context.fetchCount(FetchDescriptor<CachedBookRecord>()) == 2)
+        #expect(fixture.engine.resolutionReport?.waiting == 1)
+        #expect(fixture.engine.attention.snapshot.groups.first?.category == .waiting)
+        #expect(await fixture.ani.updates.isEmpty)
+        #expect(try JSONDecoder().decode(TrackerProgressRule.self, from: link.encodedRule) == .automatic(overrides: [:]))
+    }
+
+    @Test func manualDuplicateCreatedDuringFailedMetadataRequestIsNeverOverwritten() async throws {
+        let fixture = try Fixture()
+        let series = fixture.series("manual-race")
+        fixture.container.mainContext.insert(CachedSeriesRecord(series: series))
+        let old = TrackerLinkRecord(serverID: fixture.server, seriesID: series.key.remoteID, service: TrackerService.aniList.rawValue,
+            mediaID: 42, mediaTitle: "Old", rule: .automatic(overrides: [:]), state: .needsRuleReview)
+        old.updatedAt = .distantPast
+        fixture.container.mainContext.insert(old)
+        let gate = ResolutionGate()
+        await fixture.ani.setGate(gate)
+        await fixture.ani.setError(.transient("Offline"))
+        let task = Task { await fixture.resolve() }
+        await gate.waitUntilStarted()
+        let manual = TrackerLinkRecord(serverID: fixture.server, seriesID: series.key.remoteID, service: TrackerService.aniList.rawValue,
+            mediaID: 99, mediaTitle: "New manual choice", rule: .manualPerItem(["b1.0": .init(chapterProgress: 8)]), state: .needsRuleReview)
+        fixture.container.mainContext.insert(manual)
+        try fixture.container.mainContext.save()
+        let rule = manual.encodedRule, stamp = manual.updatedAt
+        await gate.open()
+        await task.value
+        #expect(manual.encodedRule == rule && manual.updatedAt == stamp && !manual.resolutionPolicyEnabled)
+        #expect(old.updatedAt == .distantPast)
+        #expect(TrackerLinkRecord.authoritative(fixture.links).first === manual)
+        #expect(fixture.engine.resolutionReport?.remainingAttention == 1)
+        #expect(await fixture.ani.updates.isEmpty)
+    }
+
+    @Test func resumedDeferredSearchProcessesWaitingTargetWithOriginalChoice() async throws {
+        let fixture = try Fixture()
+        let record = fixture.match("resumed-search", candidates: [])
+        record.outcome = .temporarilyFailed
+        record.userDecisionRaw = TrackerMatchUserDecision.resolveCurrentExclusions.rawValue
+        record.nextRetryAt = .distantPast
+        var job = TrackerResolutionJob(scope: .init(serverID: fixture.server.description), rememberExclusions: false)
+        job.targets = [.init(seriesID: record.seriesID, services: [.aniList])]
+        job.total = 1
+        try job.save(to: fixture.defaults)
+        await fixture.ani.setSearchResults([.init(id: 42, title: "Fixture", alternateTitle: nil, total: 2)])
+        let series = fixture.series(record.seriesID)
+        fixture.engine.setSnapshotLoader { _, _ in .live(series: series, books: fixture.books(series, numbers: [1, 1.5])) }
+        await fixture.resolve(remember: true)
+        #expect(record.outcome == .linked)
+        #expect(fixture.links.first?.automaticallyExcludeUnrecognizedFiles == false)
+        #expect(fixture.engine.attention.snapshot.groups.isEmpty)
+        #expect(TrackerResolutionJob.load(from: fixture.defaults) == nil)
+    }
+
+    @Test func legacyCheckpointWithoutFinalAttentionCountStillDecodes() throws {
+        let fixture = try Fixture()
+        let job = TrackerResolutionJob(scope: .init(serverID: fixture.server.description), rememberExclusions: false)
+        var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(job)) as? [String: Any])
+        var report = try #require(object["report"] as? [String: Any])
+        report.removeValue(forKey: "remainingAttention")
+        object["report"] = report
+        let decoded = try JSONDecoder().decode(TrackerResolutionJob.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(!decoded.rememberExclusions && decoded.report.remainingAttention == nil)
+    }
+
     private func candidate(_ id: Int, score: Double, contradictions: [String] = []) -> TrackerMatchCandidate {
         .init(media: .init(id: id, title: "Fixture", alternateTitle: nil, total: 2), score: score,
               matchedLocalTitle: "Fixture", matchedRemoteTitle: "Fixture", signals: [], contradictions: contradictions)
@@ -481,6 +720,8 @@ private actor ResolutionClient: TrackerClient {
     var remote: TrackerRemoteEntryResult = .missing
     var error: TrackerClientError?
     var updateError: TrackerClientError?
+    var searchResults: [TrackerMedia] = []
+    var searchError: TrackerClientError?
     var gate: ResolutionGate?
     func setGate(_ gate: ResolutionGate) { self.gate = gate }
     init(service: TrackerService) { self.service = service }
@@ -488,7 +729,13 @@ private actor ResolutionClient: TrackerClient {
     func setError(_ value: TrackerClientError?) { error = value }
     func setUpdateError(_ value: TrackerClientError) { updateError = value }
     func identity() async throws -> TrackerIdentity { calls.append("identity"); return .init(id: 1, name: "Fixture") }
-    func search(title: String) async throws -> [TrackerMedia] { [] }
+    func setSearchResults(_ value: [TrackerMedia]) { searchResults = value }
+    func setSearchError(_ value: TrackerClientError?) { searchError = value }
+    func search(title: String) async throws -> [TrackerMedia] {
+        calls.append("search")
+        if let searchError { throw searchError }
+        return searchResults
+    }
     func media(mediaID: Int) async throws -> TrackerMedia? {
         calls.append("media")
         if let gate { await gate.enter() }

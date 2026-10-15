@@ -381,7 +381,7 @@ struct TrackerLinkView: View {
         let descriptor = FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate {
             $0.serverID == serverID && $0.seriesID == seriesID && $0.service == serviceRaw
         })
-        if let record = try? appState.modelContainer.mainContext.fetch(descriptor).first,
+        if let record = TrackerLinkRecord.authoritative((try? appState.modelContainer.mainContext.fetch(descriptor)) ?? []).first,
            let stored = try? JSONDecoder().decode(TrackerProgressRule.self, from: record.encodedRule) {
             automaticallyExcludeUnrecognizedFiles = record.automaticallyExcludeUnrecognizedFiles
             apply(stored.resolvingLegacyIntent(using: cachedBooks.map {
