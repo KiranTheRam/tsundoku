@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-enum TrackerAttentionCategory: Int, CaseIterable {
+enum TrackerAttentionCategory: Int, CaseIterable, Sendable {
     case needsAttention, waiting, ignored
 
     var title: String {
@@ -13,8 +13,8 @@ enum TrackerAttentionCategory: Int, CaseIterable {
     }
 }
 
-struct TrackerAttentionTask: Identifiable {
-    enum Action {
+struct TrackerAttentionTask: Identifiable, Sendable {
+    enum Action: Sendable {
         case match(String)
         case mapping(String)
         case progress(String)
@@ -28,14 +28,14 @@ struct TrackerAttentionTask: Identifiable {
     let action: Action
 }
 
-struct TrackerAttentionService: Identifiable {
+struct TrackerAttentionService: Identifiable, Sendable {
     var id: TrackerService { service }
     let service: TrackerService
     let status: String
     let tasks: [TrackerAttentionTask]
 }
 
-struct TrackerAttentionSeries: Identifiable {
+struct TrackerAttentionSeries: Identifiable, Sendable {
     let id: String
     let serverID: String
     let seriesID: String
@@ -71,7 +71,6 @@ struct TrackerAttentionCounts {
 
 /// A read-only projection. Link state takes precedence over older scanner
 /// results, and server/series identity (never title) determines grouping.
-@MainActor
 enum TrackerAttentionBuilder {
     static func groups(
         serverID: String?,

@@ -1,3 +1,4 @@
+import CoreData
 import SwiftData
 import SwiftUI
 import UIKit
@@ -5,11 +6,6 @@ import UIKit
 struct TrackerAttentionView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Query private var matches: [TrackerMatchRecord]
-    @Query private var links: [TrackerLinkRecord]
-    @Query private var mutations: [TrackerMutationRecord]
-    @Query private var cachedSeries: [CachedSeriesRecord]
-    @Query private var cachedBooks: [CachedBookRecord]
     @State private var serviceFilter: TrackerService?
     let seriesID: String?
     let reviewsManually: Bool
@@ -26,22 +22,25 @@ struct TrackerAttentionView: View {
     }
 
     private var groups: [TrackerAttentionSeries] {
-        // Observe mutation records even though the engine supplies their
-        // redacted, user-facing summaries.
-        _ = mutations.count
-        return TrackerAttentionBuilder.groups(serverID: appState.activeProfile?.id.description,
-            serviceFilter: serviceFilter, matches: matches, links: links,
-            updates: appState.trackers.pendingUpdateSummaries(),
-            series: cachedSeries.filter { $0.serverID == appState.activeProfile?.id.description }
-                .compactMap { try? JSONDecoder().decode(Series.self, from: $0.payload) },
-            books: cachedBooks.filter { $0.serverID == appState.activeProfile?.id.description }
-                .compactMap { try? JSONDecoder().decode(Book.self, from: $0.payload) })
+        appState.trackers.attention.snapshot.groups.filter { group in
+            group.services.contains { (serviceFilter == nil || $0.service == serviceFilter) && !$0.tasks.isEmpty }
+        }
     }
 
     private var unassignedUpdates: [TrackerPendingUpdateSummary] {
-        appState.trackers.pendingUpdateSummaries().filter {
-            $0.serverID == nil && (serviceFilter == nil || $0.service == serviceFilter)
-        }
+        appState.trackers.attention.snapshot.unassigned.filter { serviceFilter == nil || $0.service == serviceFilter }
+    }
+
+    private func refreshAttention() async {
+        await appState.trackers.attention.refresh(serverID: appState.activeProfile?.id.description,
+            updates: appState.trackers.pendingUpdateSummaries())
+    }
+
+    private var matches: [TrackerMatchRecord] {
+        (try? appState.modelContainer.mainContext.fetch(FetchDescriptor<TrackerMatchRecord>())) ?? []
+    }
+    private var links: [TrackerLinkRecord] {
+        (try? appState.modelContainer.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? []
     }
 
     var body: some View {
@@ -52,12 +51,16 @@ struct TrackerAttentionView: View {
                 if let group = groups.first(where: { $0.seriesID == seriesID }) {
                     if reviewsManually { seriesDetail(group) }
                     else { seriesOverview(group) }
+                } else if !appState.trackers.attention.hasLoaded {
+                    ProgressView("Loading tracker tasks…")
                 } else {
                     ContentUnavailableView("Nothing left to resolve", systemImage: "checkmark.circle",
                         description: Text("This series has no remaining tracker tasks in this list."))
                 }
             } else {
-                if groups.isEmpty && unassignedUpdates.isEmpty {
+                if !appState.trackers.attention.hasLoaded && groups.isEmpty {
+                    ProgressView("Loading tracker tasks…")
+                } else if groups.isEmpty && unassignedUpdates.isEmpty {
                     ContentUnavailableView("No tracker tasks", systemImage: "checkmark.circle",
                         description: Text("Match decisions, file exceptions, and pending updates will appear here, grouped by series."))
                 }
@@ -113,7 +116,7 @@ struct TrackerAttentionView: View {
                         Button("Scan again", systemImage: "arrow.clockwise") {
                             Task { await appState.scanTrackerLibrary(service: serviceFilter, force: true) }
                         }
-                        .disabled(appState.trackers.connected.isEmpty || appState.trackers.resolutionActivity != nil)
+                        .disabled(appState.trackers.connected.isEmpty || appState.trackers.isResolvingAttention)
                     } else if let seriesID, groups.first(where: { $0.seriesID == seriesID })?.series != nil {
                         Button("Open Series", systemImage: "books.vertical") { route = .series(seriesID) }
                     }
@@ -127,6 +130,12 @@ struct TrackerAttentionView: View {
                 .accessibilityIdentifier(seriesID == nil ? "tracker.filter" : "tracker.seriesMore")
             }
         }
+        .task(id: appState.activeProfile?.id) { await refreshAttention() }
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)
+            .merge(with: NotificationCenter.default.publisher(for: .NSPersistentStoreRemoteChange))
+            .debounce(for: .milliseconds(250), scheduler: RunLoop.main)) { _ in
+                Task { await refreshAttention() }
+            }
         .onChange(of: serviceFilter) { expandedCategories = [] }
         .navigationDestination(item: $route) { route in
             switch route {
@@ -171,16 +180,8 @@ struct TrackerAttentionView: View {
     private func resolutionSection(_ groups: [TrackerAttentionSeries]) -> some View {
         if let serverID = appState.activeProfile?.id.description {
             let scope = TrackerResolutionScope(serverID: serverID, service: serviceFilter, seriesID: seriesID)
-            if let activity = appState.trackers.resolutionActivity {
-                Section {
-                    HStack {
-                        ProgressView()
-                        Text("Resolving \(activity.processed) of \(activity.total)…")
-                    }
-                    Text(activity.title).font(.caption).foregroundStyle(.secondary)
-                    ProgressView(value: Double(activity.processed), total: Double(max(1, activity.total)))
-                }
-                .accessibilityIdentifier("tracker.resolutionActivity")
+            if appState.trackers.isResolvingAttention {
+                TrackerResolutionActivitySection()
             } else {
                 if let report = appState.trackers.resolutionReport, report.scope == scope {
                     Section {
@@ -244,7 +245,7 @@ struct TrackerAttentionView: View {
             } label: {
                 Label("Review manually", systemImage: "slider.horizontal.3")
             }
-            .disabled(appState.trackers.resolutionActivity != nil)
+            .disabled(appState.trackers.isResolvingAttention)
             .accessibilityIdentifier("tracker.manualReview")
         }
     }

@@ -279,6 +279,41 @@ struct TrackerResolutionTests {
         #expect(await fixture.ani.updates.isEmpty)
     }
 
+    @Test func resolutionResponsivenessBenchmark() async throws {
+        let fixture = try Fixture()
+        for index in 0..<1500 {
+            let series = fixture.series("unrelated-\(index)", count: 8)
+            fixture.container.mainContext.insert(CachedSeriesRecord(series: series))
+            for number in 1...8 {
+                let book = Book(key: .init(serverID: fixture.server, remoteID: "catalog-\(index)-\(number)"), seriesKey: series.key,
+                    title: "Chapter \(number)", number: String(number), numberSort: Double(number), sizeBytes: 1,
+                    fileHash: "fixture", mediaType: "application/zip", pageCount: 10, readPage: nil, completed: false,
+                    readProgressModifiedAt: nil, lastModified: nil, trackerProgressUnit: .chapter)
+                fixture.container.mainContext.insert(CachedBookRecord(book: book))
+            }
+        }
+        try fixture.container.mainContext.save()
+        let record = fixture.match("only-actionable", candidates: [])
+        var times: [Double] = []
+        let heartbeat = Task { @MainActor in
+            while !Task.isCancelled {
+                times.append(Date.timeIntervalSinceReferenceDate)
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        let start = Date.timeIntervalSinceReferenceDate
+        await fixture.resolve()
+        let elapsed = Date.timeIntervalSinceReferenceDate - start
+        try await Task.sleep(for: .milliseconds(50))
+        heartbeat.cancel()
+        await heartbeat.value
+        let gaps = zip(times.dropFirst(), times).map { $0 - $1 }
+        let result: [String: Double] = ["elapsedSeconds": elapsed, "maxMainActorGapSeconds": gaps.max() ?? 0]
+        print("RESOLUTION_BENCHMARK", result)
+        #expect(record.outcome == .ignored)
+    }
+
     private func candidate(_ id: Int, score: Double, contradictions: [String] = []) -> TrackerMatchCandidate {
         .init(media: .init(id: id, title: "Fixture", alternateTitle: nil, total: 2), score: score,
               matchedLocalTitle: "Fixture", matchedRemoteTitle: "Fixture", signals: [], contradictions: contradictions)

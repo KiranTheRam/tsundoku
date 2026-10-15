@@ -38,7 +38,7 @@ final class TrackerSyncEngine {
         let modifiedAt: Date
     }
 
-    private struct LinkValue: Codable, Equatable {
+    private struct LinkValue: Codable, Equatable, Sendable {
         let id: String
         let serverID: String
         let seriesID: String
@@ -61,12 +61,14 @@ final class TrackerSyncEngine {
         let updatedAt: Date
     }
 
-    private struct LinkSnapshot: Codable, Equatable {
+    private struct LinkSnapshot: Codable, Equatable, Sendable {
         var version = 4
         let links: [LinkValue]
         let modifiedAt: Date
     }
 
+    @ObservationIgnored private let linkMirror = TrackerLinkMirror()
+    @ObservationIgnored private var linkMirrorRevision = 0
     private let container: ModelContainer
     private let credentials: any TrackerCredentialStoring
     private let defaults: UserDefaults
@@ -98,6 +100,8 @@ final class TrackerSyncEngine {
     private(set) var libraryScanActivities: [TrackerService: TrackerLibraryScanActivity] = [:]
     @ObservationIgnored private var resolutionHeldLinkIDs: Set<String> = []
     @ObservationIgnored private var resolutionRunID: UUID?
+    let attention: TrackerAttentionStore
+    private(set) var isResolvingAttention = false
     private(set) var resolutionActivity: TrackerResolutionActivity?
     private(set) var resolutionReport: TrackerResolutionReport?
     private(set) var syncNotice: TrackerSyncNotice?
@@ -136,6 +140,7 @@ final class TrackerSyncEngine {
         self.oauthFactory = oauthFactory
         self.malTokenRefresher = malTokenRefresher
         self.clientFactory = clientFactory
+        attention = TrackerAttentionStore(container: modelContainer)
         libraryScanner = TrackerLibraryScanner(modelContainer: modelContainer, now: now)
         refreshConfiguration()
         migrateLegacyTrackerState()
@@ -503,6 +508,7 @@ final class TrackerSyncEngine {
         if resolutionActivity?.scope.serverID != serverID {
             resolutionRunID = nil
             resolutionActivity = nil
+            isResolvingAttention = false
             resolutionReport = nil
         }
         await configureLibraryScannerIfNeeded()
@@ -709,8 +715,9 @@ final class TrackerSyncEngine {
     func linkDetails(for series: Series) -> [TrackerLinkDetail] {
         let serverID = series.key.serverID.description
         let seriesID = series.key.remoteID
-        let records = ((try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? [])
-            .filter { $0.serverID == serverID && $0.seriesID == seriesID }
+        let records = ((try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate {
+            $0.serverID == serverID && $0.seriesID == seriesID
+        }))) ?? [])
         return records.compactMap { record in
             guard let service = TrackerService(rawValue: record.service),
                   let rule = try? JSONDecoder().decode(TrackerProgressRule.self, from: record.encodedRule) else {
@@ -730,8 +737,9 @@ final class TrackerSyncEngine {
     func seriesLinkStatus(for series: Series) -> TrackerSeriesLinkStatus {
         let serverID = series.key.serverID.description
         let seriesID = series.key.remoteID
-        let links = ((try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? [])
-            .filter { $0.serverID == serverID && $0.seriesID == seriesID }
+        let links = ((try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate {
+            $0.serverID == serverID && $0.seriesID == seriesID
+        }))) ?? [])
         guard !links.isEmpty else { return .notLinked }
 
         let services = links.compactMap { TrackerService(rawValue: $0.service) }
@@ -800,8 +808,13 @@ final class TrackerSyncEngine {
     func pendingUpdateSummaries() -> [TrackerPendingUpdateSummary] {
         let context = container.mainContext
         let mutations = (try? context.fetch(FetchDescriptor<TrackerMutationRecord>())) ?? []
-        let links = (try? context.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? []
-        let cached = (try? context.fetch(FetchDescriptor<CachedSeriesRecord>())) ?? []
+        guard !mutations.isEmpty else { return [] }
+        let linkIDs = mutations.map { normalizedLinkID(for: $0) }
+        let links = (try? context.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate { linkIDs.contains($0.id) }))) ?? []
+        let seriesKeys = links.map { "\($0.serverID):series:\($0.seriesID)" }
+        let cached = (try? context.fetch(FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate {
+            seriesKeys.contains($0.id)
+        }))) ?? []
         let profiles = (try? context.fetch(FetchDescriptor<ServerProfileRecord>())) ?? []
         let linksByID = Dictionary(links.map { ($0.id, $0) }, uniquingKeysWith: { first, second in
             first.updatedAt >= second.updatedAt ? first : second
@@ -2070,9 +2083,8 @@ final class TrackerSyncEngine {
     private func saveKeychainLinks(_ values: [LinkValue]? = nil, modifiedAt: Date = .now) async throws {
         let links = values ?? linkValues()
         let snapshot = LinkSnapshot(links: links, modifiedAt: modifiedAt)
-        let data = try JSONEncoder().encode(snapshot)
-        guard let value = String(data: data, encoding: .utf8) else { return }
-        try await credentials.saveTrackerValue(value, kind: .trackerLinks, account: "default")
+        linkMirrorRevision += 1
+        try await linkMirror.save(snapshot, revision: linkMirrorRevision, credentials: credentials)
     }
 
     private func accessToken(for service: TrackerService) async throws -> String? {
@@ -2284,33 +2296,32 @@ extension TrackerSyncEngine {
         let runID = UUID()
         resolutionRunID = runID
         let context = container.mainContext
-        let matches = (try? context.fetch(FetchDescriptor<TrackerMatchRecord>())) ?? []
-        let links = (try? context.fetch(FetchDescriptor<TrackerLinkRecord>())) ?? []
-        let series = ((try? context.fetch(FetchDescriptor<CachedSeriesRecord>())) ?? [])
-            .compactMap { try? JSONDecoder().decode(Series.self, from: $0.payload) }
-        let books = ((try? context.fetch(FetchDescriptor<CachedBookRecord>())) ?? [])
-            .compactMap { try? JSONDecoder().decode(Book.self, from: $0.payload) }
-        let updates = pendingUpdateSummaries()
-        let groups = TrackerAttentionBuilder.groups(serverID: scope.serverID, serviceFilter: scope.service,
-            matches: matches, links: links, updates: updates, series: series, books: books)
-            .filter { ($0.seriesID == scope.seriesID || scope.seriesID == nil)
-                && $0.services.contains { (scope.service == nil || $0.service == scope.service)
-                    && $0.tasks.contains { $0.category == .needsAttention } } }
-        let orphans = scope.seriesID == nil ? updates.filter {
-            $0.serverID == nil && (scope.service == nil || $0.service == scope.service) && !$0.canRetry
-        } : []
-        resolutionActivity = .init(scope: scope, total: groups.count + orphans.count, title: "Preparing…")
+        isResolvingAttention = true
+        resolutionActivity = .init(scope: scope, total: 0, title: "Preparing…")
         resolutionReport = nil
         var report = TrackerResolutionReport(scope: scope)
         defer {
             if resolutionRunID == runID {
                 resolutionReport = report
                 resolutionActivity = nil
+                isResolvingAttention = false
                 resolutionRunID = nil
             }
         }
         var hasProcessed = false
         do {
+            try context.save()
+            let updates = pendingUpdateSummaries()
+            let prepared = try await TrackerAttentionLoader.load(container: container, serverID: scope.serverID,
+                seriesID: scope.seriesID, updates: updates)
+            try checkResolutionRun(runID)
+            let groups = prepared.groups.filter { ($0.seriesID == scope.seriesID || scope.seriesID == nil)
+                && $0.services.contains { (scope.service == nil || $0.service == scope.service)
+                    && $0.tasks.contains { $0.category == .needsAttention } } }
+            let orphans = scope.seriesID == nil ? updates.filter {
+                $0.serverID == nil && (scope.service == nil || $0.service == scope.service) && !$0.canRetry
+            } : []
+            resolutionActivity = .init(scope: scope, total: groups.count + orphans.count, title: "Preparing…")
             for group in groups {
                 try checkResolutionRun(runID)
                 resolutionActivity?.title = group.title
@@ -2326,16 +2337,21 @@ extension TrackerSyncEngine {
                 }
                 report.handled += 1
                 resolutionActivity?.processed += 1
+                await Task.yield()
             }
             for orphan in orphans {
                 try checkResolutionRun(runID)
                 if orphan.needsReconnect { report.reconnect.insert(orphan.service) }
                 else { try discardPendingMutationQuietly(id: orphan.id); report.leftUnlinked += 1 }
                 resolutionActivity?.processed += 1
+                await Task.yield()
             }
         } catch is CancellationError {
             report.waiting += max(0, (resolutionActivity?.total ?? 0) - (resolutionActivity?.processed ?? 0))
         } catch { report.failed += 1 }
+        if resolutionRunID == runID, attention.hasLoaded {
+            await attention.refresh(serverID: scope.serverID, updates: pendingUpdateSummaries())
+        }
     }
 
     private func checkResolutionRun(_ runID: UUID) throws {
@@ -2349,8 +2365,9 @@ extension TrackerSyncEngine {
         let context = container.mainContext
         var existing = linkRecord(id: linkID)
         if existing?.progressSyncPaused == true { return }
-        let pending = try context.fetch(FetchDescriptor<TrackerMutationRecord>())
-            .filter { normalizedLinkID(for: $0) == linkID }
+        let pending = try context.fetch(FetchDescriptor<TrackerMutationRecord>(predicate: #Predicate {
+            $0.linkID == linkID || $0.linkID == ""
+        })).filter { normalizedLinkID(for: $0) == linkID }
         if let existing, existing.stateRaw == TrackerLinkState.reviewRequired.rawValue {
             try await pauseResolvedLink(existing, reason: "Progress sync paused to preserve the tracker’s existing progress and status.")
             report.paused += 1

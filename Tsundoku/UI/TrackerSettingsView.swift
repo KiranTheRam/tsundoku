@@ -1,25 +1,20 @@
+import CoreData
 import SwiftData
 import SwiftUI
 
 struct TrackerSettingsView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Query private var mutations: [TrackerMutationRecord]
-    @Query private var links: [TrackerLinkRecord]
-    @Query private var cachedSeries: [CachedSeriesRecord]
-    @Query private var cachedBooks: [CachedBookRecord]
-    @Query(sort: \TrackerMatchRecord.attemptedAt, order: .reverse) private var matchRecords: [TrackerMatchRecord]
     @State private var serviceDestination: TrackerSettingsDestination?
 
     private var attentionCounts: TrackerAttentionCounts {
-        _ = mutations.count
-        let serverID = appState.activeProfile?.id.description
-        let updates = appState.trackers.pendingUpdateSummaries()
-        let groups = TrackerAttentionBuilder.groups(serverID: serverID, matches: matchRecords, links: links,
-            updates: updates,
-            series: cachedSeries.filter { $0.serverID == serverID }.compactMap { try? JSONDecoder().decode(Series.self, from: $0.payload) },
-            books: cachedBooks.filter { $0.serverID == serverID }.compactMap { try? JSONDecoder().decode(Book.self, from: $0.payload) })
-        return .init(groups: groups, unassigned: updates.filter { $0.serverID == nil })
+        .init(groups: appState.trackers.attention.snapshot.groups,
+              unassigned: appState.trackers.attention.snapshot.unassigned)
+    }
+
+    private func refreshAttention() async {
+        await appState.trackers.attention.refresh(serverID: appState.activeProfile?.id.description,
+            updates: appState.trackers.pendingUpdateSummaries())
     }
 
     var body: some View {
@@ -54,7 +49,9 @@ struct TrackerSettingsView: View {
                     HStack {
                         Label("Needs attention", systemImage: "exclamationmark.bubble")
                         Spacer()
-                        Text("\(attention.total)").monospacedDigit().foregroundStyle(.secondary)
+                        if appState.trackers.attention.hasLoaded {
+                            Text("\(attention.total)").monospacedDigit().foregroundStyle(.secondary)
+                        } else { ProgressView().controlSize(.small) }
                     }
                 }
                 .accessibilityIdentifier("tracker.needsAttention")
@@ -73,12 +70,18 @@ struct TrackerSettingsView: View {
                     Button("Scan library again", systemImage: "arrow.clockwise") {
                         Task { await appState.scanTrackerLibrary(force: true) }
                     }
-                    .disabled(!canScanLibrary || isScanning || appState.trackers.resolutionActivity != nil)
+                    .disabled(!canScanLibrary || isScanning || appState.trackers.isResolvingAttention)
                 }
                 .accessibilityIdentifier("tracker.settingsMore")
             }
         }
         .task { await appState.trackers.refreshConnections(force: false) }
+        .task(id: appState.activeProfile?.id) { await refreshAttention() }
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)
+            .merge(with: NotificationCenter.default.publisher(for: .NSPersistentStoreRemoteChange))
+            .debounce(for: .milliseconds(250), scheduler: RunLoop.main)) { _ in
+                Task { await refreshAttention() }
+            }
         .navigationDestination(item: $serviceDestination) { destination in
             switch destination {
             case .account(let service): TrackerServiceSettingsView(service: service)
@@ -209,7 +212,7 @@ struct TrackerSettingsView: View {
         }) {
             return "Idle"
         }
-        return matchRecords.isEmpty ? "Not scanned" : "Idle"
+        return !appState.trackers.attention.snapshot.hasMatches ? "Not scanned" : "Idle"
     }
 
     private var canScanLibrary: Bool {

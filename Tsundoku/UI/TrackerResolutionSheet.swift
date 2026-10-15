@@ -35,7 +35,7 @@ struct TrackerResolutionSheet: View {
                         Task { await engine.resolveAttention(scope: scope, rememberExclusions: remember) }
                         dismiss()
                     }
-                    .disabled(appState.trackers.resolutionActivity != nil)
+                    .disabled(appState.trackers.isResolvingAttention)
                     .accessibilityIdentifier("tracker.confirmResolution")
                 }
             }
