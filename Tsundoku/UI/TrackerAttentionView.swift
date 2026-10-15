@@ -8,23 +8,35 @@ struct TrackerAttentionView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var serviceFilter: TrackerService?
     let seriesID: String?
-    let reviewsManually: Bool
+    let showsAccounts: Bool
     @State private var expandedCategories: Set<TrackerAttentionCategory> = []
     @State private var route: TrackerAttentionRoute?
     @State private var mapping: TrackerAttentionMapping?
     @State private var resolutionScope: TrackerResolutionScope?
     @State private var pendingDiscard: TrackerPendingUpdateSummary?
 
-    init(serviceFilter: TrackerService? = nil, seriesID: String? = nil, reviewsManually: Bool = false) {
+    init(serviceFilter: TrackerService? = nil, seriesID: String? = nil, showsAccounts: Bool = false) {
         _serviceFilter = State(initialValue: serviceFilter)
         self.seriesID = seriesID
-        self.reviewsManually = reviewsManually
+        self.showsAccounts = showsAccounts
     }
 
     private var groups: [TrackerAttentionSeries] {
         appState.trackers.attention.snapshot.groups.filter { group in
             group.services.contains { (serviceFilter == nil || $0.service == serviceFilter) && !$0.tasks.isEmpty }
         }
+    }
+
+    private var canScanLibrary: Bool {
+        guard let profile = appState.activeProfile, profile.kind == .kavita,
+              !appState.trackers.connected.isEmpty,
+              !appState.trackers.isResolvingAttention else { return false }
+        let isScanning = appState.trackers.libraryScanActivities.values.contains {
+            if case .scanning = $0 { return true }
+            return false
+        }
+        return !isScanning && appState.cachedLibraries(for: profile.id)
+            .contains { !$0.unavailable && $0.contentType == .manga }
     }
 
     private var unassignedUpdates: [TrackerPendingUpdateSummary] {
@@ -46,11 +58,12 @@ struct TrackerAttentionView: View {
     var body: some View {
         let groups = groups
         List {
+            if showsAccounts { TrackerAccountSections { route = .account($0) } }
             if seriesID == nil { resolutionSection(groups) }
             if let seriesID {
                 if let group = groups.first(where: { $0.seriesID == seriesID }) {
-                    if reviewsManually { seriesDetail(group) }
-                    else { seriesOverview(group) }
+                    seriesDetail(group)
+                    resolutionSection([group])
                 } else if !appState.trackers.attention.hasLoaded {
                     ProgressView("Loading tracker tasks…")
                 } else {
@@ -100,7 +113,7 @@ struct TrackerAttentionView: View {
             }
         }
         .themedScrollContent()
-        .navigationTitle(seriesID == nil ? "Needs attention" : reviewsManually ? "Review tracking" : "Series tracking")
+        .navigationTitle(seriesID == nil ? (showsAccounts ? "Trackers" : "Needs attention") : "Series tracking")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -116,7 +129,7 @@ struct TrackerAttentionView: View {
                         Button("Scan again", systemImage: "arrow.clockwise") {
                             Task { await appState.scanTrackerLibrary(service: serviceFilter, force: true) }
                         }
-                        .disabled(appState.trackers.connected.isEmpty || appState.trackers.isResolvingAttention)
+                        .disabled(!canScanLibrary)
                     } else if let seriesID, groups.first(where: { $0.seriesID == seriesID })?.series != nil {
                         Button("Open Series", systemImage: "books.vertical") { route = .series(seriesID) }
                     }
@@ -130,6 +143,7 @@ struct TrackerAttentionView: View {
                 .accessibilityIdentifier(seriesID == nil ? "tracker.filter" : "tracker.seriesMore")
             }
         }
+        .task { if showsAccounts { await appState.trackers.refreshConnections(force: false) } }
         .task(id: appState.activeProfile?.id) { await refreshAttention() }
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)
             .merge(with: NotificationCenter.default.publisher(for: .NSPersistentStoreRemoteChange))
@@ -235,24 +249,6 @@ struct TrackerAttentionView: View {
     }
 
     @ViewBuilder
-    private func seriesOverview(_ group: TrackerAttentionSeries) -> some View {
-        Section {
-            Text(group.title).font(.headline)
-            TrackerAttentionServiceIndicators(services: group.services)
-        }
-        resolutionSection([group])
-        Section {
-            NavigationLink {
-                TrackerAttentionView(serviceFilter: serviceFilter, seriesID: group.seriesID, reviewsManually: true)
-            } label: {
-                Label("Review manually", systemImage: "slider.horizontal.3")
-            }
-            .disabled(appState.trackers.isResolvingAttention)
-            .accessibilityIdentifier("tracker.manualReview")
-        }
-    }
-
-    @ViewBuilder
     private func seriesDetail(_ group: TrackerAttentionSeries) -> some View {
         Section {
             Text(group.title).font(.headline)
@@ -270,6 +266,7 @@ struct TrackerAttentionView: View {
                 }
                 ForEach(service.tasks) { task in
                     taskRow(task, group: group, service: service.service)
+                        .disabled(appState.trackers.isResolvingAttention)
                 }
             }
         }

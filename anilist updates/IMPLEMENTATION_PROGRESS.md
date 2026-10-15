@@ -1,9 +1,22 @@
 # Tracker implementation progress
 
 Updated: 2026-10-15
-Branch: `codex/tracker-account-progress-fixes`
-Implementation baseline: Forgejo main `37eb93f`
-Current version/build: 1.1 (112)
+Branch: `codex/streamline-tracker-navigation`
+Implementation baseline: Forgejo main `958241e`
+Current version/build: 1.1 (113)
+
+## Streamlined tracker navigation — build 113
+
+Accounts and the attention queue share one page; series actions appear directly,
+and the mapping editor includes a searchable automatic file list. The deepest
+route is reduced from 10 to 7 transitions; the direct manual-search task from 9
+to 6. Existing tracker behavior and conflict gates remain. Final production tests
+passed 419 with zero failures and two gated skips after the known WebKit timing
+retry. Release analysis, populated iPhone/iPad/XXXL UI checks, signed final Debug
+launches and distribution verification passed. App Store Connect accepted build
+113 at 19:24:31 EDT on 2026-10-15 and began processing; tester availability is
+unverified. See
+`Integration/TRACKER_NAVIGATION_BUILD_113.md` for paths and screenshots.
 
 ## Account-scoped progress and unchanged saves — build 112
 

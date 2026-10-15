@@ -77,6 +77,11 @@ struct TrackerLinkView: View {
                 if let selected {
                     progressMappingSection(for: selected)
                     advancedMappingSection(for: selected)
+                    if mappingKind == .automatic {
+                        TrackerAutomaticMappingSections(books: cachedBooks, media: selected, service: service, overrides: $customMappings)
+                            .id("\(service.rawValue):\(selected.id)")
+                            .disabled(isLoadingMedia)
+                    }
                 }
                 if let savedMessage {
                     Section {
@@ -271,9 +276,6 @@ struct TrackerLinkView: View {
                 Label(notice, systemImage: previewEvaluation.canPublish ? "info.circle" : "exclamationmark.triangle")
                     .font(.footnote).foregroundStyle(previewEvaluation.canPublish ? Color.secondary : Color.orange)
             }
-            if mappingKind == .automatic && unresolvedFileCount(for: media) > 0 {
-                fileExceptionsLink(for: media)
-            }
         }
     }
 
@@ -287,7 +289,6 @@ struct TrackerLinkView: View {
                 .pickerStyle(.menu)
                 .accessibilityIdentifier("tracker.mappingKind")
                 if mappingKind == .automatic {
-                    if unresolvedFileCount(for: media) == 0 { fileExceptionsLink(for: media) }
                     Toggle("Skip future unrecognized files", isOn: $automaticallyExcludeUnrecognizedFiles)
                         .accessibilityIdentifier("tracker.skipFutureFiles")
                     Text("Completed files update their detected chapter or volume. Saved exceptions are preserved.")
@@ -311,22 +312,6 @@ struct TrackerLinkView: View {
                 Text("Advanced").accessibilityIdentifier("tracker.mappingAdvanced")
             }
         }
-    }
-
-    private func fileExceptionsLink(for media: TrackerMedia) -> some View {
-        NavigationLink("Review files and exceptions") {
-            TrackerAutomaticMappingView(books: cachedBooks, media: media, service: service, overrides: $customMappings)
-        }
-        .disabled(isLoadingMedia)
-        .accessibilityIdentifier("tracker.fileExceptions")
-    }
-
-    private func unresolvedFileCount(for media: TrackerMedia) -> Int {
-        cachedBooks.filter {
-            if case .unrecognized = TrackerAutomaticMapping.resolve(TrackerBookProgress(book: $0), overrides: customMappings,
-                chapterTotal: media.chapterCount, volumeTotal: media.volumeCount) { return true }
-            return false
-        }.count
     }
 
     private var cachedBooks: [Book] {
@@ -578,23 +563,38 @@ private enum TrackerLinkFormula: String, CaseIterable, Identifiable {
     }
 }
 
-struct TrackerAutomaticMappingView: View {
+struct TrackerAutomaticMappingSections: View {
     let books: [Book]
     let media: TrackerMedia
     let service: TrackerService
     @Binding var overrides: [String: TrackerManualItemProgress]
+    @State private var fileQuery = ""
+
+    private var visibleBooks: [Book] {
+        let query = fileQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return TrackerAutomaticMapping.prioritizingUnrecognized(
+            books, progress: { TrackerBookProgress(book: $0) }, overrides: overrides,
+            chapterTotal: media.chapterCount, volumeTotal: media.volumeCount
+        ).filter {
+            query.isEmpty || $0.displayTitle.localizedStandardContains(query)
+                || ($0.trackerFileName?.localizedStandardContains(query) ?? false)
+        }
+    }
 
     var body: some View {
-        Form {
-            Section {
-                Text("Files with no automatic match appear first. Standard files are already mapped. Open a file to change its value or leave it unlinked.")
-                    .font(.footnote)
+        let visibleBooks = visibleBooks
+        Section("Files and exceptions") {
+            TextField("Find a file", text: $fileQuery)
+                .autocorrectionDisabled()
+                .accessibilityIdentifier("tracker.findMappingFile")
+            Text("Files with no automatic match appear first. Open a file to change its value or leave it unlinked.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            if visibleBooks.isEmpty {
+                Text(books.isEmpty ? "Refresh this series to load its files." : "No files match your search.")
                     .foregroundStyle(.secondary)
             }
-            ForEach(TrackerAutomaticMapping.prioritizingUnrecognized(
-                books, progress: { TrackerBookProgress(book: $0) }, overrides: overrides,
-                chapterTotal: media.chapterCount, volumeTotal: media.volumeCount
-            )) { book in
+            ForEach(visibleBooks) { book in
                 let resolution = TrackerAutomaticMapping.resolve(
                     TrackerBookProgress(book: book), overrides: overrides,
                     chapterTotal: media.chapterCount, volumeTotal: media.volumeCount
@@ -616,9 +616,6 @@ struct TrackerAutomaticMappingView: View {
                 .accessibilityIdentifier("tracker.mappingFile.\(book.key.remoteID)")
             }
         }
-        .themedScrollContent()
-        .navigationTitle("Files and Exceptions")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

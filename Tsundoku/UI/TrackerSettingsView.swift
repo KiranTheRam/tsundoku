@@ -3,89 +3,41 @@ import SwiftData
 import SwiftUI
 
 struct TrackerSettingsView: View {
+    var body: some View {
+        TrackerAttentionView(showsAccounts: true)
+    }
+}
+
+/// Account rows share the tracker queue's list; account configuration still has
+/// its own destination so OAuth and destructive controls remain deliberate.
+struct TrackerAccountSections: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var serviceDestination: TrackerSettingsDestination?
-
-    private var attentionCounts: TrackerAttentionCounts {
-        .init(groups: appState.trackers.attention.snapshot.groups,
-              unassigned: appState.trackers.attention.snapshot.unassigned)
-    }
-
-    private func refreshAttention() async {
-        await appState.trackers.attention.refresh(serverID: appState.activeProfile?.id.description,
-            updates: appState.trackers.pendingUpdateSummaries())
-    }
+    let openAccount: (TrackerService) -> Void
 
     var body: some View {
-        let attention = attentionCounts
-        List {
+        Section("Accounts") {
             ForEach(TrackerService.allCases) { service in
-                Section {
-                    Button { serviceDestination = .account(service) } label: {
-                        HStack(alignment: .top, spacing: 12) {
-                            serviceCard(service)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                                .padding(.top, 16)
-                        }
-                        .contentShape(Rectangle())
+                Button { openAccount(service) } label: {
+                    HStack(alignment: .top, spacing: 12) {
+                        serviceCard(service)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                            .padding(.top, 16)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityHint("Manage \(service.title) account")
-                    .accessibilityIdentifier("tracker.account.\(service.rawValue)")
-                } header: {
-                    if service == TrackerService.allCases.first { Text("Accounts") }
+                    .contentShape(Rectangle())
                 }
-            }
-
-            Section {
-                LabeledContent("Status", value: libraryScanStatus)
-                NavigationLink {
-                    TrackerAttentionView()
-                } label: {
-                    HStack {
-                        Label("Needs attention", systemImage: "exclamationmark.bubble")
-                        Spacer()
-                        if appState.trackers.attention.hasLoaded {
-                            Text("\(attention.total)").monospacedDigit().foregroundStyle(.secondary)
-                        } else { ProgressView().controlSize(.small) }
-                    }
-                }
-                .accessibilityIdentifier("tracker.needsAttention")
-                .accessibilityValue(attentionDescription(attention.total))
-            } header: {
-                Text("Library matching")
-            } footer: {
-                Text("Automatic matching supports Kavita Manga libraries. Uncertain matches wait here without interrupting reading.")
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityHint("Manage \(service.title) account")
+                .accessibilityIdentifier("tracker.account.\(service.rawValue)")
             }
         }
-        .themedScrollContent()
-        .navigationTitle("Trackers")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu("More", systemImage: "ellipsis") {
-                    Button("Scan library again", systemImage: "arrow.clockwise") {
-                        Task { await appState.scanTrackerLibrary(force: true) }
-                    }
-                    .disabled(!canScanLibrary || isScanning || appState.trackers.isResolvingAttention)
-                }
-                .accessibilityIdentifier("tracker.settingsMore")
-            }
-        }
-        .task { await appState.trackers.refreshConnections(force: false) }
-        .task(id: appState.activeProfile?.id) { await refreshAttention() }
-        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)
-            .merge(with: NotificationCenter.default.publisher(for: .NSPersistentStoreRemoteChange))
-            .debounce(for: .milliseconds(250), scheduler: RunLoop.main)) { _ in
-                Task { await refreshAttention() }
-            }
-        .navigationDestination(item: $serviceDestination) { destination in
-            switch destination {
-            case .account(let service): TrackerServiceSettingsView(service: service)
-            }
+        Section {
+            LabeledContent("Library matching", value: libraryScanStatus)
+        } footer: {
+            Text("Automatic matching supports Kavita Manga libraries. Review series below or resolve them together.")
         }
     }
 
@@ -98,12 +50,12 @@ struct TrackerSettingsView: View {
             for: service,
             serverID: appState.activeProfile?.id.description
         )
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 6) {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 8) {
                         serviceIcon(service)
-                        Text(service.title).font(.title3.weight(.semibold))
+                        Text(service.title).font(.headline)
                     }
                     connectionDetails(service: service, presentation: presentation)
                 }
@@ -111,7 +63,7 @@ struct TrackerSettingsView: View {
                 HStack(alignment: .top, spacing: 12) {
                     serviceIcon(service)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(service.title).font(.title3.weight(.semibold))
+                        Text(service.title).font(.headline)
                         connectionDetails(service: service, presentation: presentation)
                     }
                     Spacer(minLength: 8)
@@ -139,8 +91,8 @@ struct TrackerSettingsView: View {
 
     private func serviceIcon(_ service: TrackerService) -> some View {
         Image(systemName: service.symbol)
-            .font(.system(size: 22, weight: .medium))
-            .frame(width: 42, height: 42)
+            .font(.system(size: 18, weight: .medium))
+            .frame(width: 32, height: 32)
             .foregroundStyle(.tint)
             .background(.tint.opacity(0.12), in: .rect(cornerRadius: 10))
             .accessibilityHidden(true)
@@ -160,30 +112,13 @@ struct TrackerSettingsView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        if let checkedAt = presentation.lastSuccessfulCheck
-            ?? appState.trackers.lastSuccessfulConnectionChecks[service] {
-            Text("Checked \(checkedAt, style: .relative) ago")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+
     }
 
     @ViewBuilder
     private func serviceCounts(_ counts: TrackerServiceCounts) -> some View {
         Label("\(counts.linked) linked", systemImage: "link").font(.subheadline).foregroundStyle(.secondary)
         Label("\(counts.pending) pending", systemImage: "clock").font(.subheadline).foregroundStyle(.secondary)
-    }
-
-    private func attentionDescription(_ count: Int) -> String {
-        "\(count) series \(count == 1 ? "needs" : "need") attention"
-    }
-
-    private var isScanning: Bool {
-        appState.trackers.libraryScanActivities.values.contains {
-            if case .scanning = $0 { return true }
-            return false
-        }
     }
 
     private var libraryScanStatus: String {
@@ -215,21 +150,6 @@ struct TrackerSettingsView: View {
         return !appState.trackers.attention.snapshot.hasMatches ? "Not scanned" : "Idle"
     }
 
-    private var canScanLibrary: Bool {
-        guard let profile = appState.activeProfile, profile.kind == .kavita else { return false }
-        return appState.cachedLibraries(for: profile.id)
-            .contains { !$0.unavailable && $0.contentType == .manga }
-            && !appState.trackers.connected.isEmpty
-    }
-}
-
-private enum TrackerSettingsDestination: Hashable, Identifiable {
-    case account(TrackerService)
-    var id: String {
-        switch self {
-        case .account(let service): "account:\(service.rawValue)"
-        }
-    }
 }
 
 struct TrackerServiceSettingsView: View {
