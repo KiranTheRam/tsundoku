@@ -40,9 +40,22 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-10-14.
+- Snapshot date: 2026-10-15.
 - Freshly fetched Forgejo `main` at `c8d11a8` is version `1.1`, build `102`.
-  Branch `codex/tracker-needs-attention` is version `1.1`, build `108`.
+  Branch `codex/tracker-needs-attention` is version `1.1`, build `109`.
+- Build 109 adds compact resolution progress above the native tab bar across
+  tabs and series screens, hidden in the reader and removed at completion.
+  Scoped catalog preparation and ordered link encoding run off the main actor;
+  coalesced background projections replace repeated view-body catalog decoding.
+  A focused 12,000-file simulator preparation workload reduced the longest main-
+  actor heartbeat gap from 243.8 to 12.0 ms (not a device frame-rate guarantee).
+  Final production-source tests passed 396 with zero failures and two gated
+  skips; all 13 populated UI scenarios passed on iPhone and iPad, including
+  reader hiding, completion and XXXL. Release analysis and signed distribution
+  checks passed; final-source Debug apps launched on both preserved simulators.
+  App Store Connect accepted build 109 at 08:37:39 EDT on 2026-10-15 and began
+  processing. Forgejo PR #4 is updated; the original checkout remains untouched.
+  See `Integration/TRACKER_RESOLUTION_RESPONSIVENESS_BUILD_109.md`.
 - Build 108 combines build 103's exception ordering, bounded chapter/volume
   choices, refreshed totals and series navigation with the unified attention
   and simplified management work from builds 104–107. The initial iPhone suite

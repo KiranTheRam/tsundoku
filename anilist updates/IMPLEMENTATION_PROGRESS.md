@@ -1,9 +1,24 @@
 # Tracker implementation progress
 
-Updated: 2026-10-14
+Updated: 2026-10-15
 Branch: `codex/tracker-needs-attention`
 Implementation baseline: Forgejo main `c8d11a8`
-Current version/build: 1.1 (108)
+Current version/build: 1.1 (109)
+
+## Responsive resolution and global progress — build 109
+
+A compact indicator follows resolution across tabs and series pages, hides in the
+reader, and disappears at completion. Scoped background catalog preparation,
+coalesced presentation snapshots, ordered off-main link encoding and narrower
+reads reduce UI work while preserving request pacing and sync safety. A focused
+12,000-file simulator preparation workload reduced the maximum main-actor
+heartbeat gap from 243.8 to 12.0 ms; this is not a physical-device FPS measure.
+Final-source tests passed 396 with zero failures and two gated skips; all 13 UI
+scenarios passed on each device, including reader hiding/completion and XXXL.
+Release analysis and signed archive/export checks passed. Final-source Debug apps
+launched on both simulators. App Store Connect accepted build 109 at 08:37:39 EDT
+on 2026-10-15 and began processing. Forgejo PR #4 includes these changes. See
+`Integration/TRACKER_RESOLUTION_RESPONSIVENESS_BUILD_109.md`.
 
 ## Combined tracker choices — build 108
 
