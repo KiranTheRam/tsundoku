@@ -1,9 +1,23 @@
 # Tracker implementation progress
 
 Updated: 2026-10-15
-Branch: `codex/tracker-needs-attention`
-Implementation baseline: Forgejo main `c8d11a8`
-Current version/build: 1.1 (111)
+Branch: `codex/tracker-account-progress-fixes`
+Implementation baseline: Forgejo main `37eb93f`
+Current version/build: 1.1 (112)
+
+## Account-scoped progress and unchanged saves — build 112
+
+Selectively ports the remaining correctness fixes from build 97. AniList entry
+reads use authenticated mediaListEntry in production and the gated live harness.
+Saving an unchanged active mapping keeps accepted progress and pending retry
+identity/fingerprint/deadline. Actual mapping, identity, totals and exclusion
+changes, paused links and review links still reconcile normally. The final
+signed iPhone suite passed 419 tests with zero failures and two gated skips;
+Release analysis was clean and signed Debug launches reached Add Server on both
+current simulators. The signed archive/local export passed distribution checks.
+App Store Connect reported Upload succeeded at 10:33:31 EDT on 2026-10-15 and
+began processing build 112; tester availability is unverified. See
+`Integration/TRACKER_ACCOUNT_PROGRESS_BUILD_112.md`.
 
 ## Resolver leftovers — build 111
 

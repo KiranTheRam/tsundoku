@@ -34,6 +34,38 @@ final class TrackerClientPayloadTests: XCTestCase {
         XCTAssertEqual(variables["status"] as? String, "CURRENT")
     }
 
+    func testAniListEntryIsScopedToAuthenticatedAccount() async throws {
+        TrackerMockURLProtocol.responseProvider = { _ in
+            (200, Data(#"{"data":{"Media":{"mediaListEntry":{"mediaId":42,"progress":18,"progressVolumes":2,"status":"CURRENT","updatedAt":1}}}}"#.utf8))
+        }
+        let result = try await AniListClient(token: "test-token", session: makeSession()).entry(mediaID: 42)
+        guard case .entry(let entry) = result else { return XCTFail("Expected the user's list entry") }
+        XCTAssertEqual(entry.chapterProgress, 18)
+        XCTAssertEqual(entry.volumeProgress, 2)
+        let body = try XCTUnwrap(TrackerMockURLProtocol.requestBodies.first)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        let query = try XCTUnwrap(object["query"] as? String)
+        XCTAssertTrue(query.contains("Media(id: $mediaId, type: MANGA)"))
+        XCTAssertTrue(query.contains("mediaListEntry"))
+        XCTAssertFalse(query.contains("MediaList(mediaId:"))
+    }
+
+    func testAniListScopedEntryDistinguishesMissingListEntryFromInvalidMedia() async throws {
+        let client = AniListClient(token: "test-token", session: makeSession())
+        TrackerMockURLProtocol.responseProvider = { _ in
+            (200, Data(#"{"data":{"Media":{"mediaListEntry":null}}}"#.utf8))
+        }
+        let missing = try await client.entry(mediaID: 42)
+        guard case .missing = missing else { return XCTFail("Expected no entry for this account") }
+        for payload in [
+            #"{"data":{"Media":null}}"#,
+            #"{"data":{"Media":{"mediaListEntry":{"mediaId":7,"progress":18,"status":"CURRENT"}}}}"#
+        ] {
+            TrackerMockURLProtocol.responseProvider = { _ in (200, Data(payload.utf8)) }
+            await XCTAssertThrowsErrorAsync { _ = try await client.entry(mediaID: 42) }
+        }
+    }
+
     func testAniListExactMediaLookupReadsTotalsWithoutListMutation() async throws {
         TrackerMockURLProtocol.responseProvider = { _ in
             (200, Data(#"{"data":{"Media":{"id":42,"chapters":18,"volumes":3,"title":{"userPreferred":"Primary"}}}}"#.utf8))
@@ -360,7 +392,7 @@ final class TrackerSyncSafetyTests: XCTestCase {
                 return (200, Data(#"{"data":{"Viewer":{"id":1,"name":"Fixture"}}}"#.utf8))
             }
             if isAniListEntryRequest(request) {
-                return (200, Data(#"{"data":{"MediaList":null}}"#.utf8))
+                return (200, Data(#"{"data":{"Media":{"mediaListEntry":null}}}"#.utf8))
             }
             return (200, Data(#"{"data":null,"errors":[{"message":"Invalid progress","status":400}]}"#.utf8))
         }
@@ -390,7 +422,7 @@ final class TrackerSyncSafetyTests: XCTestCase {
                 return (200, Data(#"{"data":{"Viewer":{"id":1,"name":"Fixture"}}}"#.utf8))
             }
             if isAniListEntryRequest(request) {
-                return (200, Data(#"{"data":{"MediaList":null}}"#.utf8))
+                return (200, Data(#"{"data":{"Media":{"mediaListEntry":null}}}"#.utf8))
             }
             return (200, Data(#"{"data":{"SaveMediaListEntry":null}}"#.utf8))
         }
@@ -420,7 +452,7 @@ final class TrackerSyncSafetyTests: XCTestCase {
                     return (200, Data(#"{"data":{"Viewer":{"id":1,"name":"Fixture"}}}"#.utf8))
                 }
                 if isAniListEntryRequest(request) {
-                    return (200, Data(#"{"data":{"MediaList":null}}"#.utf8))
+                    return (200, Data(#"{"data":{"Media":{"mediaListEntry":null}}}"#.utf8))
                 }
                 return (200, Data(#"{"data":{"SaveMediaListEntry":{"mediaId":42,"progress":1,"progressVolumes":null,"status":"COMPLETED","updatedAt":1}}}"#.utf8))
             }
@@ -581,6 +613,140 @@ final class TrackerSyncSafetyTests: XCTestCase {
         guard case .reviewRequired = completedOutcome else { return XCTFail("Expected completed/current conflict") }
         let completedUpdateCount = await completedClient.updateCount()
         XCTAssertEqual(completedUpdateCount, 0)
+    }
+
+    func testUseKavitaProgressThenSaveUnchangedMappingKeepsResolvedLink() async throws {
+        let fixture = makeSeries(completed: [true, false], units: [.volume, .volume])
+        let media = TrackerMedia(id: 42, title: "Fixture", alternateTitle: nil, total: nil, volumeCount: 2)
+        let rule = TrackerProgressRule.volumesFromBookNumber(offset: 0)
+        let client = StubTrackerClient(remoteEntry: .entry(TrackerRemoteEntry(
+            mediaID: 42, chapterProgress: 14, volumeProgress: 0,
+            status: .dropped, updatedAt: nil
+        )))
+        let setup = try makeEngine(clientFactory: { _, _, _ in client })
+        setup.engine.setSnapshotLoader { _, _ in
+            TrackerSeriesSnapshot.live(series: fixture.series, books: fixture.books)
+        }
+        await setup.engine.refreshConnection(.aniList)
+
+        let initial = try await setup.engine.link(
+            series: fixture.series, service: .aniList, media: media, rule: rule
+        )
+        guard case .reviewRequired = initial else { return XCTFail("Expected progress review") }
+        let match = TrackerMatchRecord(
+            series: fixture.series, service: .aniList,
+            identity: TrackerSeriesIdentity(series: fixture.series),
+            outcome: .matchFoundNeedsProgressReview, matchedMediaID: media.id
+        )
+        setup.container.mainContext.insert(match)
+        try setup.container.mainContext.save()
+
+        try await setup.engine.resolveProgressConflict(
+            recordID: match.id, useProviderProgress: true
+        )
+        let updateCountAfterResolution = await client.updateCount()
+        XCTAssertEqual(updateCountAfterResolution, 1)
+        XCTAssertEqual(try setup.container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>()).first?.stateRaw, TrackerLinkState.active.rawValue)
+        XCTAssertEqual(match.outcome, .linked)
+        let entryCountBeforeSave = await client.entryCount()
+
+        let saveOutcome = try await setup.engine.link(
+            series: fixture.series, service: .aniList, media: media, rule: rule
+        )
+        XCTAssertEqual(saveOutcome, .linked)
+        let entryCountAfterSave = await client.entryCount()
+        let updateCountAfterSave = await client.updateCount()
+        XCTAssertEqual(entryCountAfterSave, entryCountBeforeSave)
+        XCTAssertEqual(updateCountAfterSave, 1)
+        XCTAssertEqual(try setup.container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>()).first?.stateRaw, TrackerLinkState.active.rawValue)
+        XCTAssertTrue(try setup.container.mainContext.fetch(FetchDescriptor<TrackerMutationRecord>()).isEmpty)
+    }
+
+    func testSaveDoesNotDiscardPendingAcceptedKavitaProgress() async throws {
+        let fixture = makeSeries(completed: [true, false], units: [.volume, .volume])
+        let media = TrackerMedia(id: 42, title: "Fixture", alternateTitle: nil, total: nil, volumeCount: 2)
+        let rule = TrackerProgressRule.volumesFromBookNumber(offset: 0)
+        let client = StubTrackerClient(
+            remoteEntry: .entry(TrackerRemoteEntry(
+                mediaID: 42, chapterProgress: 14, volumeProgress: 0,
+                status: .dropped, updatedAt: nil
+            )),
+            updateError: .transient("Try again")
+        )
+        let setup = try makeEngine(clientFactory: { _, _, _ in client })
+        setup.engine.setSnapshotLoader { _, _ in
+            TrackerSeriesSnapshot.live(series: fixture.series, books: fixture.books)
+        }
+        await setup.engine.refreshConnection(.aniList)
+        guard case .reviewRequired = try await setup.engine.link(
+            series: fixture.series, service: .aniList, media: media, rule: rule
+        ) else { return XCTFail("Expected progress review") }
+        let match = TrackerMatchRecord(
+            series: fixture.series, service: .aniList,
+            identity: TrackerSeriesIdentity(series: fixture.series),
+            outcome: .matchFoundNeedsProgressReview, matchedMediaID: media.id
+        )
+        setup.container.mainContext.insert(match)
+        try setup.container.mainContext.save()
+
+        try await setup.engine.resolveProgressConflict(
+            recordID: match.id, useProviderProgress: true
+        )
+        let pending = try XCTUnwrap(try setup.container.mainContext.fetch(
+            FetchDescriptor<TrackerMutationRecord>()
+        ).first)
+
+        let pendingID = pending.id
+        let pendingFingerprint = pending.fingerprint
+        let retryAt = pending.nextAttemptAt
+        let entryCountBeforeSave = await client.entryCount()
+        let secondSave = try await setup.engine.link(
+            series: fixture.series, service: .aniList, media: media, rule: rule
+        )
+        XCTAssertEqual(secondSave, .linked)
+        let entryCountAfterSave = await client.entryCount()
+        XCTAssertEqual(entryCountAfterSave, entryCountBeforeSave)
+        let retained = try XCTUnwrap(try setup.container.mainContext.fetch(FetchDescriptor<TrackerMutationRecord>()).first)
+        XCTAssertEqual(retained.id, pendingID)
+        XCTAssertEqual(retained.fingerprint, pendingFingerprint)
+        XCTAssertEqual(retained.nextAttemptAt, retryAt)
+        XCTAssertEqual(retained.volumeProgress, 1)
+        XCTAssertNil(retained.progress)
+        XCTAssertEqual(try setup.container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>()).first?.stateRaw, TrackerLinkState.active.rawValue)
+    }
+
+    func testChangedMappingPolicyTotalsAndPausedLinksStillReconcile() async throws {
+        let fixture = makeSeries(completed: [true, false], units: [.volume, .volume])
+        let media = TrackerMedia(id: 42, title: "Fixture", alternateTitle: nil, total: nil, volumeCount: 2)
+        for change in ["rule", "media", "totals", "exclusions", "paused", "review"] {
+            let client = StubTrackerClient()
+            let setup = try makeEngine(clientFactory: { _, _, _ in client })
+            setup.engine.setSnapshotLoader { _, _ in
+                TrackerSeriesSnapshot.live(series: fixture.series, books: fixture.books)
+            }
+            await setup.engine.refreshConnection(.aniList)
+            let link = TrackerLinkRecord(
+                serverID: fixture.series.key.serverID, seriesID: fixture.series.key.remoteID,
+                service: TrackerService.aniList.rawValue, mediaID: change == "media" ? 7 : 42,
+                mediaTitle: "Fixture", mediaVolumeCount: change == "totals" ? 1 : 2,
+                rule: change == "rule" ? .disabled : .volumesFromBookNumber(offset: 0),
+                state: change == "review" ? .reviewRequired : .active
+            )
+            link.progressSyncPaused = change == "paused"
+            setup.container.mainContext.insert(link)
+            try setup.container.mainContext.save()
+            _ = try await setup.engine.link(
+                series: fixture.series, service: .aniList, media: media,
+                rule: .volumesFromBookNumber(offset: 0),
+                automaticallyExcludeUnrecognizedFiles: change == "exclusions" ? true : nil
+            )
+            let entryCount = await client.entryCount()
+            XCTAssertGreaterThan(entryCount, 0, change)
+            XCTAssertFalse(link.progressSyncPaused, change)
+            XCTAssertEqual(link.mediaID, 42, change)
+            XCTAssertEqual(link.mediaVolumeCount, 2, change)
+            if change == "exclusions" { XCTAssertTrue(link.automaticallyExcludeUnrecognizedFiles) }
+        }
     }
 
     func testCacheOnlyAndRestoredLinksNeverEmitMutation() async throws {
@@ -1012,7 +1178,7 @@ private func isAniListEntryRequest(_ request: URLRequest) -> Bool {
     guard let body = TrackerMockURLProtocol.bodyData(for: request),
           let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
           let query = object["query"] as? String else { return false }
-    return query.contains("MediaList(") && !query.contains("SaveMediaListEntry")
+    return query.contains("mediaListEntry") && !query.contains("SaveMediaListEntry")
 }
 
 private func isAniListIdentityRequest(_ request: URLRequest) -> Bool {
@@ -1033,6 +1199,7 @@ private actor StubTrackerClient: TrackerClient {
     private var updateError: TrackerClientError?
     private let updateDelay: Duration?
     private var receivedUpdates: [Update] = []
+    private var entryRequests = 0
 
     init(
         remoteEntry: TrackerRemoteEntryResult = .missing,
@@ -1045,7 +1212,10 @@ private actor StubTrackerClient: TrackerClient {
     }
 
     func search(title: String) async throws -> [TrackerMedia] { [] }
-    func entry(mediaID: Int) async throws -> TrackerRemoteEntryResult { remoteEntry }
+    func entry(mediaID: Int) async throws -> TrackerRemoteEntryResult {
+        entryRequests += 1
+        return remoteEntry
+    }
     func identity() async throws -> TrackerIdentity { TrackerIdentity(id: 1, name: "Fixture") }
 
     func update(
@@ -1069,6 +1239,7 @@ private actor StubTrackerClient: TrackerClient {
         )
     }
 
+    func entryCount() -> Int { entryRequests }
     func updateCount() -> Int { receivedUpdates.count }
     func updates() -> [Update] { receivedUpdates }
     func setUpdateError(_ error: TrackerClientError?) { updateError = error }
