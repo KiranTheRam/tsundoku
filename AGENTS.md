@@ -41,8 +41,19 @@ Important UX preferences established through testing:
 ## Current snapshot
 
 - Snapshot date: 2026-10-15.
-- Freshly fetched Forgejo `main` at `c8d11a8` is version `1.1`, build `102`.
-  Branch `codex/tracker-needs-attention` is version `1.1`, build `111`.
+- Forgejo `main` at `37eb93f` is version `1.1`, build `111` and includes the
+  tracker attention/resolution work. Branch `codex/tracker-account-progress-fixes`
+  selectively ports the two remaining build-97 correctness fixes as build `112`.
+- Build 112 scopes AniList entry reads to the authenticated account, including
+  test-harness baseline/cleanup reads. Unchanged active mapping saves retain
+  accepted progress decisions and queued retries; changed identity, rule, totals,
+  exclusion policy and paused/review links still reconcile. The final iPhone
+  suite passed 419 tests with zero failures and two gated skips; Release analysis
+  was clean. Signed Debug builds launched at Add Server on the current iPhone
+  and iPad simulators. Signed archive/export verification passed; App Store
+  Connect reported Upload succeeded at 10:33:31 EDT on 2026-10-15 and began
+  processing build 112. Tester availability is unverified. See
+  `Integration/TRACKER_ACCOUNT_PROGRESS_BUILD_112.md`.
 - Build 111 repairs Resolve-for-me leftovers: interrupted searches retry with
   pacing, persisted cooldowns and original choices; duplicate links use one
   newest saved decision; exact complete live catalogs reconcile stale cached

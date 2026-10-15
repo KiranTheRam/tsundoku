@@ -241,12 +241,15 @@ actor AniListClient: TrackerClient {
     }
 
     func entry(mediaID: Int) async throws -> TrackerRemoteEntryResult {
-        let query = "query ($mediaId: Int) { MediaList(mediaId: $mediaId, type: MANGA) { mediaId progress progressVolumes status updatedAt } }"
+        // mediaListEntry is scoped to the authenticated account. A MediaList
+        // lookup filtered only by mediaId can return another user’s progress.
+        let query = "query ($mediaId: Int) { Media(id: $mediaId, type: MANGA) { mediaListEntry { mediaId progress progressVolumes status updatedAt } } }"
         let payload: AniListEntryResponse.Payload = try await graphQL(
             query: query,
             variables: ["mediaId": mediaID]
         )
-        guard let entry = payload.MediaList else { return .missing }
+        guard let media = payload.Media else { throw TrackerClientError.invalidResponse }
+        guard let entry = media.mediaListEntry else { return .missing }
         guard entry.mediaId == mediaID else { throw TrackerClientError.invalidResponse }
         return .entry(TrackerRemoteEntry(
             mediaID: entry.mediaId,
@@ -557,7 +560,8 @@ private struct AniListEntryFields: Decodable {
 }
 
 private struct AniListEntryResponse {
-    struct Payload: Decodable { let MediaList: AniListEntryFields? }
+    struct Payload: Decodable { let Media: MediaPayload? }
+    struct MediaPayload: Decodable { let mediaListEntry: AniListEntryFields? }
 }
 
 private struct AniListUpdateResponse {

@@ -1028,11 +1028,26 @@ final class TrackerSyncEngine {
     ) async throws -> TrackerLinkOutcome {
         let context = container.mainContext
         let id = "\(series.key.serverID):\(series.key.remoteID):\(service.rawValue)"
-        suppressedLinkIDs.removeValue(forKey: id)
         let descriptor = FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate { $0.id == id })
+        let existingLink = TrackerLinkRecord.authoritative(try context.fetch(descriptor)).first
+        if let existing = existingLink,
+           existing.stateRaw == TrackerLinkState.active.rawValue,
+           !existing.progressSyncPaused,
+           existing.mediaID == media.id,
+           (try? JSONDecoder().decode(TrackerProgressRule.self, from: existing.encodedRule)) == rule,
+           existing.mediaChapterCount == media.chapterCount,
+           existing.mediaVolumeCount == media.volumeCount,
+           (!resolutionPolicyEnabled || existing.resolutionPolicyEnabled),
+           automaticallyExcludeUnrecognizedFiles == nil
+                || automaticallyExcludeUnrecognizedFiles == existing.automaticallyExcludeUnrecognizedFiles {
+            // Keep an explicit conflict decision and its queued update. Re-reading
+            // the old remote entry here would reopen review and discard that work.
+            return .linked
+        }
+        suppressedLinkIDs.removeValue(forKey: id)
         let record: TrackerLinkRecord
         var previousServiceAndMedia: (service: String, mediaID: Int)?
-        if let existing = TrackerLinkRecord.authoritative(try context.fetch(descriptor)).first {
+        if let existing = existingLink {
             previousServiceAndMedia = (existing.service, existing.mediaID)
             existing.service = service.rawValue
             existing.mediaID = media.id

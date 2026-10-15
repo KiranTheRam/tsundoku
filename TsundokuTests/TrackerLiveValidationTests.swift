@@ -773,10 +773,12 @@ private actor AniListLiveAPI {
     func entry(mediaID: Int) async throws -> AniListLiveEntry? {
         let query = """
         query ($mediaId: Int) {
-          MediaList(mediaId: $mediaId, type: MANGA) {
-            id mediaId status score(format: POINT_100) progress progressVolumes repeat priority
-            private notes hiddenFromStatusLists startedAt { year month day }
-            completedAt { year month day } updatedAt
+          Media(id: $mediaId, type: MANGA) {
+            mediaListEntry {
+              id mediaId status score(format: POINT_100) progress progressVolumes repeat priority
+              private notes hiddenFromStatusLists startedAt { year month day }
+              completedAt { year month day } updatedAt
+            }
           }
         }
         """
@@ -785,10 +787,13 @@ private actor AniListLiveAPI {
             query: query,
             variables: ["mediaId": mediaID]
         )
-        guard payload.MediaList?.mediaID == mediaID || payload.MediaList == nil else {
+        guard let media = payload.Media else {
+            throw TrackerLiveFailure.invalidResponse("AniList returned no media.")
+        }
+        guard media.mediaListEntry?.mediaID == mediaID || media.mediaListEntry == nil else {
             throw TrackerLiveFailure.invalidResponse("AniList returned a different media entry.")
         }
-        return payload.MediaList
+        return media.mediaListEntry
     }
 
     func restore(_ baseline: AniListLiveEntry?, mediaID: Int) async throws {
@@ -872,7 +877,10 @@ private struct AniListLiveEnvelope<Payload: Decodable>: Decodable {
 }
 
 private struct AniListLiveError: Decodable { let message: String? }
-private struct AniListEntryPayload: Decodable { let MediaList: AniListLiveEntry? }
+private struct AniListEntryPayload: Decodable {
+    let Media: MediaPayload?
+    struct MediaPayload: Decodable { let mediaListEntry: AniListLiveEntry? }
+}
 private struct AniListDeletePayload: Decodable {
     struct Result: Decodable { let deleted: Bool }
     let DeleteMediaListEntry: Result
