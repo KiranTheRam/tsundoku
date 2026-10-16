@@ -41,9 +41,17 @@ Important UX preferences established through testing:
 ## Current snapshot
 
 - Snapshot date: 2026-10-15.
-- Forgejo `main` at `37eb93f` is version `1.1`, build `111` and includes the
-  tracker attention/resolution work. Branch `codex/tracker-account-progress-fixes`
-  selectively ports the two remaining build-97 correctness fixes as build `112`.
+- Forgejo `main` at `958241e` includes version `1.1`, build `112`.
+  Branch `codex/streamline-tracker-navigation` starts from that commit and prepares
+  build `113`: accounts and attention share one page, series tasks open directly,
+  and automatic file mappings appear in the editor with search. Deepest distinct
+  tracker route drops from 10 transitions to 7; direct manual search drops from
+  9 to 6. Full production-source tests passed 419 with zero failures and two gated
+  skips after the documented WebKit timing retry; Release analysis and signed
+  distribution checks passed. Populated iPhone/iPad and XXXL checks passed; final
+  Debug apps launched at Add Server on both current simulators. App Store Connect
+  accepted build 113 at 19:24:31 EDT on 2026-10-15 and began processing; tester
+  availability is unverified. See `Integration/TRACKER_NAVIGATION_BUILD_113.md`.
 - Build 112 scopes AniList entry reads to the authenticated account, including
   test-harness baseline/cleanup reads. Unchanged active mapping saves retain
   accepted progress decisions and queued retries; changed identity, rule, totals,
