@@ -41,6 +41,16 @@ Important UX preferences established through testing:
 ## Current snapshot
 
 - Snapshot date: 2026-10-19.
+- Version 1.1/build 115 continues `codex/stable-parallel-downloads` and PR #7.
+  Downloads show per-book and combined foreground payload rates in Mbps, keep
+  a collapsible stable queue, and separate completed books into independently
+  expandable server/series groups in reading order. Rates use coalesced native
+  byte deltas and monotonic sampling without writing progress or reordering.
+  Final tests passed 439 with zero failures and two gated skips after the known
+  WebKit timing retry. Phone/iPad UI and XXXL checks passed, including volume
+  opening and individual deletion. Release analysis and signed archive/export
+  checks passed. TestFlight upload is pending; build 115 is locally verified.
+  See `Integration/DOWNLOAD_LIBRARY_BUILD_115.md`.
 - Branch `codex/stable-parallel-downloads` starts from Forgejo main `9ff7c86`
   (build 113) and prepares version 1.1/build 114. Downloads keep a migrated,
   durable FIFO order with active books first. A Settings limit of 1–6 parallel

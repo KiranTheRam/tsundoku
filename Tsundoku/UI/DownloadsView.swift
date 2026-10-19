@@ -4,8 +4,11 @@ import SwiftUI
 struct DownloadsView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.scenePhase) private var scenePhase
     @Query private var records: [DownloadRecord]
     @State private var errorMessage: String?
+    @State private var queueExpanded = true
+    @State private var expandedSeries: Set<String> = []
 
     var body: some View {
         List {
@@ -14,34 +17,40 @@ struct DownloadsView: View {
                     .themedListRow()
             } else {
                 Section {
-                    ForEach(DownloadQueuePolicy.ordered(records)) { record in
-                        Group {
-                            if record.state == .complete {
-                                Button { open(record) } label: {
-                                    DownloadRow(record: record, showsDisclosure: true)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityHint("Opens the downloaded book")
-                            } else {
-                                DownloadRow(record: record, showsDisclosure: false)
-                            }
+                    DisclosureGroup(isExpanded: $queueExpanded) {
+                        if queue.isEmpty {
+                            Text("No active downloads").foregroundStyle(.secondary)
+                        } else {
+                            ForEach(queue) { record in downloadRow(record) }
                         }
-                            .contextMenu {
-                                if record.state == .paused || record.state == .failed {
-                                    Button("Resume", systemImage: "play") { appState.downloads.resume(record) }
-                                } else if record.state == .downloading || record.state == .queued {
-                                    Button("Pause", systemImage: "pause") { appState.downloads.pause(record) }
-                                }
-                                Button("Remove", systemImage: "trash", role: .destructive) { remove(record) }
-                            }
-                            .swipeActions {
-                                Button("Delete", systemImage: "trash", role: .destructive) { remove(record) }
-                            }
+                    } label: {
+                        Label("Download queue · \(queue.count)", systemImage: "arrow.down.circle")
+                            .font(.headline)
+                            .accessibilityIdentifier("downloads.queue")
                     }
                 } header: {
-                    Text("\(storageText) stored on this device")
+                    DownloadStorageSummary(storageText: storageText, speeds: appState.downloads.transferSpeeds)
                 }
                 .themedListRow()
+
+                if !completedSeries.isEmpty {
+                    Section("Downloaded") {
+                        ForEach(completedSeries) { series in
+                            DisclosureGroup(isExpanded: seriesExpansion(series.id)) {
+                                ForEach(series.records) { record in downloadRow(record) }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(series.title).font(.headline)
+                                    Text("\(series.records.count) \(series.records.count == 1 ? "book" : "books") · \(ByteCountFormatter.string(fromByteCount: series.sizeBytes, countStyle: .file))")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                                .accessibilityElement(children: .combine)
+                                .accessibilityIdentifier("downloads.series.\(series.id)")
+                            }
+                        }
+                    }
+                    .themedListRow()
+                }
             }
         }
         .themedScrollContent()
@@ -60,7 +69,59 @@ struct DownloadsView: View {
         .alert("Download error", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(errorMessage ?? "") }
-        .task { appState.downloads.reconnect() }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            appState.downloads.reconnect()
+            await appState.downloads.monitorTransferSpeeds()
+        }
+    }
+
+    private var queue: [DownloadRecord] {
+        DownloadQueuePolicy.ordered(records.filter { $0.state != .complete })
+    }
+
+    private var completedSeries: [DownloadedSeriesGroup] { DownloadedSeriesGroup.make(records) }
+
+    private func seriesExpansion(_ id: String) -> Binding<Bool> {
+        Binding(get: { expandedSeries.contains(id) }, set: { expanded in
+            if expanded { expandedSeries.insert(id) } else { expandedSeries.remove(id) }
+        })
+    }
+
+    private func downloadRow(_ record: DownloadRecord) -> some View {
+        Group {
+            if record.state == .complete {
+                Button { open(record) } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(record.bookTitle).foregroundStyle(.primary)
+                            Text(ByteCountFormatter.string(fromByteCount: record.sizeBytes, countStyle: .file))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                    }
+                    .padding(.vertical, 3)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("downloads.book.\(record.bookID)")
+                .accessibilityHint("Opens the downloaded book")
+            } else {
+                DownloadRow(record: record, speeds: appState.downloads.transferSpeeds)
+            }
+        }
+        .contextMenu {
+            if record.state == .paused || record.state == .failed {
+                Button("Resume", systemImage: "play") { appState.downloads.resume(record) }
+            } else if record.state == .downloading || record.state == .queued {
+                Button("Pause", systemImage: "pause") { appState.downloads.pause(record) }
+            }
+            Button("Remove", systemImage: "trash", role: .destructive) { remove(record) }
+        }
+        .swipeActions {
+            Button("Delete", systemImage: "trash", role: .destructive) { remove(record) }
+        }
     }
 
     private var storageText: String {
@@ -102,7 +163,7 @@ struct DownloadsView: View {
 
 private struct DownloadRow: View {
     let record: DownloadRecord
-    let showsDisclosure: Bool
+    let speeds: DownloadTransferSpeeds
 
     var body: some View {
         HStack(spacing: 12) {
@@ -116,12 +177,12 @@ private struct DownloadRow: View {
                     Spacer()
                     Text("\(record.completedPages)/\(record.pageCount)")
                 }.font(.caption).foregroundStyle(.secondary)
+                if record.state == .downloading {
+                    Text(DownloadSpeedSnapshot.formatted(speeds.snapshot.megabitsPerSecond(for: record.id)))
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("downloads.speed.\(record.bookID)")
+                }
                 if let error = record.lastError { Text(error).font(.caption).foregroundStyle(.red).lineLimit(2) }
-            }
-            if showsDisclosure {
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
             }
         }
         .padding(.vertical, 3)
@@ -137,4 +198,50 @@ private struct DownloadRow: View {
         }
     }
     private var color: Color { record.state == .failed ? .red : record.state == .complete ? .green : .blue }
+}
+
+private struct DownloadStorageSummary: View {
+    let storageText: String
+    let speeds: DownloadTransferSpeeds
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("\(storageText) stored on this device")
+            Text("Total speed · \(DownloadSpeedSnapshot.formatted(speeds.snapshot.totalMegabitsPerSecond))")
+                .monospacedDigit()
+                .accessibilityIdentifier("downloads.totalSpeed")
+        }
+        .textCase(nil)
+    }
+}
+
+/// Server and provider series identities keep equally named series separate.
+/// Decode owned metadata once per projection rather than in sort comparisons.
+struct DownloadedSeriesGroup: Identifiable {
+    let id: String
+    let title: String
+    let records: [DownloadRecord]
+    var sizeBytes: Int64 { records.reduce(0) { $0 + $1.sizeBytes } }
+
+    static func make(_ records: [DownloadRecord]) -> [Self] {
+        let entries = records.filter { $0.state == .complete }.map { record in
+            (record: record, book: record.book)
+        }
+        let grouped = Dictionary(grouping: entries) { entry in
+            let identity = entry.book.map { "series:" + $0.seriesKey.remoteID }
+                ?? "legacy-title:" + entry.record.seriesTitle
+            return entry.record.serverID + "|" + identity
+        }
+        return grouped.map { id, entries in
+            let sorted = entries.sorted { left, right in
+                if let a = left.book?.numberSort, let b = right.book?.numberSort, a != b { return a < b }
+                let order = left.record.bookTitle.localizedStandardCompare(right.record.bookTitle)
+                return order == .orderedSame ? left.record.id < right.record.id : order == .orderedAscending
+            }
+            return Self(id: id, title: sorted[0].record.seriesTitle, records: sorted.map(\.record))
+        }.sorted {
+            let order = $0.title.localizedStandardCompare($1.title)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
+    }
 }

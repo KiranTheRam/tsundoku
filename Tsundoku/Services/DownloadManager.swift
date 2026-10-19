@@ -206,6 +206,7 @@ enum BackgroundDownloadEvent: Sendable {
 protocol DownloadCoordinating: Sendable {
     func setHandler(_ handler: @escaping @Sendable (BackgroundDownloadEvent) async -> Void)
     func reconnect()
+    func takeReceivedBytes() -> [String: Int64]
     func enqueue(_ request: URLRequest, descriptor: DownloadTaskDescriptor, startImmediately: Bool)
     func tasks() async -> [URLSessionTask]
     func suspend(book: BookKey) async
@@ -215,6 +216,7 @@ protocol DownloadCoordinating: Sendable {
 }
 
 extension DownloadCoordinating {
+    func takeReceivedBytes() -> [String: Int64] { [:] }
     func enqueue(_ request: URLRequest, descriptor: DownloadTaskDescriptor) {
         enqueue(request, descriptor: descriptor, startImmediately: true)
     }
@@ -228,6 +230,7 @@ final class BackgroundDownloadCoordinator: NSObject, URLSessionDownloadDelegate,
     private var backgroundContinuation: CheckedContinuation<Void, Never>?
     private var handler: (@Sendable (BackgroundDownloadEvent) async -> Void)?
     private var deliveredTaskIDs: Set<Int> = []
+    private var pendingReceivedBytes: [String: Int64] = [:]
     private var pendingHandlerEvents = 0
     private var sessionFinishedDeliveringEvents = false
 
@@ -249,6 +252,23 @@ final class BackgroundDownloadCoordinator: NSObject, URLSessionDownloadDelegate,
     /// session. Creating the session is intentionally deferred until either the
     /// app needs it or iOS invokes the URL-session background task.
     func reconnect() { _ = session }
+
+    /// Drained once per visible-page sampling interval; delegate callbacks do
+    /// no SwiftData work and never dispatch a main-actor task for each packet.
+    func takeReceivedBytes() -> [String: Int64] {
+        lock.withLock {
+            defer { pendingReceivedBytes.removeAll(keepingCapacity: true) }
+            return pendingReceivedBytes
+        }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
+                    totalBytesExpectedToWrite: Int64) {
+        guard bytesWritten > 0, let descriptor = descriptor(from: downloadTask) else { return }
+        let id = BookKey(serverID: descriptor.serverID, remoteID: descriptor.bookID).id
+        lock.withLock { pendingReceivedBytes[id, default: 0] += bytesWritten }
+    }
 
     func enqueue(_ request: URLRequest, descriptor: DownloadTaskDescriptor, startImmediately: Bool = true) {
         let task = session.downloadTask(with: request)
@@ -374,6 +394,7 @@ final class DownloadManager {
     @ObservationIgnored private var clientLoader: ((String) async -> ServerClient?)?
     @ObservationIgnored private var pendingActivitySnapshots: [DownloadActivitySnapshot]?
     @ObservationIgnored private var liveActivityUpdateTask: Task<Void, Never>?
+    let transferSpeeds = DownloadTransferSpeeds()
     private(set) var activeCount = 0
     /// Bumped only when a record transitions into `.complete`; drives
     /// completion feedback in the UI without exposing record internals.
@@ -403,6 +424,25 @@ final class DownloadManager {
         schedule()
     }
 
+    /// Sampling belongs to the visible, active Downloads screen. Discard bytes
+    /// received while hidden/backgrounded so returning never produces a spike.
+    func monitorTransferSpeeds() async {
+        _ = coordinator.takeReceivedBytes()
+        transferSpeeds.reset()
+        var previousTime = ProcessInfo.processInfo.systemUptime
+        defer { transferSpeeds.reset() }
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(1)) }
+            catch { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            let received = coordinator.takeReceivedBytes()
+            let records = (try? container.mainContext.fetch(FetchDescriptor<DownloadRecord>())) ?? []
+            let ids = Set(records.filter { $0.state == .downloading }.map(\.id))
+            transferSpeeds.update(receivedBytes: received, elapsed: now - previousTime, downloadingIDs: ids)
+            previousTime = now
+        }
+    }
+
     func setClientLoader(_ loader: @escaping (String) async -> ServerClient?) {
         clientLoader = loader
     }
@@ -413,6 +453,8 @@ final class DownloadManager {
     }
 
     func prepareForDeviceReset() async {
+        transferSpeeds.reset()
+        _ = coordinator.takeReceivedBytes()
         isResetting = true
         let preparations = Array(preparationTasks.values)
         preparations.forEach { $0.cancel() }
