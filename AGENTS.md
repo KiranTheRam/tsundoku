@@ -49,7 +49,9 @@ Important UX preferences established through testing:
   Final tests passed 439 with zero failures and two gated skips after the known
   WebKit timing retry. Phone/iPad UI and XXXL checks passed, including volume
   opening and individual deletion. Release analysis and signed archive/export
-  checks passed. TestFlight upload is pending; build 115 is locally verified.
+  checks passed. Final signed Debug apps launched at Add Server on both
+  preserved simulators. App Store Connect accepted build 115 at 17:19:40 EDT
+  on 2026-10-19 and began processing; tester availability is unverified.
   See `Integration/DOWNLOAD_LIBRARY_BUILD_115.md`.
 - Branch `codex/stable-parallel-downloads` starts from Forgejo main `9ff7c86`
   (build 113) and prepares version 1.1/build 114. Downloads keep a migrated,

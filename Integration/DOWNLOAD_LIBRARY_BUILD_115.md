@@ -83,7 +83,12 @@ declaration and private-file checks. Fixture shell/launch strings are absent
 from the production executable. External testing is enabled by export options
 that omit `testFlightInternalTestingOnly`.
 
-TestFlight upload is pending. No public App Store release was performed.
+Final production signed Debug builds launched at Add Server on the preserved
+iPhone and iPad simulators. No simulator was erased or account disconnected.
+
+App Store Connect reported **Upload succeeded** at **17:19:40 EDT on
+October 19, 2026** for version 1.1/build 115 and began processing it.
+Tester availability is unverified. No public App Store release was performed.
 
 ## Screenshots
 
