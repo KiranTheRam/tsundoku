@@ -51,8 +51,9 @@ Important UX preferences established through testing:
   and two gated skips after the documented WebKit timing retry; Release
   analysis passed. Populated phone/iPad UI and XXXL checks passed; production
   signed Debug apps launched at Add Server on both preserved simulators.
-  Signed archive and separate App Store export checks passed; build 114 is
-  locally verified and its TestFlight upload is pending.
+  Signed archive and separate App Store export checks passed. App Store Connect
+  accepted build 114 at 16:47:25 EDT on 2026-10-19 and began processing;
+  tester availability is unverified. Forgejo PR #7 is open.
   See `Integration/DOWNLOAD_QUEUE_BUILD_114.md`.
 - Forgejo `main` at `958241e` includes version `1.1`, build `112`.
   Branch `codex/streamline-tracker-navigation` starts from that commit and prepares

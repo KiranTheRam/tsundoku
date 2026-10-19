@@ -70,7 +70,9 @@ UUID matching, raster icons, encryption declaration and private-file checks.
 Fixture shell names and launch arguments are absent from the executable.
 Export options omit `testFlightInternalTestingOnly` for external testing.
 
-TestFlight upload is pending. No public App Store release was performed.
+App Store Connect reported **Upload succeeded** at **16:47:25 EDT on
+October 19, 2026** for version 1.1/build 114 and began processing it.
+Tester availability is unverified. No public App Store release was performed.
 
 ## Screenshots
 
