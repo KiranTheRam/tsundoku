@@ -4,7 +4,7 @@ import SwiftUI
 struct DownloadsView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var modelContext
-    @Query(sort: \DownloadRecord.updatedAt, order: .reverse) private var records: [DownloadRecord]
+    @Query private var records: [DownloadRecord]
     @State private var errorMessage: String?
 
     var body: some View {
@@ -14,7 +14,7 @@ struct DownloadsView: View {
                     .themedListRow()
             } else {
                 Section {
-                    ForEach(records) { record in
+                    ForEach(DownloadQueuePolicy.ordered(records)) { record in
                         Group {
                             if record.state == .complete {
                                 Button { open(record) } label: {
@@ -27,7 +27,7 @@ struct DownloadsView: View {
                             }
                         }
                             .contextMenu {
-                                if record.state == .paused {
+                                if record.state == .paused || record.state == .failed {
                                     Button("Resume", systemImage: "play") { appState.downloads.resume(record) }
                                 } else if record.state == .downloading || record.state == .queued {
                                     Button("Pause", systemImage: "pause") { appState.downloads.pause(record) }

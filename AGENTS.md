@@ -40,7 +40,20 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-10-15.
+- Snapshot date: 2026-10-19.
+- Branch `codex/stable-parallel-downloads` starts from Forgejo main `9ff7c86`
+  (build 113) and prepares version 1.1/build 114. Downloads keep a migrated,
+  durable FIFO order with active books first. A Settings limit of 1–6 parallel
+  books (default 3) controls immediate persisted queuing, independent package
+  preparation and bounded background-transfer windows. Pause/resume, failure,
+  removal, completion, limit changes and saved-server relaunch restoration
+  reconcile the queue. Final-source iPhone tests passed 431 with zero failures
+  and two gated skips after the documented WebKit timing retry; Release
+  analysis passed. Populated phone/iPad UI and XXXL checks passed; production
+  signed Debug apps launched at Add Server on both preserved simulators.
+  Signed archive and separate App Store export checks passed; build 114 is
+  locally verified and its TestFlight upload is pending.
+  See `Integration/DOWNLOAD_QUEUE_BUILD_114.md`.
 - Forgejo `main` at `958241e` includes version `1.1`, build `112`.
   Branch `codex/streamline-tracker-navigation` starts from that commit and prepares
   build `113`: accounts and attention share one page, series tasks open directly,

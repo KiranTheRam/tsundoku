@@ -179,6 +179,7 @@ enum DownloadState: String, Codable, CaseIterable {
     var pageCount: Int = 0
     var completedPages: Int = 0
     var sizeBytes: Int64 = 0
+    var enqueuedAt: Date?
     var stateRaw: String = DownloadState.queued.rawValue
     var lastError: String?
     var updatedAt: Date = Date()
@@ -189,6 +190,7 @@ enum DownloadState: String, Codable, CaseIterable {
         seriesReadingDirection: String = "RIGHT_TO_LEFT",
         seriesTags: [String] = []
     ) {
+        enqueuedAt = .now
         id = book.id
         serverID = book.key.serverID.description
         bookID = book.key.remoteID
