@@ -40,7 +40,17 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-10-19.
+- Snapshot date: 2026-10-22.
+- Version 1.1/build 116 on `codex/readable-book-descriptions` fixes raw HTML in
+  book/series and reading-list descriptions, including existing cached summaries.
+  Display-time libxml2 parsing strips markup, preserves paragraph/line breaks,
+  decodes entities once and preserves literal comparisons in plain prose.
+  Provider metadata remains unchanged. The final iPhone suite passed 445 with
+  zero failures and two gated skips; populated iPhone/iPad checks and Release
+  analysis passed. Signed final-source Debug apps launched at Add Server on both
+  preserved simulators. Signed archive and separate App Store export checks
+  passed. App Store Connect upload is in progress; tester availability is
+  unverified. See `Integration/BOOK_DESCRIPTION_BUILD_116.md`.
 - Version 1.1/build 115 continues `codex/stable-parallel-downloads` and PR #7.
   Downloads show per-book and combined foreground payload rates in Mbps, keep
   a collapsible stable queue, and separate completed books into independently
