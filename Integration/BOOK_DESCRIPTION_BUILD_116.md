@@ -52,4 +52,8 @@ testing.
 [Fixed description on iPad](Descriptions116/ipad.png)
 
 No live provider reading progress, tracker entries or credentials were changed.
-No simulator was erased. App Store Connect upload is in progress.
+No simulator was erased.
+
+App Store Connect reported **Upload succeeded** at **15:40:46 EDT on October 22,
+2026** for version 1.1/build 116 and began processing it. TestFlight installation
+availability is unverified. No public App Store release was performed.

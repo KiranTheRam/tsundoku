@@ -49,8 +49,9 @@ Important UX preferences established through testing:
   zero failures and two gated skips; populated iPhone/iPad checks and Release
   analysis passed. Signed final-source Debug apps launched at Add Server on both
   preserved simulators. Signed archive and separate App Store export checks
-  passed. App Store Connect upload is in progress; tester availability is
-  unverified. See `Integration/BOOK_DESCRIPTION_BUILD_116.md`.
+  passed. App Store Connect accepted build 116 at 15:40:46 EDT on 2026-10-22
+  and began processing; tester availability is unverified. See
+  `Integration/BOOK_DESCRIPTION_BUILD_116.md`.
 - Version 1.1/build 115 continues `codex/stable-parallel-downloads` and PR #7.
   Downloads show per-book and combined foreground payload rates in Mbps, keep
   a collapsible stable queue, and separate completed books into independently
