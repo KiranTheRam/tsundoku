@@ -101,7 +101,10 @@ final class AppState {
             resolutionBackground: Self.isRunningUnitTests ? nil : TrackerResolutionBackground.shared
         )
         progress = ProgressCoordinator(modelContainer: modelContainer)
-        downloads = DownloadManager(modelContainer: modelContainer)
+        downloads = DownloadManager(modelContainer: modelContainer, defaults: defaults)
+        downloads.setClientLoader { [weak self] serverID in
+            await self?.downloadClient(serverID: serverID)
+        }
         presentedReader = ReaderPresentationPersistence.load(from: defaults)
         trackers.setSnapshotLoader { [weak self] serverID, seriesID in
             guard let serverID = ServerID(string: serverID),
@@ -217,6 +220,21 @@ final class AppState {
     func client(for serverID: ServerID) -> ServerClient? {
         guard activeClient?.profile.id == serverID else { return nil }
         return activeClient
+    }
+
+    /// Background queues can span saved servers without changing the selected
+    /// account or starting catalog/tracker work during URLSession restoration.
+    private func downloadClient(serverID: String) async -> ServerClient? {
+        guard let profile = profiles.first(where: { $0.id.description == serverID }) else { return nil }
+        if let activeClient, activeClient.profile.id == profile.id { return activeClient }
+        guard let key = try? await credentials.value(kind: credentialKind(for: profile.kind), account: serverID) else { return nil }
+        switch profile.kind {
+        case .komga:
+            return ServerClient(komga: KomgaClient(profile: profile, apiKey: key), profile: profile)
+        case .kavita:
+            return ServerClient(kavita: KavitaClient(profile: profile, authKey: key,
+                deviceID: installationDeviceID, userAgent: userAgent), profile: profile)
+        }
     }
 
     private func reconcileServerSetupMirror() async {

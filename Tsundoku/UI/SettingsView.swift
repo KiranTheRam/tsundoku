@@ -138,6 +138,15 @@ struct SettingsView: View {
 
             Section("Storage") {
                 Toggle("Downloads on Wi-Fi only", isOn: $downloadsWiFiOnly)
+                Picker("Parallel downloads", selection: Binding(
+                    get: { appState.downloads.parallelDownloadLimit },
+                    set: { appState.downloads.setParallelDownloadLimit($0) }
+                )) {
+                    ForEach(DownloadQueuePolicy.limits, id: \.self) { Text("\($0)").tag($0) }
+                }
+                .accessibilityIdentifier("settings.parallelDownloads")
+                Text("Books beyond this limit wait in Downloads as queued. Changing the limit updates the current queue.")
+                    .font(.footnote).foregroundStyle(.secondary)
                 LabeledContent("Catalog cache", value: "On")
                 LabeledContent("Downloads", value: "Device only")
                 Button {

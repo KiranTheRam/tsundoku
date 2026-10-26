@@ -228,7 +228,7 @@ struct SeriesDetailView: View {
                 ) { openTrackerLinks() }
             }
             Button("Download unread books", systemImage: "arrow.down.circle") {
-                Task { for book in books where !book.completed { await download(book) } }
+                Task { await download(books.filter { !$0.completed }) }
             }
             Button("Refresh", systemImage: "arrow.clockwise") { Task { await load() } }
         } label: { Image(systemName: "ellipsis.circle") }
@@ -459,10 +459,8 @@ struct SeriesDetailView: View {
     private func download(_ book: Book) async {
         guard let client = appState.client(for: book.key.serverID) else { return }
         do {
-            let pages = book.contentKind == .epub ? [] : try await client.pages(book: book)
-            try await appState.downloads.start(
+            try appState.downloads.enqueue(
                 book: book,
-                pages: pages,
                 seriesTitle: series.title,
                 seriesReadingDirection: series.readingDirection,
                 seriesTags: series.tags,

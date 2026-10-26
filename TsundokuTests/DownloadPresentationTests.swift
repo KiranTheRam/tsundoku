@@ -1,0 +1,143 @@
+import Foundation
+import SwiftData
+import XCTest
+@testable import Tsundoku
+
+@MainActor
+final class DownloadPresentationTests: XCTestCase {
+    func testDecimalMegabitsAndCombinedRateUseElapsedTime() {
+        let snapshot = DownloadSpeedSnapshot(receivedBytes: ["a": 2_000_000, "b": 500_000], elapsed: 2, downloadingIDs: ["a", "b"])
+        XCTAssertEqual(snapshot.megabitsPerSecond(for: "a"), 8)
+        XCTAssertEqual(snapshot.megabitsPerSecond(for: "b"), 2)
+        XCTAssertEqual(snapshot.totalMegabitsPerSecond, 10)
+    }
+
+    func testIdlePausedRemovedAndInvalidSamplesCannotLeaveStaleSpeeds() {
+        let speeds = DownloadTransferSpeeds()
+        speeds.update(receivedBytes: ["active": 1_000_000, "paused": 2_000_000, "removed": 3_000_000, "negative": -1], elapsed: 1, downloadingIDs: ["active", "negative"])
+        XCTAssertEqual(speeds.snapshot.totalMegabitsPerSecond, 8)
+        speeds.update(receivedBytes: [:], elapsed: 1, downloadingIDs: ["active"])
+        XCTAssertEqual(speeds.snapshot.totalMegabitsPerSecond, 0)
+        for elapsed in [0, -1, Double.infinity, Double.nan] {
+            XCTAssertEqual(DownloadSpeedSnapshot(receivedBytes: ["a": 1_000_000], elapsed: elapsed, downloadingIDs: ["a"]), .empty)
+        }
+        speeds.reset()
+        XCTAssertEqual(speeds.snapshot, .empty)
+        XCTAssertEqual(DownloadSpeedSnapshot.formatted(8), "8.0 Mbps")
+    }
+
+    func testDelegateCountsParallelPagesAndResourcesWithoutUsingOldCumulativeTotals() throws {
+        let coordinator = BackgroundDownloadCoordinator()
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let server = ServerID()
+        let otherServer = ServerID()
+        let descriptors = [
+            DownloadTaskDescriptor(serverID: server, bookID: "1", page: 0),
+            DownloadTaskDescriptor(serverID: server, bookID: "1", page: 1),
+            DownloadTaskDescriptor(serverID: server, bookID: "1", resourceURL: "https://fixture.invalid/image.png"),
+            DownloadTaskDescriptor(serverID: otherServer, bookID: "1", page: 0)
+        ]
+        for descriptor in descriptors {
+            let task = session.downloadTask(with: URL(string: "https://fixture.invalid")!)
+            task.taskDescription = try JSONEncoder().encode(descriptor).base64EncodedString()
+            coordinator.urlSession(session, downloadTask: task, didWriteData: 125_000,
+                                   totalBytesWritten: 50_000_000, totalBytesExpectedToWrite: -1)
+        }
+        let bytes = coordinator.takeReceivedBytes()
+        XCTAssertEqual(bytes[BookKey(serverID: server, remoteID: "1").id], 375_000)
+        XCTAssertEqual(bytes[BookKey(serverID: otherServer, remoteID: "1").id], 125_000)
+        XCTAssertTrue(coordinator.takeReceivedBytes().isEmpty)
+    }
+
+    func testOnlyCompletedBooksAreGroupedAndVolumesUseReadingOrder() {
+        let server = ServerID()
+        let books = [record(server: server, series: "s", title: "We Never Learn", volume: 10),
+                     record(server: server, series: "s", title: "We Never Learn", volume: 2),
+                     record(server: server, series: "s", title: "We Never Learn", volume: 3, state: .queued),
+                     record(server: server, series: "s", title: "We Never Learn", volume: 4, state: .downloading)]
+        let groups = DownloadedSeriesGroup.make(books)
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertEqual(groups[0].records.map(\.bookTitle), ["Volume 2", "Volume 10"])
+        XCTAssertEqual(groups[0].sizeBytes, 2_048)
+        XCTAssertEqual(groups[0].title, "We Never Learn")
+    }
+
+    func testSameNamedSeriesStaySeparateAcrossServersAndProviderIdentities() {
+        let server = ServerID()
+        let records = [record(server: server, series: "s1", title: "Shared title", volume: 1),
+                       record(server: server, series: "s2", title: "Shared title", volume: 2),
+                       record(server: ServerID(), series: "s1", title: "Shared title", volume: 3)]
+        let groups = DownloadedSeriesGroup.make(records)
+        XCTAssertEqual(groups.count, 3)
+        XCTAssertEqual(Set(groups.map(\.id)).count, 3)
+        XCTAssertTrue(groups.allSatisfy { $0.records.count == 1 })
+        XCTAssertEqual(groups.map(\.id), DownloadedSeriesGroup.make(records.reversed()).map(\.id))
+    }
+
+    func testCompletionMovesOnlyThatBookIntoAnExistingSeriesGroup() {
+        let server = ServerID()
+        let first = record(server: server, series: "s", title: "Series", volume: 1)
+        let next = record(server: server, series: "s", title: "Series", volume: 2, state: .downloading)
+        let initialID = DownloadedSeriesGroup.make([first, next])[0].id
+        next.state = .complete
+        let groups = DownloadedSeriesGroup.make([next, first])
+        XCTAssertEqual(groups[0].id, initialID)
+        XCTAssertEqual(groups[0].records.map(\.bookTitle), ["Volume 1", "Volume 2"])
+    }
+
+    func testLegacyMetadataStillGroupsByServerAndTitleInNaturalOrder() {
+        let server = ServerID()
+        let tenth = record(server: server, series: "s", title: "Legacy", volume: 10)
+        let second = record(server: server, series: "s", title: "Legacy", volume: 2)
+        tenth.bookPayload = Data()
+        second.bookPayload = Data()
+        let groups = DownloadedSeriesGroup.make([tenth, second])
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertEqual(groups[0].records.map(\.bookTitle), ["Volume 2", "Volume 10"])
+    }
+
+    func testVisibleSamplingDiscardsBacklogAndClearsOnCancellation() async throws {
+        let container = try AppModelContainer.make(inMemory: true)
+        let coordinator = SpeedTestCoordinator()
+        let manager = DownloadManager(modelContainer: container, coordinator: coordinator)
+        let active = record(server: ServerID(), series: "s", title: "Active", volume: 1, state: .downloading)
+        container.mainContext.insert(active)
+        try container.mainContext.save()
+        coordinator.add(bytes: 100_000_000, id: active.id) // Received while the screen was hidden.
+        let monitoring = Task { await manager.monitorTransferSpeeds() }
+        await Task.yield()
+        XCTAssertEqual(manager.transferSpeeds.snapshot.totalMegabitsPerSecond, 0)
+        coordinator.add(bytes: 1_000_000, id: active.id)
+        try await Task.sleep(for: .milliseconds(1_200))
+        XCTAssertEqual(manager.transferSpeeds.snapshot.megabitsPerSecond(for: active.id), 8, accuracy: 1.5)
+        monitoring.cancel()
+        await monitoring.value
+        XCTAssertEqual(manager.transferSpeeds.snapshot, .empty)
+    }
+
+    private func record(server: ServerID, series: String, title: String, volume: Int, state: DownloadState = .complete) -> DownloadRecord {
+        let book = Book(key: BookKey(serverID: server, remoteID: String(volume)), seriesKey: SeriesKey(serverID: server, remoteID: series), title: "Volume \(volume)", number: String(volume), numberSort: Double(volume), sizeBytes: 1_024, fileHash: "fixture", mediaType: "image/jpeg", pageCount: 100, readPage: nil, completed: false, readProgressModifiedAt: nil, lastModified: nil)
+        let record = DownloadRecord(book: book, seriesTitle: title)
+        record.state = state
+        record.sizeBytes = 1_024
+        return record
+    }
+}
+
+private final class SpeedTestCoordinator: DownloadCoordinating, @unchecked Sendable {
+    private let lock = NSLock()
+    private var bytes: [String: Int64] = [:]
+    func add(bytes: Int64, id: String) { lock.withLock { self.bytes[id, default: 0] += bytes } }
+    func takeReceivedBytes() -> [String: Int64] {
+        lock.withLock { defer { bytes.removeAll() }; return bytes }
+    }
+    func setHandler(_ handler: @escaping @Sendable (BackgroundDownloadEvent) async -> Void) {}
+    func reconnect() {}
+    func enqueue(_ request: URLRequest, descriptor: DownloadTaskDescriptor, startImmediately: Bool) {}
+    func tasks() async -> [URLSessionTask] { [] }
+    func suspend(book: BookKey) async {}
+    func resume(book: BookKey) async {}
+    func cancel(book: BookKey) async {}
+    func cancelAll() async {}
+}

@@ -40,7 +40,33 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-10-15.
+- Snapshot date: 2026-10-19.
+- Version 1.1/build 115 continues `codex/stable-parallel-downloads` and PR #7.
+  Downloads show per-book and combined foreground payload rates in Mbps, keep
+  a collapsible stable queue, and separate completed books into independently
+  expandable server/series groups in reading order. Rates use coalesced native
+  byte deltas and monotonic sampling without writing progress or reordering.
+  Final tests passed 439 with zero failures and two gated skips after the known
+  WebKit timing retry. Phone/iPad UI and XXXL checks passed, including volume
+  opening and individual deletion. Release analysis and signed archive/export
+  checks passed. Final signed Debug apps launched at Add Server on both
+  preserved simulators. App Store Connect accepted build 115 at 17:19:40 EDT
+  on 2026-10-19 and began processing; tester availability is unverified.
+  See `Integration/DOWNLOAD_LIBRARY_BUILD_115.md`.
+- Branch `codex/stable-parallel-downloads` starts from Forgejo main `9ff7c86`
+  (build 113) and prepares version 1.1/build 114. Downloads keep a migrated,
+  durable FIFO order with active books first. A Settings limit of 1–6 parallel
+  books (default 3) controls immediate persisted queuing, independent package
+  preparation and bounded background-transfer windows. Pause/resume, failure,
+  removal, completion, limit changes and saved-server relaunch restoration
+  reconcile the queue. Final-source iPhone tests passed 431 with zero failures
+  and two gated skips after the documented WebKit timing retry; Release
+  analysis passed. Populated phone/iPad UI and XXXL checks passed; production
+  signed Debug apps launched at Add Server on both preserved simulators.
+  Signed archive and separate App Store export checks passed. App Store Connect
+  accepted build 114 at 16:47:25 EDT on 2026-10-19 and began processing;
+  tester availability is unverified. Forgejo PR #7 is open.
+  See `Integration/DOWNLOAD_QUEUE_BUILD_114.md`.
 - Forgejo `main` at `958241e` includes version `1.1`, build `112`.
   Branch `codex/streamline-tracker-navigation` starts from that commit and prepares
   build `113`: accounts and attention share one page, series tasks open directly,
