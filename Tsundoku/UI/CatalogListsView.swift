@@ -173,7 +173,8 @@ struct ReadListsCatalogView: View {
                         Image(systemName: "list.bullet.rectangle").font(.title2).frame(width: 42, height: 56).background(.quaternary, in: .rect(cornerRadius: 9))
                         VStack(alignment: .leading) {
                             Text(readList.name).font(.headline)
-                            if !readList.summary.isEmpty { Text(readList.summary).lineLimit(2).foregroundStyle(.secondary) }
+                            let summary = CatalogDescription.plainText(readList.summary)
+                            if !summary.isEmpty { Text(summary).lineLimit(2).foregroundStyle(.secondary) }
                             Text("\(readList.itemCount) books").font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()

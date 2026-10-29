@@ -71,7 +71,8 @@ struct SeriesDetailView: View {
                         }
                     }
                 }
-                if !series.summary.isEmpty { Text(series.summary) }
+                let summary = CatalogDescription.plainText(series.summary)
+                if !summary.isEmpty { Text(summary) }
             }
             .themedListRow()
 
