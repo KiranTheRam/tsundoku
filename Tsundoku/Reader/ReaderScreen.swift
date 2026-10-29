@@ -70,7 +70,6 @@ struct ReaderScreen: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let landscape = geometry.size.width > geometry.size.height
             let hostedBookID = book.id
             ZStack {
                 GeometryReader { fullScreenGeometry in
@@ -100,7 +99,7 @@ struct ReaderScreen: View {
                                     setLiveTextActive(true)
                                 }
                             )
-                            .id("\(book.id)-\(preferences.mode.rawValue)-\(preferences.spreadMode.rawValue)-\(landscape)")
+                            .id("\(book.id)-\(preferences.mode.rawValue)-\(preferences.spreadMode.rawValue)")
                             .transition(readerContentTransition)
                             .zIndex(0)
                         } else if progressConflict == nil {
