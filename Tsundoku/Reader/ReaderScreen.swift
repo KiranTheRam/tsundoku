@@ -22,6 +22,7 @@ struct ReaderScreen: View {
     @State private var currentPage = 0
     @State private var preferences = ReaderPreferences()
     @State private var showsChrome = true
+    @State private var didCloseReader = false
     @State private var showsSettings = false
     @State private var errorMessage: String?
     @State private var loader = PageLoader()
@@ -69,7 +70,7 @@ struct ReaderScreen: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
+        GeometryReader { _ in
             let hostedBookID = book.id
             ZStack {
                 GeometryReader { fullScreenGeometry in
@@ -221,9 +222,8 @@ struct ReaderScreen: View {
         }
         .onDisappear {
             appState.setReaderPreferences(preferences)
-            if isResumePositionReady, progressConflict == nil {
-                flushCurrentPage()
-            }
+            // Folding can alter presentation lifecycle. Only an explicit
+            // close is a reader exit and may request a final sync toast.
         }
         .overlay(alignment: .top) {
             if let notice = progress.syncNotice {
@@ -531,6 +531,9 @@ struct ReaderScreen: View {
     }
 
     private func closeReader() {
+        guard !didCloseReader else { return }
+        didCloseReader = true
+        if isResumePositionReady, progressConflict == nil { flushCurrentPage() }
         if let onClose {
             onClose()
         } else {

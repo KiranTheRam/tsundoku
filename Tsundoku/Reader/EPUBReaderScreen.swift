@@ -56,6 +56,7 @@ struct EPUBReaderScreen: View {
     @State private var currentLocationIsBookmarked = false
     @State private var offlineManifest: EPUBPackageManifest?
     @State private var showsChrome = true
+    @State private var didCloseReader = false
     @State private var presentedSheet: PresentedSheet?
     @State private var errorMessage: String?
     @State private var didRestorePreferences = false
@@ -291,7 +292,7 @@ struct EPUBReaderScreen: View {
         cancelSpinePrefetches()
         spineLoadSequence &+= 1
         appState.flushEPUBReaderSettingsMirror()
-        flushCurrentLocation()
+        // Presentation lifecycle changes during resizing are not reader exits.
     }
 
     private func prepareReader() async {
@@ -483,6 +484,9 @@ struct EPUBReaderScreen: View {
     }
 
     private func closeReader() {
+        guard !didCloseReader else { return }
+        didCloseReader = true
+        flushCurrentLocation()
         if let onClose {
             onClose()
         } else {
@@ -1457,6 +1461,7 @@ private struct EPUBWebView: UIViewRepresentable {
         private var pendingNavigationRequest: EPUBPageNavigationRequest?
         private var boundaryGesture = EPUBBoundaryGestureState()
         private var panStartOffset: CGFloat?
+        private var panViewportSize: CGSize?
 
         init(
             mode: EPUBReaderMode,
@@ -1543,6 +1548,7 @@ private struct EPUBWebView: UIViewRepresentable {
             if gesture.state == .began {
                 boundaryGesture.reset()
                 panStartOffset = webView?.scrollView.contentOffset.y
+                panViewportSize = webView?.bounds.size
             }
             if gesture.state == .cancelled || gesture.state == .failed {
                 boundaryGesture.reset()
@@ -1551,6 +1557,12 @@ private struct EPUBWebView: UIViewRepresentable {
             }
             guard gesture.state == .changed || gesture.state == .ended,
                   let scrollView = webView?.scrollView else { return }
+            guard panViewportSize == webView?.bounds.size else {
+                boundaryGesture.reset()
+                panStartOffset = nil
+                panViewportSize = nil
+                return
+            }
             let minimumOffset = -scrollView.adjustedContentInset.top
             let maximumOffset = max(
                 minimumOffset,
@@ -1655,6 +1667,12 @@ private struct EPUBWebView: UIViewRepresentable {
               };
               let timer;
               let turnInProgress = false;
+              let restoringLayout = false;
+              let userScroll = false;
+              let stableAnchor = null;
+              let viewportWidth = innerWidth, viewportHeight = innerHeight;
+              let resizeTimer;
+              const viewportChanged = () => innerWidth !== viewportWidth || innerHeight !== viewportHeight;
               const content = document.querySelector('.book-content');
               const trailingInset = (() => {
                 if (!paged || !content) return null;
@@ -1685,6 +1703,9 @@ private struct EPUBWebView: UIViewRepresentable {
                 return true;
               };
               window.tsundokuReport = settled => {
+                // Scroll may arrive before resize/ResizeObserver. Keep the old
+                // DOM anchor until the new viewport has been restored.
+                if (restoringLayout || viewportChanged()) return;
                 const nodes = Array.from(document.querySelectorAll('.book-content p,.book-content div,.book-content li,.book-content h1,.book-content h2,.book-content h3,.book-content img'));
                 const line = Math.min(120, window.innerHeight * .15);
                 const {root, horizontal, viewport} = horizontalMetrics();
@@ -1707,10 +1728,22 @@ private struct EPUBWebView: UIViewRepresentable {
                   ? Math.round(offset / pageViewport)
                   : (atEnd ? pageCount - 1 : Math.floor(offset / pageViewport));
                 const page = Math.max(1, Math.min(pageCount, pageIndex + 1));
-                window.webkit.messageHandlers.readerEvent.postMessage({locator:xpath(target), percentage:max > 0 ? offset/max : 0, page, pageCount, settled:!!settled});
+                if (target && (!stableAnchor || userScroll)) {
+                  const rect = target.getBoundingClientRect();
+                  // A DOM text offset also survives a long paragraph splitting
+                  // into different columns after folding.
+                  const fragment = Array.from(target.getClientRects()).find(r =>
+                    r.right > 0 && r.left < viewport && r.bottom > 0 && r.top < root.clientHeight) ?? rect;
+                  const caret = document.caretRangeFromPoint(
+                    Math.min(viewport - 1, Math.max(1, fragment.left + 2)),
+                    Math.min(root.clientHeight - 1, Math.max(1, fragment.top + 1, Math.min(line, fragment.bottom - 1))));
+                  stableAnchor = {node:target, fraction:(line - rect.top) / Math.max(1, rect.height),
+                    caret:caret && target.contains(caret.startContainer) ? caret.cloneRange() : null};
+                }
+                window.webkit.messageHandlers.readerEvent.postMessage({locator:xpath(stableAnchor?.node ?? target), percentage:max > 0 ? offset/max : 0, page, pageCount, settled:!!settled});
               };
               window.tsundokuTurnPage = direction => {
-                if (turnInProgress) return true;
+                if (restoringLayout || viewportChanged() || turnInProgress) return true;
                 const {root, horizontal} = horizontalMetrics();
                 const viewport = horizontal ? root.clientWidth : Math.max(1, root.clientHeight * .9);
                 const offset = horizontal ? root.scrollLeft : root.scrollTop;
@@ -1721,6 +1754,7 @@ private struct EPUBWebView: UIViewRepresentable {
                   : Math.max(0, Math.min(max, offset + direction * viewport));
                 if (Math.abs(target - offset) < 2) return false;
                 turnInProgress = true;
+                userScroll = true;
                 if (paged) {
                   const cue = document.getElementById('tsundoku-page-cue');
                   if (cue) {
@@ -1732,25 +1766,70 @@ private struct EPUBWebView: UIViewRepresentable {
                 root.scrollTo(horizontal ? {left:target,behavior:'smooth'} : {top:target,behavior:'smooth'});
                 clearTimeout(timer);
                 timer=setTimeout(() => {
+                  if (restoringLayout || viewportChanged() || !userScroll) return;
                   if (horizontal) snapHorizontalPage();
                   turnInProgress = false;
                   window.tsundokuReport(true);
+                  userScroll = false;
                 }, 400);
                 return true;
               };
+              const restoreViewport = () => {
+                if (!viewportChanged() && !restoringLayout) return;
+                restoringLayout = true;
+                userScroll = false;
+                turnInProgress = false;
+                clearTimeout(timer);
+                clearTimeout(resizeTimer);
+                viewportWidth = innerWidth; viewportHeight = innerHeight;
+                updateTrailingInset();
+                const root = document.scrollingElement;
+                if (stableAnchor && stableAnchor.node.isConnected) {
+                  const rect = stableAnchor.node.getBoundingClientRect();
+                  if (paged) {
+                    const caretRect = stableAnchor.caret?.getBoundingClientRect();
+                    const left = root.scrollLeft + (caretRect?.width || caretRect?.height ? caretRect.left : rect.left);
+                    root.scrollTo({left:Math.floor((left + .5) / Math.max(1, root.clientWidth)) * root.clientWidth,top:0,behavior:'instant'});
+                    snapHorizontalPage();
+                  } else {
+                    const line = Math.min(120, innerHeight * .15);
+                    root.scrollTo({top:root.scrollTop + rect.top + stableAnchor.fraction * rect.height - line,behavior:'instant'});
+                  }
+                }
+                // Repeated intermediate sizes retain the original anchor. Wait
+                // for layout to stop before sampling a new one; never settle.
+                resizeTimer = setTimeout(() => {
+                  restoringLayout = false;
+                  window.tsundokuReport(false);
+                }, 180);
+              };
+              addEventListener('resize', restoreViewport);
+              const beginUserScroll = () => {
+                if (!restoringLayout && !viewportChanged()) userScroll = true;
+              };
+              addEventListener('touchmove', beginUserScroll, {passive:true});
+              addEventListener('wheel', beginUserScroll, {passive:true});
+              addEventListener('keydown', event => {
+                if (['ArrowDown','ArrowUp','PageDown','PageUp',' '].includes(event.key)) beginUserScroll();
+              });
               addEventListener('scroll', () => {
+                if (restoringLayout || viewportChanged()) { restoreViewport(); return; }
                 window.tsundokuReport(false);
                 clearTimeout(timer);
+                if (!userScroll) return;
                 timer=setTimeout(() => {
+                  if (restoringLayout || viewportChanged() || !userScroll) return;
                   if (snapHorizontalPage()) {
-                    timer=setTimeout(() => window.tsundokuReport(true), 50);
+                    timer=setTimeout(() => { if (userScroll && !restoringLayout && !viewportChanged()) window.tsundokuReport(true); userScroll = false; }, 50);
                   } else {
                     window.tsundokuReport(true);
+                    userScroll = false;
                   }
                   turnInProgress = false;
                 }, 350);
               }, {passive:true});
               window.tsundokuResizeObserver = new ResizeObserver(() => {
+                if (viewportChanged() || restoringLayout) { restoreViewport(); return; }
                 updateTrailingInset();
                 window.tsundokuReport(false);
               });

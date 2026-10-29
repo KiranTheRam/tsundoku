@@ -18,6 +18,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     private var hasPositionedInitially = false
     private var laidOutSize = CGSize.zero
     private var isRestoringLayout = false
+    private var isApplyingLayout = false
     private var navigationIsUserInitiated = false
     // The anchor belongs to this book/controller, never to a screen shape.
     private var positionAnchor: (segment: PageSegment, fraction: CGFloat)?
@@ -102,10 +103,16 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     }
 
     override func viewDidLayoutSubviews() {
+        guard !isApplyingLayout else { return }
         super.viewDidLayoutSubviews()
         let size = collectionView.bounds.size
         guard size.width > 0, size.height > 0 else { return }
-        guard !hasPositionedInitially || size != laidOutSize else { return }
+        guard !hasPositionedInitially || size != laidOutSize else {
+            isRestoringLayout = false
+            return
+        }
+        isApplyingLayout = true
+        defer { isApplyingLayout = false }
         isRestoringLayout = true
         navigationIsUserInitiated = false
         let anchor = positionAnchor
@@ -115,6 +122,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
                                     landscape: size.width > size.height), mode: preferences.mode
         )
         laidOutSize = size
+        lastPreloadedDisplayIndex = nil
         collectionView.collectionViewLayout.invalidateLayout()
         collectionView.reloadData()
         collectionView.layoutIfNeeded()

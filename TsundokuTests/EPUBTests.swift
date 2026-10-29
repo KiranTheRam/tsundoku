@@ -636,6 +636,63 @@ final class EPUBTests: XCTestCase {
     }
 
     @MainActor
+    func testFoldingRetainsEPUBParagraphWithoutSettling() async throws {
+        for paged in [true, false] {
+            let fragment = (1...80).map { "<p id='p\($0)'>Paragraph \($0). " + String(repeating: "Reading across a changing viewport. ", count: 10) + "</p>" }.joined()
+            let prepared = EPUBDocumentBuilder.prepare(
+                fragment: fragment,
+                preferences: EPUBReaderPreferences(mode: paged ? .paged : .scrolling),
+                baseURL: URL(string: "https://kavita.example.com")!
+            )
+            let handler = EPUBTestScriptMessageHandler()
+            let configuration = WKWebViewConfiguration()
+            configuration.userContentController.add(handler, name: "readerEvent")
+            let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: configuration)
+            let loaded = expectation(description: "Fold fixture loaded")
+            let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
+            webView.navigationDelegate = delegate
+            webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
+            await fulfillment(of: [loaded], timeout: 5)
+            let _: Any = try await webView.callAsyncJavaScript(
+                EPUBRenderReadiness.script(restoration: EPUBReaderScriptTesting.observationScript(
+                    locatorJSON: "\"//body/main[1]/p[24]\"", isPaged: paged)),
+                arguments: [:], in: nil, in: .page
+            )
+            try await Task.sleep(for: .milliseconds(500))
+            let initialLocator = try XCTUnwrap(handler.messages.last?["locator"] as? String)
+            let baselineCount = handler.messages.count
+            for size in [CGSize(width: 740, height: 650), CGSize(width: 600, height: 820), CGSize(width: 390, height: 844)] {
+                webView.frame.size = size
+                webView.layoutIfNeeded()
+                try await Task.sleep(for: .milliseconds(500))
+                let result = try await webView.evaluateJavaScript("""
+                (() => {
+                  const node = document.evaluate('\(initialLocator)', document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+                  const r = node.getBoundingClientRect();
+                  const root = document.scrollingElement;
+                  return {visible:r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight,
+                          offset:root.scrollLeft, width:root.clientWidth};
+                })()
+                """)
+                let metrics = try XCTUnwrap(result as? [String: Any])
+                XCTAssertEqual(metrics["visible"] as? Bool, true)
+                if paged {
+                    let offset = try XCTUnwrap(metrics["offset"] as? Double)
+                    let width = try XCTUnwrap(metrics["width"] as? Double)
+                    XCTAssertEqual(offset / width, (offset / width).rounded(), accuracy: 0.005)
+                }
+                XCTAssertFalse(handler.messages.dropFirst(baselineCount).contains { $0["settled"] as? Bool == true })
+            }
+            // A real turn after reflow still settles.
+            if paged {
+                try await webView.evaluateJavaScript("window.tsundokuTurnPage(1)")
+                try await Task.sleep(for: .milliseconds(800))
+                XCTAssertTrue(handler.messages.contains { $0["settled"] as? Bool == true })
+            }
+        }
+    }
+
+    @MainActor
     func testBlackThemeUsesTrueBlackBackgroundAndWhiteText() async throws {
         let prepared = EPUBDocumentBuilder.prepare(
             fragment: "<p style=\"background-color:white;color:black\">Reader content</p>",
