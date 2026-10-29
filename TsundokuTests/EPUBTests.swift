@@ -653,13 +653,18 @@ final class EPUBTests: XCTestCase {
             webView.navigationDelegate = delegate
             webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
             await fulfillment(of: [loaded], timeout: 5)
-            let _: Any = try await webView.callAsyncJavaScript(
-                EPUBRenderReadiness.script(restoration: EPUBReaderScriptTesting.observationScript(
-                    locatorJSON: "\"//body/main[1]/p[24]\"", isPaged: paged)),
-                arguments: [:], in: nil, in: .page
-            )
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                webView.callAsyncJavaScript(
+                    EPUBRenderReadiness.script(restoration: EPUBReaderScriptTesting.observationScript(
+                        locatorJSON: "\"//body/main[1]/p[24]\"", isPaged: paged)),
+                    arguments: [:], in: nil, in: .page
+                ) { result in
+                    continuation.resume(with: result.map { _ in () })
+                }
+            }
             try await Task.sleep(for: .milliseconds(500))
             let initialLocator = try XCTUnwrap(handler.messages.last?["locator"] as? String)
+            let initialPercentage = try XCTUnwrap(handler.messages.last?["percentage"] as? Double)
             let baselineCount = handler.messages.count
             for size in [CGSize(width: 740, height: 650), CGSize(width: 600, height: 820), CGSize(width: 390, height: 844)] {
                 webView.frame.size = size
@@ -682,6 +687,8 @@ final class EPUBTests: XCTestCase {
                     XCTAssertEqual(offset / width, (offset / width).rounded(), accuracy: 0.005)
                 }
                 XCTAssertFalse(handler.messages.dropFirst(baselineCount).contains { $0["settled"] as? Bool == true })
+                XCTAssertEqual(try XCTUnwrap(handler.messages.last?["locator"] as? String), initialLocator)
+                XCTAssertEqual(try XCTUnwrap(handler.messages.last?["percentage"] as? Double), initialPercentage, accuracy: 0.00001)
             }
             // A real turn after reflow still settles.
             if paged {

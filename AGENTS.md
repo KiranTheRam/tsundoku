@@ -40,7 +40,22 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-10-22.
+- Snapshot date: 2026-10-29.
+- `duo-support` is the ongoing iPhone Duo development branch, created from
+  Forgejo `main` at `c45a98e`. Ram explicitly requested local development and
+  incremental commits, with no TestFlight uploads until instructed. Keep build
+  116 while developing. The first change preserves image-page/vertical anchors
+  and EPUB paragraphs across viewport resizing, and moves final checkpoint
+  toasts to explicit Close actions. The final Duo suite passed 447 tests with
+  zero failures and two gated skips; Release analysis and signed Debug launch
+  passed. Live Kavita fold checks passed with original page/locator values
+  restored. Validation is documented in
+  `Integration/DUO_READING_POSITION.md`.
+- The current host has Xcode 27.1 (27A9275) and an iOS 27.1 iPhone Duo
+  simulator, `06684FC9-C971-4158-8C68-19CE63841FF3`. Device Hub
+  (`com.apple.dt.Devices`) exposes Closed, Partially Open, and Open controls.
+  The older simulator/toolchain inventory below is historical. The Duo retains
+  a live Kavita connection established for this validation; preserve its setup.
 - Version 1.1/build 116 on `codex/readable-book-descriptions` fixes raw HTML in
   book/series and reading-list descriptions, including existing cached summaries.
   Display-time libxml2 parsing strips markup, preserves paragraph/line breaks,
@@ -1495,8 +1510,9 @@ Content-server progress rules:
    event and must not write progress or show a toast.
 4. Settled in-reader page changes are saved locally and synced with a two-second
    debounce, silently.
-5. Reader exit records an immediate checkpoint, starts a finite UIKit background
+5. Explicit reader Close records an immediate checkpoint, starts a finite UIKit background
    task, and is the only automatic progress operation that requests a toast.
+   Presentation disappearance or viewport resizing is not a reader exit.
 6. Pending mutations survive launch and retry with backoff. Cancellation caused
    by replacing a debounce is coordination, not a user-visible error.
 7. Explicit progress regressions are supported. Komga uses Mark Unread followed

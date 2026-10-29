@@ -1728,7 +1728,7 @@ private struct EPUBWebView: UIViewRepresentable {
                   ? Math.round(offset / pageViewport)
                   : (atEnd ? pageCount - 1 : Math.floor(offset / pageViewport));
                 const page = Math.max(1, Math.min(pageCount, pageIndex + 1));
-                if (target && (!stableAnchor || userScroll)) {
+                if (target && (!stableAnchor || userScroll || settled)) {
                   const rect = target.getBoundingClientRect();
                   // A DOM text offset also survives a long paragraph splitting
                   // into different columns after folding.
@@ -1738,9 +1738,10 @@ private struct EPUBWebView: UIViewRepresentable {
                     Math.min(viewport - 1, Math.max(1, fragment.left + 2)),
                     Math.min(root.clientHeight - 1, Math.max(1, fragment.top + 1, Math.min(line, fragment.bottom - 1))));
                   stableAnchor = {node:target, fraction:(line - rect.top) / Math.max(1, rect.height),
+                    percentage:max > 0 ? offset/max : 0,
                     caret:caret && target.contains(caret.startContainer) ? caret.cloneRange() : null};
                 }
-                window.webkit.messageHandlers.readerEvent.postMessage({locator:xpath(stableAnchor?.node ?? target), percentage:max > 0 ? offset/max : 0, page, pageCount, settled:!!settled});
+                window.webkit.messageHandlers.readerEvent.postMessage({locator:xpath(stableAnchor?.node ?? target), percentage:stableAnchor?.percentage ?? (max > 0 ? offset/max : 0), page, pageCount, settled:!!settled});
               };
               window.tsundokuTurnPage = direction => {
                 if (restoringLayout || viewportChanged() || turnInProgress) return true;
