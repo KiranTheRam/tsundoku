@@ -12,6 +12,7 @@ enum EPUBPreferenceReloadPolicy {
         guard oldValue.mode == .paged,
               newValue.mode == .paged,
               oldValue.theme != newValue.theme,
+              oldValue.twoPageLandscape == newValue.twoPageLandscape,
               oldValue.fontFamily == newValue.fontFamily,
               oldValue.fontSize == newValue.fontSize,
               oldValue.lineHeight == newValue.lineHeight,
@@ -53,6 +54,7 @@ struct EPUBReaderScreen: View {
     @State private var currentPercentage = 0.0
     @State private var currentRenderedPage = 1
     @State private var renderedPageCount = 1
+    @State private var readerSize = CGSize.zero
     @State private var currentLocationIsBookmarked = false
     @State private var offlineManifest: EPUBPackageManifest?
     @State private var showsChrome = true
@@ -160,6 +162,8 @@ struct EPUBReaderScreen: View {
             ZStack {
                 GeometryReader { fullScreenGeometry in
                     readerSurface(size: fullScreenGeometry.size)
+                        .onAppear { readerSize = fullScreenGeometry.size }
+                        .onChange(of: fullScreenGeometry.size) { _, size in readerSize = size }
                 }
                 .ignoresSafeArea()
 
@@ -408,6 +412,9 @@ struct EPUBReaderScreen: View {
                                     Text(mode.title).tag(mode)
                                 }
                             }
+                            if UIDevice.current.userInterfaceIdiom == .pad {
+                                Toggle("Two pages in landscape", isOn: $preferences.twoPageLandscape)
+                            }
                         } label: {
                             HStack(spacing: 4) {
                                 Text("\(Int((overallPercentage * 100).rounded()))% · \(preferences.mode.title)")
@@ -448,7 +455,10 @@ struct EPUBReaderScreen: View {
 
     private var pageAndSectionLabel: String {
         let displaySpine = scrubSectionIndex ?? currentSpine
-        var label = "Page \(currentRenderedPage) of \(renderedPageCount)"
+        let showsSpread = preferences.mode == .paged && preferences.twoPageLandscape
+            && UIDevice.current.userInterfaceIdiom == .pad
+            && readerSize.width >= 700 && readerSize.width > readerSize.height
+        var label = "\(showsSpread ? "Spread" : "Page") \(currentRenderedPage) of \(renderedPageCount)"
         if spineCount > 1 { label += " · Section \(displaySpine + 1) of \(spineCount)" }
         return label
     }
@@ -698,11 +708,13 @@ struct EPUBReaderScreen: View {
         }
         try Task.checkCancellation()
         let baseURL = client?.profile.baseURL ?? URL(string: "https://offline.invalid")!
+        let isTablet = UIDevice.current.userInterfaceIdiom == .pad
         return await Task.detached(priority: .userInitiated) {
             EPUBDocumentBuilder.prepare(
                 fragment: fragment,
                 preferences: preferences,
-                baseURL: baseURL
+                baseURL: baseURL,
+                isTablet: isTablet
             )
         }.value
     }
@@ -1685,8 +1697,14 @@ private struct EPUBWebView: UIViewRepresentable {
               const updateTrailingInset = () => {
                 if (!trailingInset || !content) return;
                 const margin = Math.max(0, parseFloat(getComputedStyle(content).paddingRight) || 0);
-                trailingInset.style.left = content.scrollWidth + 'px';
-                trailingInset.style.width = margin + 'px';
+                // An odd final column still occupies a complete spread. This
+                // keeps its offset exact and prevents a half-spread last turn.
+                const width = Math.max(1, document.documentElement.clientWidth);
+                const extent = content.scrollWidth > content.clientWidth + 2
+                  ? content.scrollWidth + margin : content.clientWidth;
+                const end = Math.ceil((extent - .5) / width) * width;
+                trailingInset.style.left = (end - 1) + 'px';
+                trailingInset.style.width = '1px';
               };
               updateTrailingInset();
               const horizontalMetrics = () => {
@@ -1715,7 +1733,10 @@ private struct EPUBWebView: UIViewRepresentable {
                   const visible = horizontal
                     ? rect.right > 0 && rect.left < viewport && rect.bottom > 0 && rect.top < root.clientHeight
                     : rect.bottom >= 0;
-                  const d = Math.abs(rect.top - line) + Math.abs(rect.left) * .01;
+                  const columns = parseInt(getComputedStyle(content).getPropertyValue('--tsundoku-columns')) || 1;
+                  // Sample the first page of a spread before its second page.
+                  const column = horizontal ? Math.floor(Math.max(0, rect.left) / (viewport / columns)) : 0;
+                  const d = column * root.clientHeight + Math.abs(rect.top - line) + Math.abs(rect.left) * .01;
                   if (visible && d < distance) { target = node; distance = d; }
                 });
                 const max = horizontal ? root.scrollWidth - root.clientWidth : root.scrollHeight - root.clientHeight;
@@ -2162,6 +2183,14 @@ private struct EPUBSettingsPanel: View {
                     Picker("Font", selection: $preferences.fontFamily) {
                         ForEach(EPUBFontFamily.allCases) { Text($0.title).tag($0) }
                     }
+                }
+                Section {
+                    Toggle("Two pages in landscape", isOn: $preferences.twoPageLandscape)
+                        .accessibilityIdentifier("epub.twoPageLandscape")
+                } header: {
+                    Text("iPad Layout")
+                } footer: {
+                    Text("Paged reading shows two pages side by side in a wide iPad landscape window. Portrait and narrow windows show one page.")
                 }
                 Section("Typography") {
                     LabeledContent("Font size", value: "\(Int(preferences.fontSize)) pt")

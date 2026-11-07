@@ -349,7 +349,7 @@ struct ReaderScreen: View {
 
                     Spacer(minLength: 4)
                     VStack(spacing: 2) {
-                        Text(pages.isEmpty ? "Loading pages…" : "Page \(currentPage + 1) of \(pages.count)")
+                        Text(currentPageLabel)
                         Text(preferences.mode.title).foregroundStyle(.secondary)
                     }
                     .font(.caption)
@@ -528,6 +528,15 @@ struct ReaderScreen: View {
         progressConflict = nil
         conflictSourceRemoteProgress = nil
         isResumePositionReady = true
+    }
+
+    private var currentPageLabel: String {
+        guard !pages.isEmpty else { return "Loading pages…" }
+        if let range = displayUnits.first(where: { $0.segments.contains { $0.pageIndex == currentPage } })?.pageRange,
+           range.lowerBound != range.upperBound {
+            return "Pages \(range.lowerBound + 1)–\(range.upperBound + 1) of \(pages.count)"
+        }
+        return "Page \(currentPage + 1) of \(pages.count)"
     }
 
     private func closeReader() {
@@ -1071,12 +1080,19 @@ private struct ReaderSettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Layout") {
+                Section {
                     Picker("Mode", selection: $preferences.mode) { ForEach(ReaderMode.allCases) { Text($0.title).tag($0) } }
-                    Picker("Spreads", selection: $preferences.spreadMode) { ForEach(SpreadMode.allCases) { Text($0.rawValue.capitalized).tag($0) } }
+                    Picker("Pages", selection: $preferences.spreadMode) { ForEach(SpreadMode.allCases) { Text($0.title).tag($0) } }
+                        .disabled(preferences.mode == .verticalContinuous)
+                        .accessibilityIdentifier("reader.spreads")
                     Picker("Wide pages", selection: $preferences.widePagePolicy) { ForEach(WidePagePolicy.allCases) { Text($0.rawValue.capitalized).tag($0) } }
                     Picker("Border crop", selection: $preferences.cropPolicy) { ForEach(CropPolicy.allCases) { Text($0.rawValue.capitalized).tag($0) } }
                     Toggle("Keep cover single", isOn: $preferences.keepsCoverSingle)
+                        .disabled(preferences.mode == .verticalContinuous)
+                } header: {
+                    Text("Layout")
+                } footer: {
+                    Text("Automatic shows two-page spreads in landscape and one page in portrait. Wide pages set to Fit fill the spread. Vertical reading shows one page at a time.")
                 }
                 Section("Display") {
                     if preferences.mode == .verticalContinuous {

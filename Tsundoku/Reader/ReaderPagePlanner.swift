@@ -10,6 +10,10 @@ struct ReaderDisplayUnit: Hashable, Sendable, Identifiable {
     let segments: [PageSegment]
     var id: String { segments.map { "\($0.pageIndex):\($0.normalizedCrop.minX)" }.joined(separator: "+") }
     var firstPage: Int { segments.first?.pageIndex ?? 0 }
+    var lastReadingPage: Int { segments.map(\.pageIndex).max() ?? 0 }
+    var pageRange: ClosedRange<Int> {
+        (segments.map(\.pageIndex).min() ?? 0)...lastReadingPage
+    }
 }
 
 enum ReaderPagePlanner {
@@ -33,12 +37,20 @@ enum ReaderPagePlanner {
             output.append(ReaderDisplayUnit(segments: [split[0]]))
             index = 1
         }
+        let fullWidthPages = preferences.widePagePolicy == .fit
+            ? Set(pages.filter(\.isWide).map { $0.number - 1 }) : []
+        func isFullWidth(_ segment: PageSegment) -> Bool {
+            fullWidthPages.contains(segment.pageIndex)
+        }
         while index < split.count {
-            let end = min(index + 2, split.count)
-            var pair = Array(split[index..<end])
+            // A scanned double-page image already is a spread. Keep it full
+            // width rather than shrinking it into one pane beside another page.
+            let count = isFullWidth(split[index]) || index + 1 == split.count
+                || isFullWidth(split[index + 1]) ? 1 : 2
+            var pair = Array(split[index..<(index + count)])
             if preferences.mode == .pagedRightToLeft { pair.reverse() }
             output.append(ReaderDisplayUnit(segments: pair))
-            index = end
+            index += count
         }
         return output
     }

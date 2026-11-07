@@ -40,11 +40,28 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-10-29.
+- Snapshot date: 2026-11-07.
+- `codex/ipad-landscape-spreads` starts from Forgejo main `c45a98e`
+  (2026-10-29, nine days old at task start) and prepares version 1.1/build 118.
+  Ram requested implementation, commits, simulator/live Kavita validation, and
+  TestFlight upload. The branch includes the existing Duo reading-position
+  fixes as prerequisites and retains the final calico icon from released build
+  117. EPUB has a persisted Two pages in landscape option (default on) for
+  paged iPad windows at least 700 points wide and wider than tall. Whole-spread
+  turns and exact final offsets include an odd final column. Manga retains its
+  Automatic/One page/Two pages choices, shows page ranges, keeps fitted wide
+  scans full width, and checkpoints both displayed pages on deliberate turns.
+  Final iOS 27.1 suite: 454 passed, zero failures, two gated skips (one test has
+  dynamic parameter cases). Live iPadOS 26.5 Kavita checks passed; original manga
+  and EPUB page/locator values were restored and independently read back.
+  Distribution is in progress; see `Integration/IPAD_SPREADS_BUILD_118.md`.
+- Version 1.1/build 117 became Ready for Distribution on 2026-11-07 after Ram's
+  explicit public App Store submission. Build 118 is authorized for TestFlight
+  only; do not submit another public App Store version without instruction.
 - `duo-support` is the ongoing iPhone Duo development branch, created from
   Forgejo `main` at `c45a98e`. Ram explicitly requested local development and
-  incremental commits, with no TestFlight uploads until instructed. Keep build
-  116 while developing. The first change preserves image-page/vertical anchors
+  incremental commits, with no TestFlight uploads until instructed at that time.
+  That branch was subsequently packaged in uploaded/released build 117. The first change preserves image-page/vertical anchors
   and EPUB paragraphs across viewport resizing, and moves final checkpoint
   toasts to explicit Close actions. The final Duo suite passed 447 tests with
   zero failures and two gated skips; Release analysis and signed Debug launch
@@ -1569,6 +1586,14 @@ Reader layout invariants:
   Paged/Vertical scroll picker. EPUB bookmarks use the current XPath with a body
   fallback before WebKit reports its first location and update the icon
   immediately after persistence.
+- EPUB's `twoPageLandscape` preference is included in presets and the existing
+  synchronized settings snapshot. It defaults on when decoding older settings.
+  Only paged iPad windows at least 700 points wide and wider than tall activate
+  two text columns. EPUB chrome counts viewport spreads in that layout; provider
+  section/XPath checkpoints remain independent of presentation.
+- Manga spread navigation checkpoints the last chronological page displayed,
+  independent of physical RTL/LTR ordering. Initial restoration and resizing
+  retain the exact original page and remain silent.
 - Both reader content surfaces extend through every system safe area while
   reader chrome remains inset and legible. UIKit/WebKit content inset adjustment
   stays disabled so full-screen content is not shortened a second time.

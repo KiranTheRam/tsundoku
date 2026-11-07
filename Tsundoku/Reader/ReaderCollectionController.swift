@@ -263,7 +263,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
         guard let index = directIndex ?? nearestIndex, units.indices.contains(index) else { return }
         let savedPage = positionAnchor?.segment.pageIndex
         let page = !navigationIsUserInitiated && units[index].segments.contains(where: { $0.pageIndex == savedPage })
-            ? (savedPage ?? units[index].firstPage) : units[index].firstPage
+            ? (savedPage ?? units[index].firstPage) : units[index].lastReadingPage
         capturePosition(at: index, page: page)
         preload(aroundDisplayIndex: index)
 
@@ -656,6 +656,7 @@ private final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
         let configurationID = UUID()
         self.configurationID = configurationID
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        stack.spacing = unit.segments.count > 1 ? preferences.pageGap : 0
         let pageViews = unit.segments.map { _ -> ReaderPageImageView in
             let view = ReaderPageImageView()
             view.setLiveTextActive(liveTextActive)

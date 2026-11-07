@@ -193,6 +193,32 @@ struct ReaderPageNavigatorTests {
         }
     }
 
+    @MainActor
+    @Test("A deliberate spread turn checkpoints both displayed pages in either direction")
+    func spreadTurnReportsLastReadingPage() {
+        for mode in [ReaderMode.pagedLeftToRight, .pagedRightToLeft] {
+            let pages = (1...6).map {
+                BookPage(number: $0, fileName: "page.jpg", mediaType: "image/jpeg",
+                         width: 700, height: 1000, sizeBytes: nil)
+            }
+            let preferences = ReaderPreferences(mode: mode, keepsCoverSingle: false)
+            let controller = ReaderCollectionController(
+                units: ReaderPagePlanner.units(pages: pages, preferences: preferences, landscape: true),
+                pages: pages, book: makeBook(serverID: ServerID()), client: nil, loader: PageLoader(),
+                preferences: preferences, initialPage: 0, initialNavigationRequestID: 0
+            )
+            var settled: [Int] = []
+            controller.onPageSettled = { settled.append($0) }
+            controller.loadViewIfNeeded()
+            controller.view.frame = CGRect(x: 0, y: 0, width: 1366, height: 1024)
+            controller.view.layoutIfNeeded()
+            #expect(settled.isEmpty)
+            controller.navigate(toPage: 4, animated: false)
+            controller.scrollViewDidEndScrollingAnimation(controller.collectionView)
+            #expect(settled == [5])
+        }
+    }
+
     private func makeBook(serverID: ServerID) -> Book {
         Book(
             key: BookKey(serverID: serverID, remoteID: "book-1"),

@@ -9,6 +9,7 @@ final class EPUBTests: XCTestCase {
         let defaults = EPUBReaderPreferences.appDefault
 
         XCTAssertEqual(defaults.mode, .paged)
+        XCTAssertTrue(defaults.twoPageLandscape)
         XCTAssertEqual(defaults.theme, .dark)
         XCTAssertEqual(defaults.fontFamily, .publisher)
         XCTAssertEqual(defaults.fontSize, 18)
@@ -28,6 +29,7 @@ final class EPUBTests: XCTestCase {
         let preferences = try JSONDecoder().decode(EPUBReaderPreferences.self, from: data)
 
         XCTAssertEqual(preferences.mode, .scrolling)
+        XCTAssertTrue(preferences.twoPageLandscape)
         XCTAssertEqual(preferences.theme, .sepia)
         XCTAssertEqual(preferences.fontFamily, .serif)
         XCTAssertEqual(preferences.fontSize, 21)
@@ -37,6 +39,19 @@ final class EPUBTests: XCTestCase {
         XCTAssertEqual(preferences.paragraphStyle, .publisher)
         XCTAssertEqual(preferences.characterSpacing, 0)
         XCTAssertEqual(preferences.wordSpacing, 0)
+    }
+
+    func testLandscapeSpreadPreferenceSurvivesPresetAndCodableRoundTrip() throws {
+        let preferences = EPUBReaderPreferences(twoPageLandscape: false, fontSize: 23)
+        var settings = EPUBReaderSettings()
+        settings.savePreset(named: "Single page", preferences: preferences)
+        let restored = try JSONDecoder().decode(EPUBReaderSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(restored.preferences, preferences)
+        XCTAssertEqual(restored.presets.first?.preferences, preferences)
+        var changed = preferences
+        changed.theme = .sepia
+        changed.twoPageLandscape = true
+        XCTAssertNil(EPUBPreferenceReloadPolicy.renderedPage(from: preferences, to: changed, currentRenderedPage: 7))
     }
 
     func testReadingFontFamiliesAreAvailableOnIOS() {
@@ -594,6 +609,95 @@ final class EPUBTests: XCTestCase {
         let message = try XCTUnwrap(handler.messages.last)
         XCTAssertEqual((message["page"] as? NSNumber)?.intValue, 2)
         XCTAssertEqual((message["pageCount"] as? NSNumber)?.intValue, 2)
+    }
+
+    @MainActor
+    func testLandscapeEPUBSpreadsHaveTwoColumnsAndWholeSpreadTurns() async throws {
+        // Five forced pages exercise both full pairs and the odd final page.
+        let fragment = "<style>p{margin:0}p+p{break-before:column}</style>"
+            + (1...5).map { "<p id='p\($0)'>Page \($0)</p>" }.joined()
+        let prepared = EPUBDocumentBuilder.prepare(
+            fragment: fragment, preferences: EPUBReaderPreferences(),
+            baseURL: URL(string: "https://kavita.example.com")!, isTablet: true
+        )
+        let handler = EPUBTestScriptMessageHandler()
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.add(handler, name: "readerEvent")
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 1366, height: 1024), configuration: configuration)
+        let loaded = expectation(description: "Landscape spreads loaded")
+        let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
+        webView.navigationDelegate = delegate
+        webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
+        await fulfillment(of: [loaded], timeout: 5)
+        try await webView.evaluateJavaScript(EPUBReaderScriptTesting.observationScript())
+        try await Task.sleep(for: .milliseconds(200))
+        let initialValue = try await webView.evaluateJavaScript("""
+        (() => {
+          const root = document.scrollingElement;
+          const a = document.getElementById('p1').getBoundingClientRect();
+          const b = document.getElementById('p2').getBoundingClientRect();
+          return [root.clientWidth,root.scrollWidth,a.left,a.right,b.left,b.right];
+        })()
+        """)
+        let initial = try XCTUnwrap(initialValue as? [NSNumber])
+        XCTAssertEqual(initial[0].doubleValue, 1366, accuracy: 1)
+        XCTAssertEqual(initial[1].doubleValue, 4098, accuracy: 1)
+        XCTAssertEqual(initial[2].doubleValue, 24, accuracy: 1)
+        XCTAssertEqual(initial[3].doubleValue, 659, accuracy: 1)
+        XCTAssertEqual(initial[4].doubleValue, 707, accuracy: 1)
+        XCTAssertEqual(initial[5].doubleValue, 1342, accuracy: 1)
+        XCTAssertEqual(handler.messages.last?["locator"] as? String, "//body/main[1]/p[1]")
+        for page in 2...3 {
+            let moved = try await webView.evaluateJavaScript("window.tsundokuTurnPage(1)")
+            XCTAssertEqual(moved as? Bool, true)
+            try await Task.sleep(for: .milliseconds(800))
+            let offsetValue = try await webView.evaluateJavaScript("document.scrollingElement.scrollLeft")
+            let offset = try XCTUnwrap(offsetValue as? Double)
+            XCTAssertEqual(offset, Double(page - 1) * 1366, accuracy: 1)
+            XCTAssertEqual((handler.messages.last?["page"] as? NSNumber)?.intValue, page)
+            XCTAssertEqual((handler.messages.last?["pageCount"] as? NSNumber)?.intValue, 3)
+        }
+        let atEnd = try await webView.evaluateJavaScript("window.tsundokuTurnPage(1)")
+        XCTAssertEqual(atEnd as? Bool, false)
+        let previous = try await webView.evaluateJavaScript("window.tsundokuTurnPage(-1)")
+        XCTAssertEqual(previous as? Bool, true)
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertEqual((handler.messages.last?["page"] as? NSNumber)?.intValue, 2)
+        // Rotation reflows around the same paragraph without settling progress.
+        let baseline = handler.messages.count
+        let locator = handler.messages.last?["locator"] as? String
+        for size in [CGSize(width: 1024, height: 1366), CGSize(width: 1366, height: 1024)] {
+            webView.frame.size = size
+            webView.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertEqual(handler.messages.last?["locator"] as? String, locator)
+            XCTAssertFalse(handler.messages.dropFirst(baseline).contains { $0["settled"] as? Bool == true })
+        }
+    }
+
+    @MainActor
+    func testEPUBSpreadsStaySingleOnPhonePortraitNarrowWindowAndOptOut() async throws {
+        for (tablet, enabled, mode, size) in [
+            (false, true, EPUBReaderMode.paged, CGSize(width: 844, height: 390)),
+            (true, true, .paged, CGSize(width: 1024, height: 1366)),
+            (true, true, .paged, CGSize(width: 650, height: 600)),
+            (true, false, .paged, CGSize(width: 1366, height: 1024)),
+            (true, true, .scrolling, CGSize(width: 1366, height: 1024))
+        ] {
+            let prepared = EPUBDocumentBuilder.prepare(
+                fragment: "<p>One page</p>",
+                preferences: EPUBReaderPreferences(twoPageLandscape: enabled, mode: mode),
+                baseURL: URL(string: "https://kavita.example.com")!, isTablet: tablet
+            )
+            let webView = WKWebView(frame: CGRect(origin: .zero, size: size))
+            let loaded = expectation(description: "Single-column layout loaded")
+            let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
+            webView.navigationDelegate = delegate
+            webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
+            await fulfillment(of: [loaded], timeout: 5)
+            let columns = try await webView.evaluateJavaScript("getComputedStyle(document.querySelector('.book-content')).columnCount")
+            XCTAssertNotEqual(columns as? String, "2")
+        }
     }
 
     @MainActor
