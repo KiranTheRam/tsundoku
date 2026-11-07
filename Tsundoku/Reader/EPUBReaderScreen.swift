@@ -1741,6 +1741,9 @@ private struct EPUBWebView: UIViewRepresentable {
                 });
                 const max = horizontal ? root.scrollWidth - root.clientWidth : root.scrollHeight - root.clientHeight;
                 const offset = horizontal ? root.scrollLeft : root.scrollTop;
+                // WebKit may briefly retain a pre-layout/overscroll offset.
+                // Keep the script checkpoint bounded, just like its native receiver.
+                const percentage = max > 0 ? Math.max(0, Math.min(1, offset/max)) : 0;
                 const pageViewport = Math.max(1, horizontal ? viewport : root.clientHeight);
                 const extent = Math.max(pageViewport, horizontal ? root.scrollWidth : root.scrollHeight);
                 const pageCount = Math.max(1, Math.ceil(extent / pageViewport));
@@ -1759,10 +1762,10 @@ private struct EPUBWebView: UIViewRepresentable {
                     Math.min(viewport - 1, Math.max(1, fragment.left + 2)),
                     Math.min(root.clientHeight - 1, Math.max(1, fragment.top + 1, Math.min(line, fragment.bottom - 1))));
                   stableAnchor = {node:target, fraction:(line - rect.top) / Math.max(1, rect.height),
-                    percentage:max > 0 ? offset/max : 0,
+                    percentage,
                     caret:caret && target.contains(caret.startContainer) ? caret.cloneRange() : null};
                 }
-                window.webkit.messageHandlers.readerEvent.postMessage({locator:xpath(stableAnchor?.node ?? target), percentage:stableAnchor?.percentage ?? (max > 0 ? offset/max : 0), page, pageCount, settled:!!settled});
+                window.webkit.messageHandlers.readerEvent.postMessage({locator:xpath(stableAnchor?.node ?? target), percentage:stableAnchor?.percentage ?? percentage, page, pageCount, settled:!!settled});
               };
               window.tsundokuTurnPage = direction => {
                 if (restoringLayout || viewportChanged() || turnInProgress) return true;
