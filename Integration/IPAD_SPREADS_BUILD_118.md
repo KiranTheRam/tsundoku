@@ -33,8 +33,15 @@ Xcode 27.1 (27A9275), iOS 27.1 iPhone Duo
 `06684FC9-C971-4158-8C68-19CE63841FF3`; live iPadOS 26.5 13-inch iPad
 `4707E73A-C82A-4ECB-9627-2EEEC0E1995C`.
 
-- Final complete suite: **454 passed, zero failures, two credential-gated skips**
-  (456 tests; one also has dynamic parameter cases).
+- Final complete iPadOS 26.5 suite: **454 passed, zero failures, two
+  credential-gated skips** (456 tests; one also has dynamic parameter cases).
+- iOS 27.1: two earlier complete runs passed 453/454 tests respectively before
+  the final script percentage clamp. Final-source runs encountered existing
+  offscreen WebKit load/readiness timing failures. After a simulator restart
+  without erasing data, the complete run passed 453 tests with two gated skips;
+  only Black-theme loading exceeded its three-second timeout. That test then
+  passed alone. The readiness assertion passed in the cold complete run. No
+  assertions were removed or timeouts increased. All new spread tests passed.
 - New WebKit coverage verifies two-column geometry, per-page margins, five pages
   forming three spreads, forward/backward turns, odd final extent, portrait
   reflow without settling, and single-column phone/portrait/narrow/opt-out/vertical
@@ -42,12 +49,17 @@ Xcode 27.1 (27A9275), iOS 27.1 iPhone Duo
 - Manga tests cover LTR/RTL pairing, covers and odd counts, full-width scans,
   explicit single/vertical behavior, both displayed pages checkpointed at the end,
   and existing resize/restoration behavior.
-- The initial iPadOS 26.5 focused run passed 65 tests, including the new spread
-  tests; the existing offscreen vertical EPUB final-viewport test failed with a
-  transient unbounded script percentage. The complete iOS 27.1 runs passed it.
-  Swift's production event receiver clamps this percentage to 0...1.
-- Signed final-source Debug iPad compilation and launch passed. Live Kavita
-  Dune Messiah section 12 rendered two columns, advanced one whole spread,
+- The iPadOS 26.5 focused runs exposed an existing offscreen WebKit condition:
+  a pre-layout/overscroll offset could produce a script percentage above 1.
+  The script now clamps it to 0...1, matching the native event receiver. The
+  final complete iPadOS 26.5 suite passed all 454 tests with two gated skips.
+  No failing test was disabled or weakened.
+- Final-source generic Release simulator analysis passed without diagnostics.
+- Signed final-source Debug iPad compilation and launch at populated Home passed.
+  The iPhone Duo also launched the signed app and retained its existing EPUB
+  session as a single column; its native Device Hub screenshot was inspected
+  because the remote automation session timed out. No phone page was turned.
+- Live Kavita Dune Messiah section 12 rendered two columns, advanced one whole spread,
   retained the paragraph through rotation, and toggled one/two page layouts.
 - Live We Never Learn volume 12 rendered correctly ordered RTL pairs, advanced
   from pages 185–186 to 187–188 via a far-left edge tap, retained page 188 in
@@ -64,5 +76,23 @@ Xcode 27.1 (27A9275), iOS 27.1 iPhone Duo
 
 ## Distribution
 
-Version 1.1/build 118. Signing, archive verification, and upload are in progress.
-No public App Store submission is authorized for this build.
+Version 1.1/build 118; runtime source commit `9fcc5e4`.
+
+- Signed archive: `Build/Tsundoku-118-final.xcarchive`.
+- Separate local App Store export: `Build/Tsundoku-118-local-export`.
+- IPA ZIP integrity, absence of private credentials/local configuration, valid
+  raster icons, Apple Distribution app/widget signatures, production CloudKit
+  and push entitlements, App Group/TestFlight entitlements, disabled debug
+  entitlement, app/widget version/build matching, encryption declaration, and
+  matching archive dSYM UUIDs all passed. The archived executable includes the
+  final landscape option and bounded progress script.
+- Both local and upload export configurations omit `testFlightInternalTestingOnly`.
+- App Store Connect accepted the upload on 2026-11-07 at **18:31:25 EST**.
+  Xcode reported **Uploaded package is processing**, **Upload succeeded**, and
+  **EXPORT SUCCEEDED**. Version 1.1/build 118 is uploaded, not merely local;
+  TestFlight installation availability/group assignment remains unverified.
+- The upload completed despite Xcode warnings about an expired account credential
+  and skipped pre-upload validation. The separate signed export checks above
+  passed, and Apple's upload service explicitly accepted the package. A future
+  signing/upload session may require refreshing the Xcode account.
+- No public App Store submission was performed or authorized for this build.

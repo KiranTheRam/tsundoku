@@ -51,10 +51,15 @@ Important UX preferences established through testing:
   turns and exact final offsets include an odd final column. Manga retains its
   Automatic/One page/Two pages choices, shows page ranges, keeps fitted wide
   scans full width, and checkpoints both displayed pages on deliberate turns.
-  Final iOS 27.1 suite: 454 passed, zero failures, two gated skips (one test has
-  dynamic parameter cases). Live iPadOS 26.5 Kavita checks passed; original manga
+  Final iPadOS 26.5 suite: 454 passed, zero failures, two gated skips (one test
+  has dynamic parameter cases). iOS 27.1 coverage passed with the existing
+  offscreen WebKit timing retries documented in the validation notes. Live
+  iPadOS 26.5 Kavita checks passed; original manga
   and EPUB page/locator values were restored and independently read back.
-  Distribution is in progress; see `Integration/IPAD_SPREADS_BUILD_118.md`.
+  Final Release analysis and signed archive/export verification passed. App
+  Store Connect accepted version 1.1/build 118 at 18:31:25 EST on 2026-11-07 and
+  reported that it is processing. Tester availability is unverified; no public
+  App Store submission was performed. See `Integration/IPAD_SPREADS_BUILD_118.md`.
 - Version 1.1/build 117 became Ready for Distribution on 2026-11-07 after Ram's
   explicit public App Store submission. Build 118 is authorized for TestFlight
   only; do not submit another public App Store version without instruction.
