@@ -644,7 +644,9 @@ enum KavitaEPUBProgressPolicy {
         locator: String?
     ) -> (rawPage: Int, locator: String?) {
         let locator = unmarked(locator)
-        guard !completed, position == 1, let locator else {
+        // Raw page one is already completion for a one-section EPUB. Leave
+        // that book unread until the reader explicitly finishes it.
+        guard !completed, pageCount > 1, position == 1, let locator else {
             return (
                 KavitaProgressPolicy.rawPage(
                     position: position,

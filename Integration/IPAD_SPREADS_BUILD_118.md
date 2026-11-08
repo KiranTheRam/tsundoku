@@ -96,3 +96,11 @@ Version 1.1/build 118; runtime source commit `9fcc5e4`.
   passed, and Apple's upload service explicitly accepted the package. A future
   signing/upload session may require refreshing the Xcode account.
 - No public App Store submission was performed or authorized for this build.
+
+## Subsequent Apple rejection
+
+After the transport-level success, Apple rejected build 118 with ITMS-90186
+(version 1.1's pre-release train is closed) and ITMS-90062 (the bundle marketing
+version must exceed the approved 1.1). Build 118 did not become a usable
+TestFlight build. Version 1.2/build 119 supersedes it; see
+`EPUB_COMPLETION_BUILD_119.md`.

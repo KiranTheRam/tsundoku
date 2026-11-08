@@ -27,6 +27,24 @@ enum EPUBPreferenceReloadPolicy {
     }
 }
 
+/// A short final section may have no scrollable extent. Only an explicit
+/// forward action at its boundary confirms completion in that case; layout,
+/// restoration, and Close cannot infer it from the section number alone.
+struct EPUBCompletionState {
+    private var confirmedBookEnd = false
+
+    mutating func confirmBoundary(next: Bool, spine: Int, spineCount: Int) {
+        if next, spineCount > 0, spine == spineCount - 1 { confirmedBookEnd = true }
+    }
+
+    mutating func readingPositionChanged() { confirmedBookEnd = false }
+
+    func isComplete(spine: Int, spineCount: Int, percentage: Double) -> Bool {
+        spineCount > 0 && spine == spineCount - 1
+            && (confirmedBookEnd || percentage >= 0.98)
+    }
+}
+
 struct EPUBReaderScreen: View {
     private enum PresentedSheet: String, Identifiable {
         case tableOfContents
@@ -52,6 +70,7 @@ struct EPUBReaderScreen: View {
     @State private var currentSpine = 0
     @State private var currentLocator: String?
     @State private var currentPercentage = 0.0
+    @State private var completionState = EPUBCompletionState()
     @State private var currentRenderedPage = 1
     @State private var renderedPageCount = 1
     @State private var readerSize = CGSize.zero
@@ -893,6 +912,7 @@ struct EPUBReaderScreen: View {
             renderedPage: currentRenderedPage,
             renderedPageCount: renderedPageCount
         )
+        if currentSpine != transition.targetSpine { completionState.readingPositionChanged() }
         currentSpine = transition.targetSpine
         currentLocator = transition.locator
         currentPercentage = transition.percentage ?? (transition.atEnd ? 1 : 0)
@@ -998,7 +1018,10 @@ struct EPUBReaderScreen: View {
             )
         }
         lastStatisticsPosition = position
-        let completed = currentSpine == spineCount - 1 && percentage >= 0.98
+        completionState.readingPositionChanged()
+        let completed = completionState.isComplete(
+            spine: currentSpine, spineCount: spineCount, percentage: percentage
+        )
         let checkpoint = ReadingCheckpoint(
             book: book,
             zeroBasedPage: currentSpine,
@@ -1023,7 +1046,9 @@ struct EPUBReaderScreen: View {
             book: book,
             zeroBasedPage: currentSpine,
             pageCount: spineCount,
-            completed: currentSpine == spineCount - 1 && currentPercentage >= 0.98,
+            completed: completionState.isComplete(
+                spine: currentSpine, spineCount: spineCount, percentage: currentPercentage
+            ),
             epubLocator: currentLocator
         )
         if let client = matchingClient {
@@ -1049,6 +1074,7 @@ struct EPUBReaderScreen: View {
 
     private func pageBoundaryReached(next: Bool) {
         guard !isLoadingSpine, pendingSpineTransition == nil else { return }
+        completionState.confirmBoundary(next: next, spine: currentSpine, spineCount: spineCount)
         isLoadingSpine = true
         Task { await moveToSpine(next: next) }
     }
@@ -1065,8 +1091,8 @@ struct EPUBReaderScreen: View {
 
     private func moveToAdjacent(next: Bool) async {
         defer { isLoadingSpine = false }
-        guard let client = matchingClient else { return }
         flushCurrentLocation(noticePolicy: .silent, beginBackgroundExecution: false)
+        guard let client = matchingClient else { return }
         do {
             let adjacent = try await client.adjacentBook(from: book, next: next)
             guard adjacent.contentKind == .epub else {
@@ -1084,6 +1110,7 @@ struct EPUBReaderScreen: View {
     }
 
     private func resetSpinePresentations() {
+        completionState.readingPositionChanged()
         spineLoadSequence &+= 1
         spineTransitionCleanupTask?.cancel()
         spineTransitionCleanupTask = nil

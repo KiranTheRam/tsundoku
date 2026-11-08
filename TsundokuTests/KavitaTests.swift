@@ -239,6 +239,37 @@ final class KavitaTests: XCTestCase {
         XCTAssertNil(unread.locator)
     }
 
+    func testFinalEPUBSectionPayloadPreservesPartialProgressUntilCompleted() async throws {
+        KavitaMockURLProtocol.handler = { request in KavitaMockURLProtocol.response(request, body: "{}") }
+        let client = makeClient()
+        let book = makeBook(mediaType: "application/epub+zip")
+        for completed in [false, true] {
+            let checkpoint = ReadingCheckpoint(book: book, zeroBasedPage: book.pageCount - 1,
+                completed: completed, epubLocator: "//body/main[1]/p[2]")
+            try await client.markProgress(book: book, position: checkpoint.page,
+                completed: checkpoint.completed, locator: checkpoint.epubLocator)
+        }
+        let bodies = try XCTUnwrap(KavitaMockURLProtocol.requestBodyLists["/api/Reader/progress"])
+        XCTAssertEqual(bodies.count, 2)
+        let partial = try JSONDecoder.kavita.decode(KavitaProgressDTO.self, from: bodies[0])
+        let completed = try JSONDecoder.kavita.decode(KavitaProgressDTO.self, from: bodies[1])
+        XCTAssertEqual(partial.pageNum, book.pageCount - 1)
+        XCTAssertFalse(KavitaProgressPolicy.isComplete(rawPage: partial.pageNum, pageCount: book.pageCount))
+        XCTAssertEqual(partial.bookScrollId, "//body/main[1]/p[2]")
+        XCTAssertEqual(completed.pageNum, book.pageCount)
+        XCTAssertTrue(KavitaProgressPolicy.isComplete(rawPage: completed.pageNum, pageCount: book.pageCount))
+    }
+
+    func testOneSectionEPUBDoesNotUseCompletionAsFirstSectionSentinel() {
+        for completed in [false, true] {
+            let stored = KavitaEPUBProgressPolicy.storedProgress(position: 1, pageCount: 1,
+                completed: completed, locator: "//body/main[1]/p[2]")
+            XCTAssertEqual(stored.rawPage, completed ? 1 : 0)
+            XCTAssertEqual(KavitaProgressPolicy.isComplete(rawPage: stored.rawPage, pageCount: 1), completed)
+            XCTAssertEqual(stored.locator, "//body/main[1]/p[2]")
+        }
+    }
+
     func testFirstEPUBSectionLocatorIsResumableProgress() async throws {
         let locator = "//body/main[1]/p[18]"
         let stored = KavitaEPUBProgressPolicy.storedProgress(

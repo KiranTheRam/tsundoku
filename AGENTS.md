@@ -41,6 +41,22 @@ Important UX preferences established through testing:
 ## Current snapshot
 
 - Snapshot date: 2026-11-07.
+- Version 1.2/build 119 fixes EPUB checkpoints prematurely completing when the
+  final section is entered. Explicit reader completion now overrides the generic
+  final-page inference for EPUB; image/PDF completion remains unchanged. A
+  deliberate forward boundary confirms a one-spread final section, including
+  offline reading, and that confirmation survives layout-only changes. One-section
+  Kavita EPUBs no longer misuse raw page one as a partial-progress sentinel.
+  Ram authorized fixing the issue, committing, merging this working branch into
+  Forgejo main, TestFlight distribution, and public App Store submission. Version
+  1.2's App Store Connect draft exists and retains the approved screenshot sets
+  and review credentials. Validation/distribution is in progress; see
+  `Integration/EPUB_COMPLETION_BUILD_119.md`.
+- Build 118's upload transport succeeded, but Apple subsequently rejected its
+  binary with ITMS-90186 (closed version 1.1 train) and ITMS-90062 (version must be
+  higher than approved 1.1). It was not installable through TestFlight. New
+  releases after public approval must raise MARKETING_VERSION as well as the
+  build number; app and widget versions must match the new App Store draft.
 - `codex/ipad-landscape-spreads` starts from Forgejo main `c45a98e`
   (2026-10-29, nine days old at task start) and prepares version 1.1/build 118.
   Ram requested implementation, commits, simulator/live Kavita validation, and
@@ -58,11 +74,12 @@ Important UX preferences established through testing:
   and EPUB page/locator values were restored and independently read back.
   Final Release analysis and signed archive/export verification passed. App
   Store Connect accepted version 1.1/build 118 at 18:31:25 EST on 2026-11-07 and
-  reported that it is processing. Tester availability is unverified; no public
-  App Store submission was performed. See `Integration/IPAD_SPREADS_BUILD_118.md`.
+  initially reported processing; the later rejection is recorded above. No public
+  App Store submission was performed for build 118. See `Integration/IPAD_SPREADS_BUILD_118.md`.
 - Version 1.1/build 117 became Ready for Distribution on 2026-11-07 after Ram's
-  explicit public App Store submission. Build 118 is authorized for TestFlight
-  only; do not submit another public App Store version without instruction.
+  explicit public App Store submission. Build 118 was authorized for TestFlight
+  only at that time. Ram has now authorized version 1.2/build 119's public
+  App Store submission.
 - `duo-support` is the ongoing iPhone Duo development branch, created from
   Forgejo `main` at `c45a98e`. Ram explicitly requested local development and
   incremental commits, with no TestFlight uploads until instructed at that time.
@@ -1548,6 +1565,10 @@ Content-server progress rules:
    success/error toast.
 10. EPUB checkpoints carry Kavita-compatible XPath `bookScrollId` locators. The
     initial locator restore is not a settled reading event and must not write.
+    EPUB page counts represent sections: reaching the final section cannot infer
+    completion. Honor the reader's explicit completion decision. A deliberate
+    forward action beyond the final rendered page confirms a short final section;
+    opening, resizing, and Close alone cannot confirm a zero-scroll final spread.
 
 Reader layout invariants:
 

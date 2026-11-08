@@ -984,6 +984,68 @@ final class EPUBTests: XCTestCase {
         XCTAssertTrue(manifest.isComplete)
     }
 
+    func testEPUBLastSectionDoesNotImplyCompletion() throws {
+        for sectionCount in [1, 5] {
+            let book = completionBook(sections: sectionCount)
+            let partial = ReadingCheckpoint(book: book, zeroBasedPage: sectionCount - 1,
+                completed: false, epubLocator: "//body/main[1]/p[2]")
+            XCTAssertEqual(partial.page, sectionCount)
+            XCTAssertFalse(partial.completed)
+            let restored = try JSONDecoder().decode(ReadingCheckpoint.self, from: JSONEncoder().encode(partial))
+            XCTAssertFalse(restored.completed)
+            XCTAssertEqual(restored.epubLocator, partial.epubLocator)
+            XCTAssertTrue(ReadingCheckpoint(book: book, zeroBasedPage: sectionCount - 1, completed: true).completed)
+        }
+        let image = completionBook(sections: 5, kind: .images)
+        XCTAssertTrue(ReadingCheckpoint(book: image, zeroBasedPage: 4).completed)
+    }
+
+    func testFinalSpreadRequiresReadingEndOrExplicitForwardBoundary() {
+        var state = EPUBCompletionState()
+        XCTAssertFalse(state.isComplete(spine: 4, spineCount: 5, percentage: 0))
+        XCTAssertFalse(state.isComplete(spine: 4, spineCount: 5, percentage: 0.5))
+        XCTAssertFalse(state.isComplete(spine: 3, spineCount: 5, percentage: 1))
+        XCTAssertTrue(state.isComplete(spine: 4, spineCount: 5, percentage: 1))
+        state.confirmBoundary(next: false, spine: 4, spineCount: 5)
+        XCTAssertFalse(state.isComplete(spine: 4, spineCount: 5, percentage: 0))
+        state.confirmBoundary(next: true, spine: 3, spineCount: 5)
+        XCTAssertFalse(state.isComplete(spine: 4, spineCount: 5, percentage: 0))
+        state.confirmBoundary(next: true, spine: 4, spineCount: 5)
+        // Layout-only reports retain confirmation, even with a zero scroll range.
+        XCTAssertTrue(state.isComplete(spine: 4, spineCount: 5, percentage: 0))
+        state.readingPositionChanged()
+        XCTAssertFalse(state.isComplete(spine: 4, spineCount: 5, percentage: 0.5))
+        var singleSection = EPUBCompletionState()
+        XCTAssertFalse(singleSection.isComplete(spine: 0, spineCount: 1, percentage: 0))
+        singleSection.confirmBoundary(next: true, spine: 0, spineCount: 1)
+        XCTAssertTrue(singleSection.isComplete(spine: 0, spineCount: 1, percentage: 0))
+        XCTAssertFalse(singleSection.isComplete(spine: 0, spineCount: 0, percentage: 1))
+    }
+
+    @MainActor
+    func testPartialFinalEPUBCheckpointRemainsIncompleteInOfflineQueue() throws {
+        let coordinator = ProgressCoordinator(modelContainer: try AppModelContainer.make(inMemory: true))
+        let book = completionBook(sections: 5)
+        coordinator.recordOffline(ReadingCheckpoint(book: book, zeroBasedPage: 4,
+            epubLocator: "//body/main[1]/p[2]"))
+        XCTAssertFalse(try XCTUnwrap(coordinator.pendingCheckpoint(for: book.key)).completed)
+        XCTAssertFalse(try XCTUnwrap(coordinator.savedCheckpoint(for: book.key)).completed)
+        coordinator.recordOffline(ReadingCheckpoint(book: book, zeroBasedPage: 4,
+            completed: true, epubLocator: "//body/main[1]/p[24]"))
+        XCTAssertTrue(try XCTUnwrap(coordinator.pendingCheckpoint(for: book.key)).completed)
+        XCTAssertTrue(try XCTUnwrap(coordinator.savedCheckpoint(for: book.key)).completed)
+    }
+
+    private func completionBook(sections: Int, kind: BookContentKind = .epub) -> Book {
+        let server = ServerID()
+        return Book(key: BookKey(serverID: server, remoteID: "final-section"),
+            seriesKey: SeriesKey(serverID: server, remoteID: "series"), title: "Completion fixture",
+            number: "1", numberSort: 1, sizeBytes: 0, fileHash: "fixture",
+            mediaType: kind == .epub ? "application/epub+zip" : "application/zip",
+            pageCount: sections, readPage: nil, completed: false,
+            readProgressModifiedAt: nil, lastModified: nil, contentKind: kind)
+    }
+
     func testEPUBLocatorRoundTripsThroughCheckpoint() throws {
         let book = Book(
             key: BookKey(serverID: ServerID(), remoteID: "chapter"),

@@ -835,6 +835,9 @@ struct ReadingCheckpoint: Hashable, Codable, Sendable {
             remoteContext: book.remoteContext,
             epubLocator: epubLocator
         )
+        // EPUB positions count sections, not rendered pages. The reader decides
+        // whether the last section has actually been finished.
+        if book.contentKind == .epub { self.completed = completed }
     }
 }
 
