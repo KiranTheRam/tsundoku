@@ -50,7 +50,12 @@ Important UX preferences established through testing:
   Ram authorized fixing the issue, committing, merging this working branch into
   Forgejo main, TestFlight distribution, and public App Store submission. Version
   1.2's App Store Connect draft exists and retains the approved screenshot sets
-  and review credentials. Validation/distribution is in progress; see
+  and review credentials. Both complete simulator suites passed 459 tests with
+  zero failures and two gated skips each; Release analysis passed. The branch is
+  merged and pushed to Forgejo main at `d340312`. Version 1.2/build 119 is locally
+  archived, but distribution export requires restoring Xcode's Apple Account
+  sign-in (No Accounts / no distribution signing certificate). The sign-in form
+  is open for Ram. Nothing has uploaded for 119 yet; see
   `Integration/EPUB_COMPLETION_BUILD_119.md`.
 - Build 118's upload transport succeeded, but Apple subsequently rejected its
   binary with ITMS-90186 (closed version 1.1 train) and ITMS-90062 (version must be

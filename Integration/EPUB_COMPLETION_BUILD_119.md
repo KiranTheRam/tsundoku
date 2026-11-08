@@ -61,9 +61,18 @@ information, and save release notes for spreads and the completion fix.
 - Full-resolution live reader proof: `Completion119/final-spread.png`.
 - Complete iOS 27.1 iPhone Duo suite: 459 passed, zero failures, two credential-
   gated skips. Neither final complete simulator run required a timing retry.
-- Final Release analysis, merge, signing, and upload are in progress.
+- Final generic Release simulator analysis passed without diagnostics.
+- The fix/release commit is `9179f6c`; Forgejo main was refreshed and the working
+  branch was merged with commit `d340312`, then pushed. The merged runtime source
+  tree exactly matches the tested branch.
+- Archive `Build/Tsundoku-119.xcarchive` built from main. Both archived app and
+  widget signatures verify and report version 1.2/build 119. Distribution export
+  currently fails with No Accounts / no distribution signing certificate because
+  Xcode has no Apple Account configured. App Store Connect remains signed in.
+  Xcode's Apple Account sign-in form is open for Ram; upload resumes after sign-in.
 
 ## Distribution
 
-Version 1.2/build 119 is being prepared. No upload or App Store submission for
-this version has completed yet.
+Version 1.2/build 119 is locally archived. Distribution export is awaiting
+Xcode developer-account sign-in. No upload or App Store submission for this
+version has completed yet.
