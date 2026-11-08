@@ -49,14 +49,17 @@ Important UX preferences established through testing:
   Kavita EPUBs no longer misuse raw page one as a partial-progress sentinel.
   Ram authorized fixing the issue, committing, merging this working branch into
   Forgejo main, TestFlight distribution, and public App Store submission. Version
-  1.2's App Store Connect draft exists and retains the approved screenshot sets
-  and review credentials. Both complete simulator suites passed 459 tests with
-  zero failures and two gated skips each; Release analysis passed. The branch is
-  merged and pushed to Forgejo main at `d340312`. Version 1.2/build 119 is locally
-  archived, but distribution export requires restoring Xcode's Apple Account
-  sign-in (No Accounts / no distribution signing certificate). The sign-in form
-  is open for Ram. Nothing has uploaded for 119 yet; see
-  `Integration/EPUB_COMPLETION_BUILD_119.md`.
+  1.2 retains the approved screenshot sets and review credentials. Both complete
+  simulator suites passed 459 tests with zero failures and two gated skips each;
+  Release analysis passed. The branch is
+  merged and pushed to Forgejo main at `d340312`. After Ram restored Xcode
+  Apple Account sign-in, distribution export and full signed-package verification
+  passed. App Store Connect accepted version 1.2/build 119 at 21:44:37 EST on
+  2026-11-07 and processing completed successfully. Both existing internal
+  TestFlight groups have access; external group dokusha is Waiting for Review
+  with automatic tester notification. Public App Store submission was accepted
+  at 21:48 EST and is Waiting for Review, with automatic release to all users
+  after approval. See `Integration/EPUB_COMPLETION_BUILD_119.md`.
 - Build 118's upload transport succeeded, but Apple subsequently rejected its
   binary with ITMS-90186 (closed version 1.1 train) and ITMS-90062 (version must be
   higher than approved 1.1). It was not installable through TestFlight. New

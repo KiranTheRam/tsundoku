@@ -66,13 +66,33 @@ information, and save release notes for spreads and the completion fix.
   branch was merged with commit `d340312`, then pushed. The merged runtime source
   tree exactly matches the tested branch.
 - Archive `Build/Tsundoku-119.xcarchive` built from main. Both archived app and
-  widget signatures verify and report version 1.2/build 119. Distribution export
-  currently fails with No Accounts / no distribution signing certificate because
-  Xcode has no Apple Account configured. App Store Connect remains signed in.
-  Xcode's Apple Account sign-in form is open for Ram; upload resumes after sign-in.
+  widget signatures verify and report version 1.2/build 119. After Ram restored
+  Xcode Apple Account sign-in, distribution export succeeded. The exported IPA
+  passed integrity, Apple Distribution app/widget signatures, production
+  entitlements, disabled debug entitlement, matching versions and dSYM UUIDs,
+  raster icons, and private-file checks. External TestFlight distribution remains
+  enabled; no internal-testing-only restriction was used.
 
 ## Distribution
 
-Version 1.2/build 119 is locally archived. Distribution export is awaiting
-Xcode developer-account sign-in. No upload or App Store submission for this
-version has completed yet.
+Xcode reported Upload succeeded at 21:44:37 EST on 2026-11-07 for version
+1.2/build 119. App Store Connect then completed processing successfully, resolving
+both version-train errors reported for build 118.
+
+- Build ID: `a9a9b83e-a4a8-47d6-95ff-e9e27d51d955`.
+- Existing Internal Testing Group and Kiran Only groups have build access.
+- External group dokusha was added and submitted for beta review at 21:46 EST.
+  Status: **Waiting for Review**. Automatic tester notification remains enabled.
+- Version 1.2 has processed build 119 selected. Approved phone/iPad screenshots,
+  review credentials, description, privacy information and ratings were retained;
+  release notes describe spreads, rotation preservation, and the EPUB fix.
+- Public App Store submission was accepted at 21:48 EST. Status:
+  **Waiting for Review**. Submission ID: `043480e1-8597-42fb-98c5-0446dab98b2a`.
+- Automatic release after approval and immediate release to all users are enabled.
+  The build is submitted, not yet approved or publicly available.
+- Confirmation screenshots: `Completion119/testflight.jpg` and
+  `Completion119/app-store-submission.jpg`.
+
+No additional sign-in or manual release action is currently required. Apple must
+complete external beta review and public App Review before those audiences gain
+access.
