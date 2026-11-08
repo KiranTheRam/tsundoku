@@ -3,7 +3,7 @@ import VisionKit
 
 @MainActor
 final class ReaderCollectionController: UICollectionViewController, UICollectionViewDelegateFlowLayout, UIGestureRecognizerDelegate {
-    private let units: [ReaderDisplayUnit]
+    private var units: [ReaderDisplayUnit]
     private let pages: [BookPage]
     private let book: Book
     private let client: ServerClient?
@@ -16,6 +16,12 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     private var preloadSchedulingState = ReaderPreloadSchedulingState()
     private var lastPreloadedDisplayIndex: Int?
     private var hasPositionedInitially = false
+    private var laidOutSize = CGSize.zero
+    private var isRestoringLayout = false
+    private var isApplyingLayout = false
+    private var navigationIsUserInitiated = false
+    // The anchor belongs to this book/controller, never to a screen shape.
+    private var positionAnchor: (segment: PageSegment, fraction: CGFloat)?
     private var boundaryRequestState = ReaderBoundaryRequestState()
     private var boundaryTask: Task<Void, Never>?
     private var isLiveTextActive = false
@@ -88,24 +94,69 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
             .forEach { $0.setLiveTextActive(active) }
     }
 
+    override func viewWillLayoutSubviews() {
+        if hasPositionedInitially, collectionView.bounds.size != laidOutSize {
+            isRestoringLayout = true
+            navigationIsUserInitiated = false
+        }
+        super.viewWillLayoutSubviews()
+    }
+
     override func viewDidLayoutSubviews() {
+        guard !isApplyingLayout else { return }
         super.viewDidLayoutSubviews()
-        guard !hasPositionedInitially,
-              collectionView.bounds.width > 0,
-              collectionView.bounds.height > 0,
-              let index = ReaderInitialPosition.displayIndex(for: initialPage, in: units) else { return }
-        // RTL display order starts with the final page at content offset zero.
-        // Suppress every visibility callback until layout exists and the
-        // collection is physically positioned at the server checkpoint.
+        let size = collectionView.bounds.size
+        guard size.width > 0, size.height > 0 else { return }
+        guard !hasPositionedInitially || size != laidOutSize else {
+            isRestoringLayout = false
+            return
+        }
+        isApplyingLayout = true
+        defer { isApplyingLayout = false }
+        isRestoringLayout = true
+        navigationIsUserInitiated = false
+        let anchor = positionAnchor
+        let page = anchor?.segment.pageIndex ?? initialPage
+        units = ReaderCollectionOrder.displayUnits(
+            ReaderPagePlanner.units(pages: pages, preferences: preferences,
+                                    landscape: size.width > size.height), mode: preferences.mode
+        )
+        laidOutSize = size
+        lastPreloadedDisplayIndex = nil
+        collectionView.collectionViewLayout.invalidateLayout()
+        collectionView.reloadData()
         collectionView.layoutIfNeeded()
-        collectionView.scrollToItem(at: IndexPath(item: index, section: 0), at: preferences.mode == .verticalContinuous ? .top : .centeredHorizontally, animated: false)
-        collectionView.layoutIfNeeded()
-        hasPositionedInitially = true
-        // Restoring the server checkpoint is not a reading action. Update the
-        // visible-page UI, but don't emit a settled checkpoint (and therefore
-        // don't write progress or show a sync toast) until the user navigates.
-        report(page: initialPage, settled: false)
-        preload(aroundDisplayIndex: index)
+        let index = anchor.flatMap { saved in
+            units.firstIndex { $0.segments.contains(saved.segment) }
+        } ?? ReaderInitialPosition.displayIndex(for: page, in: units)
+        if let index {
+            if preferences.mode == .verticalContinuous, let anchor,
+               let frame = collectionView.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame {
+                let line = ReaderVisiblePageReference.point(bounds: collectionView.bounds,
+                    contentOffset: .zero, mode: preferences.mode).y
+                let offset = frame.minY + anchor.fraction * frame.height - line
+                collectionView.contentOffset.y = min(max(0, offset),
+                    max(0, collectionView.contentSize.height - size.height))
+            } else {
+                collectionView.scrollToItem(at: IndexPath(item: index, section: 0),
+                    at: preferences.mode == .verticalContinuous ? .top : .centeredHorizontally, animated: false)
+            }
+            collectionView.layoutIfNeeded()
+            hasPositionedInitially = true
+            // Layout is never a reading action, even if a pending animation ends.
+            report(page: page, settled: false)
+            if anchor == nil { capturePosition(at: index, page: page) }
+            preload(aroundDisplayIndex: index)
+        }
+        isRestoringLayout = false
+    }
+
+    private func capturePosition(at index: Int, page: Int) {
+        guard let segment = units[index].segments.first(where: { $0.pageIndex == page }),
+              let frame = collectionView.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame else { return }
+        let reference = ReaderVisiblePageReference.point(bounds: collectionView.bounds,
+            contentOffset: collectionView.contentOffset, mode: preferences.mode)
+        positionAnchor = (segment, (reference.y - frame.minY) / max(1, frame.height))
     }
 
     deinit {
@@ -138,6 +189,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
         )
         let readingIndex = collectionView.indexPathForItem(at: reference)?.item
         guard centerVertically || readingIndex != index else { return }
+        navigationIsUserInitiated = true
         collectionView.scrollToItem(
             at: IndexPath(item: index, section: 0),
             at: centerVertically ? .centeredVertically
@@ -175,9 +227,13 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     }
 
     override func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard hasPositionedInitially else { return }
+        guard hasPositionedInitially, !isRestoringLayout, collectionView.bounds.size == laidOutSize else { return }
         reportVisiblePage(settled: false)
         requestAdjacentBookIfOverscrolling(scrollView)
+    }
+
+    override func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        navigationIsUserInitiated = true
     }
 
     override func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
@@ -193,6 +249,8 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     }
 
     private func reportVisiblePage(settled: Bool) {
+        guard hasPositionedInitially, !isRestoringLayout,
+              collectionView.bounds.size == laidOutSize else { return }
         let reference = ReaderVisiblePageReference.point(
             bounds: collectionView.bounds,
             contentOffset: collectionView.contentOffset,
@@ -203,10 +261,14 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
             distanceFromReference(for: lhs, reference: reference) < distanceFromReference(for: rhs, reference: reference)
         }?.item
         guard let index = directIndex ?? nearestIndex, units.indices.contains(index) else { return }
-        let page = units[index].firstPage
+        let savedPage = positionAnchor?.segment.pageIndex
+        let page = !navigationIsUserInitiated && units[index].segments.contains(where: { $0.pageIndex == savedPage })
+            ? (savedPage ?? units[index].firstPage) : units[index].lastReadingPage
+        capturePosition(at: index, page: page)
         preload(aroundDisplayIndex: index)
 
-        report(page: page, settled: settled)
+        report(page: page, settled: settled && navigationIsUserInitiated)
+        if settled { navigationIsUserInitiated = false }
     }
 
     private func report(page: Int, settled: Bool) {
@@ -341,12 +403,13 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
             requestAdjacentBook(next: next)
             return
         }
+        navigationIsUserInitiated = true
         let destination = proposed
         collectionView.scrollToItem(at: IndexPath(item: destination, section: 0), at: preferences.mode == .verticalContinuous ? .top : .centeredHorizontally, animated: true)
     }
 
     private func requestAdjacentBookIfOverscrolling(_ scrollView: UIScrollView) {
-        guard scrollView.isDragging else { return }
+        guard scrollView.isDragging, navigationIsUserInitiated, !isRestoringLayout else { return }
         let vertical = preferences.mode == .verticalContinuous
         let offset = vertical ? scrollView.contentOffset.y : scrollView.contentOffset.x
         let viewportLength = vertical ? scrollView.bounds.height : scrollView.bounds.width
@@ -466,9 +529,9 @@ enum ReaderInitialPosition {
 
 enum ReaderVisiblePageReference {
     static func point(bounds: CGRect, contentOffset: CGPoint, mode: ReaderMode) -> CGPoint {
-        let x = contentOffset.x + bounds.midX
+        let x = contentOffset.x + bounds.width / 2
         guard mode == .verticalContinuous else {
-            return CGPoint(x: x, y: contentOffset.y + bounds.midY)
+            return CGPoint(x: x, y: contentOffset.y + bounds.height / 2)
         }
 
         // Treat a page as current when it reaches a reading line near the top
@@ -593,6 +656,7 @@ private final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
         let configurationID = UUID()
         self.configurationID = configurationID
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        stack.spacing = unit.segments.count > 1 ? preferences.pageGap : 0
         let pageViews = unit.segments.map { _ -> ReaderPageImageView in
             let view = ReaderPageImageView()
             view.setLiveTextActive(liveTextActive)

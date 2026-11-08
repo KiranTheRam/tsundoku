@@ -26,7 +26,39 @@ final class ReaderPagePlannerTests: XCTestCase {
         preferences.spreadMode = .double
         let units = ReaderPagePlanner.units(pages: pages, preferences: preferences, landscape: true)
         XCTAssertEqual(units.first?.segments.count, 1)
-        XCTAssertEqual(units.dropFirst().first?.segments.count, 2)
+        XCTAssertEqual(units.dropFirst().first?.segments.count, 1)
+        XCTAssertEqual(units.dropFirst().first?.firstPage, 1)
+    }
+
+    func testLandscapeSpreadsPairConsecutivePagesInReadingDirection() {
+        let portraitPages = (1...6).map {
+            BookPage(number: $0, fileName: "page.jpg", mediaType: "image/jpeg", width: 700, height: 1000, sizeBytes: nil)
+        }
+        for mode in [ReaderMode.pagedLeftToRight, .pagedRightToLeft] {
+            let preferences = ReaderPreferences(mode: mode)
+            let units = ReaderPagePlanner.units(pages: portraitPages, preferences: preferences, landscape: true)
+            XCTAssertEqual(units.map { $0.segments.count }, [1, 2, 2, 1])
+            XCTAssertEqual(units[1].segments.map(\.pageIndex), mode == .pagedRightToLeft ? [2, 1] : [1, 2])
+            XCTAssertEqual(units[1].pageRange, 1...2)
+            XCTAssertEqual(units[1].lastReadingPage, 2)
+            XCTAssertEqual(units[2].lastReadingPage, 4)
+            XCTAssertEqual(Set(units.flatMap { $0.segments.map(\.pageIndex) }), Set(0..<6))
+            XCTAssertEqual(ReaderPagePlanner.units(pages: portraitPages, preferences: preferences, landscape: false).count, 6)
+        }
+    }
+
+    func testWideScansFillSpreadsAndNeverPairWithPortraitPages() {
+        for mode in [ReaderMode.pagedLeftToRight, .pagedRightToLeft] {
+            let preferences = ReaderPreferences(mode: mode, keepsCoverSingle: false)
+            let units = ReaderPagePlanner.units(pages: pages, preferences: preferences, landscape: true)
+            XCTAssertEqual(units.map { $0.segments.map(\.pageIndex) }, [[0], [1], [2]])
+        }
+    }
+
+    func testExplicitSingleAndVerticalModesNeverPairPages() {
+        for preferences in [ReaderPreferences(spreadMode: .single), ReaderPreferences(mode: .verticalContinuous, spreadMode: .double)] {
+            XCTAssertTrue(ReaderPagePlanner.units(pages: pages, preferences: preferences, landscape: true).allSatisfy { $0.segments.count == 1 })
+        }
     }
 
     func testReaderChromeDoesNotCreateSliderWithoutMultiplePages() {

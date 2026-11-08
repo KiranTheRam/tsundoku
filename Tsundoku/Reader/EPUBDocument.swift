@@ -38,7 +38,8 @@ enum EPUBDocumentBuilder {
     static func prepare(
         fragment: String,
         preferences: EPUBReaderPreferences,
-        baseURL: URL
+        baseURL: URL,
+        isTablet: Bool = false
     ) -> EPUBPreparedDocument {
         let sanitized = removeUntrustedMarkup(from: fragment)
         let pairs = resourcePairs(in: sanitized, baseURL: baseURL)
@@ -56,7 +57,7 @@ enum EPUBDocumentBuilder {
         rewritten = removeCredentialQueries(from: rewritten)
         return EPUBPreparedDocument(
             fragment: rewritten,
-            html: wrap(rewritten, preferences: preferences),
+            html: wrap(rewritten, preferences: preferences, isTablet: isTablet),
             resources: Dictionary(uniqueKeysWithValues: mappings.map { ($0.value, $0.key) })
         )
     }
@@ -178,7 +179,7 @@ enum EPUBDocumentBuilder {
         return expression.stringByReplacingMatches(in: value, range: range, withTemplate: replacement)
     }
 
-    private static func wrap(_ fragment: String, preferences: EPUBReaderPreferences) -> String {
+    private static func wrap(_ fragment: String, preferences: EPUBReaderPreferences, isTablet: Bool) -> String {
         let colors: (
             background: String,
             foreground: String,
@@ -217,6 +218,11 @@ enum EPUBDocumentBuilder {
         let pagination = preferences.mode == .paged
             ? "html{height:100%!important;width:100%!important;overflow-x:auto!important;overflow-y:hidden!important}body{height:100%!important;width:100vw!important;margin:0!important;padding:0!important;overflow:visible!important}.book-content{height:100vh!important;width:100vw!important;margin:0!important;padding:0 \(preferences.horizontalMargin)px!important;column-width:calc(100vw - \(preferences.horizontalMargin * 2)px)!important;column-gap:\(preferences.horizontalMargin * 2)px!important;column-fill:auto!important;overflow:visible!important}html::-webkit-scrollbar{display:none}"
             : "html,body{min-height:100%;overflow-x:hidden}.book-content{max-width:760px;margin:0 auto}"
+        // Each column has its own left/right margin. Two column strides equal
+        // one viewport, so a turn always advances the complete spread.
+        let spreads = preferences.mode == .paged && preferences.twoPageLandscape && isTablet
+            ? "@media(min-width:700px) and (orientation:landscape){.book-content{column-width:calc(50vw - \(preferences.horizontalMargin * 2)px)!important;column-count:2!important;--tsundoku-columns:2}}"
+            : ""
         return """
         <!doctype html>
         <html><head>
@@ -238,6 +244,7 @@ enum EPUBDocumentBuilder {
         @media(prefers-reduced-motion:reduce){#tsundoku-page-cue.next,#tsundoku-page-cue.previous{animation-duration:.12s}}
         \(colors.overrides)
         \(pagination)
+        \(spreads)
         </style></head><body><main class="book-content">\(fragment)</main><div id="tsundoku-page-cue" aria-hidden="true"></div></body></html>
         """
     }

@@ -83,6 +83,13 @@ enum SpreadMode: String, Codable, CaseIterable, Sendable, Identifiable {
     case single
     case double
     var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .automatic: "Automatic"
+        case .single: "One page"
+        case .double: "Two pages"
+        }
+    }
 }
 
 enum WidePagePolicy: String, Codable, CaseIterable, Sendable, Identifiable {
@@ -828,6 +835,9 @@ struct ReadingCheckpoint: Hashable, Codable, Sendable {
             remoteContext: book.remoteContext,
             epubLocator: epubLocator
         )
+        // EPUB positions count sections, not rendered pages. The reader decides
+        // whether the last section has actually been finished.
+        if book.contentKind == .epub { self.completed = completed }
     }
 }
 
@@ -930,6 +940,7 @@ enum EPUBParagraphStyle: String, Codable, CaseIterable, Sendable, Identifiable {
 }
 
 struct EPUBReaderPreferences: Codable, Hashable, Sendable {
+    var twoPageLandscape: Bool
     var mode: EPUBReaderMode
     var theme: EPUBTheme
     var fontFamily: EPUBFontFamily
@@ -944,6 +955,7 @@ struct EPUBReaderPreferences: Codable, Hashable, Sendable {
     static var appDefault: Self { Self() }
 
     init(
+        twoPageLandscape: Bool = true,
         mode: EPUBReaderMode = .paged,
         theme: EPUBTheme = .dark,
         fontFamily: EPUBFontFamily = .publisher,
@@ -955,6 +967,7 @@ struct EPUBReaderPreferences: Codable, Hashable, Sendable {
         characterSpacing: Double = 0,
         wordSpacing: Double = 0
     ) {
+        self.twoPageLandscape = twoPageLandscape
         self.mode = mode
         self.theme = theme
         self.fontFamily = fontFamily
@@ -969,6 +982,7 @@ struct EPUBReaderPreferences: Codable, Hashable, Sendable {
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        twoPageLandscape = try values.decodeIfPresent(Bool.self, forKey: .twoPageLandscape) ?? true
         mode = try values.decodeIfPresent(EPUBReaderMode.self, forKey: .mode) ?? .paged
         theme = try values.decodeIfPresent(EPUBTheme.self, forKey: .theme) ?? .dark
         fontFamily = try values.decodeIfPresent(EPUBFontFamily.self, forKey: .fontFamily) ?? .publisher

@@ -40,7 +40,61 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
-- Snapshot date: 2026-10-22.
+- Snapshot date: 2026-11-07.
+- Version 1.2/build 119 fixes EPUB checkpoints prematurely completing when the
+  final section is entered. Explicit reader completion now overrides the generic
+  final-page inference for EPUB; image/PDF completion remains unchanged. A
+  deliberate forward boundary confirms a one-spread final section, including
+  offline reading, and that confirmation survives layout-only changes. One-section
+  Kavita EPUBs no longer misuse raw page one as a partial-progress sentinel.
+  Ram authorized fixing the issue, committing, merging this working branch into
+  Forgejo main, TestFlight distribution, and public App Store submission. Version
+  1.2's App Store Connect draft exists and retains the approved screenshot sets
+  and review credentials. Validation/distribution is in progress; see
+  `Integration/EPUB_COMPLETION_BUILD_119.md`.
+- Build 118's upload transport succeeded, but Apple subsequently rejected its
+  binary with ITMS-90186 (closed version 1.1 train) and ITMS-90062 (version must be
+  higher than approved 1.1). It was not installable through TestFlight. New
+  releases after public approval must raise MARKETING_VERSION as well as the
+  build number; app and widget versions must match the new App Store draft.
+- `codex/ipad-landscape-spreads` starts from Forgejo main `c45a98e`
+  (2026-10-29, nine days old at task start) and prepares version 1.1/build 118.
+  Ram requested implementation, commits, simulator/live Kavita validation, and
+  TestFlight upload. The branch includes the existing Duo reading-position
+  fixes as prerequisites and retains the final calico icon from released build
+  117. EPUB has a persisted Two pages in landscape option (default on) for
+  paged iPad windows at least 700 points wide and wider than tall. Whole-spread
+  turns and exact final offsets include an odd final column. Manga retains its
+  Automatic/One page/Two pages choices, shows page ranges, keeps fitted wide
+  scans full width, and checkpoints both displayed pages on deliberate turns.
+  Final iPadOS 26.5 suite: 454 passed, zero failures, two gated skips (one test
+  has dynamic parameter cases). iOS 27.1 coverage passed with the existing
+  offscreen WebKit timing retries documented in the validation notes. Live
+  iPadOS 26.5 Kavita checks passed; original manga
+  and EPUB page/locator values were restored and independently read back.
+  Final Release analysis and signed archive/export verification passed. App
+  Store Connect accepted version 1.1/build 118 at 18:31:25 EST on 2026-11-07 and
+  initially reported processing; the later rejection is recorded above. No public
+  App Store submission was performed for build 118. See `Integration/IPAD_SPREADS_BUILD_118.md`.
+- Version 1.1/build 117 became Ready for Distribution on 2026-11-07 after Ram's
+  explicit public App Store submission. Build 118 was authorized for TestFlight
+  only at that time. Ram has now authorized version 1.2/build 119's public
+  App Store submission.
+- `duo-support` is the ongoing iPhone Duo development branch, created from
+  Forgejo `main` at `c45a98e`. Ram explicitly requested local development and
+  incremental commits, with no TestFlight uploads until instructed at that time.
+  That branch was subsequently packaged in uploaded/released build 117. The first change preserves image-page/vertical anchors
+  and EPUB paragraphs across viewport resizing, and moves final checkpoint
+  toasts to explicit Close actions. The final Duo suite passed 447 tests with
+  zero failures and two gated skips; Release analysis and signed Debug launch
+  passed. Live Kavita fold checks passed with original page/locator values
+  restored. Validation is documented in
+  `Integration/DUO_READING_POSITION.md`.
+- The current host has Xcode 27.1 (27A9275) and an iOS 27.1 iPhone Duo
+  simulator, `06684FC9-C971-4158-8C68-19CE63841FF3`. Device Hub
+  (`com.apple.dt.Devices`) exposes Closed, Partially Open, and Open controls.
+  The older simulator/toolchain inventory below is historical. The Duo retains
+  a live Kavita connection established for this validation; preserve its setup.
 - Version 1.1/build 116 on `codex/readable-book-descriptions` fixes raw HTML in
   book/series and reading-list descriptions, including existing cached summaries.
   Display-time libxml2 parsing strips markup, preserves paragraph/line breaks,
@@ -1495,8 +1549,9 @@ Content-server progress rules:
    event and must not write progress or show a toast.
 4. Settled in-reader page changes are saved locally and synced with a two-second
    debounce, silently.
-5. Reader exit records an immediate checkpoint, starts a finite UIKit background
+5. Explicit reader Close records an immediate checkpoint, starts a finite UIKit background
    task, and is the only automatic progress operation that requests a toast.
+   Presentation disappearance or viewport resizing is not a reader exit.
 6. Pending mutations survive launch and retry with backoff. Cancellation caused
    by replacing a debounce is coordination, not a user-visible error.
 7. Explicit progress regressions are supported. Komga uses Mark Unread followed
@@ -1510,6 +1565,10 @@ Content-server progress rules:
    success/error toast.
 10. EPUB checkpoints carry Kavita-compatible XPath `bookScrollId` locators. The
     initial locator restore is not a settled reading event and must not write.
+    EPUB page counts represent sections: reaching the final section cannot infer
+    completion. Honor the reader's explicit completion decision. A deliberate
+    forward action beyond the final rendered page confirms a short final section;
+    opening, resizing, and Close alone cannot confirm a zero-scroll final spread.
 
 Reader layout invariants:
 
@@ -1553,6 +1612,14 @@ Reader layout invariants:
   Paged/Vertical scroll picker. EPUB bookmarks use the current XPath with a body
   fallback before WebKit reports its first location and update the icon
   immediately after persistence.
+- EPUB's `twoPageLandscape` preference is included in presets and the existing
+  synchronized settings snapshot. It defaults on when decoding older settings.
+  Only paged iPad windows at least 700 points wide and wider than tall activate
+  two text columns. EPUB chrome counts viewport spreads in that layout; provider
+  section/XPath checkpoints remain independent of presentation.
+- Manga spread navigation checkpoints the last chronological page displayed,
+  independent of physical RTL/LTR ordering. Initial restoration and resizing
+  retain the exact original page and remain silent.
 - Both reader content surfaces extend through every system safe area while
   reader chrome remains inset and legible. UIKit/WebKit content inset adjustment
   stays disabled so full-screen content is not shortened a second time.

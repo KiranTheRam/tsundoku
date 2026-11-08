@@ -12,6 +12,7 @@ enum EPUBPreferenceReloadPolicy {
         guard oldValue.mode == .paged,
               newValue.mode == .paged,
               oldValue.theme != newValue.theme,
+              oldValue.twoPageLandscape == newValue.twoPageLandscape,
               oldValue.fontFamily == newValue.fontFamily,
               oldValue.fontSize == newValue.fontSize,
               oldValue.lineHeight == newValue.lineHeight,
@@ -23,6 +24,24 @@ enum EPUBPreferenceReloadPolicy {
             return nil
         }
         return max(1, currentRenderedPage)
+    }
+}
+
+/// A short final section may have no scrollable extent. Only an explicit
+/// forward action at its boundary confirms completion in that case; layout,
+/// restoration, and Close cannot infer it from the section number alone.
+struct EPUBCompletionState {
+    private var confirmedBookEnd = false
+
+    mutating func confirmBoundary(next: Bool, spine: Int, spineCount: Int) {
+        if next, spineCount > 0, spine == spineCount - 1 { confirmedBookEnd = true }
+    }
+
+    mutating func readingPositionChanged() { confirmedBookEnd = false }
+
+    func isComplete(spine: Int, spineCount: Int, percentage: Double) -> Bool {
+        spineCount > 0 && spine == spineCount - 1
+            && (confirmedBookEnd || percentage >= 0.98)
     }
 }
 
@@ -51,11 +70,14 @@ struct EPUBReaderScreen: View {
     @State private var currentSpine = 0
     @State private var currentLocator: String?
     @State private var currentPercentage = 0.0
+    @State private var completionState = EPUBCompletionState()
     @State private var currentRenderedPage = 1
     @State private var renderedPageCount = 1
+    @State private var readerSize = CGSize.zero
     @State private var currentLocationIsBookmarked = false
     @State private var offlineManifest: EPUBPackageManifest?
     @State private var showsChrome = true
+    @State private var didCloseReader = false
     @State private var presentedSheet: PresentedSheet?
     @State private var errorMessage: String?
     @State private var didRestorePreferences = false
@@ -159,6 +181,8 @@ struct EPUBReaderScreen: View {
             ZStack {
                 GeometryReader { fullScreenGeometry in
                     readerSurface(size: fullScreenGeometry.size)
+                        .onAppear { readerSize = fullScreenGeometry.size }
+                        .onChange(of: fullScreenGeometry.size) { _, size in readerSize = size }
                 }
                 .ignoresSafeArea()
 
@@ -291,7 +315,7 @@ struct EPUBReaderScreen: View {
         cancelSpinePrefetches()
         spineLoadSequence &+= 1
         appState.flushEPUBReaderSettingsMirror()
-        flushCurrentLocation()
+        // Presentation lifecycle changes during resizing are not reader exits.
     }
 
     private func prepareReader() async {
@@ -407,6 +431,9 @@ struct EPUBReaderScreen: View {
                                     Text(mode.title).tag(mode)
                                 }
                             }
+                            if UIDevice.current.userInterfaceIdiom == .pad {
+                                Toggle("Two pages in landscape", isOn: $preferences.twoPageLandscape)
+                            }
                         } label: {
                             HStack(spacing: 4) {
                                 Text("\(Int((overallPercentage * 100).rounded()))% · \(preferences.mode.title)")
@@ -447,7 +474,10 @@ struct EPUBReaderScreen: View {
 
     private var pageAndSectionLabel: String {
         let displaySpine = scrubSectionIndex ?? currentSpine
-        var label = "Page \(currentRenderedPage) of \(renderedPageCount)"
+        let showsSpread = preferences.mode == .paged && preferences.twoPageLandscape
+            && UIDevice.current.userInterfaceIdiom == .pad
+            && readerSize.width >= 700 && readerSize.width > readerSize.height
+        var label = "\(showsSpread ? "Spread" : "Page") \(currentRenderedPage) of \(renderedPageCount)"
         if spineCount > 1 { label += " · Section \(displaySpine + 1) of \(spineCount)" }
         return label
     }
@@ -483,6 +513,9 @@ struct EPUBReaderScreen: View {
     }
 
     private func closeReader() {
+        guard !didCloseReader else { return }
+        didCloseReader = true
+        flushCurrentLocation()
         if let onClose {
             onClose()
         } else {
@@ -694,11 +727,13 @@ struct EPUBReaderScreen: View {
         }
         try Task.checkCancellation()
         let baseURL = client?.profile.baseURL ?? URL(string: "https://offline.invalid")!
+        let isTablet = UIDevice.current.userInterfaceIdiom == .pad
         return await Task.detached(priority: .userInitiated) {
             EPUBDocumentBuilder.prepare(
                 fragment: fragment,
                 preferences: preferences,
-                baseURL: baseURL
+                baseURL: baseURL,
+                isTablet: isTablet
             )
         }.value
     }
@@ -877,6 +912,7 @@ struct EPUBReaderScreen: View {
             renderedPage: currentRenderedPage,
             renderedPageCount: renderedPageCount
         )
+        if currentSpine != transition.targetSpine { completionState.readingPositionChanged() }
         currentSpine = transition.targetSpine
         currentLocator = transition.locator
         currentPercentage = transition.percentage ?? (transition.atEnd ? 1 : 0)
@@ -982,7 +1018,10 @@ struct EPUBReaderScreen: View {
             )
         }
         lastStatisticsPosition = position
-        let completed = currentSpine == spineCount - 1 && percentage >= 0.98
+        completionState.readingPositionChanged()
+        let completed = completionState.isComplete(
+            spine: currentSpine, spineCount: spineCount, percentage: percentage
+        )
         let checkpoint = ReadingCheckpoint(
             book: book,
             zeroBasedPage: currentSpine,
@@ -1007,7 +1046,9 @@ struct EPUBReaderScreen: View {
             book: book,
             zeroBasedPage: currentSpine,
             pageCount: spineCount,
-            completed: currentSpine == spineCount - 1 && currentPercentage >= 0.98,
+            completed: completionState.isComplete(
+                spine: currentSpine, spineCount: spineCount, percentage: currentPercentage
+            ),
             epubLocator: currentLocator
         )
         if let client = matchingClient {
@@ -1033,6 +1074,7 @@ struct EPUBReaderScreen: View {
 
     private func pageBoundaryReached(next: Bool) {
         guard !isLoadingSpine, pendingSpineTransition == nil else { return }
+        completionState.confirmBoundary(next: next, spine: currentSpine, spineCount: spineCount)
         isLoadingSpine = true
         Task { await moveToSpine(next: next) }
     }
@@ -1049,8 +1091,8 @@ struct EPUBReaderScreen: View {
 
     private func moveToAdjacent(next: Bool) async {
         defer { isLoadingSpine = false }
-        guard let client = matchingClient else { return }
         flushCurrentLocation(noticePolicy: .silent, beginBackgroundExecution: false)
+        guard let client = matchingClient else { return }
         do {
             let adjacent = try await client.adjacentBook(from: book, next: next)
             guard adjacent.contentKind == .epub else {
@@ -1068,6 +1110,7 @@ struct EPUBReaderScreen: View {
     }
 
     private func resetSpinePresentations() {
+        completionState.readingPositionChanged()
         spineLoadSequence &+= 1
         spineTransitionCleanupTask?.cancel()
         spineTransitionCleanupTask = nil
@@ -1457,6 +1500,7 @@ private struct EPUBWebView: UIViewRepresentable {
         private var pendingNavigationRequest: EPUBPageNavigationRequest?
         private var boundaryGesture = EPUBBoundaryGestureState()
         private var panStartOffset: CGFloat?
+        private var panViewportSize: CGSize?
 
         init(
             mode: EPUBReaderMode,
@@ -1543,6 +1587,7 @@ private struct EPUBWebView: UIViewRepresentable {
             if gesture.state == .began {
                 boundaryGesture.reset()
                 panStartOffset = webView?.scrollView.contentOffset.y
+                panViewportSize = webView?.bounds.size
             }
             if gesture.state == .cancelled || gesture.state == .failed {
                 boundaryGesture.reset()
@@ -1551,6 +1596,12 @@ private struct EPUBWebView: UIViewRepresentable {
             }
             guard gesture.state == .changed || gesture.state == .ended,
                   let scrollView = webView?.scrollView else { return }
+            guard panViewportSize == webView?.bounds.size else {
+                boundaryGesture.reset()
+                panStartOffset = nil
+                panViewportSize = nil
+                return
+            }
             let minimumOffset = -scrollView.adjustedContentInset.top
             let maximumOffset = max(
                 minimumOffset,
@@ -1655,6 +1706,12 @@ private struct EPUBWebView: UIViewRepresentable {
               };
               let timer;
               let turnInProgress = false;
+              let restoringLayout = false;
+              let userScroll = false;
+              let stableAnchor = null;
+              let viewportWidth = innerWidth, viewportHeight = innerHeight;
+              let resizeTimer;
+              const viewportChanged = () => innerWidth !== viewportWidth || innerHeight !== viewportHeight;
               const content = document.querySelector('.book-content');
               const trailingInset = (() => {
                 if (!paged || !content) return null;
@@ -1667,8 +1724,14 @@ private struct EPUBWebView: UIViewRepresentable {
               const updateTrailingInset = () => {
                 if (!trailingInset || !content) return;
                 const margin = Math.max(0, parseFloat(getComputedStyle(content).paddingRight) || 0);
-                trailingInset.style.left = content.scrollWidth + 'px';
-                trailingInset.style.width = margin + 'px';
+                // An odd final column still occupies a complete spread. This
+                // keeps its offset exact and prevents a half-spread last turn.
+                const width = Math.max(1, document.documentElement.clientWidth);
+                const extent = content.scrollWidth > content.clientWidth + 2
+                  ? content.scrollWidth + margin : content.clientWidth;
+                const end = Math.ceil((extent - .5) / width) * width;
+                trailingInset.style.left = (end - 1) + 'px';
+                trailingInset.style.width = '1px';
               };
               updateTrailingInset();
               const horizontalMetrics = () => {
@@ -1685,6 +1748,9 @@ private struct EPUBWebView: UIViewRepresentable {
                 return true;
               };
               window.tsundokuReport = settled => {
+                // Scroll may arrive before resize/ResizeObserver. Keep the old
+                // DOM anchor until the new viewport has been restored.
+                if (restoringLayout || viewportChanged()) return;
                 const nodes = Array.from(document.querySelectorAll('.book-content p,.book-content div,.book-content li,.book-content h1,.book-content h2,.book-content h3,.book-content img'));
                 const line = Math.min(120, window.innerHeight * .15);
                 const {root, horizontal, viewport} = horizontalMetrics();
@@ -1694,11 +1760,17 @@ private struct EPUBWebView: UIViewRepresentable {
                   const visible = horizontal
                     ? rect.right > 0 && rect.left < viewport && rect.bottom > 0 && rect.top < root.clientHeight
                     : rect.bottom >= 0;
-                  const d = Math.abs(rect.top - line) + Math.abs(rect.left) * .01;
+                  const columns = parseInt(getComputedStyle(content).getPropertyValue('--tsundoku-columns')) || 1;
+                  // Sample the first page of a spread before its second page.
+                  const column = horizontal ? Math.floor(Math.max(0, rect.left) / (viewport / columns)) : 0;
+                  const d = column * root.clientHeight + Math.abs(rect.top - line) + Math.abs(rect.left) * .01;
                   if (visible && d < distance) { target = node; distance = d; }
                 });
                 const max = horizontal ? root.scrollWidth - root.clientWidth : root.scrollHeight - root.clientHeight;
                 const offset = horizontal ? root.scrollLeft : root.scrollTop;
+                // WebKit may briefly retain a pre-layout/overscroll offset.
+                // Keep the script checkpoint bounded, just like its native receiver.
+                const percentage = max > 0 ? Math.max(0, Math.min(1, offset/max)) : 0;
                 const pageViewport = Math.max(1, horizontal ? viewport : root.clientHeight);
                 const extent = Math.max(pageViewport, horizontal ? root.scrollWidth : root.scrollHeight);
                 const pageCount = Math.max(1, Math.ceil(extent / pageViewport));
@@ -1707,10 +1779,23 @@ private struct EPUBWebView: UIViewRepresentable {
                   ? Math.round(offset / pageViewport)
                   : (atEnd ? pageCount - 1 : Math.floor(offset / pageViewport));
                 const page = Math.max(1, Math.min(pageCount, pageIndex + 1));
-                window.webkit.messageHandlers.readerEvent.postMessage({locator:xpath(target), percentage:max > 0 ? offset/max : 0, page, pageCount, settled:!!settled});
+                if (target && (!stableAnchor || userScroll || settled)) {
+                  const rect = target.getBoundingClientRect();
+                  // A DOM text offset also survives a long paragraph splitting
+                  // into different columns after folding.
+                  const fragment = Array.from(target.getClientRects()).find(r =>
+                    r.right > 0 && r.left < viewport && r.bottom > 0 && r.top < root.clientHeight) ?? rect;
+                  const caret = document.caretRangeFromPoint(
+                    Math.min(viewport - 1, Math.max(1, fragment.left + 2)),
+                    Math.min(root.clientHeight - 1, Math.max(1, fragment.top + 1, Math.min(line, fragment.bottom - 1))));
+                  stableAnchor = {node:target, fraction:(line - rect.top) / Math.max(1, rect.height),
+                    percentage,
+                    caret:caret && target.contains(caret.startContainer) ? caret.cloneRange() : null};
+                }
+                window.webkit.messageHandlers.readerEvent.postMessage({locator:xpath(stableAnchor?.node ?? target), percentage:stableAnchor?.percentage ?? percentage, page, pageCount, settled:!!settled});
               };
               window.tsundokuTurnPage = direction => {
-                if (turnInProgress) return true;
+                if (restoringLayout || viewportChanged() || turnInProgress) return true;
                 const {root, horizontal} = horizontalMetrics();
                 const viewport = horizontal ? root.clientWidth : Math.max(1, root.clientHeight * .9);
                 const offset = horizontal ? root.scrollLeft : root.scrollTop;
@@ -1721,6 +1806,7 @@ private struct EPUBWebView: UIViewRepresentable {
                   : Math.max(0, Math.min(max, offset + direction * viewport));
                 if (Math.abs(target - offset) < 2) return false;
                 turnInProgress = true;
+                userScroll = true;
                 if (paged) {
                   const cue = document.getElementById('tsundoku-page-cue');
                   if (cue) {
@@ -1732,25 +1818,70 @@ private struct EPUBWebView: UIViewRepresentable {
                 root.scrollTo(horizontal ? {left:target,behavior:'smooth'} : {top:target,behavior:'smooth'});
                 clearTimeout(timer);
                 timer=setTimeout(() => {
+                  if (restoringLayout || viewportChanged() || !userScroll) return;
                   if (horizontal) snapHorizontalPage();
                   turnInProgress = false;
                   window.tsundokuReport(true);
+                  userScroll = false;
                 }, 400);
                 return true;
               };
+              const restoreViewport = () => {
+                if (!viewportChanged() && !restoringLayout) return;
+                restoringLayout = true;
+                userScroll = false;
+                turnInProgress = false;
+                clearTimeout(timer);
+                clearTimeout(resizeTimer);
+                viewportWidth = innerWidth; viewportHeight = innerHeight;
+                updateTrailingInset();
+                const root = document.scrollingElement;
+                if (stableAnchor && stableAnchor.node.isConnected) {
+                  const rect = stableAnchor.node.getBoundingClientRect();
+                  if (paged) {
+                    const caretRect = stableAnchor.caret?.getBoundingClientRect();
+                    const left = root.scrollLeft + (caretRect?.width || caretRect?.height ? caretRect.left : rect.left);
+                    root.scrollTo({left:Math.floor((left + .5) / Math.max(1, root.clientWidth)) * root.clientWidth,top:0,behavior:'instant'});
+                    snapHorizontalPage();
+                  } else {
+                    const line = Math.min(120, innerHeight * .15);
+                    root.scrollTo({top:root.scrollTop + rect.top + stableAnchor.fraction * rect.height - line,behavior:'instant'});
+                  }
+                }
+                // Repeated intermediate sizes retain the original anchor. Wait
+                // for layout to stop before sampling a new one; never settle.
+                resizeTimer = setTimeout(() => {
+                  restoringLayout = false;
+                  window.tsundokuReport(false);
+                }, 180);
+              };
+              addEventListener('resize', restoreViewport);
+              const beginUserScroll = () => {
+                if (!restoringLayout && !viewportChanged()) userScroll = true;
+              };
+              addEventListener('touchmove', beginUserScroll, {passive:true});
+              addEventListener('wheel', beginUserScroll, {passive:true});
+              addEventListener('keydown', event => {
+                if (['ArrowDown','ArrowUp','PageDown','PageUp',' '].includes(event.key)) beginUserScroll();
+              });
               addEventListener('scroll', () => {
+                if (restoringLayout || viewportChanged()) { restoreViewport(); return; }
                 window.tsundokuReport(false);
                 clearTimeout(timer);
+                if (!userScroll) return;
                 timer=setTimeout(() => {
+                  if (restoringLayout || viewportChanged() || !userScroll) return;
                   if (snapHorizontalPage()) {
-                    timer=setTimeout(() => window.tsundokuReport(true), 50);
+                    timer=setTimeout(() => { if (userScroll && !restoringLayout && !viewportChanged()) window.tsundokuReport(true); userScroll = false; }, 50);
                   } else {
                     window.tsundokuReport(true);
+                    userScroll = false;
                   }
                   turnInProgress = false;
                 }, 350);
               }, {passive:true});
               window.tsundokuResizeObserver = new ResizeObserver(() => {
+                if (viewportChanged() || restoringLayout) { restoreViewport(); return; }
                 updateTrailingInset();
                 window.tsundokuReport(false);
               });
@@ -2082,6 +2213,14 @@ private struct EPUBSettingsPanel: View {
                     Picker("Font", selection: $preferences.fontFamily) {
                         ForEach(EPUBFontFamily.allCases) { Text($0.title).tag($0) }
                     }
+                }
+                Section {
+                    Toggle("Two pages in landscape", isOn: $preferences.twoPageLandscape)
+                        .accessibilityIdentifier("epub.twoPageLandscape")
+                } header: {
+                    Text("iPad Layout")
+                } footer: {
+                    Text("Paged reading shows two pages side by side in a wide iPad landscape window. Portrait and narrow windows show one page.")
                 }
                 Section("Typography") {
                     LabeledContent("Font size", value: "\(Int(preferences.fontSize)) pt")

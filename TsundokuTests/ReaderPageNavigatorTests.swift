@@ -138,6 +138,87 @@ struct ReaderPageNavigatorTests {
         }
     }
 
+    @MainActor
+    @Test("Folding retains the image page and vertical reading-line fraction without checkpoints")
+    func foldingPreservesPositionWithoutProgress() throws {
+        let sizes = [CGSize(width: 390, height: 844), CGSize(width: 740, height: 650),
+                     CGSize(width: 600, height: 820), CGSize(width: 390, height: 844)]
+        for mode in ReaderMode.allCases {
+            let book = makeBook(serverID: ServerID())
+            let pages = (1...12).map {
+                BookPage(number: $0, fileName: "page.jpg", mediaType: "image/jpeg",
+                         width: 700, height: 1_000, sizeBytes: nil)
+            }
+            let preferences = ReaderPreferences(mode: mode, spreadMode: .automatic)
+            let controller = ReaderCollectionController(
+                units: ReaderPagePlanner.units(pages: pages, preferences: preferences, landscape: false),
+                pages: pages, book: book, client: nil, loader: PageLoader(),
+                preferences: preferences, initialPage: 6, initialNavigationRequestID: 0
+            )
+            var visible = [Int](), settled = [Int](), boundaries = 0
+            controller.onPageChanged = { visible.append($0) }
+            controller.onPageSettled = { settled.append($0) }
+            controller.onBoundaryReached = { _ in boundaries += 1; return false }
+            controller.loadViewIfNeeded()
+            controller.view.frame = CGRect(origin: .zero, size: sizes[0])
+            controller.view.layoutIfNeeded()
+            var expectedFraction: CGFloat = 0
+            if mode == .verticalContinuous {
+                controller.collectionView.contentOffset.y += 137
+                controller.scrollViewDidScroll(controller.collectionView)
+                let frame = try #require(controller.collectionView.layoutAttributesForItem(at: IndexPath(item: 6, section: 0))?.frame)
+                let line = min(120, sizes[0].height * 0.15)
+                expectedFraction = (controller.collectionView.contentOffset.y + line - frame.minY) / frame.height
+            }
+            for size in sizes.dropFirst() {
+                controller.view.frame = CGRect(origin: .zero, size: size)
+                controller.view.setNeedsLayout()
+                controller.view.layoutIfNeeded()
+                // UIKit may finish a pre-fold scrolling animation after layout.
+                controller.scrollViewDidEndScrollingAnimation(controller.collectionView)
+                #expect(visible.last == 6)
+                if mode == .verticalContinuous {
+                    let frame = try #require(controller.collectionView.layoutAttributesForItem(at: IndexPath(item: 6, section: 0))?.frame)
+                    let line = min(120, size.height * 0.15)
+                    let fraction = (controller.collectionView.contentOffset.y + line - frame.minY) / frame.height
+                    #expect(abs(fraction - expectedFraction) < 0.002)
+                }
+            }
+            #expect(settled.isEmpty)
+            #expect(boundaries == 0)
+            // Real navigation must still report progress after the last fold.
+            controller.navigate(toPage: 8, animated: false)
+            controller.scrollViewDidEndScrollingAnimation(controller.collectionView)
+            #expect(settled.last == 8)
+        }
+    }
+
+    @MainActor
+    @Test("A deliberate spread turn checkpoints both displayed pages in either direction")
+    func spreadTurnReportsLastReadingPage() {
+        for mode in [ReaderMode.pagedLeftToRight, .pagedRightToLeft] {
+            let pages = (1...6).map {
+                BookPage(number: $0, fileName: "page.jpg", mediaType: "image/jpeg",
+                         width: 700, height: 1000, sizeBytes: nil)
+            }
+            let preferences = ReaderPreferences(mode: mode, keepsCoverSingle: false)
+            let controller = ReaderCollectionController(
+                units: ReaderPagePlanner.units(pages: pages, preferences: preferences, landscape: true),
+                pages: pages, book: makeBook(serverID: ServerID()), client: nil, loader: PageLoader(),
+                preferences: preferences, initialPage: 0, initialNavigationRequestID: 0
+            )
+            var settled: [Int] = []
+            controller.onPageSettled = { settled.append($0) }
+            controller.loadViewIfNeeded()
+            controller.view.frame = CGRect(x: 0, y: 0, width: 1366, height: 1024)
+            controller.view.layoutIfNeeded()
+            #expect(settled.isEmpty)
+            controller.navigate(toPage: 4, animated: false)
+            controller.scrollViewDidEndScrollingAnimation(controller.collectionView)
+            #expect(settled == [5])
+        }
+    }
+
     private func makeBook(serverID: ServerID) -> Book {
         Book(
             key: BookKey(serverID: serverID, remoteID: "book-1"),

@@ -241,7 +241,7 @@ private struct ReaderProgressFullPreview: View {
                     onBoundaryReached: { _ in false },
                     onToggleChrome: { withAnimation(.snappy) { showsChrome.toggle() } }
                 )
-                .id("preview-\(choice.id)-\(preferences.mode.rawValue)-\(landscape)")
+                .id("preview-\(choice.id)-\(preferences.mode.rawValue)")
                 .ignoresSafeArea()
 
                 Color.black.opacity(max(0, 1 - preferences.brightness) * 0.8)

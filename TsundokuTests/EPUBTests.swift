@@ -9,6 +9,7 @@ final class EPUBTests: XCTestCase {
         let defaults = EPUBReaderPreferences.appDefault
 
         XCTAssertEqual(defaults.mode, .paged)
+        XCTAssertTrue(defaults.twoPageLandscape)
         XCTAssertEqual(defaults.theme, .dark)
         XCTAssertEqual(defaults.fontFamily, .publisher)
         XCTAssertEqual(defaults.fontSize, 18)
@@ -28,6 +29,7 @@ final class EPUBTests: XCTestCase {
         let preferences = try JSONDecoder().decode(EPUBReaderPreferences.self, from: data)
 
         XCTAssertEqual(preferences.mode, .scrolling)
+        XCTAssertTrue(preferences.twoPageLandscape)
         XCTAssertEqual(preferences.theme, .sepia)
         XCTAssertEqual(preferences.fontFamily, .serif)
         XCTAssertEqual(preferences.fontSize, 21)
@@ -37,6 +39,19 @@ final class EPUBTests: XCTestCase {
         XCTAssertEqual(preferences.paragraphStyle, .publisher)
         XCTAssertEqual(preferences.characterSpacing, 0)
         XCTAssertEqual(preferences.wordSpacing, 0)
+    }
+
+    func testLandscapeSpreadPreferenceSurvivesPresetAndCodableRoundTrip() throws {
+        let preferences = EPUBReaderPreferences(twoPageLandscape: false, fontSize: 23)
+        var settings = EPUBReaderSettings()
+        settings.savePreset(named: "Single page", preferences: preferences)
+        let restored = try JSONDecoder().decode(EPUBReaderSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(restored.preferences, preferences)
+        XCTAssertEqual(restored.presets.first?.preferences, preferences)
+        var changed = preferences
+        changed.theme = .sepia
+        changed.twoPageLandscape = true
+        XCTAssertNil(EPUBPreferenceReloadPolicy.renderedPage(from: preferences, to: changed, currentRenderedPage: 7))
     }
 
     func testReadingFontFamiliesAreAvailableOnIOS() {
@@ -597,6 +612,95 @@ final class EPUBTests: XCTestCase {
     }
 
     @MainActor
+    func testLandscapeEPUBSpreadsHaveTwoColumnsAndWholeSpreadTurns() async throws {
+        // Five forced pages exercise both full pairs and the odd final page.
+        let fragment = "<style>p{margin:0}p+p{break-before:column}</style>"
+            + (1...5).map { "<p id='p\($0)'>Page \($0)</p>" }.joined()
+        let prepared = EPUBDocumentBuilder.prepare(
+            fragment: fragment, preferences: EPUBReaderPreferences(),
+            baseURL: URL(string: "https://kavita.example.com")!, isTablet: true
+        )
+        let handler = EPUBTestScriptMessageHandler()
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.add(handler, name: "readerEvent")
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 1366, height: 1024), configuration: configuration)
+        let loaded = expectation(description: "Landscape spreads loaded")
+        let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
+        webView.navigationDelegate = delegate
+        webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
+        await fulfillment(of: [loaded], timeout: 5)
+        try await webView.evaluateJavaScript(EPUBReaderScriptTesting.observationScript())
+        try await Task.sleep(for: .milliseconds(200))
+        let initialValue = try await webView.evaluateJavaScript("""
+        (() => {
+          const root = document.scrollingElement;
+          const a = document.getElementById('p1').getBoundingClientRect();
+          const b = document.getElementById('p2').getBoundingClientRect();
+          return [root.clientWidth,root.scrollWidth,a.left,a.right,b.left,b.right];
+        })()
+        """)
+        let initial = try XCTUnwrap(initialValue as? [NSNumber])
+        XCTAssertEqual(initial[0].doubleValue, 1366, accuracy: 1)
+        XCTAssertEqual(initial[1].doubleValue, 4098, accuracy: 1)
+        XCTAssertEqual(initial[2].doubleValue, 24, accuracy: 1)
+        XCTAssertEqual(initial[3].doubleValue, 659, accuracy: 1)
+        XCTAssertEqual(initial[4].doubleValue, 707, accuracy: 1)
+        XCTAssertEqual(initial[5].doubleValue, 1342, accuracy: 1)
+        XCTAssertEqual(handler.messages.last?["locator"] as? String, "//body/main[1]/p[1]")
+        for page in 2...3 {
+            let moved = try await webView.evaluateJavaScript("window.tsundokuTurnPage(1)")
+            XCTAssertEqual(moved as? Bool, true)
+            try await Task.sleep(for: .milliseconds(800))
+            let offsetValue = try await webView.evaluateJavaScript("document.scrollingElement.scrollLeft")
+            let offset = try XCTUnwrap(offsetValue as? Double)
+            XCTAssertEqual(offset, Double(page - 1) * 1366, accuracy: 1)
+            XCTAssertEqual((handler.messages.last?["page"] as? NSNumber)?.intValue, page)
+            XCTAssertEqual((handler.messages.last?["pageCount"] as? NSNumber)?.intValue, 3)
+        }
+        let atEnd = try await webView.evaluateJavaScript("window.tsundokuTurnPage(1)")
+        XCTAssertEqual(atEnd as? Bool, false)
+        let previous = try await webView.evaluateJavaScript("window.tsundokuTurnPage(-1)")
+        XCTAssertEqual(previous as? Bool, true)
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertEqual((handler.messages.last?["page"] as? NSNumber)?.intValue, 2)
+        // Rotation reflows around the same paragraph without settling progress.
+        let baseline = handler.messages.count
+        let locator = handler.messages.last?["locator"] as? String
+        for size in [CGSize(width: 1024, height: 1366), CGSize(width: 1366, height: 1024)] {
+            webView.frame.size = size
+            webView.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertEqual(handler.messages.last?["locator"] as? String, locator)
+            XCTAssertFalse(handler.messages.dropFirst(baseline).contains { $0["settled"] as? Bool == true })
+        }
+    }
+
+    @MainActor
+    func testEPUBSpreadsStaySingleOnPhonePortraitNarrowWindowAndOptOut() async throws {
+        for (tablet, enabled, mode, size) in [
+            (false, true, EPUBReaderMode.paged, CGSize(width: 844, height: 390)),
+            (true, true, .paged, CGSize(width: 1024, height: 1366)),
+            (true, true, .paged, CGSize(width: 650, height: 600)),
+            (true, false, .paged, CGSize(width: 1366, height: 1024)),
+            (true, true, .scrolling, CGSize(width: 1366, height: 1024))
+        ] {
+            let prepared = EPUBDocumentBuilder.prepare(
+                fragment: "<p>One page</p>",
+                preferences: EPUBReaderPreferences(twoPageLandscape: enabled, mode: mode),
+                baseURL: URL(string: "https://kavita.example.com")!, isTablet: tablet
+            )
+            let webView = WKWebView(frame: CGRect(origin: .zero, size: size))
+            let loaded = expectation(description: "Single-column layout loaded")
+            let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
+            webView.navigationDelegate = delegate
+            webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
+            await fulfillment(of: [loaded], timeout: 5)
+            let columns = try await webView.evaluateJavaScript("getComputedStyle(document.querySelector('.book-content')).columnCount")
+            XCTAssertNotEqual(columns as? String, "2")
+        }
+    }
+
+    @MainActor
     func testVerticalScrollReportsTheFinalPartialViewportAsTheLastPage() async throws {
         let prepared = EPUBDocumentBuilder.prepare(
             fragment: "<div style=\"height:1500px\">Vertical reader content</div>",
@@ -633,6 +737,70 @@ final class EPUBTests: XCTestCase {
         XCTAssertGreaterThan(pageCount, 1)
         XCTAssertEqual(page, pageCount)
         XCTAssertEqual(percentage, 1, accuracy: 0.001)
+    }
+
+    @MainActor
+    func testFoldingRetainsEPUBParagraphWithoutSettling() async throws {
+        for paged in [true, false] {
+            let fragment = (1...80).map { "<p id='p\($0)'>Paragraph \($0). " + String(repeating: "Reading across a changing viewport. ", count: 10) + "</p>" }.joined()
+            let prepared = EPUBDocumentBuilder.prepare(
+                fragment: fragment,
+                preferences: EPUBReaderPreferences(mode: paged ? .paged : .scrolling),
+                baseURL: URL(string: "https://kavita.example.com")!
+            )
+            let handler = EPUBTestScriptMessageHandler()
+            let configuration = WKWebViewConfiguration()
+            configuration.userContentController.add(handler, name: "readerEvent")
+            let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: configuration)
+            let loaded = expectation(description: "Fold fixture loaded")
+            let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
+            webView.navigationDelegate = delegate
+            webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
+            await fulfillment(of: [loaded], timeout: 5)
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                webView.callAsyncJavaScript(
+                    EPUBRenderReadiness.script(restoration: EPUBReaderScriptTesting.observationScript(
+                        locatorJSON: "\"//body/main[1]/p[24]\"", isPaged: paged)),
+                    arguments: [:], in: nil, in: .page
+                ) { result in
+                    continuation.resume(with: result.map { _ in () })
+                }
+            }
+            try await Task.sleep(for: .milliseconds(500))
+            let initialLocator = try XCTUnwrap(handler.messages.last?["locator"] as? String)
+            let initialPercentage = try XCTUnwrap(handler.messages.last?["percentage"] as? Double)
+            let baselineCount = handler.messages.count
+            for size in [CGSize(width: 740, height: 650), CGSize(width: 600, height: 820), CGSize(width: 390, height: 844)] {
+                webView.frame.size = size
+                webView.layoutIfNeeded()
+                try await Task.sleep(for: .milliseconds(500))
+                let result = try await webView.evaluateJavaScript("""
+                (() => {
+                  const node = document.evaluate('\(initialLocator)', document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+                  const r = node.getBoundingClientRect();
+                  const root = document.scrollingElement;
+                  return {visible:r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight,
+                          offset:root.scrollLeft, width:root.clientWidth};
+                })()
+                """)
+                let metrics = try XCTUnwrap(result as? [String: Any])
+                XCTAssertEqual(metrics["visible"] as? Bool, true)
+                if paged {
+                    let offset = try XCTUnwrap(metrics["offset"] as? Double)
+                    let width = try XCTUnwrap(metrics["width"] as? Double)
+                    XCTAssertEqual(offset / width, (offset / width).rounded(), accuracy: 0.005)
+                }
+                XCTAssertFalse(handler.messages.dropFirst(baselineCount).contains { $0["settled"] as? Bool == true })
+                XCTAssertEqual(try XCTUnwrap(handler.messages.last?["locator"] as? String), initialLocator)
+                XCTAssertEqual(try XCTUnwrap(handler.messages.last?["percentage"] as? Double), initialPercentage, accuracy: 0.00001)
+            }
+            // A real turn after reflow still settles.
+            if paged {
+                try await webView.evaluateJavaScript("window.tsundokuTurnPage(1)")
+                try await Task.sleep(for: .milliseconds(800))
+                XCTAssertTrue(handler.messages.contains { $0["settled"] as? Bool == true })
+            }
+        }
     }
 
     @MainActor
@@ -814,6 +982,68 @@ final class EPUBTests: XCTestCase {
         XCTAssertFalse(manifest.isComplete)
         manifest.completedResourceURLs.insert("https://example.com/resource")
         XCTAssertTrue(manifest.isComplete)
+    }
+
+    func testEPUBLastSectionDoesNotImplyCompletion() throws {
+        for sectionCount in [1, 5] {
+            let book = completionBook(sections: sectionCount)
+            let partial = ReadingCheckpoint(book: book, zeroBasedPage: sectionCount - 1,
+                completed: false, epubLocator: "//body/main[1]/p[2]")
+            XCTAssertEqual(partial.page, sectionCount)
+            XCTAssertFalse(partial.completed)
+            let restored = try JSONDecoder().decode(ReadingCheckpoint.self, from: JSONEncoder().encode(partial))
+            XCTAssertFalse(restored.completed)
+            XCTAssertEqual(restored.epubLocator, partial.epubLocator)
+            XCTAssertTrue(ReadingCheckpoint(book: book, zeroBasedPage: sectionCount - 1, completed: true).completed)
+        }
+        let image = completionBook(sections: 5, kind: .images)
+        XCTAssertTrue(ReadingCheckpoint(book: image, zeroBasedPage: 4).completed)
+    }
+
+    func testFinalSpreadRequiresReadingEndOrExplicitForwardBoundary() {
+        var state = EPUBCompletionState()
+        XCTAssertFalse(state.isComplete(spine: 4, spineCount: 5, percentage: 0))
+        XCTAssertFalse(state.isComplete(spine: 4, spineCount: 5, percentage: 0.5))
+        XCTAssertFalse(state.isComplete(spine: 3, spineCount: 5, percentage: 1))
+        XCTAssertTrue(state.isComplete(spine: 4, spineCount: 5, percentage: 1))
+        state.confirmBoundary(next: false, spine: 4, spineCount: 5)
+        XCTAssertFalse(state.isComplete(spine: 4, spineCount: 5, percentage: 0))
+        state.confirmBoundary(next: true, spine: 3, spineCount: 5)
+        XCTAssertFalse(state.isComplete(spine: 4, spineCount: 5, percentage: 0))
+        state.confirmBoundary(next: true, spine: 4, spineCount: 5)
+        // Layout-only reports retain confirmation, even with a zero scroll range.
+        XCTAssertTrue(state.isComplete(spine: 4, spineCount: 5, percentage: 0))
+        state.readingPositionChanged()
+        XCTAssertFalse(state.isComplete(spine: 4, spineCount: 5, percentage: 0.5))
+        var singleSection = EPUBCompletionState()
+        XCTAssertFalse(singleSection.isComplete(spine: 0, spineCount: 1, percentage: 0))
+        singleSection.confirmBoundary(next: true, spine: 0, spineCount: 1)
+        XCTAssertTrue(singleSection.isComplete(spine: 0, spineCount: 1, percentage: 0))
+        XCTAssertFalse(singleSection.isComplete(spine: 0, spineCount: 0, percentage: 1))
+    }
+
+    @MainActor
+    func testPartialFinalEPUBCheckpointRemainsIncompleteInOfflineQueue() throws {
+        let coordinator = ProgressCoordinator(modelContainer: try AppModelContainer.make(inMemory: true))
+        let book = completionBook(sections: 5)
+        coordinator.recordOffline(ReadingCheckpoint(book: book, zeroBasedPage: 4,
+            epubLocator: "//body/main[1]/p[2]"))
+        XCTAssertFalse(try XCTUnwrap(coordinator.pendingCheckpoint(for: book.key)).completed)
+        XCTAssertFalse(try XCTUnwrap(coordinator.savedCheckpoint(for: book.key)).completed)
+        coordinator.recordOffline(ReadingCheckpoint(book: book, zeroBasedPage: 4,
+            completed: true, epubLocator: "//body/main[1]/p[24]"))
+        XCTAssertTrue(try XCTUnwrap(coordinator.pendingCheckpoint(for: book.key)).completed)
+        XCTAssertTrue(try XCTUnwrap(coordinator.savedCheckpoint(for: book.key)).completed)
+    }
+
+    private func completionBook(sections: Int, kind: BookContentKind = .epub) -> Book {
+        let server = ServerID()
+        return Book(key: BookKey(serverID: server, remoteID: "final-section"),
+            seriesKey: SeriesKey(serverID: server, remoteID: "series"), title: "Completion fixture",
+            number: "1", numberSort: 1, sizeBytes: 0, fileHash: "fixture",
+            mediaType: kind == .epub ? "application/epub+zip" : "application/zip",
+            pageCount: sections, readPage: nil, completed: false,
+            readProgressModifiedAt: nil, lastModified: nil, contentKind: kind)
     }
 
     func testEPUBLocatorRoundTripsThroughCheckpoint() throws {

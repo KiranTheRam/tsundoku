@@ -22,6 +22,7 @@ struct ReaderScreen: View {
     @State private var currentPage = 0
     @State private var preferences = ReaderPreferences()
     @State private var showsChrome = true
+    @State private var didCloseReader = false
     @State private var showsSettings = false
     @State private var errorMessage: String?
     @State private var loader = PageLoader()
@@ -69,8 +70,7 @@ struct ReaderScreen: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            let landscape = geometry.size.width > geometry.size.height
+        GeometryReader { _ in
             let hostedBookID = book.id
             ZStack {
                 GeometryReader { fullScreenGeometry in
@@ -100,7 +100,7 @@ struct ReaderScreen: View {
                                     setLiveTextActive(true)
                                 }
                             )
-                            .id("\(book.id)-\(preferences.mode.rawValue)-\(preferences.spreadMode.rawValue)-\(landscape)")
+                            .id("\(book.id)-\(preferences.mode.rawValue)-\(preferences.spreadMode.rawValue)")
                             .transition(readerContentTransition)
                             .zIndex(0)
                         } else if progressConflict == nil {
@@ -222,9 +222,8 @@ struct ReaderScreen: View {
         }
         .onDisappear {
             appState.setReaderPreferences(preferences)
-            if isResumePositionReady, progressConflict == nil {
-                flushCurrentPage()
-            }
+            // Folding can alter presentation lifecycle. Only an explicit
+            // close is a reader exit and may request a final sync toast.
         }
         .overlay(alignment: .top) {
             if let notice = progress.syncNotice {
@@ -350,7 +349,7 @@ struct ReaderScreen: View {
 
                     Spacer(minLength: 4)
                     VStack(spacing: 2) {
-                        Text(pages.isEmpty ? "Loading pages…" : "Page \(currentPage + 1) of \(pages.count)")
+                        Text(currentPageLabel)
                         Text(preferences.mode.title).foregroundStyle(.secondary)
                     }
                     .font(.caption)
@@ -531,7 +530,19 @@ struct ReaderScreen: View {
         isResumePositionReady = true
     }
 
+    private var currentPageLabel: String {
+        guard !pages.isEmpty else { return "Loading pages…" }
+        if let range = displayUnits.first(where: { $0.segments.contains { $0.pageIndex == currentPage } })?.pageRange,
+           range.lowerBound != range.upperBound {
+            return "Pages \(range.lowerBound + 1)–\(range.upperBound + 1) of \(pages.count)"
+        }
+        return "Page \(currentPage + 1) of \(pages.count)"
+    }
+
     private func closeReader() {
+        guard !didCloseReader else { return }
+        didCloseReader = true
+        if isResumePositionReady, progressConflict == nil { flushCurrentPage() }
         if let onClose {
             onClose()
         } else {
@@ -1069,12 +1080,19 @@ private struct ReaderSettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Layout") {
+                Section {
                     Picker("Mode", selection: $preferences.mode) { ForEach(ReaderMode.allCases) { Text($0.title).tag($0) } }
-                    Picker("Spreads", selection: $preferences.spreadMode) { ForEach(SpreadMode.allCases) { Text($0.rawValue.capitalized).tag($0) } }
+                    Picker("Pages", selection: $preferences.spreadMode) { ForEach(SpreadMode.allCases) { Text($0.title).tag($0) } }
+                        .disabled(preferences.mode == .verticalContinuous)
+                        .accessibilityIdentifier("reader.spreads")
                     Picker("Wide pages", selection: $preferences.widePagePolicy) { ForEach(WidePagePolicy.allCases) { Text($0.rawValue.capitalized).tag($0) } }
                     Picker("Border crop", selection: $preferences.cropPolicy) { ForEach(CropPolicy.allCases) { Text($0.rawValue.capitalized).tag($0) } }
                     Toggle("Keep cover single", isOn: $preferences.keepsCoverSingle)
+                        .disabled(preferences.mode == .verticalContinuous)
+                } header: {
+                    Text("Layout")
+                } footer: {
+                    Text("Automatic shows two-page spreads in landscape and one page in portrait. Wide pages set to Fit fill the spread. Vertical reading shows one page at a time.")
                 }
                 Section("Display") {
                     if preferences.mode == .verticalContinuous {
