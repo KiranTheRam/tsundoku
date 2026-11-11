@@ -34,6 +34,23 @@ struct SeriesSelectionTests {
         #expect([chapter, volume].filter(SeriesBookKind.chapter.includes).map(\.id) == [chapter.id])
     }
 
+    @Test("A catalog refresh excludes newly hidden books from bulk selection")
+    func catalogRefreshHidesSelectedChapter() {
+        let chapter = book("1", sort: 1)
+        let cachedBooks = [chapter]
+        let selectedIDs = Set(cachedBooks.map(\.id))
+        #expect(!SeriesBookKind.isMixed(cachedBooks))
+        #expect(SeriesSelectionPolicy.selectedBooks(in: cachedBooks, matching: selectedIDs) == [chapter])
+
+        let volume = book("2", sort: 1, unit: .volume)
+        let refreshedBooks = cachedBooks + [volume]
+        #expect(SeriesBookKind.isMixed(refreshedBooks))
+        let visibleVolumes = refreshedBooks.filter(SeriesBookKind.volume.includes)
+
+        #expect(SeriesSelectionPolicy.selectedBooks(in: visibleVolumes, matching: selectedIDs).isEmpty)
+        #expect(SeriesSelectionPolicy.selectedBooks(in: visibleVolumes, matching: selectedIDs.union([volume.id])) == [volume])
+    }
+
     @Test("Selection titles and bulk toasts count books")
     func selectionCopy() {
         #expect(SeriesSelectionPolicy.title(selectedCount: 0) == "Select Books")

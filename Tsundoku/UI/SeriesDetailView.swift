@@ -49,6 +49,8 @@ struct SeriesDetailView: View {
         let downloadStates = downloadRecords.reduce(into: [String: DownloadState]()) {
             $0[$1.id] = $1.state
         }
+        let visibleBooks = visibleBooks
+        let selectedBooks = SeriesSelectionPolicy.selectedBooks(in: visibleBooks, matching: selectedBookIDs)
         List {
             Section {
                 let headerLayout = dynamicTypeSize.isAccessibilitySize
@@ -137,12 +139,13 @@ struct SeriesDetailView: View {
         }
         .themedScrollContent()
         .tint(theme.accent(for: series.libraryContentType, colorScheme: colorScheme))
-        .navigationTitle(isSelecting ? SeriesSelectionPolicy.title(selectedCount: selectedBookIDs.count) : series.title)
+        .navigationTitle(isSelecting ? SeriesSelectionPolicy.title(selectedCount: selectedBooks.count) : series.title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(isSelecting)
         .toolbar {
             if isSelecting {
                 ToolbarItem(placement: .topBarLeading) {
+                    let allBooksSelected = !visibleBooks.isEmpty && selectedBooks.count == visibleBooks.count
                     Button(allBooksSelected ? "Deselect all" : "Select all") {
                         selectedBookIDs = allBooksSelected ? [] : Set(visibleBooks.map(\.id))
                     }
@@ -161,13 +164,16 @@ struct SeriesDetailView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if isSelecting {
-                selectionActionBar
+                selectionActionBar(for: selectedBooks)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(.snappy(duration: 0.25), value: isSelecting)
         .task(id: detailLoadTaskID) { await load() }
         .onChange(of: bookKind) { selectedBookIDs = [] }
+        .onChange(of: visibleBooks.map(\.id)) { _, visibleIDs in
+            selectedBookIDs.formIntersection(visibleIDs)
+        }
         .onChange(of: appState.readerDismissalRevision) {
             Task { await load() }
         }
@@ -335,8 +341,7 @@ struct SeriesDetailView: View {
         .accessibilityIdentifier("book.select.\(book.key.remoteID)")
     }
 
-    private var selectionActionBar: some View {
-        let selected = selectedBooks
+    private func selectionActionBar(for selected: [Book]) -> some View {
         let disabled = selected.isEmpty || isApplyingBulkAction
         return HStack(spacing: 0) {
             selectionActionButton("Mark read", systemImage: "checkmark.circle", identifier: "series.bulk.markRead") {
@@ -381,14 +386,6 @@ struct SeriesDetailView: View {
 
     private var visibleBooks: [Book] {
         showsBookKinds ? books.filter { bookKind.includes($0) } : books
-    }
-
-    private var selectedBooks: [Book] {
-        books.filter { selectedBookIDs.contains($0.id) }
-    }
-
-    private var allBooksSelected: Bool {
-        !visibleBooks.isEmpty && visibleBooks.allSatisfy { selectedBookIDs.contains($0.id) }
     }
 
     private func beginSelection(with book: Book? = nil) {
@@ -668,6 +665,10 @@ enum SeriesBookOrdering {
 }
 
 enum SeriesSelectionPolicy {
+    static func selectedBooks(in visibleBooks: [Book], matching selectedIDs: Set<String>) -> [Book] {
+        visibleBooks.filter { selectedIDs.contains($0.id) }
+    }
+
     static func title(selectedCount: Int) -> String {
         switch selectedCount {
         case 0: "Select Books"
