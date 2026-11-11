@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
 struct SeriesDetailView: View {
     @Environment(AppState.self) private var appState
@@ -9,6 +10,7 @@ struct SeriesDetailView: View {
     @Query private var downloadRecords: [DownloadRecord]
     @State private var series: Series
     @State private var books: [Book] = []
+    @State private var bookKind: SeriesBookKind = .volume
     @AppStorage("series.booksDescending") private var booksDescending = false
     @State private var trackerLinkDestination: TrackerLinkDestination?
     @State private var isLoading = false
@@ -45,9 +47,12 @@ struct SeriesDetailView: View {
     var body: some View {
         let theme = appState.appAppearanceSettings.theme
         let design = theme.design(for: colorScheme)
+        let accent = theme.accent(for: series.libraryContentType, colorScheme: colorScheme)
         let downloadStates = downloadRecords.reduce(into: [String: DownloadState]()) {
             $0[$1.id] = $1.state
         }
+        let visibleBooks = visibleBooks
+        let selectedBooks = SeriesSelectionPolicy.selectedBooks(in: visibleBooks, matching: selectedBookIDs)
         List {
             Section {
                 let headerLayout = dynamicTypeSize.isAccessibilitySize
@@ -94,20 +99,13 @@ struct SeriesDetailView: View {
             }
 
             Section {
-                HStack {
-                    Text("Books").font(.headline)
-                    Spacer()
-                    Button {
-                        booksDescending.toggle()
-                    } label: {
-                        Label(booksDescending ? "Descending" : "Ascending",
-                              systemImage: booksDescending ? "arrow.down" : "arrow.up")
-                            .font(.subheadline)
-                    }
-                    .buttonStyle(.borderless)
-                    .frame(minHeight: 44)
-                    .accessibilityIdentifier("series.sortOrder")
-                    .accessibilityHint("Reverse the order of books")
+                if showsBookKinds {
+                    SeriesBookKindPicker(
+                        selection: $bookKind,
+                        accent: accent,
+                        accentInk: theme == .defaultTheme ? .black : design.accentInk
+                    )
+                    .listRowSeparator(.hidden)
                 }
                 if isLoading && books.isEmpty { ProgressView().frame(maxWidth: .infinity) }
                 if let loadErrorMessage, books.isEmpty, !isLoading {
@@ -116,26 +114,43 @@ struct SeriesDetailView: View {
                     }
                     .listRowSeparator(.hidden)
                 }
-                ForEach(booksDescending ? Array(books.reversed()) : books) { book in
+                ForEach(booksDescending ? Array(visibleBooks.reversed()) : visibleBooks) { book in
                     if isSelecting {
                         selectableRow(book, downloadState: downloadStates[book.id])
                     } else {
                         bookRow(book, downloadState: downloadStates[book.id])
                     }
                 }
+            } header: {
+                Button {
+                    booksDescending.toggle()
+                } label: {
+                    Label(booksDescending ? "Descending" : "Ascending",
+                          systemImage: booksDescending ? "arrow.down" : "arrow.up")
+                        .labelStyle(.titleAndIcon)
+                        .font(.subheadline)
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(design.ink)
+                .accessibilityIdentifier("series.sortOrder")
+                .accessibilityHint("Reverse the order of books")
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .textCase(nil)
             }
             .themedListRow()
         }
         .themedScrollContent()
-        .tint(theme.accent(for: series.libraryContentType, colorScheme: colorScheme))
-        .navigationTitle(isSelecting ? SeriesSelectionPolicy.title(selectedCount: selectedBookIDs.count) : series.title)
+        .tint(accent)
+        .navigationTitle(isSelecting ? SeriesSelectionPolicy.title(selectedCount: selectedBooks.count) : series.title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(isSelecting)
         .toolbar {
             if isSelecting {
                 ToolbarItem(placement: .topBarLeading) {
+                    let allBooksSelected = !visibleBooks.isEmpty && selectedBooks.count == visibleBooks.count
                     Button(allBooksSelected ? "Deselect all" : "Select all") {
-                        selectedBookIDs = allBooksSelected ? [] : Set(books.map(\.id))
+                        selectedBookIDs = allBooksSelected ? [] : Set(visibleBooks.map(\.id))
                     }
                     .accessibilityIdentifier("series.selectAll")
                 }
@@ -152,12 +167,16 @@ struct SeriesDetailView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if isSelecting {
-                selectionActionBar
+                selectionActionBar(for: selectedBooks)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(.snappy(duration: 0.25), value: isSelecting)
         .task(id: detailLoadTaskID) { await load() }
+        .onChange(of: bookKind) { selectedBookIDs = [] }
+        .onChange(of: visibleBooks.map(\.id)) { _, visibleIDs in
+            selectedBookIDs.formIntersection(visibleIDs)
+        }
         .onChange(of: appState.readerDismissalRevision) {
             Task { await load() }
         }
@@ -325,8 +344,7 @@ struct SeriesDetailView: View {
         .accessibilityIdentifier("book.select.\(book.key.remoteID)")
     }
 
-    private var selectionActionBar: some View {
-        let selected = selectedBooks
+    private func selectionActionBar(for selected: [Book]) -> some View {
         let disabled = selected.isEmpty || isApplyingBulkAction
         return HStack(spacing: 0) {
             selectionActionButton("Mark read", systemImage: "checkmark.circle", identifier: "series.bulk.markRead") {
@@ -365,12 +383,12 @@ struct SeriesDetailView: View {
         .accessibilityIdentifier(identifier)
     }
 
-    private var selectedBooks: [Book] {
-        books.filter { selectedBookIDs.contains($0.id) }
+    private var showsBookKinds: Bool {
+        matchingClient?.profile.kind == .kavita && SeriesBookKind.isMixed(books)
     }
 
-    private var allBooksSelected: Bool {
-        !books.isEmpty && books.allSatisfy { selectedBookIDs.contains($0.id) }
+    private var visibleBooks: [Book] {
+        showsBookKinds ? books.filter { bookKind.includes($0) } : books
     }
 
     private func beginSelection(with book: Book? = nil) {
@@ -501,7 +519,7 @@ struct SeriesDetailView: View {
     }
 
     private func markPreviousRead(before book: Book) async {
-        await setReadStatus(SeriesBookOrdering.unreadBooks(before: book, in: books), read: true)
+        await setReadStatus(SeriesBookOrdering.unreadBooks(before: book, in: visibleBooks), read: true)
     }
 
     private func setWantToRead(_ included: Bool) async {
@@ -554,7 +572,7 @@ struct SeriesDetailView: View {
     @ViewBuilder private func bookActions(_ book: Book) -> some View {
         Button("Mark read", systemImage: "checkmark.circle") { Task { await markRead(book) } }
         Button("Mark unread", systemImage: "circle") { Task { await markUnread(book) } }
-        if !SeriesBookOrdering.unreadBooks(before: book, in: books).isEmpty {
+        if !SeriesBookOrdering.unreadBooks(before: book, in: visibleBooks).isEmpty {
             Button("Mark previous as read", systemImage: "text.badge.checkmark") {
                 Task { await markPreviousRead(before: book) }
             }
@@ -650,6 +668,10 @@ enum SeriesBookOrdering {
 }
 
 enum SeriesSelectionPolicy {
+    static func selectedBooks(in visibleBooks: [Book], matching selectedIDs: Set<String>) -> [Book] {
+        visibleBooks.filter { selectedIDs.contains($0.id) }
+    }
+
     static func title(selectedCount: Int) -> String {
         switch selectedCount {
         case 0: "Select Books"
@@ -719,5 +741,62 @@ private struct BookDownloadIndicator: View {
         case nil:
             EmptyView()
         }
+    }
+}
+
+private struct SeriesBookKindPicker: UIViewRepresentable {
+    @Binding var selection: SeriesBookKind
+    let accent: Color
+    let accentInk: Color
+
+    func makeUIView(context: Context) -> UISegmentedControl {
+        let control = UISegmentedControl(items: [String(localized: "Volumes"), String(localized: "Chapters")])
+        control.accessibilityIdentifier = "series.bookKind"
+        control.addTarget(context.coordinator, action: #selector(Coordinator.selectSegment(_:)), for: .valueChanged)
+        return control
+    }
+
+    func updateUIView(_ control: UISegmentedControl, context: Context) {
+        context.coordinator.selection = $selection
+        control.selectedSegmentTintColor = UIColor(accent)
+        control.setTitleTextAttributes([.foregroundColor: UIColor(accentInk)], for: .selected)
+        control.selectedSegmentIndex = selection.rawValue
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UISegmentedControl, context: Context) -> CGSize? {
+        guard let width = proposal.width else { return nil }
+        return CGSize(width: width, height: uiView.intrinsicContentSize.height)
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(selection: $selection)
+    }
+
+    @MainActor
+    final class Coordinator {
+        var selection: Binding<SeriesBookKind>
+
+        init(selection: Binding<SeriesBookKind>) {
+            self.selection = selection
+        }
+
+        @objc func selectSegment(_ control: UISegmentedControl) {
+            guard let kind = SeriesBookKind(rawValue: control.selectedSegmentIndex) else { return }
+            selection.wrappedValue = kind
+        }
+    }
+}
+
+/// Kavita uses whole-volume archives and chapter files as separate readable entries.
+enum SeriesBookKind: Int {
+    case volume, chapter
+
+    func includes(_ book: Book) -> Bool {
+        (book.trackerProgressUnit == .volume) == (self == .volume)
+    }
+
+    static func isMixed(_ books: [Book]) -> Bool {
+        books.contains { $0.trackerProgressUnit == .volume }
+            && books.contains { $0.trackerProgressUnit != .volume }
     }
 }

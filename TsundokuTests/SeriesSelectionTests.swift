@@ -22,6 +22,35 @@ struct SeriesSelectionTests {
         #expect(SeriesBookOrdering.unreadBooks(before: books[1], in: books).isEmpty)
     }
 
+    @Test("Mixed Kavita entries can be separated without changing their order")
+    func mixedBookKinds() {
+        let chapter = book("1", sort: 1)
+        let volume = book("2", sort: 2, unit: .volume)
+        #expect(!SeriesBookKind.isMixed([]))
+        #expect(!SeriesBookKind.isMixed([volume]))
+        #expect(!SeriesBookKind.isMixed([chapter]))
+        #expect(SeriesBookKind.isMixed([chapter, volume]))
+        #expect([chapter, volume].filter(SeriesBookKind.volume.includes).map(\.id) == [volume.id])
+        #expect([chapter, volume].filter(SeriesBookKind.chapter.includes).map(\.id) == [chapter.id])
+    }
+
+    @Test("A catalog refresh excludes newly hidden books from bulk selection")
+    func catalogRefreshHidesSelectedChapter() {
+        let chapter = book("1", sort: 1)
+        let cachedBooks = [chapter]
+        let selectedIDs = Set(cachedBooks.map(\.id))
+        #expect(!SeriesBookKind.isMixed(cachedBooks))
+        #expect(SeriesSelectionPolicy.selectedBooks(in: cachedBooks, matching: selectedIDs) == [chapter])
+
+        let volume = book("2", sort: 1, unit: .volume)
+        let refreshedBooks = cachedBooks + [volume]
+        #expect(SeriesBookKind.isMixed(refreshedBooks))
+        let visibleVolumes = refreshedBooks.filter(SeriesBookKind.volume.includes)
+
+        #expect(SeriesSelectionPolicy.selectedBooks(in: visibleVolumes, matching: selectedIDs).isEmpty)
+        #expect(SeriesSelectionPolicy.selectedBooks(in: visibleVolumes, matching: selectedIDs.union([volume.id])) == [volume])
+    }
+
     @Test("Selection titles and bulk toasts count books")
     func selectionCopy() {
         #expect(SeriesSelectionPolicy.title(selectedCount: 0) == "Select Books")
@@ -57,7 +86,7 @@ struct SeriesSelectionTests {
         #expect(appState.cachedWantToReadSeriesIDs(for: other).isEmpty)
     }
 
-    private func book(_ id: String, sort: Double, page: Int? = nil, completed: Bool = false) -> Book {
+    private func book(_ id: String, sort: Double, page: Int? = nil, completed: Bool = false, unit: TrackerProgressUnit = .chapter) -> Book {
         Book(
             key: BookKey(serverID: serverID, remoteID: id),
             seriesKey: SeriesKey(serverID: serverID, remoteID: "series"),
@@ -72,7 +101,8 @@ struct SeriesSelectionTests {
             completed: completed,
             readProgressModifiedAt: nil,
             lastModified: nil,
-            contentKind: .images
+            contentKind: .images,
+            trackerProgressUnit: unit
         )
     }
 }
