@@ -9,6 +9,7 @@ struct SeriesDetailView: View {
     @Query private var downloadRecords: [DownloadRecord]
     @State private var series: Series
     @State private var books: [Book] = []
+    @State private var bookKind: SeriesBookKind = .volume
     @AppStorage("series.booksDescending") private var booksDescending = false
     @State private var trackerLinkDestination: TrackerLinkDestination?
     @State private var isLoading = false
@@ -109,6 +110,14 @@ struct SeriesDetailView: View {
                     .accessibilityIdentifier("series.sortOrder")
                     .accessibilityHint("Reverse the order of books")
                 }
+                if showsBookKinds {
+                    Picker("Books", selection: $bookKind) {
+                        Text("Volumes").tag(SeriesBookKind.volume)
+                        Text("Chapters").tag(SeriesBookKind.chapter)
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("series.bookKind")
+                }
                 if isLoading && books.isEmpty { ProgressView().frame(maxWidth: .infinity) }
                 if let loadErrorMessage, books.isEmpty, !isLoading {
                     LoadFailureView(title: "Couldn't load books", message: loadErrorMessage) {
@@ -116,7 +125,7 @@ struct SeriesDetailView: View {
                     }
                     .listRowSeparator(.hidden)
                 }
-                ForEach(booksDescending ? Array(books.reversed()) : books) { book in
+                ForEach(booksDescending ? Array(visibleBooks.reversed()) : visibleBooks) { book in
                     if isSelecting {
                         selectableRow(book, downloadState: downloadStates[book.id])
                     } else {
@@ -135,7 +144,7 @@ struct SeriesDetailView: View {
             if isSelecting {
                 ToolbarItem(placement: .topBarLeading) {
                     Button(allBooksSelected ? "Deselect all" : "Select all") {
-                        selectedBookIDs = allBooksSelected ? [] : Set(books.map(\.id))
+                        selectedBookIDs = allBooksSelected ? [] : Set(visibleBooks.map(\.id))
                     }
                     .accessibilityIdentifier("series.selectAll")
                 }
@@ -158,6 +167,7 @@ struct SeriesDetailView: View {
         }
         .animation(.snappy(duration: 0.25), value: isSelecting)
         .task(id: detailLoadTaskID) { await load() }
+        .onChange(of: bookKind) { selectedBookIDs = [] }
         .onChange(of: appState.readerDismissalRevision) {
             Task { await load() }
         }
@@ -365,12 +375,20 @@ struct SeriesDetailView: View {
         .accessibilityIdentifier(identifier)
     }
 
+    private var showsBookKinds: Bool {
+        matchingClient?.profile.kind == .kavita && SeriesBookKind.isMixed(books)
+    }
+
+    private var visibleBooks: [Book] {
+        showsBookKinds ? books.filter { bookKind.includes($0) } : books
+    }
+
     private var selectedBooks: [Book] {
         books.filter { selectedBookIDs.contains($0.id) }
     }
 
     private var allBooksSelected: Bool {
-        !books.isEmpty && books.allSatisfy { selectedBookIDs.contains($0.id) }
+        !visibleBooks.isEmpty && visibleBooks.allSatisfy { selectedBookIDs.contains($0.id) }
     }
 
     private func beginSelection(with book: Book? = nil) {
@@ -501,7 +519,7 @@ struct SeriesDetailView: View {
     }
 
     private func markPreviousRead(before book: Book) async {
-        await setReadStatus(SeriesBookOrdering.unreadBooks(before: book, in: books), read: true)
+        await setReadStatus(SeriesBookOrdering.unreadBooks(before: book, in: visibleBooks), read: true)
     }
 
     private func setWantToRead(_ included: Bool) async {
@@ -554,7 +572,7 @@ struct SeriesDetailView: View {
     @ViewBuilder private func bookActions(_ book: Book) -> some View {
         Button("Mark read", systemImage: "checkmark.circle") { Task { await markRead(book) } }
         Button("Mark unread", systemImage: "circle") { Task { await markUnread(book) } }
-        if !SeriesBookOrdering.unreadBooks(before: book, in: books).isEmpty {
+        if !SeriesBookOrdering.unreadBooks(before: book, in: visibleBooks).isEmpty {
             Button("Mark previous as read", systemImage: "text.badge.checkmark") {
                 Task { await markPreviousRead(before: book) }
             }
@@ -719,5 +737,19 @@ private struct BookDownloadIndicator: View {
         case nil:
             EmptyView()
         }
+    }
+}
+
+/// Kavita uses whole-volume archives and chapter files as separate readable entries.
+enum SeriesBookKind {
+    case volume, chapter
+
+    func includes(_ book: Book) -> Bool {
+        (book.trackerProgressUnit == .volume) == (self == .volume)
+    }
+
+    static func isMixed(_ books: [Book]) -> Bool {
+        books.contains { $0.trackerProgressUnit == .volume }
+            && books.contains { $0.trackerProgressUnit != .volume }
     }
 }

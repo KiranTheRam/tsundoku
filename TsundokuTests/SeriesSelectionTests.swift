@@ -22,6 +22,18 @@ struct SeriesSelectionTests {
         #expect(SeriesBookOrdering.unreadBooks(before: books[1], in: books).isEmpty)
     }
 
+    @Test("Mixed Kavita entries can be separated without changing their order")
+    func mixedBookKinds() {
+        let chapter = book("1", sort: 1)
+        let volume = book("2", sort: 2, unit: .volume)
+        #expect(!SeriesBookKind.isMixed([]))
+        #expect(!SeriesBookKind.isMixed([volume]))
+        #expect(!SeriesBookKind.isMixed([chapter]))
+        #expect(SeriesBookKind.isMixed([chapter, volume]))
+        #expect([chapter, volume].filter(SeriesBookKind.volume.includes).map(\.id) == [volume.id])
+        #expect([chapter, volume].filter(SeriesBookKind.chapter.includes).map(\.id) == [chapter.id])
+    }
+
     @Test("Selection titles and bulk toasts count books")
     func selectionCopy() {
         #expect(SeriesSelectionPolicy.title(selectedCount: 0) == "Select Books")
@@ -57,7 +69,7 @@ struct SeriesSelectionTests {
         #expect(appState.cachedWantToReadSeriesIDs(for: other).isEmpty)
     }
 
-    private func book(_ id: String, sort: Double, page: Int? = nil, completed: Bool = false) -> Book {
+    private func book(_ id: String, sort: Double, page: Int? = nil, completed: Bool = false, unit: TrackerProgressUnit = .chapter) -> Book {
         Book(
             key: BookKey(serverID: serverID, remoteID: id),
             seriesKey: SeriesKey(serverID: serverID, remoteID: "series"),
@@ -72,7 +84,8 @@ struct SeriesSelectionTests {
             completed: completed,
             readProgressModifiedAt: nil,
             lastModified: nil,
-            contentKind: .images
+            contentKind: .images,
+            trackerProgressUnit: unit
         )
     }
 }
