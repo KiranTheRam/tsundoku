@@ -99,27 +99,13 @@ struct SeriesDetailView: View {
             }
 
             Section {
-                HStack {
-                    Text("Books").font(.headline)
-                    Spacer()
-                    Button {
-                        booksDescending.toggle()
-                    } label: {
-                        Label(booksDescending ? "Descending" : "Ascending",
-                              systemImage: booksDescending ? "arrow.down" : "arrow.up")
-                            .font(.subheadline)
-                    }
-                    .buttonStyle(.borderless)
-                    .frame(minHeight: 44)
-                    .accessibilityIdentifier("series.sortOrder")
-                    .accessibilityHint("Reverse the order of books")
-                }
                 if showsBookKinds {
                     SeriesBookKindPicker(
                         selection: $bookKind,
                         accent: accent,
                         accentInk: theme == .defaultTheme ? .black : design.accentInk
                     )
+                    .listRowSeparator(.hidden)
                 }
                 if isLoading && books.isEmpty { ProgressView().frame(maxWidth: .infinity) }
                 if let loadErrorMessage, books.isEmpty, !isLoading {
@@ -135,6 +121,22 @@ struct SeriesDetailView: View {
                         bookRow(book, downloadState: downloadStates[book.id])
                     }
                 }
+            } header: {
+                Button {
+                    booksDescending.toggle()
+                } label: {
+                    Label(booksDescending ? "Descending" : "Ascending",
+                          systemImage: booksDescending ? "arrow.down" : "arrow.up")
+                        .labelStyle(.titleAndIcon)
+                        .font(.subheadline)
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(design.ink)
+                .accessibilityIdentifier("series.sortOrder")
+                .accessibilityHint("Reverse the order of books")
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .textCase(nil)
             }
             .themedListRow()
         }
