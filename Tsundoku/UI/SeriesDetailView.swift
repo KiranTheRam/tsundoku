@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
 struct SeriesDetailView: View {
     @Environment(AppState.self) private var appState
@@ -46,6 +47,7 @@ struct SeriesDetailView: View {
     var body: some View {
         let theme = appState.appAppearanceSettings.theme
         let design = theme.design(for: colorScheme)
+        let accent = theme.accent(for: series.libraryContentType, colorScheme: colorScheme)
         let downloadStates = downloadRecords.reduce(into: [String: DownloadState]()) {
             $0[$1.id] = $1.state
         }
@@ -113,12 +115,11 @@ struct SeriesDetailView: View {
                     .accessibilityHint("Reverse the order of books")
                 }
                 if showsBookKinds {
-                    Picker("Books", selection: $bookKind) {
-                        Text("Volumes").tag(SeriesBookKind.volume)
-                        Text("Chapters").tag(SeriesBookKind.chapter)
-                    }
-                    .pickerStyle(.segmented)
-                    .accessibilityIdentifier("series.bookKind")
+                    SeriesBookKindPicker(
+                        selection: $bookKind,
+                        accent: accent,
+                        accentInk: theme == .defaultTheme ? .black : design.accentInk
+                    )
                 }
                 if isLoading && books.isEmpty { ProgressView().frame(maxWidth: .infinity) }
                 if let loadErrorMessage, books.isEmpty, !isLoading {
@@ -138,7 +139,7 @@ struct SeriesDetailView: View {
             .themedListRow()
         }
         .themedScrollContent()
-        .tint(theme.accent(for: series.libraryContentType, colorScheme: colorScheme))
+        .tint(accent)
         .navigationTitle(isSelecting ? SeriesSelectionPolicy.title(selectedCount: selectedBooks.count) : series.title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(isSelecting)
@@ -741,8 +742,51 @@ private struct BookDownloadIndicator: View {
     }
 }
 
+private struct SeriesBookKindPicker: UIViewRepresentable {
+    @Binding var selection: SeriesBookKind
+    let accent: Color
+    let accentInk: Color
+
+    func makeUIView(context: Context) -> UISegmentedControl {
+        let control = UISegmentedControl(items: [String(localized: "Volumes"), String(localized: "Chapters")])
+        control.accessibilityIdentifier = "series.bookKind"
+        control.addTarget(context.coordinator, action: #selector(Coordinator.selectSegment(_:)), for: .valueChanged)
+        return control
+    }
+
+    func updateUIView(_ control: UISegmentedControl, context: Context) {
+        context.coordinator.selection = $selection
+        control.selectedSegmentTintColor = UIColor(accent)
+        control.setTitleTextAttributes([.foregroundColor: UIColor(accentInk)], for: .selected)
+        control.selectedSegmentIndex = selection.rawValue
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UISegmentedControl, context: Context) -> CGSize? {
+        guard let width = proposal.width else { return nil }
+        return CGSize(width: width, height: uiView.intrinsicContentSize.height)
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(selection: $selection)
+    }
+
+    @MainActor
+    final class Coordinator {
+        var selection: Binding<SeriesBookKind>
+
+        init(selection: Binding<SeriesBookKind>) {
+            self.selection = selection
+        }
+
+        @objc func selectSegment(_ control: UISegmentedControl) {
+            guard let kind = SeriesBookKind(rawValue: control.selectedSegmentIndex) else { return }
+            selection.wrappedValue = kind
+        }
+    }
+}
+
 /// Kavita uses whole-volume archives and chapter files as separate readable entries.
-enum SeriesBookKind {
+enum SeriesBookKind: Int {
     case volume, chapter
 
     func includes(_ book: Book) -> Bool {
