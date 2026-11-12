@@ -136,6 +136,9 @@ struct SeriesDetailView: View {
                 .accessibilityIdentifier("series.sortOrder")
                 .accessibilityHint("Reverse the order of books")
                 .frame(maxWidth: .infinity, alignment: .trailing)
+                // Pull the control toward the card above while keeping its
+                // 44-point hit target.
+                .padding(.top, -10)
                 .textCase(nil)
             }
             .themedListRow()
@@ -202,12 +205,18 @@ struct SeriesDetailView: View {
         }
     }
 
+    /// Filled star/pin states take the theme accent so they read as "on".
+    private var activeToolbarTint: Color {
+        appState.appAppearanceSettings.theme.accent(for: series.libraryContentType, colorScheme: colorScheme)
+    }
+
     @ViewBuilder private var seriesToolbarItems: some View {
         if matchingClient?.capabilities.supportsWantToRead == true, let isInWantToRead {
             Button {
                 Task { await setWantToRead(!isInWantToRead) }
             } label: {
                 Image(systemName: isInWantToRead ? "star.fill" : "star")
+                    .foregroundStyle(isInWantToRead ? AnyShapeStyle(activeToolbarTint) : AnyShapeStyle(.primary))
             }
             .disabled(isChangingWantToRead)
             .accessibilityLabel(isInWantToRead ? "Remove from Want to Read" : "Add to Want to Read")
@@ -218,6 +227,7 @@ struct SeriesDetailView: View {
             appState.setPinned(!appState.isPinned(series), series: series)
         } label: {
             Image(systemName: appState.isPinned(series) ? "pin.fill" : "pin")
+                .foregroundStyle(appState.isPinned(series) ? AnyShapeStyle(activeToolbarTint) : AnyShapeStyle(.primary))
         }
         .accessibilityLabel(appState.isPinned(series) ? "Unpin series" : "Pin series")
         .accessibilityIdentifier("series.togglePin")

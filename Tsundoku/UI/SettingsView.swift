@@ -397,33 +397,63 @@ private struct ThemeChoicePreview: View {
 
     var body: some View {
         let design = theme.design(for: colorScheme)
-        RoundedRectangle(cornerRadius: 11, style: .continuous)
-            .fill(design.background)
-            .frame(height: 78)
-            .overlay(alignment: .topLeading) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Capsule().fill(design.ink.opacity(0.82)).frame(height: 6)
-                    Capsule().fill(design.secondaryInk.opacity(0.55)).frame(width: 24, height: 5)
-                    Spacer()
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(design.accent)
-                        .frame(height: 27)
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        ZStack(alignment: .topLeading) {
+            design.background
+            ThemeTextureLayer(design: design)
+            VStack(alignment: .leading, spacing: 6) {
+                // The theme's display face, weight, and accent, in miniature.
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text("Aa")
+                        .font(.system(size: 17, weight: design.displayWeight, design: design.displayDesign))
+                        .tracking(design.displayTracking * 0.6)
+                        .foregroundStyle(design.ink)
+                    Spacer(minLength: 0)
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(design.accentInk, selectionColor)
+                    } else {
+                        Circle().fill(design.accent).frame(width: 7, height: 7)
+                    }
                 }
-                .padding(8)
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .stroke(isSelected ? selectionColor : design.hairline, lineWidth: isSelected ? 3 : 1)
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if isSelected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.title3)
-                        .symbolRenderingMode(.palette)
-                        .foregroundStyle(design.accentInk, selectionColor)
-                        .padding(5)
+                // Two covers using the theme's corner radius and card shadow.
+                HStack(spacing: 6) {
+                    miniCover(design: design, shade: 0.30)
+                    miniCover(design: design, shade: 0.18)
                 }
+                Capsule()
+                    .fill(design.progressTrack)
+                    .frame(height: 3)
+                    .overlay(alignment: .leading) {
+                        GeometryReader { proxy in
+                            Capsule().fill(design.accent).frame(width: proxy.size.width * 0.6)
+                        }
+                    }
             }
+            .padding(8)
+        }
+        .frame(height: 92)
+        .clipShape(shape)
+        .overlay {
+            shape.stroke(isSelected ? selectionColor : design.hairline, lineWidth: isSelected ? 3 : 1)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func miniCover(design: AppThemeDesign, shade: Double) -> some View {
+        let shadow = design.cardShadow
+        let scale: CGFloat = 0.4
+        return RoundedRectangle(cornerRadius: design.cardCornerRadius * scale, style: .continuous)
+            .fill(design.ink.opacity(shade))
+            .frame(width: 22, height: 31)
+            .shadow(
+                color: shadow.color.opacity(shadow.opacity),
+                radius: shadow.radius * scale,
+                x: shadow.x * scale,
+                y: shadow.y * scale
+            )
     }
 }
 
