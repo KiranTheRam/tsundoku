@@ -40,6 +40,8 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
+- On 2026-11-11, `claude/theme-refinement` (from Forgejo main `b44f889`) prepared version 1.3/build 123 at Ram's request. Kissa, Spectrum and Screentone navigation titles now use the theme display face (Default keeps system titles), Kissa has a cached paper-grain texture and Screentone a halftone texture, header symbols and active star/pin states carry the accent, Spectrum Settings uses a vivid blue, and theme picker cards preview each theme. The full iPhone simulator suite passed 466 tests with zero failures and two gated skips. App Store Connect reported Upload succeeded at 19:10:31 EST and began processing; tester availability is unverified. No public App Store submission was made. See `Integration/THEME_REFINEMENT_BUILD_123.md`.
+
 - On 2026-11-11, `codex/kavita-volume-chapter-tabs` prepared version 1.3/build 120 for Ram's requested TestFlight trial. The branch adds mixed-series Volumes/Chapters tabs and scopes bulk selection to visible entries. Version 1.2 had already been publicly released, so the marketing version was raised. The full iPhone simulator suite passed 461 tests with zero failures and two gated skips; Release analysis and signed app/widget package verification passed. App Store Connect reported Upload succeeded at 15:39:17 EST and began processing. Tester availability and group assignment were not verified because the browser session required sign-in. No public App Store submission was made. See `Integration/KAVITA_TABS_BUILD_120.md`.
 
 - Snapshot date: 2026-11-07.
