@@ -136,6 +136,9 @@ struct SeriesDetailView: View {
                 .accessibilityIdentifier("series.sortOrder")
                 .accessibilityHint("Reverse the order of books")
                 .frame(maxWidth: .infinity, alignment: .trailing)
+                // Pull the control toward the card above while keeping its
+                // 44-point hit target.
+                .padding(.top, -10)
                 .textCase(nil)
             }
             .themedListRow()
