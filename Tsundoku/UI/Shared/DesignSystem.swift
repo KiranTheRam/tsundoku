@@ -16,6 +16,15 @@ enum AppSurfaceStyle {
     case solid
 }
 
+/// A faint, tiled print texture that gives a theme its material character.
+enum AppBackgroundTexture: Equatable {
+    case none
+    /// Warm paper fibres and speckles (Kissa).
+    case paperGrain
+    /// A 45-degree halftone dot screen like printed manga tone (Screentone).
+    case halftone
+}
+
 enum AppProgressFillStyle {
     case solid
     case striped
@@ -51,6 +60,8 @@ struct AppThemeDesign {
     let displayTracking: CGFloat
     let cardShadow: AppShadowStyle
     let floatingShadow: AppShadowStyle
+    var backgroundTexture: AppBackgroundTexture = .none
+    var textureOpacity: Double = 0
 }
 
 extension AppAppearanceMode {
@@ -121,7 +132,9 @@ extension AppThemeID {
                 displayWeight: .heavy,
                 displayTracking: -0.5,
                 cardShadow: AppShadowStyle(color: dark ? Color(hex: 0xF5F5F0) : .black, opacity: 1, radius: 0, x: 4, y: 4),
-                floatingShadow: AppShadowStyle(color: dark ? Color(hex: 0xF5F5F0) : .black, opacity: 1, radius: 0, x: 4, y: 4)
+                floatingShadow: AppShadowStyle(color: dark ? Color(hex: 0xF5F5F0) : .black, opacity: 1, radius: 0, x: 4, y: 4),
+                backgroundTexture: .halftone,
+                textureOpacity: dark ? 0.07 : 0.085
             )
         case .spectrum:
             return AppThemeDesign(
@@ -169,7 +182,9 @@ extension AppThemeID {
                 displayWeight: .semibold,
                 displayTracking: 0,
                 cardShadow: AppShadowStyle(color: dark ? .black : Color(hex: 0x46371E), opacity: dark ? 0.45 : 0.24, radius: dark ? 8 : 6, x: 0, y: 2),
-                floatingShadow: AppShadowStyle(color: dark ? .black : Color(hex: 0x46371E), opacity: dark ? 0.55 : 0.26, radius: dark ? 22 : 18, x: 0, y: 6)
+                floatingShadow: AppShadowStyle(color: dark ? .black : Color(hex: 0x46371E), opacity: dark ? 0.55 : 0.26, radius: dark ? 22 : 18, x: 0, y: 6),
+                backgroundTexture: .paperGrain,
+                textureOpacity: dark ? 0.10 : 0.12
             )
         }
     }
@@ -182,7 +197,7 @@ extension AppThemeID {
         case .library: return Color(hex: dark ? 0xA78BFA : 0x7C3AED)
         case .search: return Color(hex: dark ? 0xFBBF24 : 0xE07B00)
         case .downloads: return Color(hex: dark ? 0x2DD4BF : 0x009C8C)
-        case .settings: return Color(hex: dark ? 0x94A3B8 : 0x5B6B84)
+        case .settings: return Color(hex: dark ? 0x60A5FA : 0x2563EB)
         }
     }
 
@@ -220,6 +235,111 @@ struct AppThemeRoot<Content: View>: View {
             .foregroundStyle(design.ink)
             .background(design.background.ignoresSafeArea())
             .preferredColorScheme(settings.appearance.preferredColorScheme)
+            .onChange(of: NavigationTitleTypography(theme: settings.theme, colorScheme: colorScheme), initial: true) { _, typography in
+                typography.apply()
+            }
+    }
+}
+
+/// Applies each theme's display typography to UIKit navigation-bar titles.
+/// SwiftUI has no API for title fonts, so the legacy title attributes are
+/// set on the appearance proxy (new bars) and on every live bar (existing
+/// screens). Backgrounds and the native scroll-edge effect are untouched.
+/// Default keeps the unmodified system titles.
+struct NavigationTitleTypography: Equatable {
+    let theme: AppThemeID
+    let colorScheme: ColorScheme
+
+    var largeTitleAttributes: [NSAttributedString.Key: Any]? {
+        attributes(textStyle: .largeTitle)
+    }
+
+    var inlineTitleAttributes: [NSAttributedString.Key: Any]? {
+        attributes(textStyle: .headline)
+    }
+
+    private func attributes(textStyle: UIFont.TextStyle) -> [NSAttributedString.Key: Any]? {
+        guard theme != .defaultTheme else { return nil }
+        let design = theme.design(for: colorScheme)
+        let large = textStyle == .largeTitle
+        let weight: UIFont.Weight = large ? design.displayWeight.uiFontWeight : .semibold
+        let base = UIFont.preferredFont(forTextStyle: textStyle)
+        var font = UIFont.systemFont(ofSize: base.pointSize, weight: weight)
+        if let systemDesign = design.displayDesign.uiFontDesign,
+           let descriptor = font.fontDescriptor.withDesign(systemDesign) {
+            font = UIFont(descriptor: descriptor, size: base.pointSize)
+        }
+        var result: [NSAttributedString.Key: Any] = [
+            .font: font,
+            // Resolve per trait so sheets that force a colour scheme
+            // (for example reader option panels) still get legible titles.
+            .foregroundColor: UIColor { traits in
+                UIColor(theme.design(for: traits.userInterfaceStyle == .dark ? .dark : .light).ink)
+            },
+        ]
+        if large, design.displayTracking != 0 {
+            result[.kern] = design.displayTracking * 1.4
+        }
+        return result
+    }
+
+    @MainActor
+    func apply() {
+        let large = largeTitleAttributes
+        let inline = inlineTitleAttributes
+        let proxy = UINavigationBar.appearance()
+        proxy.largeTitleTextAttributes = large
+        proxy.titleTextAttributes = inline
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                Self.update(window, large: large, inline: inline)
+            }
+        }
+    }
+
+    @MainActor
+    private static func update(
+        _ view: UIView,
+        large: [NSAttributedString.Key: Any]?,
+        inline: [NSAttributedString.Key: Any]?
+    ) {
+        if let bar = view as? UINavigationBar {
+            bar.largeTitleTextAttributes = large
+            bar.titleTextAttributes = inline
+            bar.setNeedsLayout()
+            return
+        }
+        for subview in view.subviews {
+            update(subview, large: large, inline: inline)
+        }
+    }
+}
+
+private extension Font.Weight {
+    var uiFontWeight: UIFont.Weight {
+        switch self {
+        case .ultraLight: .ultraLight
+        case .thin: .thin
+        case .light: .light
+        case .regular: .regular
+        case .medium: .medium
+        case .semibold: .semibold
+        case .heavy: .heavy
+        case .black: .black
+        default: .bold
+        }
+    }
+}
+
+private extension Font.Design {
+    var uiFontDesign: UIFontDescriptor.SystemDesign? {
+        switch self {
+        case .serif: .serif
+        case .rounded: .rounded
+        case .monospaced: .monospaced
+        default: nil
+        }
     }
 }
 
@@ -234,6 +354,20 @@ private struct DisplayHeaderModifier: ViewModifier {
             .fontDesign(design.displayDesign)
             .tracking(design.displayTracking)
             .foregroundStyle(design.ink)
+            .labelStyle(DisplayHeaderLabelStyle(iconColor: design.accent))
+    }
+}
+
+/// Section-header symbols carry the theme accent while titles stay in ink,
+/// so each theme's colour is visible without tinting whole rows of text.
+private struct DisplayHeaderLabelStyle: LabelStyle {
+    let iconColor: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 8) {
+            configuration.icon.foregroundStyle(iconColor)
+            configuration.title
+        }
     }
 }
 
@@ -248,9 +382,7 @@ private struct ThemeBackgroundModifier: ViewModifier {
         content.background {
             ZStack {
                 (grouped ? design.groupedBackground : design.background).ignoresSafeArea()
-                if theme == .kissa {
-                    KissaPaperTexture(color: design.ink).ignoresSafeArea()
-                }
+                ThemeTextureLayer(design: design).ignoresSafeArea()
             }
         }
     }
@@ -269,9 +401,7 @@ private struct ThemedScrollContentModifier: ViewModifier {
             .background {
                 ZStack {
                     (grouped ? design.groupedBackground : design.background).ignoresSafeArea()
-                    if theme == .kissa {
-                        KissaPaperTexture(color: design.ink).ignoresSafeArea()
-                    }
+                    ThemeTextureLayer(design: design).ignoresSafeArea()
                 }
             }
     }
@@ -334,20 +464,103 @@ private struct CardShadowModifier: ViewModifier {
     }
 }
 
-private struct KissaPaperTexture: View {
-    let color: Color
+/// Draws a theme's print texture from one small cached tile, so scrolling
+/// screens never re-render thousands of marks.
+struct ThemeTextureLayer: View {
+    let design: AppThemeDesign
 
     var body: some View {
-        Canvas { context, size in
-            for x in stride(from: CGFloat.zero, through: size.width, by: 5) {
-                var path = Path()
-                path.move(to: CGPoint(x: x, y: 0))
-                path.addLine(to: CGPoint(x: x, y: size.height))
-                context.stroke(path, with: .color(color.opacity(0.035)), lineWidth: 0.5)
+        if let tile = ThemeTextureTiles.tile(for: design.backgroundTexture) {
+            Image(uiImage: tile)
+                .renderingMode(.template)
+                .resizable(resizingMode: .tile)
+                .foregroundStyle(design.ink.opacity(design.textureOpacity))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+@MainActor
+enum ThemeTextureTiles {
+    private static var cache: [AppBackgroundTexture: UIImage] = [:]
+
+    static func tile(for texture: AppBackgroundTexture) -> UIImage? {
+        guard texture != .none else { return nil }
+        if let cached = cache[texture] { return cached }
+        let image: UIImage
+        switch texture {
+        case .none: return nil
+        case .paperGrain: image = paperGrainTile()
+        case .halftone: image = halftoneTile()
+        }
+        cache[texture] = image
+        return image
+    }
+
+    /// Seeded so the grain is identical on every launch and device.
+    private struct SeededGenerator: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+
+    private static func paperGrainTile() -> UIImage {
+        let side: CGFloat = 180
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { context in
+            let cg = context.cgContext
+            var rng = SeededGenerator(state: 0x7453_756E_646F_6B75)
+            // Fine speckles of varying density.
+            for _ in 0..<900 {
+                let x = CGFloat.random(in: 0..<side, using: &rng)
+                let y = CGFloat.random(in: 0..<side, using: &rng)
+                let r = CGFloat.random(in: 0.25...0.75, using: &rng)
+                cg.setFillColor(UIColor(white: 0, alpha: CGFloat.random(in: 0.25...0.9, using: &rng)).cgColor)
+                cg.fillEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
+            }
+            // Short, mostly horizontal pulp fibres.
+            cg.setLineCap(.round)
+            for _ in 0..<70 {
+                let x = CGFloat.random(in: 0..<side, using: &rng)
+                let y = CGFloat.random(in: 0..<side, using: &rng)
+                let length = CGFloat.random(in: 3...11, using: &rng)
+                let angle = CGFloat.random(in: -0.6...0.6, using: &rng)
+                cg.setStrokeColor(UIColor(white: 0, alpha: CGFloat.random(in: 0.3...0.8, using: &rng)).cgColor)
+                cg.setLineWidth(CGFloat.random(in: 0.3...0.6, using: &rng))
+                // Wrap fibres at the tile edges so the pattern is seamless.
+                for dx in [-side, 0, side] {
+                    for dy in [-side, 0, side] {
+                        cg.move(to: CGPoint(x: x + dx, y: y + dy))
+                        cg.addLine(to: CGPoint(x: x + dx + cos(angle) * length, y: y + dy + sin(angle) * length))
+                    }
+                }
+                cg.strokePath()
             }
         }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+    }
+
+    private static func halftoneTile() -> UIImage {
+        // Two staggered rows produce a 45-degree screen that tiles seamlessly.
+        let pitch: CGFloat = 6
+        let size = CGSize(width: pitch, height: pitch)
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            let cg = context.cgContext
+            cg.setFillColor(UIColor.black.cgColor)
+            let r: CGFloat = 1.05
+            for center in [CGPoint(x: 0, y: 0), CGPoint(x: pitch, y: 0), CGPoint(x: 0, y: pitch),
+                           CGPoint(x: pitch, y: pitch), CGPoint(x: pitch / 2, y: pitch / 2)] {
+                cg.fillEllipse(in: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
+            }
+        }
     }
 }
 
