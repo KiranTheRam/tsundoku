@@ -52,3 +52,12 @@ Signed Release archive `Build/Tsundoku-123.xcarchive` (app and widget build
 uploaded directly; App Store Connect reported "Upload succeeded" at 19:10:31
 EST on 2026-11-11 and began processing. Tester availability not verified. No
 public App Store submission.
+
+## Build 124 follow-up (2026-11-12)
+
+The series detail sort control ("Ascending/Descending") moves about 10 points
+closer to the header card via negative top padding on the section header,
+keeping its 44-point hit target; the gap below it is unchanged.
+`listSectionSpacing` was tried first and had no visible effect. Full suite:
+466 passed, 0 failed, 2 gated skips. App Store Connect reported "Upload
+succeeded" at 11:18:36 EST and began processing build 124.
