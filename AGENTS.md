@@ -40,6 +40,72 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
+- On 2026-11-26, version 1.3/build 131 added a right-edge A–Z index in the
+  Library. It uses provider sort titles for Series, pages forward when a
+  target has yet to load, and indexes Collections and Readlists by name.
+  Series rows now put the read status after the actions menu. Bulk mode
+  adds Select All, Select Unread, and range drags from selection circles.
+  Bulk selection follows the visible Volumes or Chapters tab. The full
+  simulator suite passed 471 tests with zero failures and two gated skips.
+  Series jumps, row layout, and bulk selection passed on iPhone and iPad.
+  The Collections index passed on iPad. Readlists had no entries on the
+  test server, so only its empty state was checked.
+  App Store Connect accepted the upload at 00:03:05 EST and began
+  processing. Tester availability is unverified.
+
+- On 2026-11-25, version 1.3/build 130 removed About Storage and the app
+  name row. Synchronization, Reading Statistics, and Reset now put
+  explanatory details under collapsed disclosures next to the relevant
+  controls and status. The full simulator suite passed 468 tests with zero
+  failures and two gated skips. Settings UI checks passed on iPhone and iPad.
+  App Store Connect accepted the upload at 23:43:38 EST and began processing.
+  Tester availability is unverified.
+
+- On 2026-11-25, version 1.3/build 129 added a confirmation before saving
+  reader changes globally. Cancel keeps the preview open. Settings → Storage
+  moved catalog caching and device-only download details into a collapsed
+  About Storage group. The full simulator suite passed 468 tests with zero
+  failures and two gated skips. The confirmation, cancel path, and storage
+  disclosure passed iPhone and iPad UI checks. App Store Connect accepted
+  the upload at 23:36:13 EST and began processing. Tester availability is
+  unverified.
+
+- On 2026-11-25, version 1.3/build 128 moved Save Changes to the top of both
+  in-reader settings forms. Both rows are visible on open and become enabled
+  after an edit on iPhone and iPad. The full simulator suite passed 468 tests
+  with zero failures and two gated skips. App Store Connect accepted the
+  upload at 23:22:10 EST and began processing. Tester availability is unverified.
+
+- On 2026-11-25, version 1.3/build 127 moved the in-reader save actions
+  into a native Save Changes section in both forms. The series and global
+  save rows share the surrounding settings' group styling and dividers.
+  The full simulator suite passed 468 tests with zero failures and two
+  gated skips. Both forms passed save-row and Discard checks on iPhone
+  and iPad. App Store Connect reported Upload succeeded at 23:15:22 EST
+  and began processing. Tester availability is unverified.
+
+- On 2026-11-25, version 1.3/build 126 added live preview with Save for This
+  Series, Save Globally, and Discard in both readers. Series overrides are
+  scoped by server, series, and reader type. They store only edited fields;
+  a global save promotes those fields and clears their overrides for the
+  current series. A reading-list transition into a different series resolves
+  its preferences before showing the new item. Saving a preset from an EPUB
+  preview stores the preset without changing the defaults.
+  The full simulator suite passed 468 tests with zero failures and two gated
+  skips. Both reader panels passed save-choice and discard UI checks on
+  iPhone and iPad. App Store Connect reported Upload succeeded at 22:18:30 EST
+  and began processing. Tester availability is unverified.
+
+- On 2026-11-25, version 1.3/build 125 added Settings → Reader Defaults for
+  Manga & Comics and EPUB Books. Both screens edit the existing global values
+  that the respective readers use, including EPUB presets. The in-reader
+  panels explain that changes also update those defaults. The iPhone unit
+  suite passed 466 tests with zero failures and two gated skips, and both
+  defaults screens passed navigation and control checks on iPhone and iPad.
+  A local Release archive was created. App Store export was blocked by Apple's
+  pending Program License Agreement and unavailable distribution signing.
+  No TestFlight upload occurred.
+
 - On 2026-11-12, `claude/theme-refinement` prepared version 1.3/build 124 at Ram's request: the series sort control sits about 10 points closer to the header card (its 44-point hit target is unchanged). The full iPhone simulator suite passed 466 tests with zero failures and two gated skips. App Store Connect reported Upload succeeded at 11:18:36 EST and began processing; tester availability is unverified. No public App Store submission was made.
 
 - On 2026-11-11, `claude/theme-refinement` (from Forgejo main `b44f889`) prepared version 1.3/build 123 at Ram's request. Kissa, Spectrum and Screentone navigation titles now use the theme display face (Default keeps system titles), Kissa has a cached paper-grain texture and Screentone a halftone texture, header symbols and active star/pin states carry the accent, Spectrum Settings uses a vivid blue, and theme picker cards preview each theme. The full iPhone simulator suite passed 466 tests with zero failures and two gated skips. App Store Connect reported Upload succeeded at 19:10:31 EST and began processing; tester availability is unverified. No public App Store submission was made. See `Integration/THEME_REFINEMENT_BUILD_123.md`.

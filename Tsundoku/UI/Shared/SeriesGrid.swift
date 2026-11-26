@@ -9,6 +9,7 @@ struct SeriesGrid: View {
             ForEach(series) { item in
                 NavigationLink(value: item) { SeriesCard(series: item) }
                     .buttonStyle(PressableCardButtonStyle())
+                    .id(item.id)
                     .onAppear {
                         if item.id == series.last?.id { onLoadMore?() }
                     }

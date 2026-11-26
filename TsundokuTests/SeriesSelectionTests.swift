@@ -60,6 +60,25 @@ struct SeriesSelectionTests {
         #expect(ProgressSyncNotice.bulkSubject(bookCount: 3) == "3 books")
     }
 
+    @Test func selectUnreadIncludesInProgressBooksInTheVisibleScope() {
+        let complete = book("1", sort: 1, completed: true)
+        let inProgress = book("2", sort: 2, page: 4)
+        let unread = book("3", sort: 3)
+        #expect(SeriesSelectionPolicy.unreadIDs(in: [complete, inProgress, unread]) == [inProgress.id, unread.id])
+        #expect(SeriesSelectionPolicy.unreadIDs(in: [complete]).isEmpty)
+    }
+
+    @Test func draggingSelectsARangeAndReversingRestoresItsPreviousSelections() {
+        let select = SeriesSelectionDrag(anchor: "c", order: ["e", "d", "c", "b", "a"], initialSelection: ["a"])
+        #expect(select.selection(through: "e") == ["a", "c", "d", "e"])
+        #expect(select.selection(through: "d") == ["a", "c", "d"])
+        #expect(select.selection(through: "b") == ["a", "b", "c"])
+
+        let deselect = SeriesSelectionDrag(anchor: "b", order: ["a", "b", "c", "d"], initialSelection: ["a", "b", "c", "d"])
+        #expect(deselect.selection(through: "d") == ["a"])
+        #expect(deselect.selection(through: "c") == ["a", "d"])
+    }
+
     @Test("Confirmed Want to Read changes update the cached list without duplicates")
     func wantToReadCacheUpdates() {
         #expect(WantToReadPolicy.updatedIDs(["1", "2"], seriesID: "3", included: true) == ["3", "1", "2"])

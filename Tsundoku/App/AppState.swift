@@ -797,6 +797,152 @@ final class AppState {
         try? context.save()
     }
 
+    func readerPreferences(for series: SeriesKey, defaults: ReaderPreferences) -> ReaderPreferences {
+        resolvedReaderPreferences(for: series, defaults: defaults)
+    }
+
+    func epubReaderPreferences(for series: SeriesKey) -> EPUBReaderPreferences {
+        resolvedReaderPreferences(for: series, defaults: epubReaderPreferences())
+    }
+
+    func readerSettingsSeriesTitle(for book: Book, presentedTitle: String) -> String {
+        guard case .readingList = book.remoteContext.sequence else { return presentedTitle }
+        let id = book.seriesKey.id
+        var descriptor = FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        return (try? modelContainer.mainContext.fetch(descriptor).first?.title) ?? "All volumes in this series"
+    }
+
+    func saveReaderPreferences(
+        _ draft: ReaderPreferences,
+        comparedTo baseline: ReaderPreferences,
+        for series: SeriesKey,
+        scope: ReaderPreferenceScope
+    ) throws -> ReaderPreferences {
+        let defaults = readerPreferences() ?? ReaderPreferences()
+        guard draft != baseline else { return readerPreferences(for: series, defaults: defaults) }
+        let modifiedAt = Date.now
+        let result = try saveReaderPreferenceEdit(
+            draft, comparedTo: baseline, for: series, scope: scope,
+            defaults: defaults,
+            globalRecordID: "global", modifiedAt: modifiedAt
+        ) { try JSONEncoder().encode($0) }
+        if case .global = scope {
+            mirrorReaderPreferencesLocally(result.defaults, modifiedAt: modifiedAt)
+        }
+        return result.effective
+    }
+
+    func saveEPUBReaderPreferences(
+        _ draft: EPUBReaderPreferences,
+        comparedTo baseline: EPUBReaderPreferences,
+        for series: SeriesKey,
+        scope: ReaderPreferenceScope
+    ) throws -> EPUBReaderPreferences {
+        refreshEPUBReaderSettings()
+        guard draft != baseline else { return epubReaderPreferences(for: series) }
+        var settings = epubReaderSettings
+        let modifiedAt = Date.now
+        let result = try saveReaderPreferenceEdit(
+            draft, comparedTo: baseline, for: series, scope: scope,
+            defaults: settings.preferences,
+            globalRecordID: epubReaderSettingsRecordID, modifiedAt: modifiedAt
+        ) {
+            settings.preferences = $0
+            return try JSONEncoder().encode(settings)
+        }
+        if case .global = scope {
+            epubReaderSettingsMirrorTask?.cancel()
+            epubReaderSettingsMirrorTask = nil
+            applyEPUBReaderSettings(settings, modifiedAt: modifiedAt)
+        }
+        return result.effective
+    }
+
+    private func resolvedReaderPreferences<Preferences: ScopedReaderPreferences>(
+        for series: SeriesKey,
+        defaults: Preferences
+    ) -> Preferences {
+        let recordID = Preferences.seriesRecordPrefix + series.id
+        guard let record = try? readerPreferenceRecord(id: recordID),
+              let overrides = try? JSONDecoder().decode(
+                ReaderPreferenceOverrides<Preferences>.self, from: record.encodedPreferences
+              ) else { return defaults }
+        return overrides.applying(to: defaults)
+    }
+
+    private func saveReaderPreferenceEdit<Preferences: ScopedReaderPreferences>(
+        _ draft: Preferences,
+        comparedTo baseline: Preferences,
+        for series: SeriesKey,
+        scope: ReaderPreferenceScope,
+        defaults: Preferences,
+        globalRecordID: String,
+        modifiedAt: Date,
+        encodeGlobal: (Preferences) throws -> Data
+    ) throws -> (defaults: Preferences, effective: Preferences) {
+        let recordID = Preferences.seriesRecordPrefix + series.id
+        let record = try readerPreferenceRecord(id: recordID)
+        var overrides = try record.map {
+            try JSONDecoder().decode(ReaderPreferenceOverrides<Preferences>.self, from: $0.encodedPreferences)
+        } ?? ReaderPreferenceOverrides(defaults: defaults)
+        var updatedDefaults = defaults
+        overrides.save(draft, comparedTo: baseline, scope: scope, defaults: &updatedDefaults)
+        let effective = overrides.applying(to: updatedDefaults)
+        let seriesData = try JSONEncoder().encode(overrides)
+        let globalRecord: PreferenceRecord?
+        let globalData: Data?
+        if case .global = scope {
+            globalRecord = try readerPreferenceRecord(id: globalRecordID)
+            globalData = try encodeGlobal(updatedDefaults)
+        } else {
+            globalRecord = nil
+            globalData = nil
+        }
+
+        let context = modelContainer.mainContext
+        // Keep unrelated pending mutations out of the rollback for this edit.
+        if context.hasChanges { try context.save() }
+        if record != nil || !overrides.isEmpty {
+            storeReaderPreferenceRecord(record, id: recordID, data: seriesData, modifiedAt: modifiedAt)
+        }
+        if let globalData {
+            storeReaderPreferenceRecord(globalRecord, id: globalRecordID, data: globalData, modifiedAt: modifiedAt)
+        }
+        do {
+            try context.save()
+        } catch {
+            context.rollback()
+            throw error
+        }
+        return (updatedDefaults, effective)
+    }
+
+    private func readerPreferenceRecord(id: String) throws -> PreferenceRecord? {
+        var descriptor = FetchDescriptor<PreferenceRecord>(
+            predicate: #Predicate { $0.id == id },
+            sortBy: [SortDescriptor(\.modifiedAt, order: .reverse)]
+        )
+        descriptor.fetchLimit = 1
+        return try modelContainer.mainContext.fetch(descriptor).first
+    }
+
+    private func storeReaderPreferenceRecord(
+        _ record: PreferenceRecord?,
+        id: String,
+        data: Data,
+        modifiedAt: Date
+    ) {
+        if let record {
+            record.encodedPreferences = data
+            record.modifiedAt = modifiedAt
+        } else {
+            let record = PreferenceRecord(id: id, encodedValue: data)
+            record.modifiedAt = modifiedAt
+            modelContainer.mainContext.insert(record)
+        }
+    }
+
     func setAppTheme(_ theme: AppThemeID) {
         guard appAppearanceSettings.theme != theme else { return }
         var settings = appAppearanceSettings
@@ -866,7 +1012,8 @@ final class AppState {
     func saveEPUBReaderPreset(
         named name: String,
         preferences: EPUBReaderPreferences,
-        replacing presetID: UUID? = nil
+        replacing presetID: UUID? = nil,
+        updatesDefaults: Bool = true
     ) -> EPUBReaderPreset? {
         var settings = epubReaderSettings
         guard let preset = settings.savePreset(
@@ -874,6 +1021,7 @@ final class AppState {
             preferences: preferences,
             replacing: presetID
         ) else { return nil }
+        if !updatesDefaults { settings.preferences = epubReaderSettings.preferences }
         applyEPUBReaderSettings(settings, modifiedAt: .now)
         flushEPUBReaderSettingsMirror()
         return preset

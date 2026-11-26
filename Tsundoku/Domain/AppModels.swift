@@ -289,7 +289,7 @@ enum SeriesCatalogOrdering {
         return lhs.id < rhs.id
     }
 
-    private static func effectiveTitle(for series: Series) -> String {
+    static func effectiveTitle(for series: Series) -> String {
         if let catalogSortTitle = series.catalogSortTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
            !catalogSortTitle.isEmpty {
             return catalogSortTitle

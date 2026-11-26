@@ -66,6 +66,24 @@ struct SettingsView: View {
             }
             .themedListRow()
 
+            Section {
+                NavigationLink {
+                    ImageReaderDefaultsView(preferences: appState.readerPreferences())
+                } label: {
+                    Label("Manga & Comics", systemImage: "book.pages")
+                }
+                NavigationLink {
+                    EPUBReaderDefaultsView()
+                } label: {
+                    Label("EPUB Books", systemImage: "text.book.closed")
+                }
+            } header: {
+                Text("Reader Defaults")
+            } footer: {
+                Text("Each reader has its own defaults. While reading, you can save changes for a series or update the defaults.")
+            }
+            .themedListRow()
+
             Section("Content servers") {
                 ForEach(appState.profiles) { profile in
                     Button { Task { await appState.activate(profile) } } label: {
@@ -109,7 +127,6 @@ struct SettingsView: View {
             .themedListRow()
 
             Section("Synchronization") {
-                LabeledContent("\(appState.activeProfile?.kind.title ?? "Server") progress", value: "Source of truth")
                 LabeledContent("Setup") {
                     Text(setupSyncTitle)
                         .foregroundStyle(appState.setupSyncStatus == .ready ? .green : .secondary)
@@ -124,15 +141,24 @@ struct SettingsView: View {
                 NavigationLink { TrackerSettingsView() } label: {
                     Label("AniList & MyAnimeList", systemImage: "arrow.triangle.2.circlepath")
                 }
+                DisclosureGroup("About Sync") {
+                    Text("Your active content server is the source of truth for reading progress.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityIdentifier("settings.aboutSync")
             }
             .themedListRow()
 
             Section("Reading Statistics") {
                 LabeledContent("Pages today", value: appState.readingStatistics().pagesToday.formatted())
                 LabeledContent("Pages this week", value: appState.readingStatistics().pagesThisWeek.formatted())
-                Text("Counts settled forward reading across your devices. Restores, scrubbing, and moving backward do not add pages; EPUBs use normalized sections because rendered pages vary by device and typography.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                DisclosureGroup("How Reading Is Counted") {
+                    Text("Counts settled forward reading across your devices. Restores, scrubbing, and moving backward do not add pages. EPUBs use sections because rendered pages vary by device and typography.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityIdentifier("settings.readingStatisticsInfo")
             }
             .themedListRow()
 
@@ -147,8 +173,6 @@ struct SettingsView: View {
                 .accessibilityIdentifier("settings.parallelDownloads")
                 Text("Books beyond this limit wait in Downloads as queued. Changing the limit updates the current queue.")
                     .font(.footnote).foregroundStyle(.secondary)
-                LabeledContent("Catalog cache", value: "On")
-                LabeledContent("Downloads", value: "Device only")
                 Button {
                     Task { await refreshCoverArtwork() }
                 } label: {
@@ -163,8 +187,6 @@ struct SettingsView: View {
                 Text("Clears cached covers and fetches current artwork from the active server. Downloads and reading data are not removed.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Text("Downloaded pages use complete file protection, are excluded from backup, and remain on this device.")
-                    .font(.footnote).foregroundStyle(.secondary)
             }
             .themedListRow()
 
@@ -188,14 +210,16 @@ struct SettingsView: View {
                     }
                 }
 
-                Text("Use Reset This Device for normal troubleshooting. To test first-time setup syncing, erase synchronized setup once, reset the second device, then configure one device.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                DisclosureGroup("Troubleshooting Sync") {
+                    Text("Use Reset This Device for normal troubleshooting. To test first-time setup syncing, erase synchronized setup once, reset the second device, then configure one device.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityIdentifier("settings.syncTroubleshooting")
             }
             .themedListRow()
 
             Section("About") {
-                LabeledContent("App", value: "Tsundoku")
                 LabeledContent("Requires", value: "iOS 26 · Komga 1.25+ · Kavita 0.9.0.2+")
                 Text("HTTP is allowed only for local addresses. Local HTTP exposes credentials and reading activity to the LAN; use HTTPS when possible.")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -347,6 +371,54 @@ struct SettingsView: View {
         } catch {
             libraryLoadError = error.localizedDescription
         }
+    }
+}
+
+private struct ImageReaderDefaultsView: View {
+    @Environment(AppState.self) private var appState
+    @State var preferences: ReaderPreferences?
+
+    var body: some View {
+        Form {
+            ImageReaderSettingsSections(preferences: Binding(
+                get: { preferences ?? ReaderPreferences() },
+                set: { save($0) }
+            ))
+            .themedListRow()
+
+            if preferences == nil {
+                Section {
+                    Button("Use These Defaults") { save(ReaderPreferences()) }
+                } footer: {
+                    Text("Until you save defaults here, the first title you open sets the reading mode from its series.")
+                }
+                .themedListRow()
+            }
+        }
+        .themedScrollContent()
+        .navigationTitle("Manga & Comics")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func save(_ updated: ReaderPreferences) {
+        appState.setReaderPreferences(updated)
+        preferences = updated
+    }
+}
+
+private struct EPUBReaderDefaultsView: View {
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        EPUBReaderSettingsForm(
+            preferences: Binding(
+                get: { appState.epubReaderPreferences() },
+                set: { appState.setEPUBReaderPreferences($0) }
+            )
+        )
+        .navigationTitle("EPUB Books")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { appState.refreshEPUBReaderSettings() }
     }
 }
 

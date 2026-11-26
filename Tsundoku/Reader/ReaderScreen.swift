@@ -24,6 +24,7 @@ struct ReaderScreen: View {
     @State private var showsChrome = true
     @State private var didCloseReader = false
     @State private var showsSettings = false
+    @State private var settingsBaseline: ReaderPreferences?
     @State private var errorMessage: String?
     @State private var loader = PageLoader()
     @State private var navigationRequestID = 0
@@ -212,18 +213,12 @@ struct ReaderScreen: View {
             guard !Task.isCancelled, completedTransitionNotice == notice else { return }
             withAnimation(.easeOut(duration: 0.2)) { completedTransitionNotice = nil }
         }
-        .onChange(of: preferences) { _, updated in
+        .onChange(of: preferences) { _, _ in
             guard didRestorePreferences else { return }
-            appState.setReaderPreferences(updated)
             rebuildDisplayUnits()
         }
         .onChange(of: book) { _, updated in
             onBookChange(updated)
-        }
-        .onDisappear {
-            appState.setReaderPreferences(preferences)
-            // Folding can alter presentation lifecycle. Only an explicit
-            // close is a reader exit and may request a final sync toast.
         }
         .overlay(alignment: .top) {
             if let notice = progress.syncNotice {
@@ -237,7 +232,14 @@ struct ReaderScreen: View {
         .sensoryFeedback(.impact(weight: .light), trigger: bookmarkFeedbackTrigger) { old, new in new > old }
         .sensoryFeedback(.impact(weight: .medium), trigger: adjacentBookFeedbackTrigger) { old, new in new > old }
         .sensoryFeedback(.impact(weight: .light), trigger: liveTextFeedbackTrigger) { old, new in new > old }
-        .sheet(isPresented: $showsSettings) { ReaderSettingsView(preferences: $preferences) }
+        .sheet(isPresented: $showsSettings, onDismiss: discardSettingsChanges) {
+            ReaderSettingsView(
+                preferences: $preferences,
+                baseline: settingsBaseline,
+                seriesTitle: appState.readerSettingsSeriesTitle(for: book, presentedTitle: seriesTitle),
+                onSave: saveSettings
+            )
+        }
         .alert("Reader error", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) { Button("OK", role: .cancel) {} } message: { Text(errorMessage ?? "") }
     }
 
@@ -271,8 +273,12 @@ struct ReaderScreen: View {
                 .accessibilityIdentifier("reader.bookmark")
 
                 Menu {
-                    Button("Reader settings", systemImage: "gearshape") { showsSettings = true }
-                        .accessibilityIdentifier("reader.settings")
+                    Button("Reader settings", systemImage: "gearshape") {
+                        settingsBaseline = preferences
+                        showsSettings = true
+                    }
+                    .disabled(!didRestorePreferences || adjacentTransitionDirection != nil)
+                    .accessibilityIdentifier("reader.settings")
                 } label: {
                     Image(systemName: "ellipsis.circle")
                         .frame(width: topControlSize, height: topControlSize)
@@ -576,17 +582,34 @@ struct ReaderScreen: View {
 
     private func restorePreferences() {
         guard !didRestorePreferences else { return }
+        let defaults: ReaderPreferences
         if let saved = appState.readerPreferences() {
-            preferences = saved
+            defaults = saved
         } else {
-            preferences.mode = defaultMode
-            appState.setReaderPreferences(preferences)
+            defaults = ReaderPreferences(mode: defaultMode(for: book))
+            appState.setReaderPreferences(defaults)
         }
+        preferences = appState.readerPreferences(for: book.seriesKey, defaults: defaults)
         didRestorePreferences = true
+    }
+
+    private func saveSettings(_ scope: ReaderPreferenceScope) throws {
+        guard let baseline = settingsBaseline else { return }
+        preferences = try appState.saveReaderPreferences(
+            preferences, comparedTo: baseline, for: book.seriesKey, scope: scope
+        )
+        settingsBaseline = nil
+    }
+
+    private func discardSettingsChanges() {
+        guard let baseline = settingsBaseline else { return }
+        preferences = baseline
+        settingsBaseline = nil
     }
 
     private func moveToAdjacent(next: Bool) async -> Bool {
         guard adjacentTransitionDirection == nil,
+              !showsSettings,
               !opensDownloadedPackage,
               let client = matchingClient else { return false }
         let sourceBook = book
@@ -616,8 +639,17 @@ struct ReaderScreen: View {
             )
             readerTransitionDirection = next
             let notice = ReaderBookTransitionNotice(next: next, book: prepared.book)
+            let destinationPreferences = prepared.book.seriesKey == sourceBook.seriesKey
+                ? preferences
+                : appState.readerPreferences(
+                    for: prepared.book.seriesKey,
+                    defaults: appState.readerPreferences() ?? ReaderPreferences(
+                        mode: defaultMode(for: prepared.book)
+                    )
+                )
             withAnimation(readerBookTransitionAnimation) {
                 book = prepared.book
+                preferences = destinationPreferences
                 pages = prepared.pages
                 currentPage = destinationPage
                 forcesProgressOverride = false
@@ -756,10 +788,16 @@ struct ReaderScreen: View {
         )
     }
 
-    private var defaultMode: ReaderMode {
+    private func defaultMode(for book: Book) -> ReaderMode {
         let tags = seriesTags.map { $0.lowercased() }
         if tags.contains(where: { $0.contains("webtoon") || $0.contains("long strip") }) { return .verticalContinuous }
-        switch seriesReadingDirection.lowercased() {
+        let direction: String
+        if case .readingList = book.remoteContext.sequence {
+            direction = book.remoteContext.readingDirection ?? seriesReadingDirection
+        } else {
+            direction = seriesReadingDirection
+        }
+        switch direction.lowercased() {
         case "left_to_right", "ltr": return .pagedLeftToRight
         case "vertical": return .verticalContinuous
         default: return .pagedRightToLeft
@@ -775,7 +813,8 @@ struct ReaderScreen: View {
         // The outgoing UIKit reader can finish its drag callbacks while SwiftUI
         // is installing the adjacent book. Never apply a late old-book page to
         // the incoming book's history, statistics, or provider checkpoint.
-        guard ReaderBookCallbackGate.accepts(hostedBookID: hostedBookID, currentBookID: book.id) else { return }
+        guard !showsSettings,
+              ReaderBookCallbackGate.accepts(hostedBookID: hostedBookID, currentBookID: book.id) else { return }
         currentPage = page
         let position = page + 1
         if let previous = lastStatisticsPosition {
@@ -1076,37 +1115,111 @@ enum ReaderResumePosition {
 private struct ReaderSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Binding var preferences: ReaderPreferences
+    let baseline: ReaderPreferences?
+    let seriesTitle: String
+    let onSave: (ReaderPreferenceScope) throws -> Void
+
+    private var hasChanges: Bool { baseline.map { $0 != preferences } ?? false }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    Picker("Mode", selection: $preferences.mode) { ForEach(ReaderMode.allCases) { Text($0.title).tag($0) } }
-                    Picker("Pages", selection: $preferences.spreadMode) { ForEach(SpreadMode.allCases) { Text($0.title).tag($0) } }
-                        .disabled(preferences.mode == .verticalContinuous)
-                        .accessibilityIdentifier("reader.spreads")
-                    Picker("Wide pages", selection: $preferences.widePagePolicy) { ForEach(WidePagePolicy.allCases) { Text($0.rawValue.capitalized).tag($0) } }
-                    Picker("Border crop", selection: $preferences.cropPolicy) { ForEach(CropPolicy.allCases) { Text($0.rawValue.capitalized).tag($0) } }
-                    Toggle("Keep cover single", isOn: $preferences.keepsCoverSingle)
-                        .disabled(preferences.mode == .verticalContinuous)
-                } header: {
-                    Text("Layout")
-                } footer: {
-                    Text("Automatic shows two-page spreads in landscape and one page in portrait. Wide pages set to Fit fill the spread. Vertical reading shows one page at a time.")
+                ReaderSettingsSaveSection(
+                    seriesTitle: seriesTitle,
+                    defaultsTitle: "Manga & Comics defaults",
+                    hasChanges: hasChanges
+                ) { scope in
+                    try onSave(scope)
+                    dismiss()
                 }
-                Section("Display") {
-                    if preferences.mode == .verticalContinuous {
-                        LabeledContent("Page gap", value: "\(Int(preferences.pageGap)) pt")
-                        Slider(value: $preferences.pageGap, in: 0...32, step: 1) { Text("Page gap") }
-                    }
-                    LabeledContent("Brightness", value: preferences.brightness.formatted(.percent.precision(.fractionLength(0))))
-                    Slider(value: $preferences.brightness, in: 0.15...1) { Text("Brightness") }
-                    Toggle("Show status bar", isOn: $preferences.showsStatusBar)
-                }
+                ImageReaderSettingsSections(preferences: $preferences)
             }
-            .navigationTitle("Reader")
-            .toolbar { Button("Done") { dismiss() } }
+            .navigationTitle("Reader Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button(hasChanges ? "Discard" : "Close") { dismiss() } }
         }
         .presentationDetents([.medium, .large])
+        .interactiveDismissDisabled(hasChanges)
+        .preferredColorScheme(.dark)
+    }
+}
+
+struct ReaderSettingsSaveSection: View {
+    let seriesTitle: String
+    let defaultsTitle: String
+    let hasChanges: Bool
+    let onSave: (ReaderPreferenceScope) throws -> Void
+    @State private var isConfirmingGlobalSave = false
+    @State private var showsSaveError = false
+
+    var body: some View {
+        Section("Save Changes") {
+            saveRow("Save for This Series", subtitle: seriesTitle) { save(.series) }
+                .accessibilityIdentifier("reader.preferences.saveSeries")
+            saveRow("Save Globally", subtitle: defaultsTitle) { isConfirmingGlobalSave = true }
+                .accessibilityIdentifier("reader.preferences.saveGlobal")
+                .confirmationDialog("Save changes globally?", isPresented: $isConfirmingGlobalSave, titleVisibility: .visible) {
+                    Button("Save Globally") { save(.global) }
+                        .accessibilityIdentifier("reader.preferences.confirmGlobal")
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("This updates the \(defaultsTitle) for titles that use them.")
+                }
+        }
+        .disabled(!hasChanges)
+        .alert("Couldn’t Save Reader Settings", isPresented: $showsSaveError) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Your preview is still open. Try saving again.")
+        }
+    }
+
+    private func save(_ scope: ReaderPreferenceScope) {
+        do { try onSave(scope) }
+        catch { showsSaveError = true }
+    }
+
+    private func saveRow(_ title: String, subtitle: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                Text(subtitle)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(.rect)
+        }
+    }
+}
+
+struct ImageReaderSettingsSections: View {
+    @Binding var preferences: ReaderPreferences
+
+    var body: some View {
+        Section {
+            Picker("Mode", selection: $preferences.mode) { ForEach(ReaderMode.allCases) { Text($0.title).tag($0) } }
+            Picker("Pages", selection: $preferences.spreadMode) { ForEach(SpreadMode.allCases) { Text($0.title).tag($0) } }
+                .disabled(preferences.mode == .verticalContinuous)
+                .accessibilityIdentifier("reader.spreads")
+            Picker("Wide pages", selection: $preferences.widePagePolicy) { ForEach(WidePagePolicy.allCases) { Text($0.rawValue.capitalized).tag($0) } }
+            Picker("Border crop", selection: $preferences.cropPolicy) { ForEach(CropPolicy.allCases) { Text($0.rawValue.capitalized).tag($0) } }
+            Toggle("Keep cover single", isOn: $preferences.keepsCoverSingle)
+                .disabled(preferences.mode == .verticalContinuous)
+        } header: {
+            Text("Layout")
+        } footer: {
+            Text("Automatic shows two-page spreads in landscape and one page in portrait. Wide pages set to Fit fill the spread. Vertical reading shows one page at a time.")
+        }
+        Section("Display") {
+            if preferences.mode == .verticalContinuous {
+                LabeledContent("Page gap", value: "\(Int(preferences.pageGap)) pt")
+                Slider(value: $preferences.pageGap, in: 0...32, step: 1) { Text("Page gap") }
+            }
+            LabeledContent("Brightness", value: preferences.brightness.formatted(.percent.precision(.fractionLength(0))))
+            Slider(value: $preferences.brightness, in: 0.15...1) { Text("Brightness") }
+            Toggle("Show status bar", isOn: $preferences.showsStatusBar)
+        }
     }
 }

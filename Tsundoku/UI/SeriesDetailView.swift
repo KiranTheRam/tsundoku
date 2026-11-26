@@ -22,6 +22,8 @@ struct SeriesDetailView: View {
     @State private var activeLoadID: UUID?
     @State private var isSelecting = false
     @State private var selectedBookIDs: Set<String> = []
+    @State private var selectionRowFrames: [String: CGRect] = [:]
+    @State private var selectionDrag: SeriesSelectionDrag?
     @State private var isApplyingBulkAction = false
     @State private var isInWantToRead: Bool?
     @State private var isChangingWantToRead = false
@@ -52,6 +54,7 @@ struct SeriesDetailView: View {
             $0[$1.id] = $1.state
         }
         let visibleBooks = visibleBooks
+        let orderedBooks = booksDescending ? Array(visibleBooks.reversed()) : visibleBooks
         let selectedBooks = SeriesSelectionPolicy.selectedBooks(in: visibleBooks, matching: selectedBookIDs)
         List {
             Section {
@@ -114,9 +117,9 @@ struct SeriesDetailView: View {
                     }
                     .listRowSeparator(.hidden)
                 }
-                ForEach(booksDescending ? Array(visibleBooks.reversed()) : visibleBooks) { book in
+                ForEach(orderedBooks) { book in
                     if isSelecting {
-                        selectableRow(book, downloadState: downloadStates[book.id])
+                        selectableRow(book, downloadState: downloadStates[book.id], orderedBooks: orderedBooks)
                     } else {
                         bookRow(book, downloadState: downloadStates[book.id])
                     }
@@ -150,13 +153,6 @@ struct SeriesDetailView: View {
         .navigationBarBackButtonHidden(isSelecting)
         .toolbar {
             if isSelecting {
-                ToolbarItem(placement: .topBarLeading) {
-                    let allBooksSelected = !visibleBooks.isEmpty && selectedBooks.count == visibleBooks.count
-                    Button(allBooksSelected ? "Deselect all" : "Select all") {
-                        selectedBookIDs = allBooksSelected ? [] : Set(visibleBooks.map(\.id))
-                    }
-                    .accessibilityIdentifier("series.selectAll")
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { endSelection() }
                         .fontWeight(.semibold)
@@ -170,7 +166,7 @@ struct SeriesDetailView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if isSelecting {
-                selectionActionBar(for: selectedBooks)
+                selectionActionBar(for: selectedBooks, visibleBooks: visibleBooks)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -303,7 +299,7 @@ struct SeriesDetailView: View {
     private func bookRow(_ book: Book, downloadState: DownloadState?) -> some View {
         HStack(spacing: 4) {
             Button { presentReader(book) } label: {
-                BookRow(book: book, downloadState: downloadState)
+                BookRow(book: book, downloadState: downloadState, showsReadStatus: false)
             }
             .buttonStyle(.plain)
 
@@ -317,6 +313,9 @@ struct SeriesDetailView: View {
             }
             .accessibilityLabel("Actions for \(book.displayTitle)")
             .accessibilityIdentifier("book.actions.\(book.key.remoteID)")
+
+            BookReadStatus(book: book)
+                .frame(minWidth: 24)
         }
         .swipeActions(edge: .leading, allowsFullSwipe: false) {
             if book.completed || book.readPage != nil {
@@ -336,43 +335,102 @@ struct SeriesDetailView: View {
         }
     }
 
-    private func selectableRow(_ book: Book, downloadState: DownloadState?) -> some View {
+    private func selectableRow(_ book: Book, downloadState: DownloadState?, orderedBooks: [Book]) -> some View {
         let isSelected = selectedBookIDs.contains(book.id)
         return Button {
-            if isSelected { selectedBookIDs.remove(book.id) } else { selectedBookIDs.insert(book.id) }
+            toggleSelection(book.id)
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.title2)
                     .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                    .frame(width: 44, height: 44)
+                    .overlay {
+                        SeriesSelectionHandle(
+                            onTap: { toggleSelection(book.id) },
+                            onDrag: { point in extendSelection(from: book, in: orderedBooks, to: point) },
+                            onFinish: { selectionDrag = nil }
+                        )
+                    }
                     .accessibilityHidden(true)
                 BookRow(book: book, downloadState: downloadState)
             }
+            .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("book.select.\(book.key.remoteID)")
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+            selectionRowFrames[book.id] = frame
+        }
+        .onDisappear { selectionRowFrames[book.id] = nil }
     }
 
-    private func selectionActionBar(for selected: [Book]) -> some View {
-        let disabled = selected.isEmpty || isApplyingBulkAction
-        return HStack(spacing: 0) {
-            selectionActionButton("Mark read", systemImage: "checkmark.circle", identifier: "series.bulk.markRead") {
-                Task { await setReadStatus(selected, read: true) }
-            }
-            selectionActionButton("Mark unread", systemImage: "circle", identifier: "series.bulk.markUnread") {
-                Task { await setReadStatus(selected, read: false) }
-            }
-            selectionActionButton("Download", systemImage: "arrow.down.circle", identifier: "series.bulk.download") {
-                Task { await download(selected) }
-            }
+    private func toggleSelection(_ id: String) {
+        guard !isApplyingBulkAction else { return }
+        if selectedBookIDs.contains(id) { selectedBookIDs.remove(id) } else { selectedBookIDs.insert(id) }
+    }
+
+    private func extendSelection(from book: Book, in orderedBooks: [Book], to point: CGPoint) {
+        guard !isApplyingBulkAction else { return }
+        if selectionDrag == nil {
+            selectionDrag = SeriesSelectionDrag(
+                anchor: book.id, order: orderedBooks.map(\.id), initialSelection: selectedBookIDs
+            )
         }
-        .disabled(disabled)
+        guard let selectionDrag,
+              let destination = selectionRowFrames.min(by: {
+                  abs($0.value.midY - point.y) < abs($1.value.midY - point.y)
+              })?.key else { return }
+        selectedBookIDs = selectionDrag.selection(through: destination)
+    }
+
+    private func selectionActionBar(for selected: [Book], visibleBooks: [Book]) -> some View {
+        let allSelected = !visibleBooks.isEmpty && selected.count == visibleBooks.count
+        return VStack(spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) { selectionShortcuts(allSelected: allSelected, visibleBooks: visibleBooks) }
+                    .fixedSize(horizontal: true, vertical: false)
+                VStack(spacing: 0) { selectionShortcuts(allSelected: allSelected, visibleBooks: visibleBooks) }
+            }
+            .buttonStyle(.borderless)
+            .disabled(visibleBooks.isEmpty || isApplyingBulkAction)
+
+            Divider()
+
+            HStack(spacing: 0) {
+                selectionActionButton("Mark read", systemImage: "checkmark.circle", identifier: "series.bulk.markRead") {
+                    Task { await setReadStatus(selected, read: true) }
+                }
+                selectionActionButton("Mark unread", systemImage: "circle", identifier: "series.bulk.markUnread") {
+                    Task { await setReadStatus(selected, read: false) }
+                }
+                selectionActionButton("Download", systemImage: "arrow.down.circle", identifier: "series.bulk.download") {
+                    Task { await download(selected) }
+                }
+            }
+            .disabled(selected.isEmpty || isApplyingBulkAction)
+        }
         .padding(.vertical, 6)
         .padding(.horizontal, 8)
         .floatingSurface(cornerRadius: 22)
         .padding(.horizontal)
         .padding(.bottom, 8)
+    }
+
+    @ViewBuilder
+    private func selectionShortcuts(allSelected: Bool, visibleBooks: [Book]) -> some View {
+        Button(allSelected ? "Deselect All" : "Select All") {
+            selectedBookIDs = allSelected ? [] : Set(visibleBooks.map(\.id))
+        }
+        .frame(minHeight: 44)
+        .accessibilityIdentifier("series.selectAll")
+
+        Button("Select Unread") {
+            selectedBookIDs = SeriesSelectionPolicy.unreadIDs(in: visibleBooks)
+        }
+        .frame(minHeight: 44)
+        .accessibilityIdentifier("series.selectUnread")
     }
 
     private func selectionActionButton(
@@ -409,6 +467,7 @@ struct SeriesDetailView: View {
     private func endSelection() {
         isSelecting = false
         selectedBookIDs = []
+        selectionDrag = nil
     }
 
     private func load() async {
@@ -689,16 +748,91 @@ enum SeriesSelectionPolicy {
         default: "\(selectedCount) Selected"
         }
     }
+
+    static func unreadIDs(in visibleBooks: [Book]) -> Set<String> {
+        Set(visibleBooks.lazy.filter { !$0.completed }.map(\.id))
+    }
+}
+
+struct SeriesSelectionDrag {
+    let anchor: String
+    let order: [String]
+    let initialSelection: Set<String>
+
+    func selection(through destination: String) -> Set<String> {
+        guard let start = order.firstIndex(of: anchor),
+              let end = order.firstIndex(of: destination) else { return initialSelection }
+        let range = order[min(start, end)...max(start, end)]
+        return initialSelection.contains(anchor)
+            ? initialSelection.subtracting(range)
+            : initialSelection.union(range)
+    }
+}
+
+private struct SeriesSelectionHandle: UIViewRepresentable {
+    let onTap: () -> Void
+    let onDrag: (CGPoint) -> Void
+    let onFinish: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(handle: self) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isAccessibilityElement = false
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.drag(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        view.addGestureRecognizer(pan)
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tap))
+        tap.require(toFail: pan)
+        view.addGestureRecognizer(tap)
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.handle = self
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var handle: SeriesSelectionHandle
+
+        init(handle: SeriesSelectionHandle) {
+            self.handle = handle
+        }
+
+        @objc func tap() { handle.onTap() }
+
+        @objc func drag(_ recognizer: UIPanGestureRecognizer) {
+            switch recognizer.state {
+            case .began, .changed, .ended:
+                handle.onDrag(recognizer.location(in: recognizer.view?.window))
+                if recognizer.state == .ended { handle.onFinish() }
+            case .cancelled, .failed:
+                handle.onFinish()
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            // A drag starting on a selection circle belongs to that handle.
+            guard let scrollView = otherGestureRecognizer.view as? UIScrollView else { return false }
+            return otherGestureRecognizer === scrollView.panGestureRecognizer
+        }
+    }
 }
 
 private struct BookRow: View {
     let book: Book
     let downloadState: DownloadState?
+    var showsReadStatus = true
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: book.completed ? "checkmark.circle.fill" : book.readPage == nil ? "circle" : "circle.lefthalf.filled")
-                .foregroundStyle(book.completed ? .green : .secondary)
             VStack(alignment: .leading, spacing: 4) {
                 Text(book.displayTitle)
                 Text(metadata)
@@ -710,6 +844,7 @@ private struct BookRow: View {
             }
             Spacer()
             BookDownloadIndicator(state: downloadState)
+            if showsReadStatus { BookReadStatus(book: book) }
         }
         .contentShape(.rect)
         .padding(.vertical, 3)
@@ -725,6 +860,17 @@ private struct BookRow: View {
         return parts.joined(separator: " · ")
     }
 
+}
+
+private struct BookReadStatus: View {
+    let book: Book
+
+    var body: some View {
+        Image(systemName: book.completed ? "checkmark.circle.fill" : book.readPage == nil ? "circle" : "circle.lefthalf.filled")
+            .foregroundStyle(book.completed ? .green : .secondary)
+            .accessibilityLabel(book.completed ? "Read" : book.readPage == nil ? "Unread" : "Reading in progress")
+            .accessibilityIdentifier("book.readStatus.\(book.key.remoteID)")
+    }
 }
 
 private struct BookDownloadIndicator: View {

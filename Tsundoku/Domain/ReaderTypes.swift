@@ -104,7 +104,87 @@ enum CropPolicy: String, Codable, CaseIterable, Sendable, Identifiable {
     var id: String { rawValue }
 }
 
-struct ReaderPreferences: Codable, Hashable, Sendable {
+enum ReaderPreferenceScope {
+    case series
+    case global
+}
+
+protocol ScopedReaderPreferences: Codable, Equatable, Sendable {
+    static var editableFields: [ReaderPreferenceField<Self>] { get }
+    static var seriesRecordPrefix: String { get }
+}
+
+struct ReaderPreferenceField<Preferences> {
+    let name: String
+    let differs: (Preferences, Preferences) -> Bool
+    let copy: (Preferences, inout Preferences) -> Void
+
+    init<Value: Equatable>(_ name: String, _ keyPath: WritableKeyPath<Preferences, Value>) {
+        self.name = name
+        differs = { $0[keyPath: keyPath] != $1[keyPath: keyPath] }
+        copy = { source, destination in destination[keyPath: keyPath] = source[keyPath: keyPath] }
+    }
+}
+
+struct ReaderPreferenceOverrides<Preferences: ScopedReaderPreferences>: Codable {
+    private var values: Preferences
+    private var fields: Set<String> = []
+
+    init(defaults: Preferences) {
+        values = defaults
+    }
+
+    var isEmpty: Bool { fields.isEmpty }
+
+    func applying(to defaults: Preferences) -> Preferences {
+        var resolved = defaults
+        for field in Preferences.editableFields where fields.contains(field.name) {
+            field.copy(values, &resolved)
+        }
+        return resolved
+    }
+
+    /// Only fields changed in this edit are saved. A global save clears those
+    /// fields from this series so that it immediately adopts the new defaults.
+    mutating func save(
+        _ draft: Preferences,
+        comparedTo baseline: Preferences,
+        scope: ReaderPreferenceScope,
+        defaults: inout Preferences
+    ) {
+        for field in Preferences.editableFields where field.differs(draft, baseline) {
+            switch scope {
+            case .series:
+                if field.differs(draft, defaults) {
+                    field.copy(draft, &values)
+                    fields.insert(field.name)
+                } else {
+                    fields.remove(field.name)
+                }
+            case .global:
+                field.copy(draft, &defaults)
+                fields.remove(field.name)
+            }
+        }
+    }
+}
+
+struct ReaderPreferences: ScopedReaderPreferences, Hashable {
+    static let seriesRecordPrefix = "imageReader.series.v1:"
+
+    static var editableFields: [ReaderPreferenceField<Self>] {
+        [
+            .init("mode", \.mode),
+            .init("spreadMode", \.spreadMode),
+            .init("widePagePolicy", \.widePagePolicy),
+            .init("cropPolicy", \.cropPolicy),
+            .init("pageGap", \.pageGap),
+            .init("showsStatusBar", \.showsStatusBar),
+            .init("keepsCoverSingle", \.keepsCoverSingle),
+            .init("brightness", \.brightness)
+        ]
+    }
+
     var mode: ReaderMode
     var spreadMode: SpreadMode
     var widePagePolicy: WidePagePolicy
@@ -939,7 +1019,25 @@ enum EPUBParagraphStyle: String, Codable, CaseIterable, Sendable, Identifiable {
     }
 }
 
-struct EPUBReaderPreferences: Codable, Hashable, Sendable {
+struct EPUBReaderPreferences: ScopedReaderPreferences, Hashable {
+    static let seriesRecordPrefix = "epubReader.series.v1:"
+
+    static var editableFields: [ReaderPreferenceField<Self>] {
+        [
+            .init("twoPageLandscape", \.twoPageLandscape),
+            .init("mode", \.mode),
+            .init("theme", \.theme),
+            .init("fontFamily", \.fontFamily),
+            .init("fontSize", \.fontSize),
+            .init("lineHeight", \.lineHeight),
+            .init("horizontalMargin", \.horizontalMargin),
+            .init("textAlignment", \.textAlignment),
+            .init("paragraphStyle", \.paragraphStyle),
+            .init("characterSpacing", \.characterSpacing),
+            .init("wordSpacing", \.wordSpacing)
+        ]
+    }
+
     var twoPageLandscape: Bool
     var mode: EPUBReaderMode
     var theme: EPUBTheme

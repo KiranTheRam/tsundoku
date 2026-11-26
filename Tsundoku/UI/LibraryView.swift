@@ -23,16 +23,47 @@ struct LibraryView: View {
     @State private var configuredServerID: String?
     @State private var isRefreshingFromServer = false
     @State private var catalogRefreshRevision = 0
+    @State private var seriesIndex: [String: String] = [:]
+    @State private var catalogIndexes: [LibraryCatalogScope: [String: String]] = [:]
+    @State private var pendingIndexLetter: String?
+    @State private var indexJump: LibraryIndexJump?
+    @State private var pageTask: Task<Void, Never>?
 
     init(scope: Binding<LibraryCatalogScope>) {
         _scope = scope
     }
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: true) {
-            VStack(spacing: 0) {
-                librarySelector
-                libraryContent
+        let index = scope == .series ? seriesIndex : catalogIndexes[scope, default: [:]]
+        let showsIndex = !index.isEmpty
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: !showsIndex) {
+                VStack(spacing: 0) {
+                    librarySelector
+                    libraryContent
+                }
+            }
+            .contentMargins(.trailing, showsIndex ? 30 : 0, for: .scrollContent)
+            .overlay(alignment: .trailing) {
+                if showsIndex {
+                    LibraryAlphabetIndex(
+                        pendingLetter: pendingIndexLetter,
+                        availableLetters: Set(index.keys)
+                    ) { letter in
+                        if scope == .series {
+                            pendingIndexLetter = letter
+                            resolveSeriesIndexJump()
+                        } else if let id = LibraryAlphabet.target(for: letter, in: index) {
+                            indexJump = LibraryIndexJump(id: id, scope: scope)
+                        }
+                    }
+                    .padding(.trailing, 2)
+                }
+            }
+            .onChange(of: indexJump) { _, jump in
+                if let jump, jump.scope == scope {
+                    proxy.scrollTo(jump.id, anchor: .top)
+                }
             }
         }
         .appThemeBackground()
@@ -50,6 +81,15 @@ struct LibraryView: View {
         .refreshable { await refreshFromServer() }
         .task(id: libraryLoadTaskID) { await loadLibraries() }
         .task(id: catalogTaskID) { if scope == .series { await reload() } }
+        .onPreferenceChange(LibraryCatalogIndexes.self) { catalogIndexes = $0 }
+        .onChange(of: scope) {
+            pendingIndexLetter = nil
+            pageTask?.cancel()
+        }
+        .onDisappear {
+            pendingIndexLetter = nil
+            pageTask?.cancel()
+        }
     }
 
     private var librarySelector: some View {
@@ -185,7 +225,7 @@ struct LibraryView: View {
             configuredServerID = serverID
             libraries = appState.cachedLibraries(for: profile.id)
             selectedLibrary = appState.defaultLibraryID(for: profile.id)
-            items = cachedSeries(libraryID: selectedLibrary)
+            setItems(cachedSeries(libraryID: selectedLibrary))
             page = 0
             isLast = false
         }
@@ -213,8 +253,9 @@ struct LibraryView: View {
         page = 0
         isLast = false
         let cached = cachedSeries(libraryID: selectedLibrary)
-        if !cached.isEmpty || items.isEmpty { items = cached }
-        await loadPage(0, replacing: true)
+        if !cached.isEmpty || items.isEmpty { setItems(cached) }
+        let loaded = await loadPage(0, replacing: true)
+        if !Task.isCancelled { resolveSeriesIndexJump(canLoadMore: loaded) }
     }
 
     private func refreshFromServer() async {
@@ -228,15 +269,20 @@ struct LibraryView: View {
     }
 
     private func loadMore() {
-        guard !isLoading && !isLast else { return }
-        Task { await loadPage(page + 1, replacing: false) }
+        guard !isLoading, !isLast, scope == .series, pageTask == nil else { return }
+        pageTask = Task {
+            let loaded = await loadPage(page + 1, replacing: false)
+            pageTask = nil
+            if !Task.isCancelled { resolveSeriesIndexJump(canLoadMore: loaded) }
+        }
     }
 
-    private func loadPage(_ target: Int, replacing: Bool) async {
-        guard let serverID = appState.activeProfile?.id,
+    private func loadPage(_ target: Int, replacing: Bool) async -> Bool {
+        guard replacing || !isLoading,
+              let serverID = appState.activeProfile?.id,
               configuredServerID == serverID.description,
               let client = appState.client(for: serverID) else {
-            return
+            return false
         }
         let requestedLibrary = selectedLibrary
         let loadID = UUID()
@@ -249,32 +295,56 @@ struct LibraryView: View {
             }
         }
         do {
-            let result = try await client.series(page: target, libraryID: requestedLibrary)
+            let result = try await client.series(page: target, pageSize: 100, libraryID: requestedLibrary)
+            try Task.checkCancellation()
             guard activeLoadID == loadID,
+                  appState.activeProfile?.id == serverID,
                   configuredServerID == serverID.description,
                   requestedLibrary == selectedLibrary else {
-                return
+                return false
             }
             if replacing {
-                items = SeriesCatalogOrdering.sorted(result.content)
+                setItems(SeriesCatalogOrdering.sorted(result.content))
             } else {
                 let existingIDs = Set(items.map(\.id))
-                items.append(contentsOf: result.content.filter { !existingIDs.contains($0.id) })
+                setItems(SeriesCatalogOrdering.sorted(items + result.content.filter { !existingIDs.contains($0.id) }))
             }
-            page = result.page; isLast = result.isLast
+            page = result.page
+            isLast = result.isLast || (!replacing && result.page < target)
             cache(result.content)
             errorMessage = nil
+            return true
         } catch is CancellationError {
-            return
+            return false
         } catch {
             guard activeLoadID == loadID,
+                  appState.activeProfile?.id == serverID,
                   configuredServerID == serverID.description,
                   requestedLibrary == selectedLibrary else {
-                return
+                return false
             }
-            if items.isEmpty { items = cachedSeries(libraryID: requestedLibrary) }
+            if items.isEmpty { setItems(cachedSeries(libraryID: requestedLibrary)) }
             if items.isEmpty { errorMessage = error.localizedDescription }
+            return false
         }
+    }
+
+    private func setItems(_ values: [Series]) {
+        items = values
+        seriesIndex = LibraryAlphabet.targets(in: values, title: SeriesCatalogOrdering.effectiveTitle, id: \.id)
+    }
+
+    private func resolveSeriesIndexJump(canLoadMore: Bool = true) {
+        guard scope == .series, !isLoading, let letter = pendingIndexLetter else { return }
+        if let id = seriesIndex[letter] {
+            indexJump = LibraryIndexJump(id: id)
+        } else if canLoadMore, !isLast, appState.activeClient != nil {
+            loadMore()
+            return
+        } else if let id = LibraryAlphabet.target(for: letter, in: seriesIndex) {
+            indexJump = LibraryIndexJump(id: id)
+        }
+        pendingIndexLetter = nil
     }
 
     private func cache(_ values: [Series]) {
@@ -303,12 +373,107 @@ struct LibraryView: View {
     }
 
     private func selectLibrary(_ libraryID: String?) {
+        pendingIndexLetter = nil
+        pageTask?.cancel()
         activeLoadID = nil
         isLoading = false
         selectedLibrary = libraryID
-        items = cachedSeries(libraryID: libraryID)
+        setItems(cachedSeries(libraryID: libraryID))
         page = 0
         isLast = false
         errorMessage = nil
+    }
+}
+
+private struct LibraryIndexJump: Equatable {
+    let id: String
+    var scope: LibraryCatalogScope = .series
+    private let revision = UUID()
+}
+
+struct LibraryCatalogIndexes: PreferenceKey {
+    static let defaultValue: [LibraryCatalogScope: [String: String]] = [:]
+
+    static func reduce(value: inout [LibraryCatalogScope: [String: String]], nextValue: () -> [LibraryCatalogScope: [String: String]]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+    }
+}
+
+enum LibraryAlphabet {
+    static let letters = ["#"] + "ABCDEFGHIJKLMNOPQRSTUVWXYZ".map(String.init)
+    private static let locale = Locale(identifier: "en_US_POSIX")
+
+    static func letter(for title: String) -> String {
+        let folded = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.diacriticInsensitive, .widthInsensitive], locale: locale)
+            .uppercased(with: locale)
+        guard let first = folded.first, ("A"..."Z").contains(first) else { return "#" }
+        return String(first)
+    }
+
+    static func targets<Item>(in values: [Item], title: (Item) -> String, id: (Item) -> String) -> [String: String] {
+        values.reduce(into: [:]) { targets, item in
+            let letter = letter(for: title(item))
+            if targets[letter] == nil { targets[letter] = id(item) }
+        }
+    }
+
+    static func target(for letter: String, in targets: [String: String]) -> String? {
+        guard let index = letters.firstIndex(of: letter) else { return nil }
+        return letters[index...].lazy.compactMap { targets[$0] }.first
+            ?? letters[..<index].reversed().lazy.compactMap { targets[$0] }.first
+    }
+}
+
+private struct LibraryAlphabetIndex: View {
+    let pendingLetter: String?
+    let availableLetters: Set<String>
+    let jump: (String) -> Void
+    @State private var activeLetter: String?
+    @State private var accessibilityLetter = "A"
+
+    var body: some View {
+        GeometryReader { proxy in
+            let spacing = min(18, max(0, proxy.size.height - 12) / CGFloat(LibraryAlphabet.letters.count))
+            let height = spacing * CGFloat(LibraryAlphabet.letters.count)
+            VStack(spacing: 0) {
+                ForEach(LibraryAlphabet.letters, id: \.self) { letter in
+                    let isActive = letter == (activeLetter ?? pendingLetter)
+                    Text(letter)
+                        .font(.system(size: min(12, spacing), weight: .semibold, design: .monospaced))
+                        .foregroundStyle(isActive ? AnyShapeStyle(.tint) :
+                            availableLetters.contains(letter) ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                        .frame(width: 28, height: spacing)
+                }
+            }
+            .contentShape(.rect)
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        guard height > 0 else { return }
+                        let offset = min(max(0, value.location.y), height)
+                        let index = min(Int(offset / spacing), LibraryAlphabet.letters.count - 1)
+                        let letter = LibraryAlphabet.letters[index]
+                        guard activeLetter != letter else { return }
+                        activeLetter = letter
+                        accessibilityLetter = letter
+                        jump(letter)
+                    }
+                    .onEnded { _ in activeLetter = nil }
+            )
+            .frame(maxHeight: .infinity)
+        }
+        .frame(width: 28)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Library alphabet index")
+        .accessibilityValue(accessibilityLetter)
+        .accessibilityIdentifier("library.alphabetIndex")
+        .accessibilityAdjustableAction { direction in
+            guard let index = LibraryAlphabet.letters.firstIndex(of: accessibilityLetter) else { return }
+            let delta = direction == .increment ? 1 : -1
+            let next = min(max(0, index + delta), LibraryAlphabet.letters.count - 1)
+            accessibilityLetter = LibraryAlphabet.letters[next]
+            jump(accessibilityLetter)
+        }
     }
 }

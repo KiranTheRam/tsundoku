@@ -125,6 +125,77 @@ struct ReaderPreferencesTests {
         #expect(relaunchedState.epubReaderPreferences() == expected)
     }
 
+    @MainActor
+    @Test func seriesImageEditsInheritLaterDefaultsAndGlobalEditsRemoveOnlyChangedOverrides() throws {
+        let suite = "ScopedImagePreferences.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let container = try AppModelContainer.make(inMemory: true)
+        let state = AppState(modelContainer: container, defaults: defaults)
+        let series = SeriesKey(serverID: ServerID(), remoteID: "same-id")
+        let otherServer = SeriesKey(serverID: ServerID(), remoteID: series.remoteID)
+        let original = ReaderPreferences()
+        state.setReaderPreferences(original)
+        var draft = original
+        draft.mode = .verticalContinuous
+        draft.pageGap = 20
+
+        #expect(try state.saveReaderPreferences(draft, comparedTo: original, for: series, scope: .series) == draft)
+        #expect(state.readerPreferences() == original)
+        #expect(state.readerPreferences(for: otherServer, defaults: original) == original)
+
+        var updatedDefaults = original
+        updatedDefaults.spreadMode = .double
+        state.setReaderPreferences(updatedDefaults)
+        let restored = AppState(modelContainer: container, defaults: defaults)
+        let baseline = restored.readerPreferences(for: series, defaults: updatedDefaults)
+        #expect(baseline.mode == .verticalContinuous)
+        #expect(baseline.pageGap == 20)
+        #expect(baseline.spreadMode == .double)
+
+        var newDraft = baseline
+        newDraft.mode = .pagedLeftToRight
+        #expect(try restored.saveReaderPreferences(newDraft, comparedTo: baseline, for: series, scope: .global) == newDraft)
+        updatedDefaults.mode = .pagedLeftToRight
+        #expect(restored.readerPreferences() == updatedDefaults)
+        updatedDefaults.mode = .pagedRightToLeft
+        restored.setReaderPreferences(updatedDefaults)
+        #expect(restored.readerPreferences(for: series, defaults: updatedDefaults).mode == .pagedRightToLeft)
+        #expect(restored.readerPreferences(for: series, defaults: updatedDefaults).pageGap == 20)
+    }
+
+    @MainActor
+    @Test func epubPreviewPresetAndSeriesSaveKeepGlobalSettingsUntilExplicitlySaved() throws {
+        let suite = "ScopedEPUBPreferences.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let container = try AppModelContainer.make(inMemory: true)
+        let state = AppState(modelContainer: container, defaults: defaults)
+        let series = SeriesKey(serverID: ServerID(), remoteID: "novels")
+        let otherSeries = SeriesKey(serverID: series.serverID, remoteID: "other")
+        let baseline = state.epubReaderPreferences(for: series)
+        var draft = baseline
+        draft.fontSize = 23
+        draft.characterSpacing = 0.04
+
+        let preset = try #require(state.saveEPUBReaderPreset(named: "Preview", preferences: draft, updatesDefaults: false))
+        #expect(preset.preferences == draft)
+        #expect(state.epubReaderPreferences() == baseline)
+        #expect(try state.saveEPUBReaderPreferences(draft, comparedTo: baseline, for: series, scope: .series) == draft)
+        #expect(state.epubReaderPreferences(for: otherSeries) == baseline)
+
+        var replacement = draft
+        replacement.fontSize = 25
+        #expect(try state.saveEPUBReaderPreferences(replacement, comparedTo: draft, for: series, scope: .global) == replacement)
+
+        let restored = AppState(modelContainer: container, defaults: defaults)
+        #expect(restored.epubReaderPresets == [preset])
+        #expect(restored.epubReaderPreferences(for: series) == replacement)
+        #expect(restored.epubReaderPreferences(for: otherSeries).fontSize == 25)
+        #expect(restored.epubReaderPreferences(for: otherSeries).characterSpacing == baseline.characterSpacing)
+        #expect(restored.readerPreferences(for: series, defaults: ReaderPreferences()) == ReaderPreferences())
+    }
+
     @Test func epubPresetCapturesEveryOptionAndReplacesDuplicateNames() throws {
         let first = EPUBReaderPreferences(
             mode: .scrolling,

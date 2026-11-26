@@ -51,6 +51,12 @@ struct EPUBReaderScreen: View {
         var id: String { rawValue }
     }
 
+    private struct SettingsPreview {
+        let baseline: EPUBReaderPreferences
+        let locator: String?
+        let renderedPage: Int
+    }
+
     @Environment(AppState.self) private var appState
     @Environment(ProgressCoordinator.self) private var progress
     @Environment(\.modelContext) private var modelContext
@@ -63,8 +69,7 @@ struct EPUBReaderScreen: View {
     let onClose: (() -> Void)?
     @State private var book: Book
     @State private var preferences = EPUBReaderPreferences()
-    @State private var showsSettings = false
-    @State private var settingsPreviewLocator: String?
+    @State private var settingsPreview: SettingsPreview?
     @State private var tableOfContents: [EPUBTableOfContentsItem] = []
     @State private var spineCount = 0
     @State private var currentSpine = 0
@@ -156,8 +161,8 @@ struct EPUBReaderScreen: View {
 
     private var readerWithLifecycle: some View {
         readerWithTasks
-            .onChange(of: preferences) { oldValue, value in
-                preferencesChanged(from: oldValue, to: value)
+            .onChange(of: preferences) { _, value in
+                reloadSettingsPreview(for: value)
             }
             .onChange(of: book) { _, updated in
                 onBookChange(updated)
@@ -193,12 +198,15 @@ struct EPUBReaderScreen: View {
                 }
             }
             .overlay(alignment: .bottom) {
-                if showsSettings {
-                    EPUBSettingsPanel(preferences: $preferences) {
-                        showsSettings = false
-                        settingsPreviewLocator = nil
-                    }
-                    .frame(height: geometry.size.height * 0.55)
+                if let settingsPreview {
+                    EPUBSettingsPanel(
+                        preferences: $preferences,
+                        hasChanges: preferences != settingsPreview.baseline,
+                        seriesTitle: appState.readerSettingsSeriesTitle(for: book, presentedTitle: seriesTitle),
+                        onSave: saveSettings,
+                        onDiscard: discardSettingsChanges
+                    )
+                    .frame(height: min(geometry.size.height, max(300, geometry.size.height * 0.55)))
                     .clipShape(.rect(topLeadingRadius: 20, topTrailingRadius: 20))
                     .background(alignment: .bottom) {
                         Color.black
@@ -212,6 +220,8 @@ struct EPUBReaderScreen: View {
         .statusBarHidden(true)
         .persistentSystemOverlays(showsChrome ? .automatic : .hidden)
     }
+
+    private var showsSettings: Bool { settingsPreview != nil }
 
     @ViewBuilder
     private func readerSurface(size: CGSize) -> some View {
@@ -380,9 +390,11 @@ struct EPUBReaderScreen: View {
                         presentedSheet = .tableOfContents
                     }
                     Button("Reader settings", systemImage: "textformat.size") {
-                        settingsPreviewLocator = currentLocator
-                        showsSettings = true
+                        settingsPreview = SettingsPreview(
+                            baseline: preferences, locator: currentLocator, renderedPage: currentRenderedPage
+                        )
                     }
+                    .disabled(activeSpinePresentationID == nil || isLoadingSpine)
                 } label: {
                     Image(systemName: "ellipsis.circle")
                         .frame(width: topControlSize, height: topControlSize)
@@ -526,31 +538,45 @@ struct EPUBReaderScreen: View {
     private func restorePreferences() {
         guard !didRestorePreferences else { return }
         appState.refreshEPUBReaderSettings()
-        preferences = appState.epubReaderPreferences()
+        preferences = appState.epubReaderPreferences(for: book.seriesKey)
         didRestorePreferences = true
     }
 
-    private func preferencesChanged(
-        from oldValue: EPUBReaderPreferences,
-        to value: EPUBReaderPreferences
-    ) {
-        // Restoring saved preferences can itself emit onChange before the
-        // authenticated client and first spine presentation are ready.
-        // Only user-initiated changes on an open document need a reload.
-        guard didRestorePreferences, activeSpinePresentationID != nil else { return }
-        appState.setEPUBReaderPreferences(value)
+    private func saveSettings(_ scope: ReaderPreferenceScope) throws {
+        guard let settingsPreview else { return }
+        let saved = try appState.saveEPUBReaderPreferences(
+            preferences, comparedTo: settingsPreview.baseline, for: book.seriesKey, scope: scope
+        )
+        finishSettings(with: saved)
+    }
+
+    private func discardSettingsChanges() {
+        guard let settingsPreview else { return }
+        finishSettings(with: settingsPreview.baseline)
+    }
+
+    private func finishSettings(with saved: EPUBReaderPreferences) {
+        let needsReload = preferences != saved
+        preferences = saved
+        if needsReload { reloadSettingsPreview(for: saved) }
+        settingsPreview = nil
+    }
+
+    private func reloadSettingsPreview(for value: EPUBReaderPreferences) {
+        guard let settingsPreview, activeSpinePresentationID != nil else { return }
         cancelSpinePrefetches()
         preferenceReloadTask?.cancel()
-        let locator = showsSettings ? settingsPreviewLocator : currentLocator
-        let renderedPage = EPUBPreferenceReloadPolicy.renderedPage(
-            from: oldValue,
-            to: value,
-            currentRenderedPage: currentRenderedPage
-        )
+        let renderedPage = value == settingsPreview.baseline && value.mode == .paged
+            ? settingsPreview.renderedPage
+            : EPUBPreferenceReloadPolicy.renderedPage(
+                from: settingsPreview.baseline,
+                to: value,
+                currentRenderedPage: settingsPreview.renderedPage
+            )
         preferenceReloadTask = Task {
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
-            await loadSpine(locator: locator, renderedPage: renderedPage)
+            await loadSpine(locator: settingsPreview.locator, renderedPage: renderedPage)
         }
     }
 
@@ -1000,7 +1026,7 @@ struct EPUBReaderScreen: View {
         page: Int,
         pageCount: Int
     ) {
-        guard !isLoadingSpine, activeSpinePresentationID == presentationID else { return }
+        guard !showsSettings, !isLoadingSpine, activeSpinePresentationID == presentationID else { return }
         locationChanged(
             presentationID: presentationID,
             locator: locator,
@@ -1061,7 +1087,7 @@ struct EPUBReaderScreen: View {
     }
 
     private func requestPageTurn(next: Bool) {
-        guard !isLoadingSpine,
+        guard !showsSettings, !isLoadingSpine,
               pendingSpineTransition == nil,
               let activeSpinePresentationID else { return }
         pageNavigationSequence &+= 1
@@ -1073,7 +1099,7 @@ struct EPUBReaderScreen: View {
     }
 
     private func pageBoundaryReached(next: Bool) {
-        guard !isLoadingSpine, pendingSpineTransition == nil else { return }
+        guard !showsSettings, !isLoadingSpine, pendingSpineTransition == nil else { return }
         completionState.confirmBoundary(next: next, spine: currentSpine, spineCount: spineCount)
         isLoadingSpine = true
         Task { await moveToSpine(next: next) }
@@ -1099,6 +1125,10 @@ struct EPUBReaderScreen: View {
                 throw ServerClientError.unsupported("The adjacent item uses the image reader. Close this reader to open it.")
             }
             resetSpinePresentations()
+            if adjacent.seriesKey != book.seriesKey {
+                appState.refreshEPUBReaderSettings()
+                preferences = appState.epubReaderPreferences(for: adjacent.seriesKey)
+            }
             book = adjacent
             currentSpine = 0
             currentLocator = nil
@@ -2134,172 +2164,212 @@ private struct EPUBTableOfContentsSheet: View {
 }
 
 private struct EPUBSettingsPanel: View {
+    @Binding var preferences: EPUBReaderPreferences
+    let hasChanges: Bool
+    let seriesTitle: String
+    let onSave: (ReaderPreferenceScope) throws -> Void
+    let onDiscard: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            EPUBReaderSettingsForm(
+                preferences: $preferences,
+                saveSection: ReaderSettingsSaveSection(
+                    seriesTitle: seriesTitle,
+                    defaultsTitle: "EPUB Books defaults",
+                    hasChanges: hasChanges,
+                    onSave: onSave
+                )
+            )
+            .navigationTitle("Live Preview")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button(hasChanges ? "Discard" : "Close", action: onDiscard) }
+        }
+        .preferredColorScheme(.dark)
+        .accessibilityIdentifier("epub.settings.livePreview")
+    }
+}
+
+struct EPUBReaderSettingsForm: View {
     @Environment(AppState.self) private var appState
     @Binding var preferences: EPUBReaderPreferences
+    var saveSection: ReaderSettingsSaveSection? = nil
     @State private var showsAdvancedTypography = false
     @State private var showsSavePresetPrompt = false
     @State private var showsResetConfirmation = false
     @State private var presetName = ""
-    let onDone: () -> Void
+
+    private var isLivePreview: Bool { saveSection != nil }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    if appState.epubReaderPresets.isEmpty {
-                        Text("Save the current reader settings to create your first preset.")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(appState.epubReaderPresets) { preset in
-                            HStack(spacing: 8) {
-                                Button {
-                                    preferences = preset.preferences
-                                } label: {
-                                    HStack {
-                                        Text(preset.name)
-                                            .lineLimit(1)
-                                        Spacer()
-                                        if preferences == preset.preferences {
-                                            Image(systemName: "checkmark")
-                                                .foregroundStyle(.tint)
-                                        }
-                                    }
-                                    .contentShape(.rect)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Apply \(preset.name) preset")
-
-                                Menu {
-                                    Button("Replace with Current Settings", systemImage: "arrow.triangle.2.circlepath") {
-                                        appState.saveEPUBReaderPreset(
-                                            named: preset.name,
-                                            preferences: preferences,
-                                            replacing: preset.id
-                                        )
-                                    }
-                                    Button("Delete Preset", systemImage: "trash", role: .destructive) {
-                                        appState.deleteEPUBReaderPreset(id: preset.id)
-                                    }
-                                } label: {
-                                    Image(systemName: "ellipsis.circle")
-                                        .frame(width: 44, height: 44)
-                                        .contentShape(.rect)
-                                }
-                                .accessibilityLabel("Actions for \(preset.name)")
-                            }
-                        }
-                    }
-
-                    Button {
-                        presetName = ""
-                        showsSavePresetPrompt = true
-                    } label: {
-                        Label("Save Current Settings as Preset", systemImage: "plus.circle")
-                    }
-                    .accessibilityIdentifier("epub.preset.save")
-                } header: {
-                    Text("Presets")
-                } footer: {
-                    Text("Presets include every EPUB reader option and sync through iCloud to your other devices.")
+        Group {
+            if let saveSection {
+                Form {
+                    saveSection
+                    sections
                 }
-
-                Section("Reading") {
-                    Picker("Mode", selection: $preferences.mode) {
-                        ForEach(EPUBReaderMode.allCases) { Text($0.title).tag($0) }
-                    }
-                    Picker("Theme", selection: $preferences.theme) {
-                        ForEach(EPUBTheme.allCases) { Text($0.title).tag($0) }
-                    }
-                    Picker("Font", selection: $preferences.fontFamily) {
-                        ForEach(EPUBFontFamily.allCases) { Text($0.title).tag($0) }
-                    }
-                }
-                Section {
-                    Toggle("Two pages in landscape", isOn: $preferences.twoPageLandscape)
-                        .accessibilityIdentifier("epub.twoPageLandscape")
-                } header: {
-                    Text("iPad Layout")
-                } footer: {
-                    Text("Paged reading shows two pages side by side in a wide iPad landscape window. Portrait and narrow windows show one page.")
-                }
-                Section("Typography") {
-                    LabeledContent("Font size", value: "\(Int(preferences.fontSize)) pt")
-                        .accessibilityIdentifier("epub.fontSize.value")
-                    Slider(value: $preferences.fontSize, in: 13...32, step: 1)
-                        .accessibilityLabel("Font size")
-                        .accessibilityIdentifier("epub.fontSize")
-                    LabeledContent("Line height", value: preferences.lineHeight.formatted(.number.precision(.fractionLength(2))))
-                    Slider(value: $preferences.lineHeight, in: 1.1...2.1, step: 0.05)
-                        .accessibilityLabel("Line height")
-                        .accessibilityIdentifier("epub.lineHeight")
-                    LabeledContent("Margins", value: "\(Int(preferences.horizontalMargin)) pt")
-                    Slider(value: $preferences.horizontalMargin, in: 8...64, step: 2)
-                        .accessibilityLabel("Margins")
-                        .accessibilityIdentifier("epub.margins")
-                }
-                Section("Paragraphs") {
-                    Picker("Text alignment", selection: $preferences.textAlignment) {
-                        ForEach(EPUBTextAlignment.allCases) { Text($0.title).tag($0) }
-                    }
-                    Picker("Paragraph start", selection: $preferences.paragraphStyle) {
-                        ForEach(EPUBParagraphStyle.allCases) { Text($0.title).tag($0) }
-                    }
-                }
-                Section {
-                    DisclosureGroup("Advanced", isExpanded: $showsAdvancedTypography) {
-                        LabeledContent(
-                            "Character spacing",
-                            value: preferences.characterSpacing.formatted(.percent.precision(.fractionLength(0)))
-                        )
-                        Slider(value: $preferences.characterSpacing, in: -0.02...0.12, step: 0.01)
-                            .accessibilityLabel("Character spacing")
-                            .accessibilityIdentifier("epub.characterSpacing")
-                        LabeledContent(
-                            "Word spacing",
-                            value: preferences.wordSpacing.formatted(.percent.precision(.fractionLength(0)))
-                        )
-                        Slider(value: $preferences.wordSpacing, in: -0.05...0.3, step: 0.01)
-                            .accessibilityLabel("Word spacing")
-                            .accessibilityIdentifier("epub.wordSpacing")
-                    }
-                }
-                Section {
-                    Button("Reset to App Defaults", systemImage: "arrow.counterclockwise", role: .destructive) {
-                        showsResetConfirmation = true
-                    }
-                    .accessibilityIdentifier("epub.settings.reset")
-                } footer: {
-                    Text("Restores every EPUB reader option. Your saved presets are kept.")
-                }
-            }
-            .navigationTitle("Live Preview")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Done", action: onDone) }
-            .alert("Save Reader Preset", isPresented: $showsSavePresetPrompt) {
-                TextField("Preset name", text: $presetName)
-                Button("Cancel", role: .cancel) {}
-                Button("Save") {
-                    appState.saveEPUBReaderPreset(named: presetName, preferences: preferences)
-                    presetName = ""
-                }
-                .disabled(EPUBReaderSettings.normalizedPresetName(presetName).isEmpty)
-            } message: {
-                Text("Using an existing name replaces that preset.")
-            }
-            .confirmationDialog(
-                "Reset EPUB Reader Settings?",
-                isPresented: $showsResetConfirmation,
-                titleVisibility: .visible
-            ) {
-                Button("Reset to App Defaults", role: .destructive) {
-                    preferences = .appDefault
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("This resets the live preview and saved reader settings. Presets are not deleted.")
+            } else {
+                Form { sections.themedListRow() }
+                    .themedScrollContent()
             }
         }
-        .preferredColorScheme(.dark)
-        .accessibilityIdentifier("epub.settings.livePreview")
+        .alert("Save Reader Preset", isPresented: $showsSavePresetPrompt) {
+            TextField("Preset name", text: $presetName)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") {
+                appState.saveEPUBReaderPreset(
+                    named: presetName, preferences: preferences, updatesDefaults: !isLivePreview
+                )
+                presetName = ""
+            }
+            .disabled(EPUBReaderSettings.normalizedPresetName(presetName).isEmpty)
+        } message: {
+            Text("Using an existing name replaces that preset.")
+        }
+        .confirmationDialog(
+            "Reset EPUB Reader Settings?",
+            isPresented: $showsResetConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Reset to App Defaults", role: .destructive) {
+                preferences = .appDefault
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(isLivePreview
+                ? "This resets the preview to the app defaults. You can then choose where to save the changes."
+                : "This resets the defaults for all EPUB books. Your saved presets are kept.")
+        }
+    }
+
+    @ViewBuilder
+    private var sections: some View {
+        Section {
+            if appState.epubReaderPresets.isEmpty {
+                Text("Save the current reader settings to create your first preset.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(appState.epubReaderPresets) { preset in
+                    HStack(spacing: 8) {
+                        Button {
+                            preferences = preset.preferences
+                        } label: {
+                            HStack {
+                                Text(preset.name)
+                                    .lineLimit(1)
+                                Spacer()
+                                if preferences == preset.preferences {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(.tint)
+                                }
+                            }
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Apply \(preset.name) preset")
+
+                        Menu {
+                            Button("Replace with Current Settings", systemImage: "arrow.triangle.2.circlepath") {
+                                appState.saveEPUBReaderPreset(
+                                    named: preset.name,
+                                    preferences: preferences,
+                                    replacing: preset.id,
+                                    updatesDefaults: !isLivePreview
+                                )
+                            }
+                            Button("Delete Preset", systemImage: "trash", role: .destructive) {
+                                appState.deleteEPUBReaderPreset(id: preset.id)
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .frame(width: 44, height: 44)
+                                .contentShape(.rect)
+                        }
+                        .accessibilityLabel("Actions for \(preset.name)")
+                    }
+                }
+            }
+
+            Button {
+                presetName = ""
+                showsSavePresetPrompt = true
+            } label: {
+                Label("Save Current Settings as Preset", systemImage: "plus.circle")
+            }
+            .accessibilityIdentifier("epub.preset.save")
+        } header: {
+            Text("Presets")
+        } footer: {
+            Text("Presets include every EPUB reader option and sync through iCloud to your other devices.")
+        }
+
+        Section("Reading") {
+            Picker("Mode", selection: $preferences.mode) {
+                ForEach(EPUBReaderMode.allCases) { Text($0.title).tag($0) }
+            }
+            Picker("Theme", selection: $preferences.theme) {
+                ForEach(EPUBTheme.allCases) { Text($0.title).tag($0) }
+            }
+            Picker("Font", selection: $preferences.fontFamily) {
+                ForEach(EPUBFontFamily.allCases) { Text($0.title).tag($0) }
+            }
+        }
+        Section {
+            Toggle("Two pages in landscape", isOn: $preferences.twoPageLandscape)
+                .accessibilityIdentifier("epub.twoPageLandscape")
+        } header: {
+            Text("iPad Layout")
+        } footer: {
+            Text("Paged reading shows two pages side by side in a wide iPad landscape window. Portrait and narrow windows show one page.")
+        }
+        Section("Typography") {
+            LabeledContent("Font size", value: "\(Int(preferences.fontSize)) pt")
+                .accessibilityIdentifier("epub.fontSize.value")
+            Slider(value: $preferences.fontSize, in: 13...32, step: 1)
+                .accessibilityLabel("Font size")
+                .accessibilityIdentifier("epub.fontSize")
+            LabeledContent("Line height", value: preferences.lineHeight.formatted(.number.precision(.fractionLength(2))))
+            Slider(value: $preferences.lineHeight, in: 1.1...2.1, step: 0.05)
+                .accessibilityLabel("Line height")
+                .accessibilityIdentifier("epub.lineHeight")
+            LabeledContent("Margins", value: "\(Int(preferences.horizontalMargin)) pt")
+            Slider(value: $preferences.horizontalMargin, in: 8...64, step: 2)
+                .accessibilityLabel("Margins")
+                .accessibilityIdentifier("epub.margins")
+        }
+        Section("Paragraphs") {
+            Picker("Text alignment", selection: $preferences.textAlignment) {
+                ForEach(EPUBTextAlignment.allCases) { Text($0.title).tag($0) }
+            }
+            Picker("Paragraph start", selection: $preferences.paragraphStyle) {
+                ForEach(EPUBParagraphStyle.allCases) { Text($0.title).tag($0) }
+            }
+        }
+        Section {
+            DisclosureGroup("Advanced", isExpanded: $showsAdvancedTypography) {
+                LabeledContent(
+                    "Character spacing",
+                    value: preferences.characterSpacing.formatted(.percent.precision(.fractionLength(0)))
+                )
+                Slider(value: $preferences.characterSpacing, in: -0.02...0.12, step: 0.01)
+                    .accessibilityLabel("Character spacing")
+                    .accessibilityIdentifier("epub.characterSpacing")
+                LabeledContent(
+                    "Word spacing",
+                    value: preferences.wordSpacing.formatted(.percent.precision(.fractionLength(0)))
+                )
+                Slider(value: $preferences.wordSpacing, in: -0.05...0.3, step: 0.01)
+                    .accessibilityLabel("Word spacing")
+                    .accessibilityIdentifier("epub.wordSpacing")
+            }
+        }
+        Section {
+            Button("Reset to App Defaults", systemImage: "arrow.counterclockwise", role: .destructive) {
+                showsResetConfirmation = true
+            }
+            .accessibilityIdentifier("epub.settings.reset")
+        } footer: {
+            Text("Restores every EPUB reader option. Your saved presets are kept.")
+        }
     }
 }

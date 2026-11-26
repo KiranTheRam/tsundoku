@@ -144,6 +144,16 @@ struct PinnedSeriesTests {
         #expect(refreshed.first?.title == "Alpha Updated")
     }
 
+    @Test func libraryAlphabetIndexesFirstMatchesAndFindsNearbyLetters() {
+        let titles = ["20th Century Boys", "Éden", "Erased", "Ｆullmetal Alchemist", "Zetman"]
+        let targets = LibraryAlphabet.targets(in: titles, title: { $0 }, id: { $0 })
+        #expect(LibraryAlphabet.target(for: "#", in: targets) == titles[0])
+        #expect(LibraryAlphabet.target(for: "E", in: targets) == titles[1])
+        #expect(LibraryAlphabet.target(for: "F", in: targets) == titles[3])
+        #expect(LibraryAlphabet.target(for: "G", in: targets) == titles[4])
+        #expect(LibraryAlphabet.target(for: "Z", in: ["A": "alpha"]) == "alpha")
+    }
+
     @MainActor
     @Test func providerContinueReadingOrderPersistsPerServer() throws {
         let suiteName = "ProviderContinueReadingOrderTests.\(UUID().uuidString)"

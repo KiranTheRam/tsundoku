@@ -41,9 +41,13 @@ struct CollectionsCatalogView: View {
                     .padding()
                 }
                 .buttonStyle(.plain)
+                .id("collection:\(collection.id)")
                 Divider().padding(.leading, 70)
             }
         }
+        .preference(key: LibraryCatalogIndexes.self, value: [
+            .collections: LibraryAlphabet.targets(in: values, title: \.name) { "collection:\($0.id)" }
+        ])
         .navigationDestination(for: CatalogCollectionRoute.self) {
             CollectionDetailView(collection: $0.collection, serverID: $0.serverID)
         }
@@ -70,7 +74,7 @@ struct CollectionsCatalogView: View {
         do {
             let fetched = try await client.allCollections(libraryID: libraryID)
             guard activeLoadID == loadID, loadSource == source else { return }
-            values = fetched
+            values = fetched.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             errorMessage = nil
             hasLoaded = true
         } catch is CancellationError {
@@ -183,9 +187,13 @@ struct ReadListsCatalogView: View {
                     .padding()
                 }
                 .buttonStyle(.plain)
+                .id("readlist:\(readList.id)")
                 Divider().padding(.leading, 70)
             }
         }
+        .preference(key: LibraryCatalogIndexes.self, value: [
+            .readLists: LibraryAlphabet.targets(in: values, title: \.name) { "readlist:\($0.id)" }
+        ])
         .navigationDestination(for: CatalogReadListRoute.self) {
             ReadListDetailView(readList: $0.readList, serverID: $0.serverID)
         }
@@ -212,7 +220,7 @@ struct ReadListsCatalogView: View {
         do {
             let fetched = try await client.allReadLists(libraryID: libraryID)
             guard activeLoadID == loadID, loadSource == source else { return }
-            values = fetched
+            values = fetched.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             errorMessage = nil
             hasLoaded = true
         } catch is CancellationError {
