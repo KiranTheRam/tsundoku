@@ -28,6 +28,7 @@ struct LibraryView: View {
     @State private var pendingIndexLetter: String?
     @State private var indexJump: LibraryIndexJump?
     @State private var pageTask: Task<Void, Never>?
+    @State private var selectorHeight: CGFloat = 0
 
     init(scope: Binding<LibraryCatalogScope>) {
         _scope = scope
@@ -39,11 +40,14 @@ struct LibraryView: View {
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: !showsIndex) {
                 VStack(spacing: 0) {
+                    // The selector spans the full width; only the catalog
+                    // below it makes room for the alphabet index.
                     librarySelector
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { selectorHeight = $0 }
                     libraryContent
+                        .padding(.trailing, showsIndex ? LibraryAlphabetIndex.reservedWidth : 0)
                 }
             }
-            .contentMargins(.trailing, showsIndex ? 30 : 0, for: .scrollContent)
             .overlay(alignment: .trailing) {
                 if showsIndex {
                     LibraryAlphabetIndex(
@@ -59,6 +63,9 @@ struct LibraryView: View {
                     }
                     .id(scope)
                     .padding(.trailing, 2)
+                    // Starts below the selector so the letters never sit on
+                    // the banner, which reaches the trailing edge.
+                    .padding(.top, selectorHeight)
                 }
             }
             .onChange(of: indexJump) { _, jump in
@@ -434,6 +441,8 @@ private struct LibraryAlphabetIndex: View {
     @State private var activeLetter: String?
     @State private var accessibilityLetter = "A"
     private let bubbleSize: CGFloat = 48
+    /// Trailing space the catalog leaves for the index column.
+    static let reservedWidth: CGFloat = 30
 
     var body: some View {
         GeometryReader { proxy in
