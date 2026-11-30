@@ -29,10 +29,16 @@ struct SeriesCard: View {
     @Environment(AppState.self) private var appState
     @Environment(\.colorScheme) private var colorScheme
     let series: Series
+    /// Marks content that can be read from this device. It sits in the top
+    /// trailing corner, directly below the unread count when there is one.
+    var showsDownloadBadge = false
 
     var body: some View {
         let theme = appState.appAppearanceSettings.theme
         let design = theme.design(for: colorScheme)
+        let badgeFill = theme == .spectrum
+            ? theme.accent(for: series.libraryContentType, colorScheme: colorScheme)
+            : design.badgeBackground
         VStack(alignment: .leading, spacing: 8) {
             GeometryReader { proxy in
                 RemotePosterView(series: series)
@@ -41,18 +47,24 @@ struct SeriesCard: View {
                     .contentShape(.rect(cornerRadius: design.cardCornerRadius))
                     .cardShadow()
                     .overlay(alignment: .topTrailing) {
-                        if series.showsUnreadBadge {
-                            Text("\(series.unreadCount)")
-                                .font(.caption.bold()).padding(.horizontal, 7).padding(.vertical, 4)
-                                .background(
-                                    theme == .spectrum
-                                        ? theme.accent(for: series.libraryContentType, colorScheme: colorScheme)
-                                        : design.badgeBackground,
-                                    in: Capsule()
-                                )
-                                .foregroundStyle(design.badgeInk)
-                                .padding(7)
+                        VStack(alignment: .trailing, spacing: 4) {
+                            if series.showsUnreadBadge {
+                                Text("\(series.unreadCount)")
+                                    .font(.caption.bold()).padding(.horizontal, 7).padding(.vertical, 4)
+                                    .background(badgeFill, in: Capsule())
+                                    .foregroundStyle(design.badgeInk)
+                            }
+                            if showsDownloadBadge {
+                                Image(systemName: "arrow.down")
+                                    .font(.caption.bold())
+                                    .frame(width: SeriesCardMetrics.badgeHeight, height: SeriesCardMetrics.badgeHeight)
+                                    .background(badgeFill, in: Circle())
+                                    .foregroundStyle(design.badgeInk)
+                                    .accessibilityLabel("Downloaded")
+                                    .accessibilityIdentifier("series.downloadBadge")
+                            }
                         }
+                        .padding(7)
                     }
                 }
             .aspectRatio(SeriesCardMetrics.coverAspectRatio, contentMode: .fit)
@@ -70,4 +82,6 @@ enum SeriesCardMetrics {
     /// A consistent 2:3 silhouette matches common manga volumes while allowing
     /// unusually sized source artwork to be center-cropped inside the frame.
     static let coverAspectRatio: CGFloat = 2.0 / 3.0
+    /// Matches the unread capsule's height (caption bold plus 4-point padding).
+    static let badgeHeight: CGFloat = 24
 }

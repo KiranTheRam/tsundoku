@@ -336,8 +336,7 @@ struct DownloadedSeriesView: View {
             if let group {
                 Section {
                     HStack(alignment: .top, spacing: 16) {
-                        DownloadedSeriesCover(group: group)
-                            .frame(width: 96, height: 144)
+                        DownloadedSeriesCover(group: group, size: CGSize(width: 96, height: 144))
                         VStack(alignment: .leading, spacing: 6) {
                             Text(group.title).displayHeader()
                             Text(DownloadedSeriesGroup.summary(bookCount: books.count, sizeBytes: group.sizeBytes))
@@ -589,7 +588,8 @@ private struct DownloadSelectionMark: View {
 }
 
 /// The Library's cover card, captioned with what is stored on this device.
-private struct DownloadedSeriesCard: View {
+/// Also used by Home's Downloads row.
+struct DownloadedSeriesCard: View {
     @Environment(AppState.self) private var appState
     @Environment(\.colorScheme) private var colorScheme
     let group: DownloadedSeriesGroup
@@ -600,8 +600,7 @@ private struct DownloadedSeriesCard: View {
         let design = appState.appAppearanceSettings.theme.design(for: colorScheme)
         VStack(alignment: .leading, spacing: 8) {
             GeometryReader { proxy in
-                DownloadedSeriesCover(group: group)
-                    .frame(width: proxy.size.width, height: proxy.size.height)
+                DownloadedSeriesCover(group: group, size: proxy.size)
                     .cardShadow()
                     .opacity(selection == false ? 0.6 : 1)
                     .overlay(alignment: .topTrailing) {
@@ -643,6 +642,7 @@ private struct DownloadedSeriesCover: View {
     @Environment(AppState.self) private var appState
     @Environment(\.colorScheme) private var colorScheme
     let group: DownloadedSeriesGroup
+    let size: CGSize
 
     var body: some View {
         let radius = appState.appAppearanceSettings.theme.design(for: colorScheme).cardCornerRadius
@@ -656,6 +656,9 @@ private struct DownloadedSeriesCover: View {
                 }
             }
         }
+        // Size before clipping: a filled cover wider than 2:3 would otherwise
+        // overflow the card.
+        .frame(width: size.width, height: size.height)
         .clipShape(.rect(cornerRadius: radius))
         .contentShape(.rect(cornerRadius: radius))
     }
@@ -709,16 +712,27 @@ struct DownloadedSeriesGroup: Identifiable {
     /// Nil for legacy downloads stored before books carried their metadata.
     var seriesKey: SeriesKey? = nil
     var sizeBytes: Int64 { records.reduce(0) { $0 + $1.sizeBytes } }
+    /// When the most recent book in the group finished downloading.
+    var latestUpdate: Date { records.map(\.updatedAt).max() ?? .distantPast }
 
-    /// Enough of a series for its cached or server cover artwork.
+    /// Enough of a series for its cached or server cover artwork, and to stand
+    /// in on Home when the series is missing from the catalog cache. Book
+    /// counts are unknown here; zero keeps the unread badge hidden.
     var posterSeries: Series? {
         seriesKey.map { key in
             Series(
                 key: key, libraryID: "", title: title, summary: "", status: "",
                 readingDirection: records.first?.seriesReadingDirection ?? "",
-                genres: [], tags: [], booksCount: records.count, booksReadCount: 0,
+                genres: [], tags: [], booksCount: 0, booksReadCount: 0,
                 booksInProgressCount: 0, lastModified: nil
             )
+        }
+    }
+
+    /// Home lists the most recently downloaded series first.
+    static func recentFirst(_ groups: [Self]) -> [Self] {
+        groups.sorted {
+            $0.latestUpdate != $1.latestUpdate ? $0.latestUpdate > $1.latestUpdate : $0.id < $1.id
         }
     }
 

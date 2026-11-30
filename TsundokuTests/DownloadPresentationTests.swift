@@ -154,6 +154,40 @@ final class DownloadPresentationTests: XCTestCase {
         XCTAssertTrue(DownloadedSeriesGroup.summary(bookCount: 1, sizeBytes: 1_024).hasPrefix("1 book · "))
     }
 
+    func testHomeMarksTheResumedBookAsDownloadedAndFallsBackToTheSeries() throws {
+        let server = ServerID()
+        let index = HomeDownloadIndex(records: [
+            record(server: server, series: "s", title: "Series", volume: 1),
+            record(server: server, series: "s", title: "Series", volume: 2, state: .downloading)
+        ])
+        let series = try XCTUnwrap(index.standInSeries(serverID: server).first)
+        XCTAssertTrue(index.isDownloaded(series, resumeBookID: "1"))
+        XCTAssertFalse(index.isDownloaded(series, resumeBookID: "2"), "Still downloading")
+        XCTAssertFalse(index.isDownloaded(series, resumeBookID: "3"), "Resuming a book that is not on the device")
+        XCTAssertTrue(index.isDownloaded(series, resumeBookID: nil), "Unknown resume book: any download counts")
+
+        let other = try XCTUnwrap(HomeDownloadIndex(records: [record(server: server, series: "t", title: "Other", volume: 9)])
+            .standInSeries(serverID: server).first)
+        XCTAssertFalse(index.isDownloaded(other, resumeBookID: nil))
+        let elsewhere = try XCTUnwrap(HomeDownloadIndex(records: [record(server: ServerID(), series: "s", title: "Series", volume: 1)])
+            .groups.first?.posterSeries)
+        XCTAssertFalse(index.isDownloaded(elsewhere, resumeBookID: "1"), "Same IDs on another server")
+    }
+
+    func testHomeDownloadsListNewestFirstAndStandInsStayOnTheirServer() {
+        let server = ServerID()
+        let older = record(server: server, series: "a", title: "Alpha", volume: 1)
+        older.updatedAt = Date(timeIntervalSince1970: 1_000)
+        let newer = record(server: server, series: "b", title: "Beta", volume: 2)
+        newer.updatedAt = Date(timeIntervalSince1970: 2_000)
+        let index = HomeDownloadIndex(records: [older, newer])
+        XCTAssertEqual(index.groups.map(\.title), ["Beta", "Alpha"])
+        XCTAssertEqual(Set(index.standInSeries(serverID: server).map(\.key.remoteID)), ["a", "b"])
+        XCTAssertTrue(index.standInSeries(serverID: ServerID()).isEmpty)
+        // Book counts are unknown offline, so a stand-in shows no unread badge.
+        XCTAssertFalse(index.standInSeries(serverID: server).contains(where: \.showsUnreadBadge))
+    }
+
     private func record(server: ServerID, series: String, title: String, volume: Int, state: DownloadState = .complete) -> DownloadRecord {
         let book = Book(key: BookKey(serverID: server, remoteID: String(volume)), seriesKey: SeriesKey(serverID: server, remoteID: series), title: "Volume \(volume)", number: String(volume), numberSort: Double(volume), sizeBytes: 1_024, fileHash: "fixture", mediaType: "image/jpeg", pageCount: 100, readPage: nil, completed: false, readProgressModifiedAt: nil, lastModified: nil)
         let record = DownloadRecord(book: book, seriesTitle: title)
