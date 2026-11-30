@@ -62,7 +62,7 @@ struct LibraryView: View {
                         }
                     }
                     .id(scope)
-                    .padding(.trailing, 2)
+                    .padding(.trailing, LibraryAlphabetIndex.edgePadding)
                     // Starts below the selector so the letters never sit on
                     // the banner, which reaches the trailing edge.
                     .padding(.top, selectorHeight)
@@ -433,9 +433,12 @@ enum LibraryAlphabet {
     }
 }
 
-private struct LibraryAlphabetIndex: View {
+/// The A–Z index on the trailing edge of Library and Downloads.
+struct LibraryAlphabetIndex: View {
     let pendingLetter: String?
     let availableLetters: Set<String>
+    let accessibilityName: String
+    let identifier: String
     let jump: (String) -> Void
     @GestureState private var isScrubbing = false
     @State private var activeLetter: String?
@@ -443,9 +446,25 @@ private struct LibraryAlphabetIndex: View {
     private let bubbleSize: CGFloat = 48
     /// Trailing space the catalog leaves for the index column. The column
     /// itself is 30 points (28 plus 2 of edge padding); the catalog's own
-    /// 16-point padding covers the rest, leaving an 8-point gap between the
+    /// 16-point padding covers the rest, leaving a 4-point gap between the
     /// covers and the column.
-    static let reservedWidth: CGFloat = 22
+    static let reservedWidth: CGFloat = 18
+    /// Space between the index column and the screen edge.
+    static let edgePadding: CGFloat = 2
+
+    init(
+        pendingLetter: String?,
+        availableLetters: Set<String>,
+        accessibilityName: String = "Library alphabet index",
+        identifier: String = "library.alphabetIndex",
+        jump: @escaping (String) -> Void
+    ) {
+        self.pendingLetter = pendingLetter
+        self.availableLetters = availableLetters
+        self.accessibilityName = accessibilityName
+        self.identifier = identifier
+        self.jump = jump
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -496,9 +515,9 @@ private struct LibraryAlphabetIndex: View {
         }
         .frame(width: 28)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Library alphabet index")
+        .accessibilityLabel(accessibilityName)
         .accessibilityValue(accessibilityLetter)
-        .accessibilityIdentifier("library.alphabetIndex")
+        .accessibilityIdentifier(identifier)
         .accessibilityAdjustableAction { direction in
             guard let index = LibraryAlphabet.letters.firstIndex(of: accessibilityLetter) else { return }
             let delta = direction == .increment ? 1 : -1

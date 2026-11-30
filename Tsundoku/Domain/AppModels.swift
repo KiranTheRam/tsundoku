@@ -298,7 +298,12 @@ enum SeriesCatalogOrdering {
            !catalogSortTitle.isEmpty {
             return catalogSortTitle
         }
-        let title = series.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return effectiveTitle(series.title)
+    }
+
+    /// A title without a leading English article, as the catalog sorts it.
+    static func effectiveTitle(_ value: String) -> String {
+        let title = value.trimmingCharacters(in: .whitespacesAndNewlines)
         for article in ["the ", "an ", "a "] where title.lowercased().hasPrefix(article) {
             return String(title.dropFirst(article.count))
         }

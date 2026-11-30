@@ -14,28 +14,55 @@ struct DownloadsView: View {
     @State private var isSelecting = false
     @State private var selection: Set<DownloadSelectionID> = []
     @State private var isConfirmingDelete = false
+    @State private var headerHeight: CGFloat = 0
 
     var body: some View {
         let queue = DownloadQueuePolicy.ordered(records.filter { $0.state != .complete })
         let groups = DownloadedSeriesGroup.make(records)
         let selected = DownloadSelectionPolicy.records(for: selection, queue: queue, groups: groups)
-        ScrollView {
-            VStack(spacing: 0) {
-                header
-                if records.isEmpty {
-                    ContentUnavailableView(
-                        "No downloads",
-                        systemImage: "arrow.down.circle",
-                        description: Text("Download books from a series to read without a connection.")
-                    )
-                    .frame(minHeight: 350)
-                } else {
-                    if !queue.isEmpty {
-                        activeSection(queue)
+        let index = DownloadedSeriesGroup.alphabetTargets(groups)
+        let showsIndex = !index.isEmpty
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: !showsIndex) {
+                VStack(spacing: 0) {
+                    // Like the Library, the header spans the full width and
+                    // only the content below it makes room for the index.
+                    header
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
+                    Group {
+                        if records.isEmpty {
+                            ContentUnavailableView(
+                                "No downloads",
+                                systemImage: "arrow.down.circle",
+                                description: Text("Download books from a series to read without a connection.")
+                            )
+                            .frame(minHeight: 350)
+                        } else {
+                            if !queue.isEmpty {
+                                activeSection(queue)
+                            }
+                            if !groups.isEmpty {
+                                downloadedGrid(groups)
+                            }
+                        }
                     }
-                    if !groups.isEmpty {
-                        downloadedGrid(groups)
+                    .padding(.trailing, showsIndex ? LibraryAlphabetIndex.reservedWidth : 0)
+                }
+            }
+            .overlay(alignment: .trailing) {
+                if showsIndex {
+                    LibraryAlphabetIndex(
+                        pendingLetter: nil,
+                        availableLetters: Set(index.keys),
+                        accessibilityName: "Downloads alphabet index",
+                        identifier: "downloads.alphabetIndex"
+                    ) { letter in
+                        if let id = LibraryAlphabet.target(for: letter, in: index) {
+                            proxy.scrollTo(id, anchor: .top)
+                        }
                     }
+                    .padding(.trailing, LibraryAlphabetIndex.edgePadding)
+                    .padding(.top, headerHeight)
                 }
             }
         }
@@ -225,6 +252,7 @@ struct DownloadsView: View {
                         .buttonStyle(PressableCardButtonStyle())
                         .accessibilityAddTraits(selection.contains(id) ? .isSelected : [])
                         .accessibilityIdentifier("downloads.series.\(group.id)")
+                        .id(group.id)
                     } else {
                         NavigationLink(value: DownloadedSeriesRoute(id: group.id, title: group.title)) {
                             DownloadedSeriesCard(group: group, selection: nil)
@@ -237,6 +265,7 @@ struct DownloadsView: View {
                             }
                         }
                         .accessibilityIdentifier("downloads.series.\(group.id)")
+                        .id(group.id)
                     }
                 }
             }
@@ -792,8 +821,16 @@ struct DownloadedSeriesGroup: Identifiable {
                 seriesKey: sorted.lazy.compactMap(\.book?.seriesKey).first
             )
         }.sorted {
-            let order = $0.title.localizedStandardCompare($1.title)
+            let order = $0.sortTitle.localizedStandardCompare($1.sortTitle)
             return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
         }
+    }
+
+    /// Sorted like the Library, ignoring a leading "The", "A" or "An".
+    var sortTitle: String { SeriesCatalogOrdering.effectiveTitle(title) }
+
+    /// The first downloaded series for each letter of the alphabet index.
+    static func alphabetTargets(_ groups: [Self]) -> [String: String] {
+        LibraryAlphabet.targets(in: groups, title: \.sortTitle, id: \.id)
     }
 }

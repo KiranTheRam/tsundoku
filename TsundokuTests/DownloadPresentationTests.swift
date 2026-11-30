@@ -188,6 +188,23 @@ final class DownloadPresentationTests: XCTestCase {
         XCTAssertFalse(index.standInSeries(serverID: server).contains(where: \.showsUnreadBadge))
     }
 
+    func testDownloadedSeriesSortLikeTheLibraryAndIndexByLetter() {
+        let server = ServerID()
+        let groups = DownloadedSeriesGroup.make([
+            record(server: server, series: "c", title: "Chainsaw Man", volume: 1),
+            record(server: server, series: "b", title: "The Beginning After the End", volume: 2),
+            record(server: server, series: "a", title: "Akira", volume: 3),
+            record(server: server, series: "n", title: "86", volume: 4),
+        ])
+        // A leading article is ignored, as in the Library.
+        XCTAssertEqual(groups.map(\.title), ["86", "Akira", "The Beginning After the End", "Chainsaw Man"])
+        let targets = DownloadedSeriesGroup.alphabetTargets(groups)
+        XCTAssertEqual(Set(targets.keys), ["#", "A", "B", "C"])
+        XCTAssertEqual(targets["B"], groups[2].id)
+        // An empty letter jumps to the next series, or the last one at the end.
+        XCTAssertEqual(LibraryAlphabet.target(for: "D", in: targets), targets["C"])
+    }
+
     func testDownloadedGroupsReuseDecodedBooksUntilThePayloadChanges() {
         let server = ServerID()
         let item = record(server: server, series: "a", title: "Alpha", volume: 1)
