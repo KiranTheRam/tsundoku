@@ -360,3 +360,51 @@ builds 133–138 was deleted: `Build/reader-downloads-133-ui.yml`,
 `Build/ReaderDownloads133UITests/` (including `Build134UITests` through
 `Build137UITests`), the generated `Build/TsundokuReaderDownloads133UI.xcodeproj`,
 and its Derived Data. The validation results above remain as recorded.
+
+## Build 139 follow-up
+
+Request: give Downloads the Library's library selector so downloads can be
+filtered by library, defaulting to All Libraries with a Settings default
+like the Library's.
+
+- **Selector.** The Library's chip row is now `LibraryChipRow`, shared by
+  both screens. Downloads shows it under On This Device for the active
+  server's libraries (cached, refreshed when connected). It scrolls the
+  selected chip into view, which also helps a Library default that sat off
+  screen.
+- **Filtering.** `DownloadLibraryFilter` keeps downloads from the selected
+  library on the active server; All Libraries shows every download from
+  every server, as before. The queue, grid, alphabet index and Select All
+  follow the filter; switching libraries prunes the selection; an empty
+  library shows "No downloads in <library>". Storage stays the device total.
+- **Library identity.** Kavita books already carry a library ID. Komga's
+  `KomgaBookDTO` now decodes `libraryId` into `remoteContext`; downloads
+  stored without one use the `CachedSeriesRecord` library of their series,
+  and appear only under All Libraries when neither exists.
+- **Default.** Settings → Library has "Downloads library" beside "Default
+  library", stored per server (`defaultDownloadsLibrary.<server>`), cleared
+  with the server, and reset to All Libraries when the library disappears.
+
+### Validation
+
+- Unit tests: 500 of 502 passed, zero failures, two gated skips (iOS 26.5
+  Tsundoku iPad mini). An earlier iPhone 17 Pro run failed only
+  `testLandscapeEPUBSpreadsHaveTwoColumnsAndWholeSpreadTurns`, an offscreen
+  WebKit timing test, which then passed alone. New coverage: library
+  filtering across servers with the cached-series fallback, and Komga
+  library decoding with and without `libraryId`.
+- Live UI (temporary harness, deleted afterwards) on Tsundoku iPhone 17 Pro
+  and iPad mini: downloaded Archangel's Kiss (Books), Sword Art Online
+  Progressive 6 (Light Novels) and Fairy Dance Chapter 3 (Manga). All
+  Libraries showed all three; Manga, Books and Light Novels each showed only
+  theirs; DC Comics showed the empty state without an index. Setting the
+  Downloads default to Light Novels and relaunching opened Downloads on it,
+  with the chip in view, while the Library stayed on All Libraries. The
+  default was restored to All Libraries and the downloads removed.
+  Downloading changes no reading progress.
+- Distribution: Release archive 1.3 (139) with matching app and widget
+  versions; a local export verified IPA integrity, Apple Distribution
+  signatures, production push and CloudKit, TestFlight entitlement, disabled
+  get-task-allow, the App Group, and no private files. App Store Connect
+  reported "Upload succeeded" at 14:41:52 EST on 2026-11-30 and began
+  processing.

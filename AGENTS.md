@@ -43,6 +43,13 @@ Important UX preferences established through testing:
   covers sit 4 points from the 30-point index column. Downloads uses the
   same index and spacing below its On This Device bar, and sorts downloaded
   series like the Library (ignoring a leading "The", "A" or "An").
+- Downloads has the Library's library selector (`LibraryChipRow`, shared).
+  A library shows only that library's downloads on the active server; All
+  Libraries shows every download from every server. It opens with the
+  server's Settings "Downloads library" default
+  (`defaultDownloadsLibraryID`), separate from the Library default. A
+  download's library is its book's `remoteContext.libraryID`, or its series'
+  cached library for older downloads stored without one.
 - Home: section headers sit `HomeLayout.headerSpacing` (16) above their rows;
   sections are 28 apart. Downloads is a Home row. Continue Reading marks
   downloaded content with a badge below the unread count (`HomeDownloadIndex`).
@@ -52,6 +59,22 @@ Important UX preferences established through testing:
   main device.
 
 ## Current snapshot
+
+- On 2026-11-30, version 1.3/build 139 (same branch) adds the Library's
+  library selector to Downloads, filtering unfinished and downloaded books
+  by library, with a per-server "Downloads library" default in Settings (All
+  Libraries unless changed). Komga books now keep their library ID; older
+  downloads without one use their series' cached library. The chip row keeps
+  the selected library in view on both screens. The full unit suite passed
+  500 of 502 with zero failures and two gated skips on the iPad mini (an
+  iPhone run hit the known EPUB WebKit timing failure, which passed alone). A
+  temporary UI test on the iPhone 17 Pro and iPad mini filtered three
+  downloads (Books, Light Novels, Manga), showed an empty library, opened
+  with a Settings default after relaunch while the Library kept its own,
+  then restored the default to All Libraries, removed the downloads, and was
+  deleted. The signed export passed app and widget verification. App Store
+  Connect reported Upload succeeded at 14:41:52 EST and began processing.
+  Tester availability is unverified.
 
 - On 2026-11-30, version 1.3/build 138 (same branch) adds the Library's A–Z
   index to Downloads, below the On This Device bar, jumping to downloaded
