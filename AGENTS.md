@@ -40,6 +40,15 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
+- On 2026-11-26, version 1.3/build 132 added a letter bubble that follows
+  the active row of the Library alphabet index while dragging. The series
+  bulk selection panel now uses native Liquid Glass and is centered at a
+  maximum width of 480 points. The full simulator suite passed 471 tests
+  with zero failures and two gated skips. Alphabet jumps and bulk selection
+  passed on iPhone and iPad, and the signed App Store export passed app and
+  widget verification. App Store Connect accepted the TestFlight upload at
+  04:06:50 EST and began processing. Tester availability is unverified.
+
 - On 2026-11-26, version 1.3/build 131 added a right-edge A–Z index in the
   Library. It uses provider sort titles for Series, pages forward when a
   target has yet to load, and indexes Collections and Readlists by name.

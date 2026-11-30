@@ -57,6 +57,7 @@ struct LibraryView: View {
                             indexJump = LibraryIndexJump(id: id, scope: scope)
                         }
                     }
+                    .id(scope)
                     .padding(.trailing, 2)
                 }
             }
@@ -429,8 +430,10 @@ private struct LibraryAlphabetIndex: View {
     let pendingLetter: String?
     let availableLetters: Set<String>
     let jump: (String) -> Void
+    @GestureState private var isScrubbing = false
     @State private var activeLetter: String?
     @State private var accessibilityLetter = "A"
+    private let bubbleSize: CGFloat = 48
 
     var body: some View {
         GeometryReader { proxy in
@@ -449,6 +452,7 @@ private struct LibraryAlphabetIndex: View {
             .contentShape(.rect)
             .gesture(
                 DragGesture(minimumDistance: 0)
+                    .updating($isScrubbing) { _, isScrubbing, _ in isScrubbing = true }
                     .onChanged { value in
                         guard height > 0 else { return }
                         let offset = min(max(0, value.location.y), height)
@@ -462,6 +466,21 @@ private struct LibraryAlphabetIndex: View {
                     .onEnded { _ in activeLetter = nil }
             )
             .frame(maxHeight: .infinity)
+            .overlay {
+                if isScrubbing, let activeLetter,
+                   let index = LibraryAlphabet.letters.firstIndex(of: activeLetter) {
+                    let rowCenter = (proxy.size.height - height) / 2 + (CGFloat(index) + 0.5) * spacing
+                    let inset = min(bubbleSize / 2, proxy.size.height / 2)
+                    letterBubble(activeLetter)
+                        .position(x: -bubbleSize / 2 - 8,
+                                  y: min(max(rowCenter, inset), proxy.size.height - inset))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .onChange(of: isScrubbing) { _, isScrubbing in
+                if !isScrubbing { activeLetter = nil }
+            }
         }
         .frame(width: 28)
         .accessibilityElement(children: .ignore)
@@ -474,6 +493,20 @@ private struct LibraryAlphabetIndex: View {
             let next = min(max(0, index + delta), LibraryAlphabet.letters.count - 1)
             accessibilityLetter = LibraryAlphabet.letters[next]
             jump(accessibilityLetter)
+        }
+    }
+
+    private func letterBubble(_ letter: String) -> some View {
+        let label = Text(letter)
+            .font(.system(size: 26, weight: .bold, design: .monospaced))
+            .foregroundStyle(.primary)
+            .frame(width: bubbleSize, height: bubbleSize)
+        return Group {
+            if #available(iOS 26, *) {
+                label.glassEffect(.regular, in: .circle)
+            } else {
+                label.background(.regularMaterial, in: Circle())
+            }
         }
     }
 }

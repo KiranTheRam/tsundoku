@@ -387,7 +387,8 @@ struct SeriesDetailView: View {
 
     private func selectionActionBar(for selected: [Book], visibleBooks: [Book]) -> some View {
         let allSelected = !visibleBooks.isEmpty && selected.count == visibleBooks.count
-        return VStack(spacing: 0) {
+        let cornerRadius: CGFloat = 26
+        let controls = VStack(spacing: 0) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 16) { selectionShortcuts(allSelected: allSelected, visibleBooks: visibleBooks) }
                     .fixedSize(horizontal: true, vertical: false)
@@ -413,7 +414,15 @@ struct SeriesDetailView: View {
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 8)
-        .floatingSurface(cornerRadius: 22)
+        .frame(maxWidth: 480)
+
+        return Group {
+            if #available(iOS 26, *) {
+                controls.glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
+            } else {
+                controls.background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius))
+            }
+        }
         .padding(.horizontal)
         .padding(.bottom, 8)
     }
