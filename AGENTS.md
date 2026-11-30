@@ -39,12 +39,32 @@ Important UX preferences established through testing:
   control as iPhone, centered in the Library navigation bar at the top.
 - Library's selector banner spans the full width. Only the catalog below it
   reserves the A–Z index column, and the index starts below the banner.
+- Home: section headers sit `HomeLayout.headerSpacing` (16) above their rows;
+  sections are 28 apart. Downloads is a Home row. Continue Reading marks
+  downloaded content with a badge below the unread count (`HomeDownloadIndex`).
 - Test primarily on the newest iPhone simulator (iPhone 18 once its iOS 27.2
   runtime is installed; iPhone 17 Pro until then) and an iPad mini. The iPhone
   Duo serves only a small share of users, so it is a secondary check, never the
   main device.
 
 ## Current snapshot
+
+- On 2026-11-30, version 1.3/build 136 (same branch) adds a Downloads row to
+  Home (newest download first; cards open the downloaded-series page). A
+  Continue Reading card shows a download badge when the book its play
+  button resumes is on the device (any downloaded book when the resume book
+  is unknown), directly below the unread count when there is one. Downloaded
+  series missing from the catalog cache stand in on Continue Reading so
+  offline reading still appears. Section headers sit 16 points above their
+  rows (was 28). Downloaded covers wider than 2:3 no longer overflow their
+  cards on Home, the Downloads grid, or the downloaded-series page. The
+  full unit suite passed 494 of 496 with zero failures and two gated skips.
+  A temporary UI test on the iPhone 17 Pro and iPad mini downloaded
+  Archangel's Kiss (no reading progress changes), confirmed the badge under
+  Guild Hunter's unread count, the Downloads row and its downloaded-series
+  page, then removed the download. The signed export passed app and widget
+  verification. App Store Connect reported Upload succeeded at 10:16:56 EST
+  and began processing. Tester availability is unverified.
 
 - On 2026-11-30, version 1.3/build 135 (same branch) makes the Library
   selector banner span the full width. The A–Z index's 30-point column was
@@ -1919,6 +1939,11 @@ Host state at handoff:
   crashes at startup. Plain test runs are fine with it.
 - There are duplicate iOS 27 simulators with the same device names. Prefer exact
   IDs/destinations; name-based automation has selected the wrong runtime before.
+- UI tests launch with `-readerPresentation.active.v1 disabled`, but a test
+  that leaves a reader open still saves its session. A later normal launch
+  then reopens that reader, and tapping Close writes a checkpoint. Close
+  readers in tests, or quit the app and delete the key with
+  `xcrun simctl spawn <device> defaults delete <app container>/Library/Preferences/com.kramji12.KomgaReader readerPresentation.active.v1`.
 - Boot one simulator at a time. On 2026-11-29 three booted simulators filled
   the internal disk (15 GB to 119 MB); shutting them down returned 9.6 GB.
 - Dedicated build 133 test simulators (iOS 26.5, connected to the live Kavita

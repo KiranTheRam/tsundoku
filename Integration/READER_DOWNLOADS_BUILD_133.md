@@ -196,3 +196,51 @@ Feedback from testing build 133, all on the same branch.
   get-task-allow, the App Group, and no private files. App Store Connect
   reported "Upload succeeded" at 09:42:34 EST on 2026-11-30 and began
   processing.
+
+## Build 136 follow-up
+
+- **Downloads row on Home.** Completed downloads appear as a Home row after
+  Continue Reading, newest download first (`DownloadedSeriesGroup.recentFirst`),
+  using the Downloads tab's card. A card opens the same downloaded-series page,
+  which reads from the device. The row lists every server's downloads, like the
+  Downloads tab, and hides when nothing is downloaded.
+- **Downloaded mark on Continue Reading.** A card shows a circular download
+  badge (same fill and ink as the unread capsule) in the top trailing corner,
+  directly below the unread count when there is one. It appears when the book
+  the card's play button would resume is downloaded; when no resume book is
+  known, any downloaded book in the series counts (`HomeDownloadIndex`). Only
+  Continue Reading shows the mark.
+- **Offline Continue Reading.** Reading history is already recorded for
+  downloaded books, but the rail could only show series present in the catalog
+  cache or fetched live. Downloaded series now stand in when the cache lacks
+  them (cached values still win), with no unread badge because book counts are
+  unknown offline.
+- **Header spacing.** Home section headers sit 16 points above their rows,
+  down from the 28-point section spacing they previously shared.
+- **Downloaded cover overflow (existing bug).** `DownloadedSeriesCover`
+  clipped before its frame was applied, so filled covers wider than 2:3
+  (Angels' Blood) spilled past the card. It now sizes, then clips.
+
+### Validation
+
+- Unit tests: 494 of 496 passed, zero failures, two gated skips (iOS 26.5
+  Tsundoku iPad mini). New coverage: resume-book and series-level download
+  marks, cross-server isolation, newest-first ordering, and stand-ins without
+  unread badges.
+- Live UI (temporary `Build136UITests`) on Tsundoku iPhone 17 Pro and iPad
+  mini: Home had no Downloads row and no mark; downloading Archangel's Kiss
+  (Guild Hunter, 2.9 MB) added the mark under Guild Hunter's "12" and the
+  Downloads row, whose card opened the downloaded-series page; removing the
+  download hid both. The simulators have no local reading history, so the
+  series-level rule was exercised live and the resume-book rule by unit tests.
+  The offline stand-in path is unit-tested only.
+- Kavita state: downloading changes no progress. Both simulators had a saved
+  reader session left by the build 134 harness (Fairy Dance Chapter 2). It was
+  deleted without closing the reader; Kavita still shows Chapter 2 never read
+  and Chapter 1 at page 0.
+- Distribution: Release archive 1.3 (136) with matching app and widget
+  versions; a local export verified IPA integrity, Apple Distribution
+  signatures, production push and CloudKit, TestFlight entitlement, disabled
+  get-task-allow, the App Group, and no private files. App Store Connect
+  reported "Upload succeeded" at 10:16:56 EST on 2026-11-30 and began
+  processing.
