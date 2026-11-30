@@ -205,6 +205,10 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
 
     var id: String { key.id }
     var unreadCount: Int { max(0, booksCount - booksReadCount) }
+    /// Kavita's series lists carry no book counts, so a series is recorded as
+    /// one book until its details load. Only a real multi-book count earns an
+    /// unread badge; otherwise every unread series would show "1".
+    var showsUnreadBadge: Bool { booksCount > 1 && unreadCount > 0 }
     var progress: Double { booksCount == 0 ? 0 : Double(booksReadCount) / Double(booksCount) }
 
     init(

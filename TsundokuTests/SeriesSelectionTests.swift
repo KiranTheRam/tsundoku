@@ -24,6 +24,20 @@ struct SeriesSelectionTests {
         #expect(SeriesSelectionAutoscroll.speed(fingerY: 101, visibleTop: top, visibleBottom: 200) == 0)
     }
 
+    @Test("Only real multi-book counts show an unread badge")
+    func unreadBadgeNeedsARealCount() {
+        func series(books: Int, read: Int) -> Series {
+            Series(key: SeriesKey(serverID: serverID, remoteID: "s"), libraryID: "1", title: "S", summary: "",
+                   status: "", readingDirection: "", genres: [], tags: [], booksCount: books,
+                   booksReadCount: read, booksInProgressCount: 0, lastModified: nil)
+        }
+        // Kavita series lists record every series as one book.
+        #expect(!series(books: 1, read: 0).showsUnreadBadge)
+        #expect(series(books: 27, read: 0).showsUnreadBadge)
+        #expect(series(books: 27, read: 0).unreadCount == 27)
+        #expect(!series(books: 27, read: 27).showsUnreadBadge)
+    }
+
     @Test("Unfinished downloads describe their progress beneath the book")
     func inlineDownloadProgress() {
         #expect(BookDownloadProgress(state: .downloading, completedPages: 34, pageCount: 120).label == "Downloading · 34 of 120")

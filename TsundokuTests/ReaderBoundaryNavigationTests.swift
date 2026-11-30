@@ -190,20 +190,28 @@ struct ReaderBoundaryNavigationTests {
     }
 
     @Test func boundaryArrowBendsFromALineIntoAChevronFacingThePull() {
-        let rect = CGRect(x: 0, y: 0, width: 36, height: 14)
+        let rect = CGRect(x: 0, y: 0, width: 46, height: 20)
         let flat = ReaderBoundaryArrowShape(bend: 0, pointsUp: true).path(in: rect).boundingRect
         #expect(flat.height < 0.01)
+        #expect(abs(flat.width - 46) < 0.01, "A flat bar spans the full width")
 
         let up = ReaderBoundaryArrowShape(bend: 1, pointsUp: true).path(in: rect)
-        #expect(up.boundingRect.height == 14)
-        // An upward arrow's ends sit low and its apex high.
-        #expect(up.currentPoint == CGPoint(x: 36, y: 14))
-
+        let angle = ReaderBoundaryArrowShape.maximumAngle
+        // Each half keeps its length, so the ends draw inward as it bends.
+        #expect(abs(up.boundingRect.width - 46 * cos(angle)) < 0.01)
+        #expect(abs(up.boundingRect.height - 23 * sin(angle)) < 0.01)
+        // An upward arrow's ends sit lower than its apex.
+        #expect((up.currentPoint?.y ?? 0) > rect.midY)
         let down = ReaderBoundaryArrowShape(bend: 1, pointsUp: false).path(in: rect)
-        #expect(down.currentPoint == CGPoint(x: 36, y: 0))
+        #expect((down.currentPoint?.y ?? 0) < rect.midY)
+        // A gentle chevron, not a sharp one.
+        #expect(angle < .pi / 6)
+    }
 
-        let halfway = ReaderBoundaryArrowShape(bend: 0.5, pointsUp: true).path(in: rect).boundingRect
-        #expect(abs(halfway.height - 7) < 0.01)
+    @Test func boundaryArrowIsClearlyVisibleEarlyInThePull() {
+        #expect(ReaderBoundaryPullLayout.opacity(progress: 0) >= 0.5)
+        #expect(ReaderBoundaryPullLayout.opacity(progress: 0.34) > 0.9)
+        #expect(ReaderBoundaryPullLayout.opacity(progress: 1) == ReaderBoundaryPullLayout.opacity(progress: 0.5))
     }
 
     @Test func boundaryArrowStaysClearOfTheDynamicIslandAndHomeIndicator() {

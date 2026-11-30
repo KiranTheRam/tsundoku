@@ -50,8 +50,13 @@ final class ReaderBoundaryPullModel {
     }
 }
 
-/// A line that bends into a chevron. `bend` 0 is flat; 1 is a full arrow.
+/// A line that bends into a shallow chevron. `bend` 0 is flat and spans the
+/// full width; as it bends, each half keeps its length and tilts, so the ends
+/// draw inward like a bending bar.
 struct ReaderBoundaryArrowShape: Shape {
+    /// Each half's tilt from flat when fully bent.
+    static let maximumAngle: CGFloat = .pi * 22 / 180
+
     var bend: CGFloat
     var pointsUp: Bool
 
@@ -61,16 +66,25 @@ struct ReaderBoundaryArrowShape: Shape {
     }
 
     func path(in rect: CGRect) -> Path {
-        let rise = rect.height / 2 * min(1, max(0, bend)) * (pointsUp ? 1 : -1)
+        let angle = Self.maximumAngle * min(1, max(0, bend))
+        let half = rect.width / 2
+        let reach = half * cos(angle)
+        let rise = half * sin(angle) * (pointsUp ? 1 : -1)
         var path = Path()
-        path.move(to: CGPoint(x: rect.minX, y: rect.midY + rise))
-        path.addLine(to: CGPoint(x: rect.midX, y: rect.midY - rise))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY + rise))
+        path.move(to: CGPoint(x: rect.midX - reach, y: rect.midY + rise / 2))
+        path.addLine(to: CGPoint(x: rect.midX, y: rect.midY - rise / 2))
+        path.addLine(to: CGPoint(x: rect.midX + reach, y: rect.midY + rise / 2))
         return path
     }
 }
 
 enum ReaderBoundaryPullLayout {
+    /// Clearly visible early in the pull, so the bend reads as feedback
+    /// rather than the bar fading in only once it is fully formed.
+    static func opacity(progress: CGFloat) -> Double {
+        0.55 + 0.4 * Double(min(1, max(0, progress) * 3))
+    }
+
     /// Distance from the screen edge to the arrow's centre. The arrow rides in
     /// the middle of the revealed gap, but never closer to the edge than the
     /// safe area allows, so the Dynamic Island or home indicator cannot hide it.
@@ -100,10 +114,10 @@ struct ReaderBoundaryPullIndicator: View {
                 )
                 ReaderBoundaryArrowShape(bend: progress, pointsUp: pull.next)
                     .stroke(
-                        ink.opacity(0.3 + 0.62 * progress),
-                        style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round)
+                        ink.opacity(ReaderBoundaryPullLayout.opacity(progress: progress)),
+                        style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
                     )
-                    .frame(width: 36, height: 14)
+                    .frame(width: 46, height: 20)
                     // A soft contrasting edge keeps it legible if it overlaps text.
                     .shadow(color: shadow, radius: 2.5)
                     .scaleEffect(pull.isArmed ? 1.12 : 1)
@@ -115,7 +129,7 @@ struct ReaderBoundaryPullIndicator: View {
                     .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.18), value: model.pull == nil)
+        .animation(.easeOut(duration: 0.1), value: model.pull == nil)
         .sensoryFeedback(.impact(weight: .light), trigger: model.pull?.isArmed ?? false) { old, new in
             !old && new
         }

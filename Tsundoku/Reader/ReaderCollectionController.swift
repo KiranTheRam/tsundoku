@@ -239,6 +239,18 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
         navigationIsUserInitiated = true
     }
 
+    override func scrollViewWillEndDragging(
+        _ scrollView: UIScrollView,
+        withVelocity velocity: CGPoint,
+        targetContentOffset: UnsafeMutablePointer<CGPoint>
+    ) {
+        // Vertical reading moves on only if the pull is still past the
+        // threshold when the finger lifts, so easing back cancels it.
+        guard preferences.mode == .verticalContinuous, navigationIsUserInitiated, !isRestoringLayout,
+              let pull = boundaryPull(in: scrollView), pull.isArmed else { return }
+        requestAdjacentBook(next: pull.next)
+    }
+
     override func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         if !decelerate { reportVisiblePage(settled: true) }
     }
@@ -412,7 +424,9 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     }
 
     private func requestAdjacentBookIfOverscrolling(_ scrollView: UIScrollView) {
-        guard scrollView.isDragging, navigationIsUserInitiated, !isRestoringLayout else { return }
+        // Vertical reading waits for release (see scrollViewWillEndDragging).
+        guard preferences.mode != .verticalContinuous,
+              scrollView.isDragging, navigationIsUserInitiated, !isRestoringLayout else { return }
         let vertical = preferences.mode == .verticalContinuous
         let offset = vertical ? scrollView.contentOffset.y : scrollView.contentOffset.x
         let viewportLength = vertical ? scrollView.bounds.height : scrollView.bounds.width
@@ -433,19 +447,23 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     /// Vertical reading shows how far a pull past the chapter edge has gone.
     /// A fling that merely bounces at the edge never draws the arrow; once a
     /// drag has drawn it, it recedes with the rubber band after release.
-    private func reportBoundaryPull(_ scrollView: UIScrollView) {
-        guard preferences.mode == .verticalContinuous, let onBoundaryPull else { return }
+    private func boundaryPull(in scrollView: UIScrollView) -> ReaderBoundaryPull? {
         let minimumOffset = -scrollView.adjustedContentInset.top
         let maximumOffset = max(
             minimumOffset,
             scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom
         )
-        var pull = ReaderBoundaryPull.measure(
+        return ReaderBoundaryPull.measure(
             offset: scrollView.contentOffset.y,
             minimumOffset: minimumOffset,
             maximumOffset: maximumOffset,
             threshold: ReaderBoundaryNavigation.overscrollThreshold
         )
+    }
+
+    private func reportBoundaryPull(_ scrollView: UIScrollView) {
+        guard preferences.mode == .verticalContinuous, let onBoundaryPull else { return }
+        var pull = boundaryPull(in: scrollView)
         if !scrollView.isDragging || !navigationIsUserInitiated, let current = pull {
             if let previous = reportedBoundaryPull, previous.next == current.next {
                 pull = current.distance <= previous.distance ? current : previous

@@ -41,7 +41,7 @@ struct SeriesCard: View {
                     .contentShape(.rect(cornerRadius: design.cardCornerRadius))
                     .cardShadow()
                     .overlay(alignment: .topTrailing) {
-                        if series.unreadCount > 0 {
+                        if series.showsUnreadBadge {
                             Text("\(series.unreadCount)")
                                 .font(.caption.bold()).padding(.horizontal, 7).padding(.vertical, 4)
                                 .background(

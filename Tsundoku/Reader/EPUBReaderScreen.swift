@@ -186,7 +186,7 @@ struct EPUBReaderScreen: View {
         GeometryReader { geometry in
             ZStack {
                 GeometryReader { fullScreenGeometry in
-                    readerSurface(size: fullScreenGeometry.size, topInset: geometry.safeAreaInsets.top)
+                    readerSurface(size: fullScreenGeometry.size, safeArea: geometry.safeAreaInsets)
                         .onAppear { readerSize = fullScreenGeometry.size }
                         .onChange(of: fullScreenGeometry.size) { _, size in readerSize = size }
                 }
@@ -234,11 +234,11 @@ struct EPUBReaderScreen: View {
     }
 
     @ViewBuilder
-    private func readerSurface(size: CGSize, topInset: CGFloat) -> some View {
+    private func readerSurface(size: CGSize, safeArea: EdgeInsets) -> some View {
         ZStack {
             Color.black.ignoresSafeArea()
             ForEach(spinePresentations) { presentation in
-                spinePresentationView(presentation, size: size)
+                spinePresentationView(presentation, size: size, safeArea: safeArea)
             }
             .clipped()
 
@@ -247,7 +247,7 @@ struct EPUBReaderScreen: View {
             }
 
             if preferences.mode == .scrolling {
-                ReaderBoundaryPullIndicator(model: boundaryPull, ink: boundaryPullInk, topInset: topInset)
+                ReaderBoundaryPullIndicator(model: boundaryPull, ink: boundaryPullInk, topInset: safeArea.top)
                     .zIndex(4)
             }
 
@@ -260,7 +260,8 @@ struct EPUBReaderScreen: View {
 
     private func spinePresentationView(
         _ presentation: EPUBSpinePresentation,
-        size: CGSize
+        size: CGSize,
+        safeArea: EdgeInsets
     ) -> some View {
         EPUBWebView(
             html: presentation.html,
@@ -274,6 +275,7 @@ struct EPUBReaderScreen: View {
             initialLocator: presentation.initialLocator,
             initialAtEnd: presentation.initialAtEnd,
             initialRenderedPage: presentation.initialRenderedPage,
+            contentInsets: EPUBContentInsets(top: safeArea.top, bottom: safeArea.bottom),
             navigationRequest: activeSpinePresentationID == presentation.id
                 ? pageNavigationRequest
                 : nil,
@@ -1327,18 +1329,27 @@ enum EPUBSectionBoundaryNavigation {
         return nil
     }
 
+    /// Finger speed, in points per second, that still counts as pulling outward.
+    static let outwardReleaseVelocity: CGFloat = 80
+
     static func releaseFallback(
         startOffset: CGFloat?,
         translation: CGFloat,
+        velocity: CGFloat,
         minimumOffset: CGFloat,
         maximumOffset: CGFloat
     ) -> Bool? {
         guard let startOffset else { return nil }
         // Pan targets can run before UIScrollView applies its final offset.
-        // Require a deliberate outward drag at an edge, not inertial scrolling.
+        // Require a deliberate outward drag at an edge, not inertial scrolling,
+        // and a finger still moving outward: easing back cancels the move.
         let distance = overscrollThreshold * 2
-        if startOffset <= minimumOffset + 2, translation >= distance { return false }
-        if startOffset >= maximumOffset - 2, translation <= -distance { return true }
+        if startOffset <= minimumOffset + 2, translation >= distance, velocity >= outwardReleaseVelocity {
+            return false
+        }
+        if startOffset >= maximumOffset - 2, translation <= -distance, velocity <= -outwardReleaseVelocity {
+            return true
+        }
         return nil
     }
 
@@ -1351,14 +1362,11 @@ struct EPUBBoundaryGestureState {
     mutating func reset() { direction = nil }
 
     mutating func observe(offset: CGFloat, minimumOffset: CGFloat, maximumOffset: CGFloat) {
-        if let next = EPUBSectionBoundaryNavigation.requestedNext(
+        // Only a pull that is past the threshold right now is armed. Easing
+        // back below it, as the arrow unbends, cancels the move.
+        direction = EPUBSectionBoundaryNavigation.requestedNext(
             offset: offset, minimumOffset: minimumOffset, maximumOffset: maximumOffset
-        ) {
-            direction = next
-        } else if offset > minimumOffset + 1 && offset < maximumOffset - 1 {
-            // Pulling back into the section withdraws the boundary request.
-            direction = nil
-        }
+        )
     }
 
     mutating func finish() -> Bool? {
@@ -1410,6 +1418,32 @@ enum EPUBSectionSelection {
     private static func flatten(_ items: [EPUBTableOfContentsItem]) -> [EPUBTableOfContentsItem] {
         items.flatMap { [$0] + flatten($0.children) }
     }
+}
+
+/// Keeps text clear of the Dynamic Island and home indicator. The reader
+/// surface runs edge to edge, so the page pads its own top and bottom.
+struct EPUBContentInsets: Equatable {
+    let top: CGFloat
+    let bottom: CGFloat
+
+    private var declarations: String {
+        "--tsundoku-safe-top:\(Self.pixels(top))px;--tsundoku-safe-bottom:\(Self.pixels(bottom))px"
+    }
+
+    /// Adds the inset variables to a prepared document before it loads, so
+    /// the first layout and position restore already include them.
+    func applied(to html: String) -> String {
+        guard let head = html.range(of: "</head>") else { return html }
+        var result = html
+        result.replaceSubrange(head, with: "<style id=\"tsundoku-safe-area\">:root{\(declarations)}</style></head>")
+        return result
+    }
+
+    var updateScript: String {
+        "document.documentElement.style.setProperty('--tsundoku-safe-top','\(Self.pixels(top))px');document.documentElement.style.setProperty('--tsundoku-safe-bottom','\(Self.pixels(bottom))px');"
+    }
+
+    private static func pixels(_ value: CGFloat) -> Int { max(0, Int(value.rounded())) }
 }
 
 /// Where a link tapped inside an EPUB section leads.
@@ -1526,6 +1560,7 @@ private struct EPUBWebView: UIViewRepresentable {
     let initialLocator: String?
     let initialAtEnd: Bool
     let initialRenderedPage: Int?
+    let contentInsets: EPUBContentInsets
     let navigationRequest: EPUBPageNavigationRequest?
     let onReady: () -> Void
     let onLocationChanged: (String?, Double, Int, Int) -> Void
@@ -1611,11 +1646,13 @@ private struct EPUBWebView: UIViewRepresentable {
             )
         }
         context.coordinator.webView = webView
-        webView.loadHTMLString(html, baseURL: URL(string: "about:blank"))
+        context.coordinator.contentInsets = contentInsets
+        webView.loadHTMLString(contentInsets.applied(to: html), baseURL: URL(string: "about:blank"))
         return webView
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
+        context.coordinator.updateContentInsets(contentInsets)
         context.coordinator.handle(navigationRequest)
     }
 
@@ -1640,6 +1677,15 @@ private struct EPUBWebView: UIViewRepresentable {
         private var boundaryGesture = EPUBBoundaryGestureState()
         private var panStartOffset: CGFloat?
         private var panViewportSize: CGSize?
+        var contentInsets = EPUBContentInsets(top: 0, bottom: 0)
+
+        /// Rotation changes the safe area together with the viewport, so the
+        /// page's resize restoration keeps the reading anchor in place.
+        func updateContentInsets(_ insets: EPUBContentInsets) {
+            guard insets != contentInsets else { return }
+            contentInsets = insets
+            webView?.evaluateJavaScript(insets.updateScript)
+        }
 
         init(
             mode: EPUBReaderMode,
@@ -1791,6 +1837,7 @@ private struct EPUBWebView: UIViewRepresentable {
             let next = boundaryGesture.finish() ?? EPUBSectionBoundaryNavigation.releaseFallback(
                 startOffset: panStartOffset,
                 translation: gesture.translation(in: scrollView).y,
+                velocity: gesture.velocity(in: scrollView).y,
                 minimumOffset: minimumOffset,
                 maximumOffset: maximumOffset
             )
