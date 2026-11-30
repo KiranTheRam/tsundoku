@@ -314,3 +314,41 @@ too far from the alphabet index.
   get-task-allow, the App Group, and no private files. App Store Connect
   reported "Upload succeeded" at 13:04:55 EST on 2026-11-30 and began
   processing.
+
+## Build 138 follow-up
+
+Requests: give Downloads an alphabetical index, and bring Library covers a
+little closer to the index, with the same spacing on both.
+
+- **Downloads index.** `LibraryAlphabetIndex` is now shared (with its own
+  accessibility name and identifier, `downloads.alphabetIndex`). Downloads
+  overlays it below the On This Device bar, which still spans the full
+  width; the queue and grid below reserve the column. Letters jump with
+  `ScrollViewReader` to `DownloadedSeriesGroup.alphabetTargets`, falling
+  back to the nearest letter, and the index hides with no downloads.
+- **Downloads order.** Groups sort by `SeriesCatalogOrdering.effectiveTitle`
+  (leading "The", "A" or "An" ignored), matching the Library and the letters.
+- **Spacing.** `LibraryAlphabetIndex.reservedWidth` is 18 (was 22), so
+  covers sit 4 points from the 30-point index column on both pages.
+
+### Validation
+
+- Unit tests: 498 of 500 passed, zero failures, two gated skips (iOS 26.5
+  Tsundoku iPad mini). An earlier iPhone 17 Pro run failed only
+  `testPagedLocatorOpensTheColumnPageContainingTheTarget`, the documented
+  offscreen WebKit timing test, which then passed alone. New coverage:
+  article-insensitive download order and letter targets.
+- Live UI (temporary `Build137UITests`) on Tsundoku iPhone 17 Pro and iPad
+  mini: Downloads showed no index when empty; after downloading Archangel's
+  Kiss (Guild Hunter) and Sword Art Online Progressive 6 it showed the index
+  below the header, cards clear of it (2–7 points on iPhone), the header at
+  full width, and a tap on S selected S; removing the downloads hid it. The
+  Library gap test (2–7 points), `Build135UITests` and `Build136UITests`
+  passed on the iPad mini, and the first two on the iPhone. Downloading
+  changes no reading progress.
+- Distribution: Release archive 1.3 (138) with matching app and widget
+  versions; a local export verified IPA integrity, Apple Distribution
+  signatures, production push and CloudKit, TestFlight entitlement, disabled
+  get-task-allow, the App Group, and no private files. App Store Connect
+  reported "Upload succeeded" at 13:59:49 EST on 2026-11-30 and began
+  processing.

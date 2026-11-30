@@ -39,8 +39,10 @@ Important UX preferences established through testing:
   control as iPhone, centered in the Library navigation bar at the top.
 - Library's selector banner spans the full width. Only the catalog below it
   reserves the A–Z index column, and the index starts below the banner. The
-  catalog reserves 22 points (`LibraryAlphabetIndex.reservedWidth`), so
-  covers sit 8 points from the 30-point index column.
+  catalog reserves 18 points (`LibraryAlphabetIndex.reservedWidth`), so
+  covers sit 4 points from the 30-point index column. Downloads uses the
+  same index and spacing below its On This Device bar, and sorts downloaded
+  series like the Library (ignoring a leading "The", "A" or "An").
 - Home: section headers sit `HomeLayout.headerSpacing` (16) above their rows;
   sections are 28 apart. Downloads is a Home row. Continue Reading marks
   downloaded content with a badge below the unread count (`HomeDownloadIndex`).
@@ -50,6 +52,20 @@ Important UX preferences established through testing:
   main device.
 
 ## Current snapshot
+
+- On 2026-11-30, version 1.3/build 138 (same branch) adds the Library's A–Z
+  index to Downloads, below the On This Device bar, jumping to downloaded
+  series. Downloaded series now sort like the Library, ignoring a leading
+  article. Covers on Library and Downloads sit 4 points from the index
+  column (was 8). The full unit suite passed 498 of 500 with zero failures
+  and two gated skips on the iPad mini (an earlier iPhone run hit the known
+  EPUB WebKit timing failure, which then passed alone). UI tests on the
+  iPhone 17 Pro and iPad mini confirmed the Downloads index, its spacing and
+  letter jump, the Library gap and banner, and the build 136 download checks,
+  then removed their downloads (Archangel's Kiss, SAO Progressive 6). The
+  signed export passed app and widget verification. App Store Connect
+  reported Upload succeeded at 13:59:49 EST and began processing. Tester
+  availability is unverified.
 
 - On 2026-11-30, version 1.3/build 137 (same branch) removes the stutter
   while downloads run. Each finished page had saved its record on the main
