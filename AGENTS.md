@@ -75,6 +75,8 @@ Important UX preferences established through testing:
   deleted. The signed export passed app and widget verification. App Store
   Connect reported Upload succeeded at 14:41:52 EST and began processing.
   Tester availability is unverified.
+  On Ram's instruction, `claude/reader-downloads-refresh` (builds 133–139)
+  was then merged into Forgejo `main` through PR #11.
 
 - On 2026-11-30, version 1.3/build 138 (same branch) adds the Library's A–Z
   index to Downloads, below the On This Device bar, jumping to downloaded
