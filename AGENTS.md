@@ -38,7 +38,9 @@ Important UX preferences established through testing:
 - On iPad, Library's Series, Collections, and Readlists use the same segmented
   control as iPhone, centered in the Library navigation bar at the top.
 - Library's selector banner spans the full width. Only the catalog below it
-  reserves the A–Z index column, and the index starts below the banner.
+  reserves the A–Z index column, and the index starts below the banner. The
+  catalog reserves 22 points (`LibraryAlphabetIndex.reservedWidth`), so
+  covers sit 8 points from the 30-point index column.
 - Home: section headers sit `HomeLayout.headerSpacing` (16) above their rows;
   sections are 28 apart. Downloads is a Home row. Continue Reading marks
   downloaded content with a badge below the unread count (`HomeDownloadIndex`).
@@ -48,6 +50,24 @@ Important UX preferences established through testing:
   main device.
 
 ## Current snapshot
+
+- On 2026-11-30, version 1.3/build 137 (same branch) removes the stutter
+  while downloads run. Each finished page had saved its record on the main
+  actor, run a full queue pass and redrawn every downloads screen, including
+  hidden tabs. Progress from background callbacks is now written at most
+  twice a second (completion still writes at once). A finished page refills
+  only its own book. URLSession tasks are created off the main thread, EPUB
+  sections are sanitized off it, and download paths no longer recreate their
+  folder per page. A simulator profile with seven volumes downloading
+  measured the main thread at 69% busy on an idle series page before and 11%
+  after, and 76% before versus 16–23% after while scrolling. Library covers
+  sit 8 points from the alphabet index (was 16). The full unit suite passed
+  497 of 499 with zero failures and two gated skips. UI tests on the iPhone
+  17 Pro and iPad mini passed (download, Home badge, Library banner and gap)
+  and removed their downloads. The signed export passed app and widget
+  verification. App Store Connect reported Upload succeeded at 13:04:55 EST
+  and began processing. Tester availability is unverified. See the build 137
+  section of `Integration/READER_DOWNLOADS_BUILD_133.md`.
 
 - On 2026-11-30, version 1.3/build 136 (same branch) adds a Downloads row to
   Home (newest download first; cards open the downloaded-series page). A
@@ -1944,6 +1964,10 @@ Host state at handoff:
   then reopens that reader, and tapping Close writes a checkpoint. Close
   readers in tests, or quit the app and delete the key with
   `xcrun simctl spawn <device> defaults delete <app container>/Library/Preferences/com.kramji12.KomgaReader readerPresentation.active.v1`.
+- To profile the simulator app, Instruments' `xctrace --attach` hung; macOS
+  `sample <pid> <seconds> 1 -file out.txt` works because simulator apps are
+  host processes (match `.../Tsundoku.app/Tsundoku -readerPresentation`).
+  Main-thread busy time is its samples outside `__CFRunLoopServiceMachPort`.
 - Boot one simulator at a time. On 2026-11-29 three booted simulators filled
   the internal disk (15 GB to 119 MB); shutting them down returned 9.6 GB.
 - Dedicated build 133 test simulators (iOS 26.5, connected to the live Kavita
@@ -2055,6 +2079,12 @@ session was expired when last checked; command-line upload does not depend on it
   must remain durable and retry next launch.
 - Background downloads should use the existing background URLSession path. Do
   not replace it with foreground tasks.
+- Keep per-page download work off the main thread and out of SwiftData.
+  Every `DownloadRecord` change redraws each screen that queries downloads,
+  including hidden tabs, so callbacks go through `recordProgress` (coalesced
+  by `DownloadProgressPolicy.flushInterval`) and `refill(_:)`, not a save and
+  a full `schedule()` per page. Assign `@Observable` values the tab bar reads
+  only when they change.
 - Avoid broad navigation rewrites: the custom bar behavior reflects many rounds
   of user feedback and has regression tests.
 

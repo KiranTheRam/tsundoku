@@ -244,3 +244,73 @@ Feedback from testing build 133, all on the same branch.
   get-task-allow, the App Group, and no private files. App Store Connect
   reported "Upload succeeded" at 10:16:56 EST on 2026-11-30 and began
   processing.
+
+## Build 137 follow-up
+
+Requests: the app stutters while downloads run; Library covers sit a little
+too far from the alphabet index.
+
+- **Download stutter.** Every finished page saved its `DownloadRecord` on
+  the main actor, ran a full `scheduleQueue()` pass and refreshed the tab
+  badge (whose assignment notified even when unchanged). Each save made the
+  series page, Home and Downloads redraw, including the hidden tabs; SwiftUI
+  graph updates took 53% of main-thread samples on an idle series page.
+  - Background callbacks collect progress in `pendingProgress` and write it
+    once per `DownloadProgressPolicy.flushInterval` (0.5 s). An image book's
+    package boundary (second-to-last page), an EPUB's completion and direct
+    `handle(_:)` callers write immediately. Disk reconciliation paths drop
+    pending progress for that book, because the files already include it.
+  - A finished page calls `refill(_:)` for its own book; only state changes
+    (completion, failure, enqueue, pause, removal) run the full pass.
+  - `refreshCount()` reads unfinished records only and assigns
+    `activeCount` only when it changes.
+  - `BackgroundDownloadCoordinator` creates tasks on a private serial queue
+    (creation blocked about 1 ms per page on URLSession's own queue);
+    `tasks()`, suspend, resume and cancel drain that queue first.
+  - EPUB sections are sanitized in a detached task; writing the section and
+    updating the manifest stay on the main actor after re-checking the
+    package revision. `handleBackgroundEvent` waits for these.
+  - `DownloadPaths.root` prepares its folder once per process (it created
+    the folder and set a backup attribute on every page path, also used by
+    the reader); `storedPageCount(for:pageCount:)` resolves the book folder
+    once.
+  - `DownloadedBookCache` decodes each download's book once per payload for
+    Home and Downloads grouping; the total speed readout is its own view.
+- **Library index gap.** The catalog reserved the index's full 30-point
+  column plus its 16-point padding. `LibraryAlphabetIndex.reservedWidth` is
+  now 22, leaving 8 points between the covers and the column.
+
+### Validation
+
+- Unit tests: 497 of 499 passed, zero failures, two gated skips (iOS 26.5
+  Tsundoku iPhone 17 Pro). New coverage: two concurrent background pages
+  share one save and stay unwritten until the interval, the boundary page
+  writes at once and the last page completes the book with the badge at
+  zero; batched page counting; the decode cache following a changed payload.
+- Main-thread profile (temporary `Build137UITests`, Release builds, Tsundoku
+  iPhone 17 Pro, macOS `sample` at 1 ms; Instruments could not attach to the
+  simulator app). Seven unread We Never Learn volumes (1,361 pages) were
+  bulk-downloaded from live Kavita; stored page files were counted at each
+  phase boundary.
+
+  | Phase | Before | After |
+  |---|---|---|
+  | Series page, idle | 69% busy, 21 pages/s | 11% busy, 44 pages/s |
+  | Series page, scrolling | 76% busy, 16 pages/s | 16-23% busy, 13-25 pages/s |
+  | Downloads tab, idle | 68% busy, 18 pages/s | 11% busy, 39 pages/s |
+  | Downloads tab, scrolling | 74% busy, 17 pages/s | 20% busy, 18 pages/s |
+
+  Throughput is network-dependent; the after runs moved pages faster because
+  transfers are refilled without waiting on the main thread.
+- Live UI on Tsundoku iPhone 17 Pro and iPad mini: `Build136UITests` (EPUB
+  download, Home Downloads row and badge, removal), `Build135UITests`
+  (Library banner) and the new Library gap test (covers 4–12 points from the
+  index) passed on both; both download profiling tests also passed on the
+  iPad mini, where all seven volumes completed. Every test removed its
+  downloads. Downloading changes no reading progress.
+- Distribution: Release archive 1.3 (137) with matching app and widget
+  versions; a local export verified IPA integrity, Apple Distribution
+  signatures, production push and CloudKit, TestFlight entitlement, disabled
+  get-task-allow, the App Group, and no private files. App Store Connect
+  reported "Upload succeeded" at 13:04:55 EST on 2026-11-30 and began
+  processing.
