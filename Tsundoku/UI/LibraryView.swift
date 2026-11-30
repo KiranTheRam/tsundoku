@@ -137,43 +137,11 @@ struct LibraryView: View {
                 .padding(.horizontal)
                 .padding(.bottom, 12)
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        libraryButton(title: "All Libraries", id: nil)
-                        ForEach(availableLibraries) { library in
-                            libraryButton(title: library.name, id: library.id)
-                        }
-                    }
-                    .padding(.horizontal)
-                    .padding(.bottom, 12)
-                }
+                LibraryChipRow(libraries: availableLibraries, selection: selectedLibrary) { selectLibrary($0) }
             }
         }
         .padding(.top, 10)
         .background(appState.appAppearanceSettings.theme.design(for: colorScheme).surface)
-    }
-
-    private func libraryButton(title: String, id: String?) -> some View {
-        let selected = selectedLibrary == id
-        return Button {
-            selectLibrary(id)
-        } label: {
-            HStack(spacing: 6) {
-                if selected { Image(systemName: "checkmark") }
-                Text(title).lineLimit(1)
-            }
-            .font(.subheadline.weight(selected ? .semibold : .regular))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .foregroundStyle(selected
-                ? appState.appAppearanceSettings.theme.design(for: colorScheme).accentInk
-                : appState.appAppearanceSettings.theme.design(for: colorScheme).ink)
-            .background(selected ? Color.accentColor : Color.secondary.opacity(0.12), in: Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Show \(title)")
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder private var libraryContent: some View {
@@ -430,6 +398,65 @@ enum LibraryAlphabet {
         guard let index = letters.firstIndex(of: letter) else { return nil }
         return letters[index...].lazy.compactMap { targets[$0] }.first
             ?? letters[..<index].reversed().lazy.compactMap { targets[$0] }.first
+    }
+}
+
+/// The row of library choices under the Library and Downloads headers.
+struct LibraryChipRow: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.colorScheme) private var colorScheme
+    let libraries: [Library]
+    let selection: String?
+    let select: (String?) -> Void
+
+    private static let allLibrariesID = "__all_libraries__"
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    chip(title: "All Libraries", id: nil)
+                        .id(Self.allLibrariesID)
+                    ForEach(libraries) { library in
+                        chip(title: library.name, id: library.id)
+                            .id(library.id)
+                    }
+                }
+                .padding(.horizontal)
+                .padding(.bottom, 12)
+            }
+            // A default library can sit past the screen edge; keep the
+            // selected chip in view.
+            .onAppear { proxy.scrollTo(selection ?? Self.allLibrariesID, anchor: .center) }
+            .onChange(of: selection) { _, selection in
+                withAnimation(.snappy) { proxy.scrollTo(selection ?? Self.allLibrariesID, anchor: .center) }
+            }
+            .onChange(of: libraries) { _, _ in
+                proxy.scrollTo(selection ?? Self.allLibrariesID, anchor: .center)
+            }
+        }
+    }
+
+    private func chip(title: String, id: String?) -> some View {
+        let selected = selection == id
+        let design = appState.appAppearanceSettings.theme.design(for: colorScheme)
+        return Button {
+            select(id)
+        } label: {
+            HStack(spacing: 6) {
+                if selected { Image(systemName: "checkmark") }
+                Text(title).lineLimit(1)
+            }
+            .font(.subheadline.weight(selected ? .semibold : .regular))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .foregroundStyle(selected ? design.accentInk : design.ink)
+            .background(selected ? Color.accentColor : Color.secondary.opacity(0.12), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Show \(title)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

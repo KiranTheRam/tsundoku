@@ -2,7 +2,8 @@ import SwiftData
 import SwiftUI
 
 /// Downloads mirrors the Library: a cover grid of downloaded series, with any
-/// unfinished downloads listed above it until they complete.
+/// unfinished downloads listed above it until they complete, filtered by the
+/// same library selector.
 struct DownloadsView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var modelContext
@@ -15,10 +16,14 @@ struct DownloadsView: View {
     @State private var selection: Set<DownloadSelectionID> = []
     @State private var isConfirmingDelete = false
     @State private var headerHeight: CGFloat = 0
+    @State private var libraries: [Library] = []
+    @State private var selectedLibrary: String?
+    @State private var configuredServerID: String?
 
     var body: some View {
-        let queue = DownloadQueuePolicy.ordered(records.filter { $0.state != .complete })
-        let groups = DownloadedSeriesGroup.make(records)
+        let visible = visibleRecords
+        let queue = DownloadQueuePolicy.ordered(visible.filter { $0.state != .complete })
+        let groups = DownloadedSeriesGroup.make(visible)
         let selected = DownloadSelectionPolicy.records(for: selection, queue: queue, groups: groups)
         let index = DownloadedSeriesGroup.alphabetTargets(groups)
         let showsIndex = !index.isEmpty
@@ -35,6 +40,13 @@ struct DownloadsView: View {
                                 "No downloads",
                                 systemImage: "arrow.down.circle",
                                 description: Text("Download books from a series to read without a connection.")
+                            )
+                            .frame(minHeight: 350)
+                        } else if visible.isEmpty {
+                            ContentUnavailableView(
+                                "No downloads in \(selectedLibraryName)",
+                                systemImage: "books.vertical",
+                                description: Text("Downloads from other libraries are under All Libraries.")
                             )
                             .frame(minHeight: 350)
                         } else {
@@ -79,7 +91,7 @@ struct DownloadsView: View {
                         .fontWeight(.semibold)
                         .accessibilityIdentifier("downloads.selectDone")
                 }
-            } else if !records.isEmpty {
+            } else if !visible.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Select") { isSelecting = true }
                         .accessibilityIdentifier("downloads.select")
@@ -100,6 +112,11 @@ struct DownloadsView: View {
             selection = DownloadSelectionPolicy.pruned(selection, queue: queue, groups: groups)
             if records.isEmpty { endSelection() }
         }
+        .onChange(of: selectedLibrary) { _, _ in
+            // Only what the chosen library shows can stay selected.
+            selection = DownloadSelectionPolicy.pruned(selection, queue: queue, groups: groups)
+        }
+        .task(id: libraryTaskID) { await loadLibraries() }
         .confirmationDialog(
             DownloadSelectionPolicy.deleteTitle(bookCount: selected.count),
             isPresented: $isConfirmingDelete,
@@ -126,17 +143,24 @@ struct DownloadsView: View {
     }
 
     private var header: some View {
-        HStack {
-            Label("On This Device", systemImage: "arrow.down.circle.fill")
-                .font(.headline)
-            Spacer()
-            Text(storageText)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("downloads.storage")
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("On This Device", systemImage: "arrow.down.circle.fill")
+                    .font(.headline)
+                Spacer()
+                Text(storageText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("downloads.storage")
+            }
+            .padding(.horizontal)
+            // The Library's selector, for the active server's libraries.
+            if !availableLibraries.isEmpty {
+                LibraryChipRow(libraries: availableLibraries, selection: selectedLibrary) { selectedLibrary = $0 }
+            }
         }
-        .padding(.horizontal)
-        .padding(.vertical, 12)
+        .padding(.top, 10)
+        .padding(.bottom, availableLibraries.isEmpty ? 12 : 0)
         .background(design.surface)
     }
 
@@ -308,6 +332,64 @@ struct DownloadsView: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 26))
         .padding(.horizontal)
         .padding(.bottom, 8)
+    }
+
+    private var availableLibraries: [Library] {
+        libraries.filter { !$0.unavailable }
+    }
+
+    private var selectedLibraryName: String {
+        libraries.first { $0.id == selectedLibrary }?.name ?? "This Library"
+    }
+
+    /// Every download for All Libraries; otherwise those from the selected
+    /// library on the active server.
+    private var visibleRecords: [DownloadRecord] {
+        guard let selectedLibrary, let serverID = appState.activeProfile?.id.description else { return records }
+        let missing = DownloadLibraryFilter.seriesWithoutLibrary(records, serverID: serverID)
+        return DownloadLibraryFilter.records(
+            records, serverID: serverID, libraryID: selectedLibrary,
+            seriesLibraries: cachedSeriesLibraries(missing)
+        )
+    }
+
+    /// Library IDs from the catalog cache for series whose downloads were
+    /// stored without one.
+    private func cachedSeriesLibraries(_ ids: Set<String>) -> [String: String] {
+        guard !ids.isEmpty else { return [:] }
+        let list = Array(ids)
+        let descriptor = FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate { list.contains($0.id) })
+        let cached = (try? modelContext.fetch(descriptor)) ?? []
+        return Dictionary(cached.map { ($0.id, $0.libraryID) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private var libraryTaskID: String {
+        "\(appState.activeProfile?.id.description ?? "none"):\(appState.activeClient == nil ? "pending" : "ready")"
+    }
+
+    /// Opens with the server's Downloads default, like the Library opens with
+    /// its own, then refreshes the libraries when connected.
+    private func loadLibraries() async {
+        guard let profile = appState.activeProfile else {
+            libraries = []
+            selectedLibrary = nil
+            configuredServerID = nil
+            return
+        }
+        if configuredServerID != profile.id.description {
+            configuredServerID = profile.id.description
+            libraries = appState.cachedLibraries(for: profile.id)
+            selectedLibrary = appState.defaultDownloadsLibraryID(for: profile.id)
+        }
+        if let client = appState.client(for: profile.id),
+           let refreshed = try? await client.libraries(),
+           appState.activeProfile?.id == profile.id {
+            libraries = refreshed
+            appState.cacheLibraries(refreshed, for: profile.id)
+        }
+        if let selectedLibrary, !availableLibraries.contains(where: { $0.id == selectedLibrary }) {
+            self.selectedLibrary = nil
+        }
     }
 
     private var storageText: String {
@@ -740,6 +822,40 @@ private struct DownloadRow: View {
         }
     }
     private var color: Color { record.state == .failed ? .red : record.state == .complete ? .green : .blue }
+}
+
+/// Which downloads belong to a library on the active server.
+enum DownloadLibraryFilter {
+    /// A download's library: its book's, or for books stored without one
+    /// (older Komga downloads), its series' library from the catalog cache.
+    static func libraryID(of book: Book?, seriesLibraries: [String: String]) -> String? {
+        guard let book else { return nil }
+        if let id = book.remoteContext.libraryID, !id.isEmpty { return id }
+        return seriesLibraries[book.seriesKey.id]
+    }
+
+    static func records(
+        _ records: [DownloadRecord],
+        serverID: String,
+        libraryID: String,
+        seriesLibraries: [String: String]
+    ) -> [DownloadRecord] {
+        records.filter { record in
+            guard record.serverID == serverID else { return false }
+            let book = DownloadedBookCache.shared.book(for: record)
+            return Self.libraryID(of: book, seriesLibraries: seriesLibraries) == libraryID
+        }
+    }
+
+    /// Series on this server whose downloaded books carry no library ID.
+    static func seriesWithoutLibrary(_ records: [DownloadRecord], serverID: String) -> Set<String> {
+        Set(records.compactMap { record in
+            guard record.serverID == serverID,
+                  let book = DownloadedBookCache.shared.book(for: record),
+                  book.remoteContext.libraryID?.isEmpty ?? true else { return nil }
+            return book.seriesKey.id
+        })
+    }
 }
 
 /// Downloads keep their book as JSON. Home and Downloads group every

@@ -595,6 +595,7 @@ final class AppState {
         try context.save()
         try await credentials.delete(kind: credentialKind(for: profile.kind), account: id)
         defaults.removeObject(forKey: defaultLibraryKey(serverID: id))
+        defaults.removeObject(forKey: defaultDownloadsLibraryKey(serverID: id))
         defaults.removeObject(forKey: cachedLibrariesKey(serverID: id))
         defaults.removeObject(forKey: inProgressSeriesKey(serverID: id))
         if activeProfile?.id == profile.id {
@@ -680,6 +681,21 @@ final class AppState {
 
     func setDefaultLibraryID(_ libraryID: String?, for serverID: ServerID) {
         let key = defaultLibraryKey(serverID: serverID.description)
+        if let libraryID, !libraryID.isEmpty {
+            defaults.set(libraryID, forKey: key)
+        } else {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
+    /// The library Downloads opens with; nil shows every download.
+    func defaultDownloadsLibraryID(for serverID: ServerID) -> String? {
+        let value = defaults.string(forKey: defaultDownloadsLibraryKey(serverID: serverID.description))
+        return value?.isEmpty == false ? value : nil
+    }
+
+    func setDefaultDownloadsLibraryID(_ libraryID: String?, for serverID: ServerID) {
+        let key = defaultDownloadsLibraryKey(serverID: serverID.description)
         if let libraryID, !libraryID.isEmpty {
             defaults.set(libraryID, forKey: key)
         } else {
@@ -1360,6 +1376,10 @@ final class AppState {
 
     private func defaultLibraryKey(serverID: String) -> String {
         "defaultLibrary.\(serverID)"
+    }
+
+    private func defaultDownloadsLibraryKey(serverID: String) -> String {
+        "defaultDownloadsLibrary.\(serverID)"
     }
 
     private func cachedLibrariesKey(serverID: String) -> String {

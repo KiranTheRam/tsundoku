@@ -215,8 +215,30 @@ final class DownloadPresentationTests: XCTestCase {
         XCTAssertEqual(DownloadedSeriesGroup.make([item]).first?.seriesKey?.remoteID, "b")
     }
 
-    private func record(server: ServerID, series: String, title: String, volume: Int, state: DownloadState = .complete) -> DownloadRecord {
-        let book = Book(key: BookKey(serverID: server, remoteID: String(volume)), seriesKey: SeriesKey(serverID: server, remoteID: series), title: "Volume \(volume)", number: String(volume), numberSort: Double(volume), sizeBytes: 1_024, fileHash: "fixture", mediaType: "image/jpeg", pageCount: 100, readPage: nil, completed: false, readProgressModifiedAt: nil, lastModified: nil)
+    func testLibrarySelectionShowsThatLibrarysDownloadsOnTheActiveServer() {
+        let server = ServerID()
+        let manga = record(server: server, series: "a", title: "Akira", volume: 1, library: "manga")
+        let comics = record(server: server, series: "b", title: "Batman", volume: 2, library: "comics")
+        // Stored before books carried a library (older Komga downloads).
+        let legacy = record(server: server, series: "c", title: "Claymore", volume: 3)
+        let elsewhere = record(server: ServerID(), series: "d", title: "Dune", volume: 4, library: "manga")
+        let all = [manga, comics, legacy, elsewhere]
+        let serverID = server.description
+
+        let missing = DownloadLibraryFilter.seriesWithoutLibrary(all, serverID: serverID)
+        XCTAssertEqual(missing, [SeriesKey(serverID: server, remoteID: "c").id])
+        let cache = [SeriesKey(serverID: server, remoteID: "c").id: "manga"]
+
+        let shown = DownloadLibraryFilter.records(all, serverID: serverID, libraryID: "manga", seriesLibraries: cache)
+        XCTAssertEqual(shown.map(\.bookID), ["1", "3"], "Same library on another server stays out")
+        XCTAssertEqual(DownloadLibraryFilter.records(all, serverID: serverID, libraryID: "comics", seriesLibraries: cache).map(\.bookID), ["2"])
+        // Without a cached series library, a legacy download only appears under All Libraries.
+        XCTAssertEqual(DownloadLibraryFilter.records(all, serverID: serverID, libraryID: "manga", seriesLibraries: [:]).map(\.bookID), ["1"])
+    }
+
+    private func record(server: ServerID, series: String, title: String, volume: Int, state: DownloadState = .complete, library: String? = nil) -> DownloadRecord {
+        let book = Book(key: BookKey(serverID: server, remoteID: String(volume)), seriesKey: SeriesKey(serverID: server, remoteID: series), title: "Volume \(volume)", number: String(volume), numberSort: Double(volume), sizeBytes: 1_024, fileHash: "fixture", mediaType: "image/jpeg", pageCount: 100, readPage: nil, completed: false, readProgressModifiedAt: nil, lastModified: nil,
+            remoteContext: RemoteBookContext(seriesID: series, libraryID: library, chapterID: String(volume)))
         let record = DownloadRecord(book: book, seriesTitle: title)
         record.state = state
         record.sizeBytes = 1_024
