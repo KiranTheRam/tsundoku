@@ -441,8 +441,11 @@ private struct LibraryAlphabetIndex: View {
     @State private var activeLetter: String?
     @State private var accessibilityLetter = "A"
     private let bubbleSize: CGFloat = 48
-    /// Trailing space the catalog leaves for the index column.
-    static let reservedWidth: CGFloat = 30
+    /// Trailing space the catalog leaves for the index column. The column
+    /// itself is 30 points (28 plus 2 of edge padding); the catalog's own
+    /// 16-point padding covers the rest, leaving an 8-point gap between the
+    /// covers and the column.
+    static let reservedWidth: CGFloat = 22
 
     var body: some View {
         GeometryReader { proxy in
