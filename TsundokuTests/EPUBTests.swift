@@ -435,11 +435,18 @@ final class EPUBTests: XCTestCase {
         }
     }
 
-    func testBoundaryGestureRemembersThresholdUntilRelease() {
+    func testPullingBackBelowTheThresholdCancelsTheSectionMove() {
         var gesture = EPUBBoundaryGestureState()
         gesture.observe(offset: 1040, minimumOffset: 0, maximumOffset: 1000)
         gesture.observe(offset: 1010, minimumOffset: 0, maximumOffset: 1000)
-        XCTAssertEqual(gesture.finish(), true)
+        XCTAssertNil(gesture.finish(), "Easing back below the threshold cancels")
+        gesture.observe(offset: -45, minimumOffset: 0, maximumOffset: 1000)
+        gesture.observe(offset: -20, minimumOffset: 0, maximumOffset: 1000)
+        XCTAssertNil(gesture.finish())
+        gesture.observe(offset: 1040, minimumOffset: 0, maximumOffset: 1000)
+        gesture.observe(offset: 1010, minimumOffset: 0, maximumOffset: 1000)
+        gesture.observe(offset: 1045, minimumOffset: 0, maximumOffset: 1000)
+        XCTAssertEqual(gesture.finish(), true, "Pulling out again re-arms it")
     }
 
     func testBoundaryGestureCancellationAndRetractionAllowRetry() {
@@ -466,23 +473,37 @@ final class EPUBTests: XCTestCase {
 
     func testQuickBoundaryReleaseUsesOutwardDragAndRejectsInteriorFlicks() {
         XCTAssertEqual(EPUBSectionBoundaryNavigation.releaseFallback(
-            startOffset: 1000, translation: -100, minimumOffset: 0, maximumOffset: 1000
+            startOffset: 1000, translation: -100, velocity: -600, minimumOffset: 0, maximumOffset: 1000
         ), true)
         XCTAssertEqual(EPUBSectionBoundaryNavigation.releaseFallback(
-            startOffset: 0, translation: 100, minimumOffset: 0, maximumOffset: 1000
+            startOffset: 0, translation: 100, velocity: 600, minimumOffset: 0, maximumOffset: 1000
         ), false)
         XCTAssertNil(EPUBSectionBoundaryNavigation.releaseFallback(
-            startOffset: 500, translation: -600, minimumOffset: 0, maximumOffset: 1000
+            startOffset: 500, translation: -600, velocity: -600, minimumOffset: 0, maximumOffset: 1000
         ))
         XCTAssertNil(EPUBSectionBoundaryNavigation.releaseFallback(
-            startOffset: 1000, translation: 100, minimumOffset: 0, maximumOffset: 1000
+            startOffset: 1000, translation: 100, velocity: 600, minimumOffset: 0, maximumOffset: 1000
         ))
         XCTAssertNil(EPUBSectionBoundaryNavigation.releaseFallback(
-            startOffset: 1000, translation: -30, minimumOffset: 0, maximumOffset: 1000
+            startOffset: 1000, translation: -30, velocity: -600, minimumOffset: 0, maximumOffset: 1000
         ))
         XCTAssertEqual(EPUBSectionBoundaryNavigation.releaseFallback(
-            startOffset: 0, translation: -100, minimumOffset: 0, maximumOffset: 0
+            startOffset: 0, translation: -100, velocity: -600, minimumOffset: 0, maximumOffset: 0
         ), true)
+    }
+
+    func testReleasingWhileEasingBackNeverFallsBackToAMove() {
+        // Pulled far, then moved back toward the text before letting go.
+        XCTAssertNil(EPUBSectionBoundaryNavigation.releaseFallback(
+            startOffset: 1000, translation: -100, velocity: 300, minimumOffset: 0, maximumOffset: 1000
+        ))
+        XCTAssertNil(EPUBSectionBoundaryNavigation.releaseFallback(
+            startOffset: 0, translation: 100, velocity: -300, minimumOffset: 0, maximumOffset: 1000
+        ))
+        // Held still before letting go.
+        XCTAssertNil(EPUBSectionBoundaryNavigation.releaseFallback(
+            startOffset: 1000, translation: -100, velocity: 0, minimumOffset: 0, maximumOffset: 1000
+        ))
     }
 
     func testThemeOnlyReloadPreservesRenderedPage() {
@@ -1067,6 +1088,250 @@ final class EPUBTests: XCTestCase {
         let decoded = try JSONDecoder().decode(ReadingCheckpoint.self, from: JSONEncoder().encode(checkpoint))
         XCTAssertEqual(decoded.page, 3)
         XCTAssertEqual(decoded.epubLocator, "//body/main[1]/p[4]")
+    }
+
+    @MainActor
+    func testPagedLocatorOpensTheColumnPageContainingTheTarget() async throws {
+        let fragment = (1...80).map { "<p id='p\($0)'>Paragraph \($0). " + String(repeating: "Reading across columns. ", count: 12) + "</p>" }.joined()
+        let prepared = EPUBDocumentBuilder.prepare(
+            fragment: fragment,
+            preferences: EPUBReaderPreferences(mode: .paged),
+            baseURL: URL(string: "https://kavita.example.com")!
+        )
+        let handler = EPUBTestScriptMessageHandler()
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.add(handler, name: "readerEvent")
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 700), configuration: configuration)
+        let loaded = expectation(description: "Paged locator fixture loaded")
+        let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
+        webView.navigationDelegate = delegate
+        webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
+        await fulfillment(of: [loaded], timeout: 3)
+        try await waitForViewport(webView, width: 390)
+        for locator in ["\"p41\"", "\"//body/main[1]/p[57]\""] {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                webView.callAsyncJavaScript(
+                    EPUBRenderReadiness.script(restoration: EPUBReaderScriptTesting.observationScript(
+                        locatorJSON: locator, isPaged: true)),
+                    arguments: [:], in: nil, in: .page
+                ) { result in
+                    continuation.resume(with: result.map { _ in () })
+                }
+            }
+            let target = locator.contains("p41") ? "p41" : "p57"
+            let result = try await webView.evaluateJavaScript("""
+            (() => { const root = document.scrollingElement; const r = document.getElementById('\(target)').getBoundingClientRect();
+              return [root.scrollLeft, root.clientWidth, r.left, root.scrollWidth, document.querySelector('.book-content').scrollWidth]; })()
+            """) as? [NSNumber]
+            let values = try XCTUnwrap(result).map(\.doubleValue)
+            XCTAssertGreaterThan(values[0], 0, "The target is beyond the first page: \(values)")
+            XCTAssertEqual(values[0].truncatingRemainder(dividingBy: values[1]), 0, accuracy: 1)
+            XCTAssertGreaterThanOrEqual(values[2], -1)
+            XCTAssertLessThan(values[2], values[1], "The restored page shows the target's start")
+        }
+    }
+
+    private var classStyledFragment: String {
+        """
+        <div class=" "><style>.book-content .tx{font-size:small;text-align:justify;text-indent:1em;margin-top:0.5em}\
+        .book-content .tx1{font-size:small;text-align:justify;text-indent:0}\
+        .book-content .ct{font-size:large;text-align:center}.book-content .note{font-size:12px}</style>
+        <div class="ct"><b>1</b></div>
+        <div class="tx1">When Elena told people she was a vampire hunter, their first reaction was a gasp.</div>
+        """ + (1...8).map { "<div class=\"tx\" id=\"t\($0)\">Paragraph \($0) of body text set with a class.</div>" }.joined()
+            + "<div class=\"note\">A note.</div></div>"
+    }
+
+    func testClassStyledBodyTextIsTreatedAsParagraphsAndFixedSizesScale() {
+        let result = EPUBTypographyNormalizer.normalize(classStyledFragment)
+        XCTAssertEqual(result.paragraphClasses, ["tx", "tx1"])
+        XCTAssertTrue(result.fragment.contains(".book-content .tx{font-size:1.0rem"))
+        // Headings keep their proportion to the body: large (18px) / small (13px).
+        XCTAssertTrue(result.fragment.contains(".book-content .ct{font-size:1.3846rem"))
+        XCTAssertTrue(result.fragment.contains(".book-content .note{font-size:0.9231rem"))
+        XCTAssertTrue(result.fragment.contains("Paragraph 8 of body text"))
+        // Documents without class-styled text are left alone.
+        let plain = "<p>Just a paragraph.</p><p>And another.</p>"
+        XCTAssertEqual(EPUBTypographyNormalizer.normalize(plain), .init(fragment: plain, paragraphClasses: []))
+        XCTAssertEqual(EPUBTypographyNormalizer.pixels(for: "12pt"), 16)
+        XCTAssertNil(EPUBTypographyNormalizer.pixels(for: "1.2em"))
+    }
+
+    @MainActor
+    func testReaderTypographyReachesClassStyledBodyText() async throws {
+        let prepared = EPUBDocumentBuilder.prepare(
+            fragment: classStyledFragment,
+            preferences: EPUBReaderPreferences(
+                mode: .scrolling, fontSize: 22, lineHeight: 1.8, textAlignment: .left, paragraphStyle: .margin
+            ),
+            baseURL: URL(string: "https://kavita.example.com")!
+        )
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        let loaded = expectation(description: "Class-styled fixture loaded")
+        let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
+        webView.navigationDelegate = delegate
+        webView.loadHTMLString(
+            EPUBContentInsets(top: 62, bottom: 34).applied(to: prepared.html),
+            baseURL: URL(string: "about:blank")
+        )
+        await fulfillment(of: [loaded], timeout: 3)
+        let result = try await webView.evaluateJavaScript("""
+        (() => { const tx = getComputedStyle(document.getElementById('t3'));
+          const ct = getComputedStyle(document.querySelector('.ct'));
+          const content = getComputedStyle(document.querySelector('.book-content'));
+          return {size: parseFloat(tx.fontSize), line: parseFloat(tx.lineHeight), align: tx.textAlign,
+                  indent: parseFloat(tx.textIndent), heading: parseFloat(ct.fontSize), headingAlign: ct.textAlign,
+                  top: parseFloat(content.paddingTop), bottom: parseFloat(content.paddingBottom)}; })()
+        """) as? [String: Any]
+        let values = try XCTUnwrap(result)
+        XCTAssertEqual(values["size"] as? Double ?? 0, 22, accuracy: 0.5)
+        XCTAssertEqual(values["line"] as? Double ?? 0, 22 * 1.8, accuracy: 1)
+        XCTAssertEqual(values["align"] as? String, "left")
+        XCTAssertEqual(values["indent"] as? Double ?? -1, 0, accuracy: 0.5)
+        XCTAssertEqual(values["heading"] as? Double ?? 0, 22 * 18 / 13, accuracy: 0.5)
+        XCTAssertEqual(values["headingAlign"] as? String, "center", "Centred headings are untouched")
+        // Text clears the Dynamic Island and home indicator.
+        XCTAssertEqual(values["top"] as? Double ?? 0, 62, accuracy: 0.5)
+        XCTAssertEqual(values["bottom"] as? Double ?? 0, 34, accuracy: 0.5)
+    }
+
+    func testSafeAreaInsetsLoadWithTheDocumentAndUpdateLater() {
+        let insets = EPUBContentInsets(top: 61.6, bottom: 34)
+        let html = insets.applied(to: "<html><head><style></style></head><body></body></html>")
+        XCTAssertTrue(html.contains("--tsundoku-safe-top:62px;--tsundoku-safe-bottom:34px"))
+        XCTAssertTrue(insets.updateScript.contains("'--tsundoku-safe-top','62px'"))
+        XCTAssertEqual(EPUBContentInsets(top: 0, bottom: 0).applied(to: "<p>No head</p>"), "<p>No head</p>")
+    }
+
+    func testKavitaInternalLinksResolveToTheirSectionAndPart() {
+        XCTAssertEqual(
+            EPUBLinkHitTest.action(for: ["page": "4", "part": "chapter-4", "href": "#"]),
+            .navigate(.section(spine: 4, part: "chapter-4"))
+        )
+        XCTAssertEqual(
+            EPUBLinkHitTest.action(for: ["page": " 2 ", "part": NSNull(), "href": "#"]),
+            .navigate(.section(spine: 2, part: nil))
+        )
+        XCTAssertEqual(
+            EPUBLinkHitTest.action(for: ["page": NSNull(), "part": NSNull(), "href": "#note%201"]),
+            .navigate(.anchor("note 1"))
+        )
+        XCTAssertEqual(
+            EPUBLinkHitTest.action(for: ["page": NSNull(), "part": NSNull(), "href": "https://example.com"]),
+            .external
+        )
+    }
+
+    func testChapterHeadingLinksOutsideTheReadingOrderOpenSections() {
+        // Publisher contents pages are often not spine items, so Kavita leaves
+        // their links relative. Those headings lead to Tsundoku's Sections list.
+        XCTAssertEqual(
+            EPUBLinkHitTest.action(for: ["page": NSNull(), "part": NSNull(), "href": "../Text/toc.xhtml"]),
+            .navigate(.tableOfContents)
+        )
+    }
+
+    func testPlaceholderAnchorsAndPlainTextStayOrdinaryTaps() {
+        XCTAssertNil(EPUBLinkHitTest.action(for: nil))
+        XCTAssertNil(EPUBLinkHitTest.action(for: ["page": NSNull(), "part": NSNull(), "href": "#"]))
+        XCTAssertNil(EPUBLinkHitTest.action(for: ["page": NSNull(), "part": NSNull(), "href": "javascript:void(0)"]))
+        XCTAssertNil(EPUBLinkHitTest.action(for: ["page": "-1", "part": NSNull(), "href": ""]))
+    }
+
+    @MainActor
+    func testTappingARenderedKavitaLinkFindsItsDestination() async throws {
+        let fragment = """
+        <h1><a href="javascript:void(0)" kavita-page="2" kavita-part="contents">Chapter One</a></h1>
+        <p id="body">Body text that is not a link.</p>
+        """
+        let prepared = EPUBDocumentBuilder.prepare(
+            fragment: fragment,
+            preferences: EPUBReaderPreferences(mode: .scrolling),
+            baseURL: URL(string: "https://kavita.example.com")!
+        )
+        XCTAssertTrue(prepared.html.contains("kavita-page=\"2\""))
+        let configuration = WKWebViewConfiguration()
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 700), configuration: configuration)
+        let loaded = expectation(description: "Link fixture loaded")
+        let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
+        webView.navigationDelegate = delegate
+        webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
+        await fulfillment(of: [loaded], timeout: 3)
+
+        func center(of selector: String) async throws -> CGPoint {
+            let value = try await webView.evaluateJavaScript("""
+            (() => { const r = document.querySelector('\(selector)').getBoundingClientRect();
+              return [r.left + Math.min(20, r.width / 2), r.top + r.height / 2]; })()
+            """) as? [NSNumber]
+            let point = try XCTUnwrap(value)
+            return CGPoint(x: point[0].doubleValue, y: point[1].doubleValue)
+        }
+
+        let heading = try await center(of: "h1 a")
+        let link = try await webView.evaluateJavaScript(EPUBLinkHitTest.script(x: heading.x, y: heading.y))
+        XCTAssertEqual(
+            EPUBLinkHitTest.action(for: link as? [String: Any]),
+            .navigate(.section(spine: 2, part: "contents"))
+        )
+
+        let text = try await center(of: "#body")
+        let plain = try await webView.evaluateJavaScript(EPUBLinkHitTest.script(x: text.x, y: text.y))
+        XCTAssertNil(EPUBLinkHitTest.action(for: plain as? [String: Any]))
+    }
+
+    @MainActor
+    func testElementIDLocatorRestoresTableOfContentsTarget() async throws {
+        let fragment = """
+        <div style="height:2400px">Opening pages</div>
+        <h2 id="part-two">Part Two</h2>
+        <div style="height:2400px">More text</div>
+        """
+        let prepared = EPUBDocumentBuilder.prepare(
+            fragment: fragment,
+            preferences: EPUBReaderPreferences(mode: .scrolling),
+            baseURL: URL(string: "https://kavita.example.com")!
+        )
+        let handler = EPUBTestScriptMessageHandler()
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.add(handler, name: "readerEvent")
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 700), configuration: configuration)
+        let loaded = expectation(description: "Locator fixture loaded")
+        let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
+        webView.navigationDelegate = delegate
+        webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
+        await fulfillment(of: [loaded], timeout: 3)
+        try await waitForViewport(webView, width: 390)
+
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            webView.callAsyncJavaScript(
+                EPUBRenderReadiness.script(restoration: EPUBReaderScriptTesting.observationScript(
+                    locatorJSON: "\"part-two\"", isPaged: false)),
+                arguments: [:], in: nil, in: .page
+            ) { result in
+                continuation.resume(with: result.map { _ in () })
+            }
+        }
+        let top = try await webView.evaluateJavaScript(
+            "document.getElementById('part-two').getBoundingClientRect().top"
+        ) as? NSNumber
+        XCTAssertEqual(try XCTUnwrap(top).doubleValue, 0, accuracy: 2)
+    }
+}
+
+/// Under a busy full-suite run the WebContent process can lay a page out
+/// before it learns the WebView's size. Real restores run after that.
+@MainActor
+private func waitForViewport(_ webView: WKWebView, width: CGFloat) async throws {
+    let height = webView.frame.height
+    var stableSamples = 0
+    for _ in 0..<60 {
+        let value = try await webView.evaluateJavaScript("[window.innerWidth, window.innerHeight]") as? [NSNumber]
+        let matches = value.map { abs($0[0].doubleValue - width) < 1 && abs($0[1].doubleValue - height) < 1 } ?? false
+        stableSamples = matches ? stableSamples + 1 : 0
+        // Two matching samples in a row: the size has settled.
+        if stableSamples >= 2 { return }
+        try await Task.sleep(for: .milliseconds(50))
     }
 }
 

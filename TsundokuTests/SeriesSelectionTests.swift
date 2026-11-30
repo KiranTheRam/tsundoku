@@ -5,6 +5,48 @@ import Testing
 struct SeriesSelectionTests {
     private let serverID = ServerID()
 
+    @Test("A range drag scrolls only near the visible edges, faster deeper in")
+    func selectionAutoscrollSpeed() {
+        let top: CGFloat = 100, bottom: CGFloat = 800
+        #expect(SeriesSelectionAutoscroll.speed(fingerY: 450, visibleTop: top, visibleBottom: bottom) == 0)
+        #expect(SeriesSelectionAutoscroll.speed(fingerY: top + SeriesSelectionAutoscroll.edgeZone, visibleTop: top, visibleBottom: bottom) == 0)
+
+        let gentleUp = SeriesSelectionAutoscroll.speed(fingerY: 150, visibleTop: top, visibleBottom: bottom)
+        let fastUp = SeriesSelectionAutoscroll.speed(fingerY: 105, visibleTop: top, visibleBottom: bottom)
+        #expect(gentleUp < 0 && fastUp < gentleUp)
+        #expect(SeriesSelectionAutoscroll.speed(fingerY: 20, visibleTop: top, visibleBottom: bottom) == -SeriesSelectionAutoscroll.maximumSpeed)
+
+        let down = SeriesSelectionAutoscroll.speed(fingerY: 790, visibleTop: top, visibleBottom: bottom)
+        #expect(down > 0)
+        #expect(SeriesSelectionAutoscroll.speed(fingerY: 900, visibleTop: top, visibleBottom: bottom) == SeriesSelectionAutoscroll.maximumSpeed)
+
+        // A list too short for two edge zones never scrolls by itself.
+        #expect(SeriesSelectionAutoscroll.speed(fingerY: 101, visibleTop: top, visibleBottom: 200) == 0)
+    }
+
+    @Test("Only real multi-book counts show an unread badge")
+    func unreadBadgeNeedsARealCount() {
+        func series(books: Int, read: Int) -> Series {
+            Series(key: SeriesKey(serverID: serverID, remoteID: "s"), libraryID: "1", title: "S", summary: "",
+                   status: "", readingDirection: "", genres: [], tags: [], booksCount: books,
+                   booksReadCount: read, booksInProgressCount: 0, lastModified: nil)
+        }
+        // Kavita series lists record every series as one book.
+        #expect(!series(books: 1, read: 0).showsUnreadBadge)
+        #expect(series(books: 27, read: 0).showsUnreadBadge)
+        #expect(series(books: 27, read: 0).unreadCount == 27)
+        #expect(!series(books: 27, read: 27).showsUnreadBadge)
+    }
+
+    @Test("Unfinished downloads describe their progress beneath the book")
+    func inlineDownloadProgress() {
+        #expect(BookDownloadProgress(state: .downloading, completedPages: 34, pageCount: 120).label == "Downloading · 34 of 120")
+        #expect(BookDownloadProgress(state: .queued, completedPages: 0, pageCount: 120).label == "Waiting to download")
+        #expect(BookDownloadProgress(state: .paused, completedPages: 60, pageCount: 120).fraction == 0.5)
+        #expect(BookDownloadProgress(state: .failed, completedPages: 3, pageCount: 120).label == "Download failed")
+        #expect(BookDownloadProgress(state: .downloading, completedPages: 0, pageCount: 0).fraction == 0)
+    }
+
     @Test("Mark previous as read targets earlier incomplete books in reading order")
     func previousUnreadBooksFollowReadingOrder() {
         let books = [

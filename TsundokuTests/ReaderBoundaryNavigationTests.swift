@@ -172,4 +172,56 @@ struct ReaderBoundaryNavigationTests {
             trackerProgressUnit: progressUnit
         )
     }
+
+    @Test func boundaryPullMeasuresOverscrollPastEitherEdge() {
+        #expect(ReaderBoundaryPull.measure(offset: 500, minimumOffset: 0, maximumOffset: 1_000, threshold: 36) == nil)
+        #expect(ReaderBoundaryPull.measure(offset: 1_000.3, minimumOffset: 0, maximumOffset: 1_000, threshold: 36) == nil)
+
+        let end = ReaderBoundaryPull.measure(offset: 1_018, minimumOffset: 0, maximumOffset: 1_000, threshold: 36)
+        #expect(end?.next == true)
+        #expect(end?.distance == 18)
+        #expect(end?.progress == 0.5)
+        #expect(end?.isArmed == false)
+
+        let start = ReaderBoundaryPull.measure(offset: -50, minimumOffset: 0, maximumOffset: 1_000, threshold: 36)
+        #expect(start?.next == false)
+        #expect(start?.progress == 1)
+        #expect(start?.isArmed == true)
+    }
+
+    @Test func boundaryArrowBendsFromALineIntoAChevronFacingThePull() {
+        let rect = CGRect(x: 0, y: 0, width: 46, height: 20)
+        let flat = ReaderBoundaryArrowShape(bend: 0, pointsUp: true).path(in: rect).boundingRect
+        #expect(flat.height < 0.01)
+        #expect(abs(flat.width - 46) < 0.01, "A flat bar spans the full width")
+
+        let up = ReaderBoundaryArrowShape(bend: 1, pointsUp: true).path(in: rect)
+        let angle = ReaderBoundaryArrowShape.maximumAngle
+        // Each half keeps its length, so the ends draw inward as it bends.
+        #expect(abs(up.boundingRect.width - 46 * cos(angle)) < 0.01)
+        #expect(abs(up.boundingRect.height - 23 * sin(angle)) < 0.01)
+        // An upward arrow's ends sit lower than its apex.
+        #expect((up.currentPoint?.y ?? 0) > rect.midY)
+        let down = ReaderBoundaryArrowShape(bend: 1, pointsUp: false).path(in: rect)
+        #expect((down.currentPoint?.y ?? 0) < rect.midY)
+        // A gentle chevron, not a sharp one.
+        #expect(angle < .pi / 6)
+    }
+
+    @Test func boundaryArrowIsClearlyVisibleEarlyInThePull() {
+        #expect(ReaderBoundaryPullLayout.opacity(progress: 0) >= 0.5)
+        #expect(ReaderBoundaryPullLayout.opacity(progress: 0.34) > 0.9)
+        #expect(ReaderBoundaryPullLayout.opacity(progress: 1) == ReaderBoundaryPullLayout.opacity(progress: 0.5))
+    }
+
+    @Test func boundaryArrowStaysClearOfTheDynamicIslandAndHomeIndicator() {
+        // Small pulls hug the safe area instead of hiding under the island.
+        #expect(ReaderBoundaryPullLayout.edgeOffset(distance: 30, safeInset: 62) == 72)
+        // A long pull centres the arrow in the revealed gap.
+        #expect(ReaderBoundaryPullLayout.edgeOffset(distance: 180, safeInset: 62) == 90)
+        #expect(ReaderBoundaryPullLayout.edgeOffset(distance: 400, safeInset: 62) == 96)
+        // The bottom edge only clears the home indicator.
+        #expect(ReaderBoundaryPullLayout.edgeOffset(distance: 10, safeInset: 0) == 20)
+        #expect(ReaderBoundaryPullLayout.edgeOffset(distance: 80, safeInset: 0) == 40)
+    }
 }

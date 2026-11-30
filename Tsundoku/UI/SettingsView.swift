@@ -44,12 +44,14 @@ struct SettingsView: View {
     @State private var removeCandidate: ServerProfile?
     @State private var libraries: [Library] = []
     @State private var defaultLibrarySelection = Self.allLibraries
+    @State private var downloadsLibrarySelection = Self.allLibraries
     @State private var libraryLoadError: String?
     @State private var isRefreshingArtwork = false
     @State private var resetCandidate: ResetScope?
     @State private var resetNotice: ResetNotice?
     @State private var isResetting = false
     @AppStorage("downloadsWiFiOnly") private var downloadsWiFiOnly = false
+    @AppStorage(AppTabLayout.keepsTabBarExpandedKey) private var keepsTabBarExpanded = false
 
     var body: some View {
         Form {
@@ -63,6 +65,12 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("settings.appearance")
+
+                if !AppTabLayout.usesPadTabLayout(userInterfaceIdiom: UIDevice.current.userInterfaceIdiom) {
+                    Toggle("Keep Tab Bar Expanded", isOn: $keepsTabBarExpanded)
+                        .accessibilityHint("Stops the tab bar from shrinking while you scroll")
+                        .accessibilityIdentifier("settings.keepTabBarExpanded")
+                }
             }
             .themedListRow()
 
@@ -114,7 +122,16 @@ struct SettingsView: View {
                 .disabled(appState.activeProfile == nil)
                 .accessibilityIdentifier("settings.defaultLibrary")
 
-                Text("Home and Library open with this selection. You can still switch libraries from the Library screen.")
+                Picker("Downloads library", selection: $downloadsLibrarySelection) {
+                    Text("All Libraries").tag(Self.allLibraries)
+                    ForEach(libraries.filter { !$0.unavailable }) { library in
+                        Text(library.name).tag(library.id)
+                    }
+                }
+                .disabled(appState.activeProfile == nil)
+                .accessibilityIdentifier("settings.defaultDownloadsLibrary")
+
+                Text("Home and Library open with the default library, and Downloads with its own. You can still switch libraries on either screen.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
 
@@ -237,6 +254,10 @@ struct SettingsView: View {
             guard let serverID = appState.activeProfile?.id else { return }
             appState.setDefaultLibraryID(selection == Self.allLibraries ? nil : selection, for: serverID)
         }
+        .onChange(of: downloadsLibrarySelection) { _, selection in
+            guard let serverID = appState.activeProfile?.id else { return }
+            appState.setDefaultDownloadsLibraryID(selection == Self.allLibraries ? nil : selection, for: serverID)
+        }
         .sheet(isPresented: $showsConnection) { NavigationStack { ConnectionView() } }
         .confirmationDialog("Remove this server?", isPresented: Binding(get: { removeCandidate != nil }, set: { if !$0 { removeCandidate = nil } }), titleVisibility: .visible) {
             Button("Remove", role: .destructive) {
@@ -350,11 +371,13 @@ struct SettingsView: View {
         guard let profile = appState.activeProfile else {
             libraries = []
             defaultLibrarySelection = Self.allLibraries
+            downloadsLibrarySelection = Self.allLibraries
             return
         }
 
         libraries = appState.cachedLibraries(for: profile.id)
         defaultLibrarySelection = appState.defaultLibraryID(for: profile.id) ?? Self.allLibraries
+        downloadsLibrarySelection = appState.defaultDownloadsLibraryID(for: profile.id) ?? Self.allLibraries
         libraryLoadError = nil
 
         guard let client = appState.activeClient else { return }
@@ -365,6 +388,10 @@ struct SettingsView: View {
             if defaultLibrarySelection != Self.allLibraries,
                !refreshed.contains(where: { $0.id == defaultLibrarySelection && !$0.unavailable }) {
                 defaultLibrarySelection = Self.allLibraries
+            }
+            if downloadsLibrarySelection != Self.allLibraries,
+               !refreshed.contains(where: { $0.id == downloadsLibrarySelection && !$0.unavailable }) {
+                downloadsLibrarySelection = Self.allLibraries
             }
         } catch is CancellationError {
             return

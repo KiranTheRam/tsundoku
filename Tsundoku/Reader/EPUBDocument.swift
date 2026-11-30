@@ -57,7 +57,7 @@ enum EPUBDocumentBuilder {
         rewritten = removeCredentialQueries(from: rewritten)
         return EPUBPreparedDocument(
             fragment: rewritten,
-            html: wrap(rewritten, preferences: preferences, isTablet: isTablet),
+            html: wrap(EPUBTypographyNormalizer.normalize(rewritten), preferences: preferences, isTablet: isTablet),
             resources: Dictionary(uniqueKeysWithValues: mappings.map { ($0.value, $0.key) })
         )
     }
@@ -179,7 +179,17 @@ enum EPUBDocumentBuilder {
         return expression.stringByReplacingMatches(in: value, range: range, withTemplate: replacement)
     }
 
-    private static func wrap(_ fragment: String, preferences: EPUBReaderPreferences, isTablet: Bool) -> String {
+    private static func wrap(
+        _ normalized: EPUBTypographyNormalizer.Result,
+        preferences: EPUBReaderPreferences,
+        isTablet: Bool
+    ) -> String {
+        let fragment = normalized.fragment
+        // Body text a publisher styles with classes (often divs) follows the
+        // reader's typography exactly like paragraphs do.
+        let textSelectors = (["html body .book-content p", "html body .book-content li", "html body .book-content blockquote"]
+            + normalized.paragraphClasses.map { "html body .book-content .\($0)" })
+            .joined(separator: ",")
         let colors: (
             background: String,
             foreground: String,
@@ -203,18 +213,23 @@ enum EPUBDocumentBuilder {
         }
         let alignmentRule: String = switch preferences.textAlignment {
         case .publisher: ""
-        case .left: ".book-content p,.book-content li,.book-content blockquote{text-align:left!important}"
-        case .justified: ".book-content p,.book-content li,.book-content blockquote{text-align:justify!important;text-justify:inter-word}"
+        case .left: "\(textSelectors){text-align:left!important}"
+        case .justified: "\(textSelectors){text-align:justify!important;text-justify:inter-word}"
         }
+        let paragraphSelectors = (["html body .book-content p"]
+            + normalized.paragraphClasses.map { "html body .book-content .\($0)" })
+            .joined(separator: ",")
         let paragraphRule: String = switch preferences.paragraphStyle {
         case .publisher: ""
-        case .margin: ".book-content p{text-indent:0!important}"
-        case .indented: ".book-content p{text-indent:1.5em!important}"
+        case .margin: "\(paragraphSelectors){text-indent:0!important}"
+        case .indented: "\(paragraphSelectors){text-indent:1.5em!important}"
         }
         let fontRule = preferences.fontFamily == .publisher ? "" :
             "html body .book-content,html body .book-content *{font-family:\(preferences.fontFamily.cssFamily)!important}"
         let bundledFontRules = preferences.fontFamily == .libron ? EPUBBundledFont.cssRules : ""
-        let typographyRule = "html body .book-content{font-size:\(preferences.fontSize)px!important}html body .book-content p,html body .book-content li,html body .book-content blockquote{font-size:\(preferences.fontSize)px!important;line-height:\(preferences.lineHeight)!important}html body .book-content,html body .book-content *{letter-spacing:\(preferences.characterSpacing)em!important;word-spacing:\(preferences.wordSpacing)em!important}"
+        // Publisher font sizes that were fixed are rewritten in rem, so the
+        // root size makes headings and notes scale with the reader's choice.
+        let typographyRule = "html{font-size:\(preferences.fontSize)px!important}html body .book-content{font-size:\(preferences.fontSize)px!important}\(textSelectors){font-size:\(preferences.fontSize)px!important;line-height:\(preferences.lineHeight)!important}html body .book-content,html body .book-content *{letter-spacing:\(preferences.characterSpacing)em!important;word-spacing:\(preferences.wordSpacing)em!important}"
         let pagination = preferences.mode == .paged
             ? "html{height:100%!important;width:100%!important;overflow-x:auto!important;overflow-y:hidden!important}body{height:100%!important;width:100vw!important;margin:0!important;padding:0!important;overflow:visible!important}.book-content{height:100vh!important;width:100vw!important;margin:0!important;padding:0 \(preferences.horizontalMargin)px!important;column-width:calc(100vw - \(preferences.horizontalMargin * 2)px)!important;column-gap:\(preferences.horizontalMargin * 2)px!important;column-fill:auto!important;overflow:visible!important}html::-webkit-scrollbar{display:none}"
             : "html,body{min-height:100%;overflow-x:hidden}.book-content{max-width:760px;margin:0 auto}"
@@ -245,8 +260,124 @@ enum EPUBDocumentBuilder {
         \(colors.overrides)
         \(pagination)
         \(spreads)
+        .book-content{padding-top:var(--tsundoku-safe-top,0px)!important;padding-bottom:var(--tsundoku-safe-bottom,0px)!important}
         </style></head><body><main class="book-content">\(fragment)</main><div id="tsundoku-page-cue" aria-hidden="true"></div></body></html>
         """
+    }
+}
+
+/// Many converted books style body text with classes (`<div class="tx">`)
+/// and fixed sizes such as `font-size:small`, which the reader's text-size,
+/// alignment and indent rules for paragraphs never reach. This finds the
+/// class that carries most of the text, treats it and its same-size variants
+/// as paragraphs, and rewrites other fixed sizes relative to that body size,
+/// so headings keep their proportions as the reader changes text size.
+enum EPUBTypographyNormalizer {
+    struct Result: Equatable {
+        let fragment: String
+        let paragraphClasses: [String]
+    }
+
+    /// CSS absolute-size keywords, in CSS pixels.
+    private static let keywordPixels: [String: Double] = [
+        "xx-small": 9, "x-small": 10, "small": 13, "medium": 16,
+        "large": 18, "x-large": 24, "xx-large": 32, "xxx-large": 48
+    ]
+
+    static func normalize(_ fragment: String) -> Result {
+        let styleRanges = ranges(of: #"(?is)<style\b[^>]*>(.*?)</style\s*>"#, group: 1, in: fragment)
+        guard !styleRanges.isEmpty else { return Result(fragment: fragment, paragraphClasses: []) }
+        let css = styleRanges.map { String(fragment[$0]) }.joined(separator: "\n")
+        let classSizes = fontSizes(byClassIn: css)
+        let usage = classUsage(in: fragment)
+        guard let body = usage.max(by: { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value }),
+              body.value >= 3,
+              classSizes.keys.contains(body.key) || css.contains(".\(body.key)") else {
+            return Result(fragment: fragment, paragraphClasses: [])
+        }
+        let bodySize = classSizes[body.key]
+        let paragraphClasses = usage.keys
+            .filter { $0 == body.key || (bodySize != nil && classSizes[$0] == bodySize) }
+            .filter { $0.range(of: #"^[A-Za-z_-][A-Za-z0-9_-]*$"#, options: .regularExpression) != nil }
+            .sorted()
+        let bodyPixels = bodySize.flatMap(pixels(for:)) ?? 16
+        var rewritten = fragment
+        for range in styleRanges.reversed() {
+            let block = String(fragment[range])
+            rewritten.replaceSubrange(range, with: rescaleFixedSizes(in: block, bodyPixels: bodyPixels))
+        }
+        return Result(fragment: rewritten, paragraphClasses: paragraphClasses)
+    }
+
+    /// Converts a fixed CSS size to pixels; relative units return nil.
+    static func pixels(for value: String) -> Double? {
+        let value = value.trimmingCharacters(in: .whitespaces).lowercased()
+        if let keyword = keywordPixels[value] { return keyword }
+        if value.hasSuffix("px"), let number = Double(value.dropLast(2)) { return number }
+        if value.hasSuffix("pt"), let number = Double(value.dropLast(2)) { return number * 4 / 3 }
+        return nil
+    }
+
+    private static func rescaleFixedSizes(in css: String, bodyPixels: Double) -> String {
+        guard let expression = try? NSRegularExpression(
+            pattern: #"(?i)font-size\s*:\s*([a-z-]+|[0-9.]+(?:px|pt))(\s*!important)?"#
+        ) else { return css }
+        var result = css
+        let matches = expression.matches(in: css, range: NSRange(css.startIndex..<css.endIndex, in: css))
+        for match in matches.reversed() {
+            guard let whole = Range(match.range, in: css),
+                  let valueRange = Range(match.range(at: 1), in: css),
+                  let pixels = pixels(for: String(css[valueRange])) else { continue }
+            let important = Range(match.range(at: 2), in: css).map { String(css[$0]) } ?? ""
+            let rem = (pixels / bodyPixels * 10_000).rounded() / 10_000
+            result.replaceSubrange(whole, with: "font-size:\(rem)rem\(important)")
+        }
+        return result
+    }
+
+    /// The declared font size of each single-class selector, such as
+    /// `.book-content .tx` or `.book-content div.tx`. Later rules win.
+    private static func fontSizes(byClassIn css: String) -> [String: String] {
+        guard let rule = try? NSRegularExpression(pattern: #"([^{}]+)\{([^{}]*)\}"#),
+              let selectorPattern = try? NSRegularExpression(
+                  pattern: #"^\s*(?:\.book-content\s+)?(?:[a-z][a-z0-9]*)?\.([A-Za-z0-9_-]+)\s*$"#
+              ),
+              let sizePattern = try? NSRegularExpression(pattern: #"(?i)font-size\s*:\s*([^;!}]+)"#) else { return [:] }
+        var sizes: [String: String] = [:]
+        for match in rule.matches(in: css, range: NSRange(css.startIndex..<css.endIndex, in: css)) {
+            guard let selectorRange = Range(match.range(at: 1), in: css),
+                  let declarationRange = Range(match.range(at: 2), in: css) else { continue }
+            let declarations = String(css[declarationRange])
+            guard let size = sizePattern.firstMatch(
+                in: declarations, range: NSRange(declarations.startIndex..<declarations.endIndex, in: declarations)
+            ), let sizeRange = Range(size.range(at: 1), in: declarations) else { continue }
+            let value = declarations[sizeRange].trimmingCharacters(in: .whitespaces).lowercased()
+            for selector in css[selectorRange].split(separator: ",") {
+                let selector = String(selector)
+                guard let name = selectorPattern.firstMatch(
+                    in: selector, range: NSRange(selector.startIndex..<selector.endIndex, in: selector)
+                ), let nameRange = Range(name.range(at: 1), in: selector) else { continue }
+                sizes[String(selector[nameRange])] = value
+            }
+        }
+        return sizes
+    }
+
+    /// How many block text elements use each class.
+    private static func classUsage(in html: String) -> [String: Int] {
+        var usage: [String: Int] = [:]
+        for range in ranges(of: #"(?i)<(?:div|p)\b[^>]*\bclass\s*=\s*["']([^"']*)["']"#, group: 1, in: html) {
+            for name in html[range].split(whereSeparator: \.isWhitespace) {
+                usage[String(name), default: 0] += 1
+            }
+        }
+        return usage
+    }
+
+    private static func ranges(of pattern: String, group: Int, in text: String) -> [Range<String.Index>] {
+        guard let expression = try? NSRegularExpression(pattern: pattern) else { return [] }
+        return expression.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text))
+            .compactMap { Range($0.range(at: group), in: text) }
     }
 }
 

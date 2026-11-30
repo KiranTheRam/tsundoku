@@ -16,6 +16,7 @@ struct ReaderHost: UIViewControllerRepresentable {
     let onToggleChrome: () -> Void
     var liveTextActive = false
     var onLiveTextRequested: (() -> Void)?
+    var onBoundaryPull: ((ReaderBoundaryPull?) -> Void)?
 
     func makeUIViewController(context: Context) -> ReaderCollectionController {
         let controller = ReaderCollectionController(
@@ -33,6 +34,7 @@ struct ReaderHost: UIViewControllerRepresentable {
         controller.onBoundaryReached = onBoundaryReached
         controller.onToggleChrome = onToggleChrome
         controller.onLiveTextRequested = onLiveTextRequested
+        controller.onBoundaryPull = onBoundaryPull
         controller.setLiveTextActive(liveTextActive)
         return controller
     }
@@ -43,6 +45,7 @@ struct ReaderHost: UIViewControllerRepresentable {
         controller.onBoundaryReached = onBoundaryReached
         controller.onToggleChrome = onToggleChrome
         controller.onLiveTextRequested = onLiveTextRequested
+        controller.onBoundaryPull = onBoundaryPull
         controller.setLiveTextActive(liveTextActive)
         controller.handleNavigationRequest(
             id: navigationRequestID,

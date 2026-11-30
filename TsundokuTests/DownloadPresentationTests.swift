@@ -116,8 +116,129 @@ final class DownloadPresentationTests: XCTestCase {
         XCTAssertEqual(manager.transferSpeeds.snapshot, .empty)
     }
 
-    private func record(server: ServerID, series: String, title: String, volume: Int, state: DownloadState = .complete) -> DownloadRecord {
-        let book = Book(key: BookKey(serverID: server, remoteID: String(volume)), seriesKey: SeriesKey(serverID: server, remoteID: series), title: "Volume \(volume)", number: String(volume), numberSort: Double(volume), sizeBytes: 1_024, fileHash: "fixture", mediaType: "image/jpeg", pageCount: 100, readPage: nil, completed: false, readProgressModifiedAt: nil, lastModified: nil)
+    func testBulkSelectionDeletesWholeSeriesAndChosenUnfinishedBooks() {
+        let server = ServerID()
+        let done1 = record(server: server, series: "a", title: "Alpha", volume: 1)
+        let done2 = record(server: server, series: "a", title: "Alpha", volume: 2)
+        let other = record(server: server, series: "b", title: "Beta", volume: 3)
+        let active = record(server: server, series: "c", title: "Gamma", volume: 4, state: .downloading)
+        let paused = record(server: server, series: "c", title: "Gamma", volume: 5, state: .paused)
+        let groups = DownloadedSeriesGroup.make([done1, done2, other, active, paused])
+        let queue = DownloadQueuePolicy.ordered([active, paused])
+        let alpha = try! XCTUnwrap(groups.first { $0.title == "Alpha" })
+
+        let selected = DownloadSelectionPolicy.records(
+            for: [.series(alpha.id), .book(paused.id)], queue: queue, groups: groups
+        )
+        XCTAssertEqual(Set(selected.map(\.id)), [done1.id, done2.id, paused.id])
+        XCTAssertEqual(DownloadSelectionPolicy.allIDs(queue: queue, groups: groups).count, 4)
+
+        // A finished download leaves the queue, so its stale selection drops.
+        let pruned = DownloadSelectionPolicy.pruned(
+            [.book(active.id), .series(alpha.id), .series("gone")], queue: [paused], groups: groups
+        )
+        XCTAssertEqual(pruned, [.series(alpha.id)])
+    }
+
+    func testSelectionCopyAndDownloadedSeriesCover() {
+        XCTAssertEqual(DownloadSelectionPolicy.title(selectedCount: 0), "Select Downloads")
+        XCTAssertEqual(DownloadSelectionPolicy.title(selectedCount: 3), "3 Selected")
+        XCTAssertEqual(DownloadSelectionPolicy.bookTitle(selectedCount: 0), "Select Books")
+        XCTAssertEqual(DownloadSelectionPolicy.deleteTitle(bookCount: 1), "Delete 1 downloaded book?")
+        XCTAssertEqual(DownloadSelectionPolicy.deleteTitle(bookCount: 12), "Delete 12 downloaded books?")
+
+        let server = ServerID()
+        let group = try! XCTUnwrap(DownloadedSeriesGroup.make([record(server: server, series: "s", title: "Series", volume: 1)]).first)
+        XCTAssertEqual(group.posterSeries?.key, SeriesKey(serverID: server, remoteID: "s"))
+        XCTAssertEqual(group.posterSeries?.id, SeriesKey(serverID: server, remoteID: "s").id)
+        XCTAssertTrue(DownloadedSeriesGroup.summary(bookCount: 1, sizeBytes: 1_024).hasPrefix("1 book · "))
+    }
+
+    func testHomeMarksTheResumedBookAsDownloadedAndFallsBackToTheSeries() throws {
+        let server = ServerID()
+        let index = HomeDownloadIndex(records: [
+            record(server: server, series: "s", title: "Series", volume: 1),
+            record(server: server, series: "s", title: "Series", volume: 2, state: .downloading)
+        ])
+        let series = try XCTUnwrap(index.standInSeries(serverID: server).first)
+        XCTAssertTrue(index.isDownloaded(series, resumeBookID: "1"))
+        XCTAssertFalse(index.isDownloaded(series, resumeBookID: "2"), "Still downloading")
+        XCTAssertFalse(index.isDownloaded(series, resumeBookID: "3"), "Resuming a book that is not on the device")
+        XCTAssertTrue(index.isDownloaded(series, resumeBookID: nil), "Unknown resume book: any download counts")
+
+        let other = try XCTUnwrap(HomeDownloadIndex(records: [record(server: server, series: "t", title: "Other", volume: 9)])
+            .standInSeries(serverID: server).first)
+        XCTAssertFalse(index.isDownloaded(other, resumeBookID: nil))
+        let elsewhere = try XCTUnwrap(HomeDownloadIndex(records: [record(server: ServerID(), series: "s", title: "Series", volume: 1)])
+            .groups.first?.posterSeries)
+        XCTAssertFalse(index.isDownloaded(elsewhere, resumeBookID: "1"), "Same IDs on another server")
+    }
+
+    func testHomeDownloadsListNewestFirstAndStandInsStayOnTheirServer() {
+        let server = ServerID()
+        let older = record(server: server, series: "a", title: "Alpha", volume: 1)
+        older.updatedAt = Date(timeIntervalSince1970: 1_000)
+        let newer = record(server: server, series: "b", title: "Beta", volume: 2)
+        newer.updatedAt = Date(timeIntervalSince1970: 2_000)
+        let index = HomeDownloadIndex(records: [older, newer])
+        XCTAssertEqual(index.groups.map(\.title), ["Beta", "Alpha"])
+        XCTAssertEqual(Set(index.standInSeries(serverID: server).map(\.key.remoteID)), ["a", "b"])
+        XCTAssertTrue(index.standInSeries(serverID: ServerID()).isEmpty)
+        // Book counts are unknown offline, so a stand-in shows no unread badge.
+        XCTAssertFalse(index.standInSeries(serverID: server).contains(where: \.showsUnreadBadge))
+    }
+
+    func testDownloadedSeriesSortLikeTheLibraryAndIndexByLetter() {
+        let server = ServerID()
+        let groups = DownloadedSeriesGroup.make([
+            record(server: server, series: "c", title: "Chainsaw Man", volume: 1),
+            record(server: server, series: "b", title: "The Beginning After the End", volume: 2),
+            record(server: server, series: "a", title: "Akira", volume: 3),
+            record(server: server, series: "n", title: "86", volume: 4),
+        ])
+        // A leading article is ignored, as in the Library.
+        XCTAssertEqual(groups.map(\.title), ["86", "Akira", "The Beginning After the End", "Chainsaw Man"])
+        let targets = DownloadedSeriesGroup.alphabetTargets(groups)
+        XCTAssertEqual(Set(targets.keys), ["#", "A", "B", "C"])
+        XCTAssertEqual(targets["B"], groups[2].id)
+        // An empty letter jumps to the next series, or the last one at the end.
+        XCTAssertEqual(LibraryAlphabet.target(for: "D", in: targets), targets["C"])
+    }
+
+    func testDownloadedGroupsReuseDecodedBooksUntilThePayloadChanges() {
+        let server = ServerID()
+        let item = record(server: server, series: "a", title: "Alpha", volume: 1)
+        XCTAssertEqual(DownloadedSeriesGroup.make([item]).first?.seriesKey?.remoteID, "a")
+        XCTAssertEqual(DownloadedSeriesGroup.make([item]).first?.seriesKey?.remoteID, "a")
+        // The same book moved to another series on the server.
+        item.bookPayload = record(server: server, series: "b", title: "Alpha", volume: 1).bookPayload
+        XCTAssertEqual(DownloadedSeriesGroup.make([item]).first?.seriesKey?.remoteID, "b")
+    }
+
+    func testLibrarySelectionShowsThatLibrarysDownloadsOnTheActiveServer() {
+        let server = ServerID()
+        let manga = record(server: server, series: "a", title: "Akira", volume: 1, library: "manga")
+        let comics = record(server: server, series: "b", title: "Batman", volume: 2, library: "comics")
+        // Stored before books carried a library (older Komga downloads).
+        let legacy = record(server: server, series: "c", title: "Claymore", volume: 3)
+        let elsewhere = record(server: ServerID(), series: "d", title: "Dune", volume: 4, library: "manga")
+        let all = [manga, comics, legacy, elsewhere]
+        let serverID = server.description
+
+        let missing = DownloadLibraryFilter.seriesWithoutLibrary(all, serverID: serverID)
+        XCTAssertEqual(missing, [SeriesKey(serverID: server, remoteID: "c").id])
+        let cache = [SeriesKey(serverID: server, remoteID: "c").id: "manga"]
+
+        let shown = DownloadLibraryFilter.records(all, serverID: serverID, libraryID: "manga", seriesLibraries: cache)
+        XCTAssertEqual(shown.map(\.bookID), ["1", "3"], "Same library on another server stays out")
+        XCTAssertEqual(DownloadLibraryFilter.records(all, serverID: serverID, libraryID: "comics", seriesLibraries: cache).map(\.bookID), ["2"])
+        // Without a cached series library, a legacy download only appears under All Libraries.
+        XCTAssertEqual(DownloadLibraryFilter.records(all, serverID: serverID, libraryID: "manga", seriesLibraries: [:]).map(\.bookID), ["1"])
+    }
+
+    private func record(server: ServerID, series: String, title: String, volume: Int, state: DownloadState = .complete, library: String? = nil) -> DownloadRecord {
+        let book = Book(key: BookKey(serverID: server, remoteID: String(volume)), seriesKey: SeriesKey(serverID: server, remoteID: series), title: "Volume \(volume)", number: String(volume), numberSort: Double(volume), sizeBytes: 1_024, fileHash: "fixture", mediaType: "image/jpeg", pageCount: 100, readPage: nil, completed: false, readProgressModifiedAt: nil, lastModified: nil,
+            remoteContext: RemoteBookContext(seriesID: series, libraryID: library, chapterID: String(volume)))
         let record = DownloadRecord(book: book, seriesTitle: title)
         record.state = state
         record.sizeBytes = 1_024

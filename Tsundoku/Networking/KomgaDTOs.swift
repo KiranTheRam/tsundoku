@@ -133,6 +133,8 @@ struct KomgaBookDTO: Decodable, Sendable {
 
     let id: String
     let seriesId: String
+    /// Lets downloads be filtered by library; absent from older fixtures.
+    let libraryId: String?
     let seriesTitle: String
     let name: String
     let fileHash: String
@@ -156,7 +158,8 @@ struct KomgaBookDTO: Decodable, Sendable {
             readPage: readProgress?.page,
             completed: readProgress?.completed ?? false,
             readProgressModifiedAt: readProgress?.lastModified,
-            lastModified: lastModified
+            lastModified: lastModified,
+            remoteContext: RemoteBookContext(seriesID: seriesId, libraryID: libraryId, chapterID: id)
         )
     }
 }

@@ -28,6 +28,7 @@ struct LibraryView: View {
     @State private var pendingIndexLetter: String?
     @State private var indexJump: LibraryIndexJump?
     @State private var pageTask: Task<Void, Never>?
+    @State private var selectorHeight: CGFloat = 0
 
     init(scope: Binding<LibraryCatalogScope>) {
         _scope = scope
@@ -39,11 +40,14 @@ struct LibraryView: View {
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: !showsIndex) {
                 VStack(spacing: 0) {
+                    // The selector spans the full width; only the catalog
+                    // below it makes room for the alphabet index.
                     librarySelector
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { selectorHeight = $0 }
                     libraryContent
+                        .padding(.trailing, showsIndex ? LibraryAlphabetIndex.reservedWidth : 0)
                 }
             }
-            .contentMargins(.trailing, showsIndex ? 30 : 0, for: .scrollContent)
             .overlay(alignment: .trailing) {
                 if showsIndex {
                     LibraryAlphabetIndex(
@@ -57,7 +61,11 @@ struct LibraryView: View {
                             indexJump = LibraryIndexJump(id: id, scope: scope)
                         }
                     }
-                    .padding(.trailing, 2)
+                    .id(scope)
+                    .padding(.trailing, LibraryAlphabetIndex.edgePadding)
+                    // Starts below the selector so the letters never sit on
+                    // the banner, which reaches the trailing edge.
+                    .padding(.top, selectorHeight)
                 }
             }
             .onChange(of: indexJump) { _, jump in
@@ -129,43 +137,11 @@ struct LibraryView: View {
                 .padding(.horizontal)
                 .padding(.bottom, 12)
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        libraryButton(title: "All Libraries", id: nil)
-                        ForEach(availableLibraries) { library in
-                            libraryButton(title: library.name, id: library.id)
-                        }
-                    }
-                    .padding(.horizontal)
-                    .padding(.bottom, 12)
-                }
+                LibraryChipRow(libraries: availableLibraries, selection: selectedLibrary) { selectLibrary($0) }
             }
         }
         .padding(.top, 10)
         .background(appState.appAppearanceSettings.theme.design(for: colorScheme).surface)
-    }
-
-    private func libraryButton(title: String, id: String?) -> some View {
-        let selected = selectedLibrary == id
-        return Button {
-            selectLibrary(id)
-        } label: {
-            HStack(spacing: 6) {
-                if selected { Image(systemName: "checkmark") }
-                Text(title).lineLimit(1)
-            }
-            .font(.subheadline.weight(selected ? .semibold : .regular))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .foregroundStyle(selected
-                ? appState.appAppearanceSettings.theme.design(for: colorScheme).accentInk
-                : appState.appAppearanceSettings.theme.design(for: colorScheme).ink)
-            .background(selected ? Color.accentColor : Color.secondary.opacity(0.12), in: Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Show \(title)")
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder private var libraryContent: some View {
@@ -425,12 +401,97 @@ enum LibraryAlphabet {
     }
 }
 
-private struct LibraryAlphabetIndex: View {
+/// The row of library choices under the Library and Downloads headers.
+struct LibraryChipRow: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.colorScheme) private var colorScheme
+    let libraries: [Library]
+    let selection: String?
+    let select: (String?) -> Void
+
+    private static let allLibrariesID = "__all_libraries__"
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    chip(title: "All Libraries", id: nil)
+                        .id(Self.allLibrariesID)
+                    ForEach(libraries) { library in
+                        chip(title: library.name, id: library.id)
+                            .id(library.id)
+                    }
+                }
+                .padding(.horizontal)
+                .padding(.bottom, 12)
+            }
+            // A default library can sit past the screen edge; keep the
+            // selected chip in view.
+            .onAppear { proxy.scrollTo(selection ?? Self.allLibrariesID, anchor: .center) }
+            .onChange(of: selection) { _, selection in
+                withAnimation(.snappy) { proxy.scrollTo(selection ?? Self.allLibrariesID, anchor: .center) }
+            }
+            .onChange(of: libraries) { _, _ in
+                proxy.scrollTo(selection ?? Self.allLibrariesID, anchor: .center)
+            }
+        }
+    }
+
+    private func chip(title: String, id: String?) -> some View {
+        let selected = selection == id
+        let design = appState.appAppearanceSettings.theme.design(for: colorScheme)
+        return Button {
+            select(id)
+        } label: {
+            HStack(spacing: 6) {
+                if selected { Image(systemName: "checkmark") }
+                Text(title).lineLimit(1)
+            }
+            .font(.subheadline.weight(selected ? .semibold : .regular))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .foregroundStyle(selected ? design.accentInk : design.ink)
+            .background(selected ? Color.accentColor : Color.secondary.opacity(0.12), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Show \(title)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// The A–Z index on the trailing edge of Library and Downloads.
+struct LibraryAlphabetIndex: View {
     let pendingLetter: String?
     let availableLetters: Set<String>
+    let accessibilityName: String
+    let identifier: String
     let jump: (String) -> Void
+    @GestureState private var isScrubbing = false
     @State private var activeLetter: String?
     @State private var accessibilityLetter = "A"
+    private let bubbleSize: CGFloat = 48
+    /// Trailing space the catalog leaves for the index column. The column
+    /// itself is 30 points (28 plus 2 of edge padding); the catalog's own
+    /// 16-point padding covers the rest, leaving a 4-point gap between the
+    /// covers and the column.
+    static let reservedWidth: CGFloat = 18
+    /// Space between the index column and the screen edge.
+    static let edgePadding: CGFloat = 2
+
+    init(
+        pendingLetter: String?,
+        availableLetters: Set<String>,
+        accessibilityName: String = "Library alphabet index",
+        identifier: String = "library.alphabetIndex",
+        jump: @escaping (String) -> Void
+    ) {
+        self.pendingLetter = pendingLetter
+        self.availableLetters = availableLetters
+        self.accessibilityName = accessibilityName
+        self.identifier = identifier
+        self.jump = jump
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -449,6 +510,7 @@ private struct LibraryAlphabetIndex: View {
             .contentShape(.rect)
             .gesture(
                 DragGesture(minimumDistance: 0)
+                    .updating($isScrubbing) { _, isScrubbing, _ in isScrubbing = true }
                     .onChanged { value in
                         guard height > 0 else { return }
                         let offset = min(max(0, value.location.y), height)
@@ -462,18 +524,47 @@ private struct LibraryAlphabetIndex: View {
                     .onEnded { _ in activeLetter = nil }
             )
             .frame(maxHeight: .infinity)
+            .overlay {
+                if isScrubbing, let activeLetter,
+                   let index = LibraryAlphabet.letters.firstIndex(of: activeLetter) {
+                    let rowCenter = (proxy.size.height - height) / 2 + (CGFloat(index) + 0.5) * spacing
+                    let inset = min(bubbleSize / 2, proxy.size.height / 2)
+                    letterBubble(activeLetter)
+                        .position(x: -bubbleSize / 2 - 8,
+                                  y: min(max(rowCenter, inset), proxy.size.height - inset))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .onChange(of: isScrubbing) { _, isScrubbing in
+                if !isScrubbing { activeLetter = nil }
+            }
         }
         .frame(width: 28)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Library alphabet index")
+        .accessibilityLabel(accessibilityName)
         .accessibilityValue(accessibilityLetter)
-        .accessibilityIdentifier("library.alphabetIndex")
+        .accessibilityIdentifier(identifier)
         .accessibilityAdjustableAction { direction in
             guard let index = LibraryAlphabet.letters.firstIndex(of: accessibilityLetter) else { return }
             let delta = direction == .increment ? 1 : -1
             let next = min(max(0, index + delta), LibraryAlphabet.letters.count - 1)
             accessibilityLetter = LibraryAlphabet.letters[next]
             jump(accessibilityLetter)
+        }
+    }
+
+    private func letterBubble(_ letter: String) -> some View {
+        let label = Text(letter)
+            .font(.system(size: 26, weight: .bold, design: .monospaced))
+            .foregroundStyle(.primary)
+            .frame(width: bubbleSize, height: bubbleSize)
+        return Group {
+            if #available(iOS 26, *) {
+                label.glassEffect(.regular, in: .circle)
+            } else {
+                label.background(.regularMaterial, in: Circle())
+            }
         }
     }
 }

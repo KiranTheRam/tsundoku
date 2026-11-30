@@ -81,6 +81,16 @@ final class DTOTests: XCTestCase {
         XCTAssertEqual(book.readPage, 4)
         XCTAssertNotNil(book.readProgressModifiedAt)
         XCTAssertFalse(book.completed)
+        // Older payloads without a library still decode.
+        XCTAssertNil(book.remoteContext.libraryID)
+        XCTAssertEqual(book.remoteContext.seriesID, "s1")
+        XCTAssertEqual(book.remoteContext.chapterID, "b1")
+    }
+
+    func testKomgaBookKeepsItsLibraryForDownloadFiltering() throws {
+        let data = Data(#"{"id":"b1","seriesId":"s1","libraryId":"lib7","seriesTitle":"Series","name":"Book","fileHash":"hash","sizeBytes":123,"metadata":{"title":"Volume 1","number":"1","numberSort":1},"media":{"mediaType":"application/zip","pagesCount":12,"status":"READY"},"lastModified":"2026-01-01T12:00:00Z"}"#.utf8)
+        let book = try JSONDecoder.komga.decode(KomgaBookDTO.self, from: data).domain(serverID: ServerID())
+        XCTAssertEqual(book.remoteContext.libraryID, "lib7")
     }
 
     func testKomgaInProgressSeriesUsesReadStatusAndReadDateSort() async throws {

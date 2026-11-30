@@ -51,6 +51,7 @@ struct ReaderScreen: View {
     @State private var isLiveTextActive = false
     @State private var showsLiveTextNotice = false
     @State private var liveTextFeedbackTrigger = 0
+    @State private var boundaryPull = ReaderBoundaryPullModel()
 
     init(
         book: Book,
@@ -71,7 +72,7 @@ struct ReaderScreen: View {
     }
 
     var body: some View {
-        GeometryReader { _ in
+        GeometryReader { rootGeometry in
             let hostedBookID = book.id
             ZStack {
                 GeometryReader { fullScreenGeometry in
@@ -99,6 +100,9 @@ struct ReaderScreen: View {
                                     // no longer toggle chrome while it is on.
                                     withAnimation(.snappy) { showsChrome = true }
                                     setLiveTextActive(true)
+                                },
+                                onBoundaryPull: { pull in
+                                    boundaryPull.update(hostedBookID == book.id ? pull : nil)
                                 }
                             )
                             .id("\(book.id)-\(preferences.mode.rawValue)-\(preferences.spreadMode.rawValue)")
@@ -106,6 +110,10 @@ struct ReaderScreen: View {
                             .zIndex(0)
                         } else if progressConflict == nil {
                             ProgressView().tint(.white)
+                        }
+                        if progressConflict == nil, preferences.mode == .verticalContinuous {
+                            ReaderBoundaryPullIndicator(model: boundaryPull, topInset: rootGeometry.safeAreaInsets.top)
+                                .zIndex(0.5)
                         }
                         if progressConflict == nil {
                             Color.black.opacity(max(0, 1 - preferences.brightness) * 0.8)
@@ -218,6 +226,7 @@ struct ReaderScreen: View {
             rebuildDisplayUnits()
         }
         .onChange(of: book) { _, updated in
+            boundaryPull.update(nil)
             onBookChange(updated)
         }
         .overlay(alignment: .top) {
@@ -1124,19 +1133,26 @@ private struct ReaderSettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                ReaderSettingsSaveSection(
-                    seriesTitle: seriesTitle,
-                    defaultsTitle: "Manga & Comics defaults",
-                    hasChanges: hasChanges
-                ) { scope in
-                    try onSave(scope)
-                    dismiss()
-                }
                 ImageReaderSettingsSections(preferences: $preferences)
             }
             .navigationTitle("Reader Settings")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button(hasChanges ? "Discard" : "Close") { dismiss() } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(hasChanges ? "Discard" : "Close") { dismiss() }
+                        .accessibilityIdentifier("reader.preferences.discard")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    ReaderSettingsSaveButton(
+                        seriesTitle: seriesTitle,
+                        defaultsTitle: "Manga & Comics defaults",
+                        hasChanges: hasChanges
+                    ) { scope in
+                        try onSave(scope)
+                        dismiss()
+                    }
+                }
+            }
         }
         .presentationDetents([.medium, .large])
         .interactiveDismissDisabled(hasChanges)
@@ -1144,53 +1160,54 @@ private struct ReaderSettingsView: View {
     }
 }
 
-struct ReaderSettingsSaveSection: View {
+/// One Save action for an in-reader settings preview. The scope is chosen
+/// only after the reader commits to saving, so nothing sits greyed out while
+/// the preview is unchanged.
+struct ReaderSettingsSaveButton: View {
     let seriesTitle: String
     let defaultsTitle: String
     let hasChanges: Bool
     let onSave: (ReaderPreferenceScope) throws -> Void
-    @State private var isConfirmingGlobalSave = false
+    @State private var isChoosingScope = false
     @State private var showsSaveError = false
 
     var body: some View {
-        Section("Save Changes") {
-            saveRow("Save for This Series", subtitle: seriesTitle) { save(.series) }
-                .accessibilityIdentifier("reader.preferences.saveSeries")
-            saveRow("Save Globally", subtitle: defaultsTitle) { isConfirmingGlobalSave = true }
-                .accessibilityIdentifier("reader.preferences.saveGlobal")
-                .confirmationDialog("Save changes globally?", isPresented: $isConfirmingGlobalSave, titleVisibility: .visible) {
-                    Button("Save Globally") { save(.global) }
-                        .accessibilityIdentifier("reader.preferences.confirmGlobal")
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text("This updates the \(defaultsTitle) for titles that use them.")
-                }
-        }
-        .disabled(!hasChanges)
-        .alert("Couldn’t Save Reader Settings", isPresented: $showsSaveError) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Your preview is still open. Try saving again.")
-        }
+        Button("Save") { isChoosingScope = true }
+            .fontWeight(.semibold)
+            .buttonStyle(.glassProminent)
+            .disabled(!hasChanges)
+            .accessibilityIdentifier("reader.preferences.save")
+            .confirmationDialog(
+                ReaderSettingsSaveScopePrompt.title,
+                isPresented: $isChoosingScope,
+                titleVisibility: .visible
+            ) {
+                Button("This Series") { save(.series) }
+                    .accessibilityIdentifier("reader.preferences.saveSeries")
+                Button("Globally") { save(.global) }
+                    .accessibilityIdentifier("reader.preferences.saveGlobal")
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(ReaderSettingsSaveScopePrompt.message(seriesTitle: seriesTitle, defaultsTitle: defaultsTitle))
+            }
+            .alert("Couldn’t Save Reader Settings", isPresented: $showsSaveError) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Your preview is still open. Try saving again.")
+            }
     }
 
     private func save(_ scope: ReaderPreferenceScope) {
         do { try onSave(scope) }
         catch { showsSaveError = true }
     }
+}
 
-    private func saveRow(_ title: String, subtitle: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                Text(subtitle)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(.rect)
-        }
+enum ReaderSettingsSaveScopePrompt {
+    static let title = "Apply these settings to…"
+
+    static func message(seriesTitle: String, defaultsTitle: String) -> String {
+        "This Series keeps them for \u{201C}\(seriesTitle)\u{201D}. Globally updates the \(defaultsTitle) for every title that uses them."
     }
 }
 

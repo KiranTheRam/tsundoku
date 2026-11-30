@@ -4,6 +4,8 @@ import SwiftUI
 struct HomeView: View {
     @Environment(AppState.self) private var appState
     @Query(sort: \HistoryRecord.readAt, order: .reverse) private var history: [HistoryRecord]
+    @Query(filter: #Predicate<DownloadRecord> { $0.stateRaw == "complete" })
+    private var completedDownloads: [DownloadRecord]
     @State private var pinnedSeries: [Series] = []
     @State private var recentlyUpdated: [Series] = []
     @State private var continueReading: [Series] = []
@@ -13,8 +15,10 @@ struct HomeView: View {
     @State private var updateError: String?
 
     var body: some View {
+        let downloads = HomeDownloadIndex(records: completedDownloads)
+        let resumeBookIDs = preferredResumeBookIDs
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 28) {
+            LazyVStack(alignment: .leading, spacing: HomeLayout.sectionSpacing) {
                 if !pinnedSeries.isEmpty {
                     HomeSeriesRail(
                         title: "Pinned",
@@ -31,8 +35,13 @@ struct HomeView: View {
                         title: "Continue Reading",
                         symbol: "play.circle.fill",
                         series: continueReading,
-                        resumeBookIDs: preferredResumeBookIDs
+                        resumeBookIDs: resumeBookIDs,
+                        isDownloaded: { downloads.isDownloaded($0, resumeBookID: resumeBookIDs[$0.key.remoteID]) }
                     )
+                }
+
+                if !downloads.groups.isEmpty {
+                    HomeDownloadsRail(groups: downloads.groups)
                 }
 
                 if !wantToRead.isEmpty {
@@ -49,8 +58,10 @@ struct HomeView: View {
                 if !recentlyUpdated.isEmpty {
                     HomeSeriesRail(title: "Recently Updated", symbol: "sparkles", series: recentlyUpdated)
                 } else if isLoadingUpdates {
-                    sectionHeader("Recently Updated", symbol: "sparkles")
-                    SeriesRailSkeleton()
+                    VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
+                        sectionHeader("Recently Updated", symbol: "sparkles")
+                        SeriesRailSkeleton()
+                    }
                 } else if let updateError {
                     LoadFailureView(title: "Recent updates unavailable", message: updateError) {
                         Task { await loadRecentlyUpdated() }
@@ -59,29 +70,31 @@ struct HomeView: View {
                 }
 
                 if !history.isEmpty {
-                    sectionHeader("Recent History", symbol: "clock.arrow.circlepath")
-                    VStack(spacing: 10) {
-                        ForEach(history.prefix(8)) { entry in
-                            HStack {
-                                Image(systemName: "book.pages").frame(width: 36).foregroundStyle(.tint)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(entry.seriesTitle).font(.headline).lineLimit(1)
-                                    Text("\(entry.bookTitle) · Page \(entry.page)").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
+                        sectionHeader("Recent History", symbol: "clock.arrow.circlepath")
+                        VStack(spacing: 10) {
+                            ForEach(history.prefix(8)) { entry in
+                                HStack {
+                                    Image(systemName: "book.pages").frame(width: 36).foregroundStyle(.tint)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(entry.seriesTitle).font(.headline).lineLimit(1)
+                                        Text("\(entry.bookTitle) · Page \(entry.page)").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Text(entry.readAt, style: .relative).font(.caption).foregroundStyle(.secondary)
                                 }
-                                Spacer()
-                                Text(entry.readAt, style: .relative).font(.caption).foregroundStyle(.secondary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .cardSurface()
+                                .accessibilityElement(children: .combine)
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            .cardSurface()
-                            .accessibilityElement(children: .combine)
                         }
+                        .padding(.horizontal)
                     }
-                    .padding(.horizontal)
                 }
 
                 if pinnedSeries.isEmpty && continueReading.isEmpty && wantToRead.isEmpty && recentlyUpdated.isEmpty
-                    && history.isEmpty && !isLoadingUpdates && updateError == nil {
+                    && downloads.groups.isEmpty && history.isEmpty && !isLoadingUpdates && updateError == nil {
                     ContentUnavailableView("Your reading home", systemImage: "books.vertical", description: Text("Connect a content server and start reading to fill this page."))
                         .frame(maxWidth: .infinity, minHeight: 400)
                 }
@@ -90,6 +103,7 @@ struct HomeView: View {
         .appThemeBackground()
         .navigationTitle("Home")
         .navigationDestination(for: Series.self) { SeriesDetailView(series: $0) }
+        .navigationDestination(for: DownloadedSeriesRoute.self) { DownloadedSeriesView(route: $0) }
         .navigationDestination(for: HomeResumeDestination.self) { destination in
             SeriesDetailView(
                 series: destination.series,
@@ -293,9 +307,12 @@ struct HomeView: View {
         // A locally recorded or cross-device activity is the immediate source
         // for this rail. Provider aggregate counters can lag a just-accepted
         // checkpoint, so they must not hide the series the user just opened.
+        // Downloaded series stand in when the catalog cache lacks them, so
+        // reading a download offline still appears here. Cached values win.
         let cachedLocal = HomeSyncPolicy.resolveSeries(
             ids: ids,
             from: Array(cachedByRemoteID.values)
+                + HomeDownloadIndex(records: completedDownloads).standInSeries(serverID: activeServerID)
         )
         let cachedProviderValues = cachedByRemoteID.values.filter { $0.booksInProgressCount > 0 }
         let cachedProviderIDs = appState.cachedInProgressSeriesIDs(for: activeServerID)
@@ -382,82 +399,150 @@ private struct HomeRailRemoval {
     let action: (Series) -> Void
 }
 
+enum HomeLayout {
+    static let sectionSpacing: CGFloat = 28
+    /// Between a section's header and its row.
+    static let headerSpacing: CGFloat = 16
+}
+
+/// What this device has downloaded, as Home needs it.
+struct HomeDownloadIndex {
+    /// Downloaded series, most recently downloaded first.
+    let groups: [DownloadedSeriesGroup]
+    private let bookIDs: Set<String>
+    private let seriesIDs: Set<String>
+
+    init(records: [DownloadRecord]) {
+        let groups = DownloadedSeriesGroup.make(records)
+        self.groups = DownloadedSeriesGroup.recentFirst(groups)
+        bookIDs = Set(groups.flatMap(\.records).map(\.id))
+        seriesIDs = Set(groups.compactMap(\.seriesKey?.id))
+    }
+
+    /// A Continue Reading card is marked downloaded when the book its play
+    /// button resumes is on this device. When that book is unknown, any
+    /// downloaded book in the series counts.
+    func isDownloaded(_ series: Series, resumeBookID: String?) -> Bool {
+        if let resumeBookID {
+            return bookIDs.contains(BookKey(serverID: series.key.serverID, remoteID: resumeBookID).id)
+        }
+        return seriesIDs.contains(series.key.id)
+    }
+
+    /// Minimal series for this server's downloads, used only when the catalog
+    /// cache has no entry for one.
+    func standInSeries(serverID: ServerID) -> [Series] {
+        groups.filter { $0.seriesKey?.serverID == serverID }.compactMap(\.posterSeries)
+    }
+}
+
 private struct HomeSeriesRail: View {
     let title: String
     let symbol: String
     let series: [Series]
     let removal: HomeRailRemoval?
     let resumeBookIDs: [String: String]?
+    let isDownloaded: ((Series) -> Bool)?
 
     init(
         title: String,
         symbol: String,
         series: [Series],
         removal: HomeRailRemoval? = nil,
-        resumeBookIDs: [String: String]? = nil
+        resumeBookIDs: [String: String]? = nil,
+        isDownloaded: ((Series) -> Bool)? = nil
     ) {
         self.title = title
         self.symbol = symbol
         self.series = series
         self.removal = removal
         self.resumeBookIDs = resumeBookIDs
+        self.isDownloaded = isDownloaded
     }
 
     var body: some View {
-        Label(title, systemImage: symbol).displayHeader().padding(.horizontal)
-        ScrollView(.horizontal) {
-            LazyHStack(alignment: .top, spacing: 14) {
-                ForEach(series) { item in
-                    ZStack(alignment: .topTrailing) {
-                        NavigationLink(value: item) {
-                            SeriesCard(series: item).frame(width: 142)
-                        }
-                        .buttonStyle(PressableCardButtonStyle())
-                        .contextMenu {
-                            if let removal {
-                                Button(removal.title, systemImage: removal.systemImage) { removal.action(item) }
+        VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
+            Label(title, systemImage: symbol).displayHeader().padding(.horizontal)
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 14) {
+                    ForEach(series) { item in
+                        ZStack(alignment: .topTrailing) {
+                            NavigationLink(value: item) {
+                                SeriesCard(series: item, showsDownloadBadge: isDownloaded?(item) ?? false)
+                                    .frame(width: 142)
                             }
-                        }
-
-                        if let resumeBookIDs {
-                            VStack {
-                                Spacer(minLength: 0)
-                                HStack {
-                                    Spacer(minLength: 0)
-                                    NavigationLink(value: HomeResumeDestination(
-                                        series: item,
-                                        preferredBookID: resumeBookIDs[item.key.remoteID]
-                                    )) {
-                                        Image(systemName: "play.fill")
-                                            .font(.body.weight(.bold))
-                                            .foregroundStyle(.white)
-                                            .frame(width: 44, height: 44)
-                                            .background(Color.accentColor, in: Circle())
-                                            .overlay {
-                                                Circle().stroke(.white.opacity(0.24), lineWidth: 1)
-                                            }
-                                            .shadow(color: .black.opacity(0.28), radius: 5, y: 2)
-                                            .frame(width: 52, height: 52)
-                                            .contentShape(Circle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel("Resume \(item.title)")
-                                    .accessibilityHint("Opens the reader at your saved position")
-                                    .accessibilityIdentifier("home.continue-reading.resume.\(item.key.remoteID)")
+                            .buttonStyle(PressableCardButtonStyle())
+                            .contextMenu {
+                                if let removal {
+                                    Button(removal.title, systemImage: removal.systemImage) { removal.action(item) }
                                 }
                             }
-                            .padding(6)
-                            .frame(
-                                width: 142,
-                                height: 142 / SeriesCardMetrics.coverAspectRatio
-                            )
+
+                            if let resumeBookIDs {
+                                VStack {
+                                    Spacer(minLength: 0)
+                                    HStack {
+                                        Spacer(minLength: 0)
+                                        NavigationLink(value: HomeResumeDestination(
+                                            series: item,
+                                            preferredBookID: resumeBookIDs[item.key.remoteID]
+                                        )) {
+                                            Image(systemName: "play.fill")
+                                                .font(.body.weight(.bold))
+                                                .foregroundStyle(.white)
+                                                .frame(width: 44, height: 44)
+                                                .background(Color.accentColor, in: Circle())
+                                                .overlay {
+                                                    Circle().stroke(.white.opacity(0.24), lineWidth: 1)
+                                                }
+                                                .shadow(color: .black.opacity(0.28), radius: 5, y: 2)
+                                                .frame(width: 52, height: 52)
+                                                .contentShape(Circle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel("Resume \(item.title)")
+                                        .accessibilityHint("Opens the reader at your saved position")
+                                        .accessibilityIdentifier("home.continue-reading.resume.\(item.key.remoteID)")
+                                    }
+                                }
+                                .padding(6)
+                                .frame(
+                                    width: 142,
+                                    height: 142 / SeriesCardMetrics.coverAspectRatio
+                                )
+                            }
                         }
                     }
                 }
+                .padding(.horizontal)
             }
-            .padding(.horizontal)
+            .scrollIndicators(.hidden)
+            .accessibilityIdentifier("home.\(title.lowercased().replacingOccurrences(of: " ", with: "-"))")
         }
-        .scrollIndicators(.hidden)
-        .accessibilityIdentifier("home.\(title.lowercased().replacingOccurrences(of: " ", with: "-"))")
+    }
+}
+
+/// Downloaded series, newest first. A card opens the same downloaded-series
+/// page as the Downloads tab, which reads from the device.
+private struct HomeDownloadsRail: View {
+    let groups: [DownloadedSeriesGroup]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
+            Label("Downloads", systemImage: "arrow.down.circle.fill").displayHeader().padding(.horizontal)
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 14) {
+                    ForEach(groups) { group in
+                        NavigationLink(value: DownloadedSeriesRoute(id: group.id, title: group.title)) {
+                            DownloadedSeriesCard(group: group, selection: nil).frame(width: 142)
+                        }
+                        .buttonStyle(PressableCardButtonStyle())
+                    }
+                }
+                .padding(.horizontal)
+            }
+            .scrollIndicators(.hidden)
+            .accessibilityIdentifier("home.downloads")
+        }
     }
 }

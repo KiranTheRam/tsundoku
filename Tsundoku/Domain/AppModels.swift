@@ -205,6 +205,10 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
 
     var id: String { key.id }
     var unreadCount: Int { max(0, booksCount - booksReadCount) }
+    /// Kavita's series lists carry no book counts, so a series is recorded as
+    /// one book until its details load. Only a real multi-book count earns an
+    /// unread badge; otherwise every unread series would show "1".
+    var showsUnreadBadge: Bool { booksCount > 1 && unreadCount > 0 }
     var progress: Double { booksCount == 0 ? 0 : Double(booksReadCount) / Double(booksCount) }
 
     init(
@@ -294,7 +298,12 @@ enum SeriesCatalogOrdering {
            !catalogSortTitle.isEmpty {
             return catalogSortTitle
         }
-        let title = series.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return effectiveTitle(series.title)
+    }
+
+    /// A title without a leading English article, as the catalog sorts it.
+    static func effectiveTitle(_ value: String) -> String {
+        let title = value.trimmingCharacters(in: .whitespacesAndNewlines)
         for article in ["the ", "an ", "a "] where title.lowercased().hasPrefix(article) {
             return String(title.dropFirst(article.count))
         }

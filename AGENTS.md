@@ -37,8 +37,161 @@ Important UX preferences established through testing:
   a separate tab.
 - On iPad, Library's Series, Collections, and Readlists use the same segmented
   control as iPhone, centered in the Library navigation bar at the top.
+- Library's selector banner spans the full width. Only the catalog below it
+  reserves the A–Z index column, and the index starts below the banner. The
+  catalog reserves 18 points (`LibraryAlphabetIndex.reservedWidth`), so
+  covers sit 4 points from the 30-point index column. Downloads uses the
+  same index and spacing below its On This Device bar, and sorts downloaded
+  series like the Library (ignoring a leading "The", "A" or "An").
+- Downloads has the Library's library selector (`LibraryChipRow`, shared).
+  A library shows only that library's downloads on the active server; All
+  Libraries shows every download from every server. It opens with the
+  server's Settings "Downloads library" default
+  (`defaultDownloadsLibraryID`), separate from the Library default. A
+  download's library is its book's `remoteContext.libraryID`, or its series'
+  cached library for older downloads stored without one.
+- Home: section headers sit `HomeLayout.headerSpacing` (16) above their rows;
+  sections are 28 apart. Downloads is a Home row. Continue Reading marks
+  downloaded content with a badge below the unread count (`HomeDownloadIndex`).
+- Test primarily on the newest iPhone simulator (iPhone 18 once its iOS 27.2
+  runtime is installed; iPhone 17 Pro until then) and an iPad mini. The iPhone
+  Duo serves only a small share of users, so it is a secondary check, never the
+  main device.
 
 ## Current snapshot
+
+- On 2026-11-30, version 1.3/build 139 (same branch) adds the Library's
+  library selector to Downloads, filtering unfinished and downloaded books
+  by library, with a per-server "Downloads library" default in Settings (All
+  Libraries unless changed). Komga books now keep their library ID; older
+  downloads without one use their series' cached library. The chip row keeps
+  the selected library in view on both screens. The full unit suite passed
+  500 of 502 with zero failures and two gated skips on the iPad mini (an
+  iPhone run hit the known EPUB WebKit timing failure, which passed alone). A
+  temporary UI test on the iPhone 17 Pro and iPad mini filtered three
+  downloads (Books, Light Novels, Manga), showed an empty library, opened
+  with a Settings default after relaunch while the Library kept its own,
+  then restored the default to All Libraries, removed the downloads, and was
+  deleted. The signed export passed app and widget verification. App Store
+  Connect reported Upload succeeded at 14:41:52 EST and began processing.
+  Tester availability is unverified.
+  On Ram's instruction, `claude/reader-downloads-refresh` (builds 133–139)
+  was then merged into Forgejo `main` through PR #11.
+
+- On 2026-11-30, version 1.3/build 138 (same branch) adds the Library's A–Z
+  index to Downloads, below the On This Device bar, jumping to downloaded
+  series. Downloaded series now sort like the Library, ignoring a leading
+  article. Covers on Library and Downloads sit 4 points from the index
+  column (was 8). The full unit suite passed 498 of 500 with zero failures
+  and two gated skips on the iPad mini (an earlier iPhone run hit the known
+  EPUB WebKit timing failure, which then passed alone). UI tests on the
+  iPhone 17 Pro and iPad mini confirmed the Downloads index, its spacing and
+  letter jump, the Library gap and banner, and the build 136 download checks,
+  then removed their downloads (Archangel's Kiss, SAO Progressive 6). The
+  signed export passed app and widget verification. App Store Connect
+  reported Upload succeeded at 13:59:49 EST and began processing. Tester
+  availability is unverified.
+
+- On 2026-11-30, version 1.3/build 137 (same branch) removes the stutter
+  while downloads run. Each finished page had saved its record on the main
+  actor, run a full queue pass and redrawn every downloads screen, including
+  hidden tabs. Progress from background callbacks is now written at most
+  twice a second (completion still writes at once). A finished page refills
+  only its own book. URLSession tasks are created off the main thread, EPUB
+  sections are sanitized off it, and download paths no longer recreate their
+  folder per page. A simulator profile with seven volumes downloading
+  measured the main thread at 69% busy on an idle series page before and 11%
+  after, and 76% before versus 16–23% after while scrolling. Library covers
+  sit 8 points from the alphabet index (was 16). The full unit suite passed
+  497 of 499 with zero failures and two gated skips. UI tests on the iPhone
+  17 Pro and iPad mini passed (download, Home badge, Library banner and gap)
+  and removed their downloads. The signed export passed app and widget
+  verification. App Store Connect reported Upload succeeded at 13:04:55 EST
+  and began processing. Tester availability is unverified. See the build 137
+  section of `Integration/READER_DOWNLOADS_BUILD_133.md`.
+
+- On 2026-11-30, version 1.3/build 136 (same branch) adds a Downloads row to
+  Home (newest download first; cards open the downloaded-series page). A
+  Continue Reading card shows a download badge when the book its play
+  button resumes is on the device (any downloaded book when the resume book
+  is unknown), directly below the unread count when there is one. Downloaded
+  series missing from the catalog cache stand in on Continue Reading so
+  offline reading still appears. Section headers sit 16 points above their
+  rows (was 28). Downloaded covers wider than 2:3 no longer overflow their
+  cards on Home, the Downloads grid, or the downloaded-series page. The
+  full unit suite passed 494 of 496 with zero failures and two gated skips.
+  A temporary UI test on the iPhone 17 Pro and iPad mini downloaded
+  Archangel's Kiss (no reading progress changes), confirmed the badge under
+  Guild Hunter's unread count, the Downloads row and its downloaded-series
+  page, then removed the download. The signed export passed app and widget
+  verification. App Store Connect reported Upload succeeded at 10:16:56 EST
+  and began processing. Tester availability is unverified.
+
+- On 2026-11-30, version 1.3/build 135 (same branch) makes the Library
+  selector banner span the full width. The A–Z index's 30-point column was
+  reserved with a scroll-content margin that also narrowed the banner; the
+  margin now applies only to the catalog, and the index starts below the
+  banner so its letters never overlap it. The full unit suite passed 492 of
+  494 with zero failures and two gated skips. A temporary UI test confirmed
+  the banner reaches the edge in Series and Collections on the iPhone 17 Pro
+  and iPad mini (portrait and landscape), with the index below the banner
+  and covers clear of the index. The signed export passed app and widget
+  verification. App Store Connect reported Upload succeeded at 09:42:34 EST
+  and began processing. Tester availability is unverified.
+
+- On 2026-11-30, version 1.3/build 134 (same branch) pads EPUB pages by the
+  top and bottom safe area so section starts clear the Dynamic Island in both
+  layouts. Easing a section pull back below the threshold now cancels it, and
+  vertical manga changes chapters on release instead of mid-drag. The arrow
+  is thinner, longer when flat, bends less, and is clearly visible early. Body
+  text styled with classes and fixed sizes (Angels' Blood's `div.tx` with
+  `font-size:small`) now follows size, line height, alignment and indent, and
+  other fixed sizes rescale with it. Unread badges appear only for real
+  multi-book counts; Kavita lists recorded every series as one book, so every
+  unread cover showed "1". The full unit suite passed 492 of 494 with
+  zero failures and two gated skips. Island padding, class-styled typography,
+  pull cancellation thresholds, and vertical manga's release transition passed
+  live on the iPhone 17 Pro and iPad mini, using unread books (Archangel's
+  Kiss, Fairy Dance) that were reset to unread afterwards. The signed export
+  passed app and widget verification. App Store Connect reported Upload
+  succeeded at 00:48:04 EST and began processing. Tester availability is
+  unverified. See the build 134 section of
+  `Integration/READER_DOWNLOADS_BUILD_133.md`.
+
+- On 2026-11-29, `claude/reader-downloads-refresh` (from Forgejo `main`
+  `c558476`, plus a commit recording the shipped build 132 working tree)
+  prepared version 1.3/build 133. Vertical EPUB sections and manga chapters
+  draw a line that bends into an arrow as the reader pulls past the edge.
+  Both reader settings forms use one Liquid Glass Save button that then asks
+  This Series or Globally. EPUB internal links (Kavita `kavita-page`/
+  `kavita-part`) now navigate, and chapter headings that link to the contents
+  page go there; the EPUB title opens Sections. Downloads is a Library-style
+  cover grid with an unfinished-downloads section that hides when empty,
+  multi-select deletion, and a downloaded-series page. Series rows show
+  inline download progress, range selection auto-scrolls near the edges, and
+  Settings can keep the iPhone tab bar expanded. A minimal reader chrome was
+  mocked up, not built. See `Integration/READER_DOWNLOADS_BUILD_133.md`.
+  The full unit suite passed 486 of 488 tests with zero failures and two
+  gated skips on an iOS 26.5 iPad mini. Live UI checks passed on new iOS 26.5
+  iPhone 17 Pro and iPad mini simulators: both Save scope dialogs, title to
+  Sections, a Contents-page link (Section 6 to 13), the vertical pull arrow
+  moving back a section, range auto-scroll, inline progress, bulk deletion
+  hiding the active section, a completed download in the grid, and Keep Tab
+  Bar Expanded (iPhone). Dune Messiah's Kavita checkpoint was restored to its
+  original page and locator; One Piece was unchanged. A Kavita EPUB resource
+  returned 403 while downloading Dune Messiah (server side, unchanged code).
+  The signed export passed app and widget verification. App Store Connect
+  reported Upload succeeded at 00:00:55 EST on 2026-11-30 and began
+  processing. Tester availability is unverified.
+
+- On 2026-11-26, version 1.3/build 132 added a letter bubble that follows
+  the active row of the Library alphabet index while dragging. The series
+  bulk selection panel now uses native Liquid Glass and is centered at a
+  maximum width of 480 points. The full simulator suite passed 471 tests
+  with zero failures and two gated skips. Alphabet jumps and bulk selection
+  passed on iPhone and iPad, and the signed App Store export passed app and
+  widget verification. App Store Connect accepted the TestFlight upload at
+  04:06:50 EST and began processing. Tester availability is unverified.
 
 - On 2026-11-26, version 1.3/build 131 added a right-edge A–Z index in the
   Library. It uses provider sort titles for Series, pages forward when a
@@ -1676,6 +1829,31 @@ Reader layout invariants:
   HTML is sanitized and may load only same-origin resources through the
   `tsundoku-resource` scheme. Preserve percent-encoded Kavita `book-resources`
   file paths and derive response MIME types from their `file` query item.
+- EPUB taps hit-test links first (`EPUBLinkHitTest`). Kavita internal anchors
+  carry `kavita-page`/`kavita-part`; a link tap navigates and never toggles
+  chrome or turns the page, even inside the paged edge zones. Relative links
+  Kavita could not map open Sections. All WebKit `linkActivated` navigations
+  are cancelled (http/https open in the system browser), so a placeholder `#`
+  can never jump to the section top. Locators may be XPath or an element id.
+- Vertical EPUB and vertical manga show `ReaderBoundaryPullIndicator` in the
+  rubber-band gap: a line that bends into a shallow chevron, fully formed at
+  the 36-point boundary threshold. A move happens only if the pull is still
+  past the threshold at release; easing back cancels (EPUB's quick-release
+  fallback also requires outward finger velocity). Vertical manga requests
+  the adjacent book from `scrollViewWillEndDragging`; paged modes still move
+  mid-drag. Top-edge arrows stay below the top safe area
+  (Dynamic Island). Pull values go through `ReaderBoundaryPullModel` so the
+  reader body does not re-render per frame.
+- EPUB pages pad `.book-content` top and bottom with `--tsundoku-safe-top`/
+  `--tsundoku-safe-bottom`, injected before load (`EPUBContentInsets`) and
+  updated on rotation, so text never sits under the Dynamic Island.
+- `EPUBTypographyNormalizer` treats the most-used block class and its
+  same-size variants as paragraphs for size, line height, alignment and
+  indent, and rewrites fixed publisher font sizes as rem relative to that body
+  size (the root `html` size is the reader's text size). The stored offline
+  fragment stays unnormalized; normalization happens when wrapping.
+- In-reader settings have one toolbar Save (enabled after an edit) that asks
+  This Series or Globally; Discard/Close sits on the leading side.
 - EPUB's Black theme uses `#000000` for the page background and `#ffffff` for
   text, overriding publisher-supplied content colors. Keep it distinct from the
   existing softer Dark theme.
@@ -1822,6 +2000,23 @@ Host state at handoff:
   crashes at startup. Plain test runs are fine with it.
 - There are duplicate iOS 27 simulators with the same device names. Prefer exact
   IDs/destinations; name-based automation has selected the wrong runtime before.
+- UI tests launch with `-readerPresentation.active.v1 disabled`, but a test
+  that leaves a reader open still saves its session. A later normal launch
+  then reopens that reader, and tapping Close writes a checkpoint. Close
+  readers in tests, or quit the app and delete the key with
+  `xcrun simctl spawn <device> defaults delete <app container>/Library/Preferences/com.kramji12.KomgaReader readerPresentation.active.v1`.
+- To profile the simulator app, Instruments' `xctrace --attach` hung; macOS
+  `sample <pid> <seconds> 1 -file out.txt` works because simulator apps are
+  host processes (match `.../Tsundoku.app/Tsundoku -readerPresentation`).
+  Main-thread busy time is its samples outside `__CFRunLoopServiceMachPort`.
+- Boot one simulator at a time. On 2026-11-29 three booted simulators filled
+  the internal disk (15 GB to 119 MB); shutting them down returned 9.6 GB.
+- Dedicated build 133 test simulators (iOS 26.5, connected to the live Kavita
+  server through Add Server): Tsundoku iPhone 17 Pro
+  `C6AC57C4-1681-4A1A-BECF-135B6777A019` and Tsundoku iPad mini (A17 Pro)
+  `3A0E6D0B-4F5A-44B0-AC22-2295F2A4237F`. They hold no other downloads, so UI
+  tests may clear their Downloads. iPhone 18 needs the iOS 27.2 runtime
+  (about 8 GB), which is not installed.
 - Disk space is often critically low. Check `df -h /` before builds. It is safe
   to remove disposable `DerivedData`, `.archive-derived-data`, and exported IPA
   directories, but preserve user source/data and the latest archive as needed.
@@ -1925,6 +2120,12 @@ session was expired when last checked; command-line upload does not depend on it
   must remain durable and retry next launch.
 - Background downloads should use the existing background URLSession path. Do
   not replace it with foreground tasks.
+- Keep per-page download work off the main thread and out of SwiftData.
+  Every `DownloadRecord` change redraws each screen that queries downloads,
+  including hidden tabs, so callbacks go through `recordProgress` (coalesced
+  by `DownloadProgressPolicy.flushInterval`) and `refill(_:)`, not a save and
+  a full `schedule()` per page. Assign `@Observable` values the tab bar reads
+  only when they change.
 - Avoid broad navigation rewrites: the custom bar behavior reflects many rounds
   of user feedback and has regression tests.
 

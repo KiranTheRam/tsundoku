@@ -50,8 +50,8 @@ struct SeriesDetailView: View {
         let theme = appState.appAppearanceSettings.theme
         let design = theme.design(for: colorScheme)
         let accent = theme.accent(for: series.libraryContentType, colorScheme: colorScheme)
-        let downloadStates = downloadRecords.reduce(into: [String: DownloadState]()) {
-            $0[$1.id] = $1.state
+        let downloads = downloadRecords.reduce(into: [String: DownloadRecord]()) {
+            $0[$1.id] = $1
         }
         let visibleBooks = visibleBooks
         let orderedBooks = booksDescending ? Array(visibleBooks.reversed()) : visibleBooks
@@ -88,7 +88,7 @@ struct SeriesDetailView: View {
                 Section("Continue Reading") {
                     Button { presentReader(book) } label: {
                         HStack(spacing: 12) {
-                            BookRow(book: book, downloadState: downloadStates[book.id])
+                            BookRow(book: book, download: downloads[book.id])
                             Image(systemName: "play.circle.fill")
                                 .font(.title)
                                 .foregroundStyle(.tint)
@@ -119,9 +119,9 @@ struct SeriesDetailView: View {
                 }
                 ForEach(orderedBooks) { book in
                     if isSelecting {
-                        selectableRow(book, downloadState: downloadStates[book.id], orderedBooks: orderedBooks)
+                        selectableRow(book, downloadRecord: downloads[book.id], orderedBooks: orderedBooks)
                     } else {
-                        bookRow(book, downloadState: downloadStates[book.id])
+                        bookRow(book, downloadRecord: downloads[book.id])
                     }
                 }
             } header: {
@@ -296,10 +296,10 @@ struct SeriesDetailView: View {
         trackerLinkDestination = TrackerLinkDestination(service: initialService)
     }
 
-    private func bookRow(_ book: Book, downloadState: DownloadState?) -> some View {
+    private func bookRow(_ book: Book, downloadRecord: DownloadRecord?) -> some View {
         HStack(spacing: 4) {
             Button { presentReader(book) } label: {
-                BookRow(book: book, downloadState: downloadState, showsReadStatus: false)
+                BookRow(book: book, download: downloadRecord, showsReadStatus: false)
             }
             .buttonStyle(.plain)
 
@@ -335,7 +335,7 @@ struct SeriesDetailView: View {
         }
     }
 
-    private func selectableRow(_ book: Book, downloadState: DownloadState?, orderedBooks: [Book]) -> some View {
+    private func selectableRow(_ book: Book, downloadRecord: DownloadRecord?, orderedBooks: [Book]) -> some View {
         let isSelected = selectedBookIDs.contains(book.id)
         return Button {
             toggleSelection(book.id)
@@ -353,7 +353,7 @@ struct SeriesDetailView: View {
                         )
                     }
                     .accessibilityHidden(true)
-                BookRow(book: book, downloadState: downloadState)
+                BookRow(book: book, download: downloadRecord)
             }
             .contentShape(.rect)
         }
@@ -387,7 +387,8 @@ struct SeriesDetailView: View {
 
     private func selectionActionBar(for selected: [Book], visibleBooks: [Book]) -> some View {
         let allSelected = !visibleBooks.isEmpty && selected.count == visibleBooks.count
-        return VStack(spacing: 0) {
+        let cornerRadius: CGFloat = 26
+        let controls = VStack(spacing: 0) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 16) { selectionShortcuts(allSelected: allSelected, visibleBooks: visibleBooks) }
                     .fixedSize(horizontal: true, vertical: false)
@@ -413,7 +414,15 @@ struct SeriesDetailView: View {
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 8)
-        .floatingSurface(cornerRadius: 22)
+        .frame(maxWidth: 480)
+
+        return Group {
+            if #available(iOS 26, *) {
+                controls.glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
+            } else {
+                controls.background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius))
+            }
+        }
         .padding(.horizontal)
         .padding(.bottom, 8)
     }
@@ -774,61 +783,222 @@ private struct SeriesSelectionHandle: UIViewRepresentable {
     let onDrag: (CGPoint) -> Void
     let onFinish: () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(handle: self) }
-
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
+    func makeUIView(context: Context) -> SeriesSelectionHandleView {
+        let view = SeriesSelectionHandleView()
         view.isAccessibilityElement = false
-        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.drag(_:)))
-        pan.maximumNumberOfTouches = 1
-        pan.delegate = context.coordinator
-        view.addGestureRecognizer(pan)
-        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tap))
-        tap.require(toFail: pan)
-        view.addGestureRecognizer(tap)
+        view.actions = actions
         return view
     }
 
-    func updateUIView(_ view: UIView, context: Context) {
-        context.coordinator.handle = self
+    func updateUIView(_ view: SeriesSelectionHandleView, context: Context) {
+        view.actions = actions
     }
 
-    @MainActor
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var handle: SeriesSelectionHandle
+    private var actions: SeriesSelectionHandleView.Actions {
+        .init(onTap: onTap, onDrag: onDrag, onFinish: onFinish)
+    }
+}
 
-        init(handle: SeriesSelectionHandle) {
-            self.handle = handle
+/// A selection circle. Taps toggle its row; a drag that starts here selects a
+/// range and is tracked by the enclosing list's scroll view, so it continues
+/// while the list auto-scrolls the starting row out of view.
+final class SeriesSelectionHandleView: UIView {
+    struct Actions {
+        let onTap: () -> Void
+        let onDrag: (CGPoint) -> Void
+        let onFinish: () -> Void
+    }
+
+    var actions: Actions?
+    private let tap = UITapGestureRecognizer()
+    private weak var tapDependency: UIGestureRecognizer?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        tap.addTarget(self, action: #selector(tapped))
+        addGestureRecognizer(tap)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @objc private func tapped() { actions?.onTap() }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, let scrollView = enclosingScrollView else { return }
+        let drag = SeriesSelectionDragController.controller(for: scrollView).recognizer
+        if tapDependency !== drag {
+            tap.require(toFail: drag)
+            tapDependency = drag
         }
+    }
 
-        @objc func tap() { handle.onTap() }
+    private var enclosingScrollView: UIScrollView? {
+        var view = superview
+        while let current = view {
+            if let scrollView = current as? UIScrollView { return scrollView }
+            view = current.superview
+        }
+        return nil
+    }
+}
 
-        @objc func drag(_ recognizer: UIPanGestureRecognizer) {
-            switch recognizer.state {
-            case .began, .changed, .ended:
-                handle.onDrag(recognizer.location(in: recognizer.view?.window))
-                if recognizer.state == .ended { handle.onFinish() }
-            case .cancelled, .failed:
-                handle.onFinish()
-            default:
-                break
+private final class SeriesSelectionDragRecognizer: UIPanGestureRecognizer {
+    var controller: SeriesSelectionDragController?
+}
+
+/// One per list. Extends a range selection from the circle where the drag
+/// began and scrolls the list while the finger rests near its top or bottom.
+@MainActor
+final class SeriesSelectionDragController: NSObject, UIGestureRecognizerDelegate {
+    fileprivate let recognizer = SeriesSelectionDragRecognizer()
+    private weak var scrollView: UIScrollView?
+    private var candidate: SeriesSelectionHandleView.Actions?
+    private var actions: SeriesSelectionHandleView.Actions?
+    private var location: CGPoint?
+    private var speed: CGFloat = 0
+    private var displayLink: CADisplayLink?
+    private var lastTimestamp: CFTimeInterval?
+
+    static func controller(for scrollView: UIScrollView) -> SeriesSelectionDragController {
+        if let existing = scrollView.gestureRecognizers?
+            .lazy.compactMap({ ($0 as? SeriesSelectionDragRecognizer)?.controller }).first {
+            return existing
+        }
+        return SeriesSelectionDragController(scrollView: scrollView)
+    }
+
+    private init(scrollView: UIScrollView) {
+        self.scrollView = scrollView
+        super.init()
+        recognizer.addTarget(self, action: #selector(dragged(_:)))
+        recognizer.maximumNumberOfTouches = 1
+        recognizer.delegate = self
+        // The scroll view owns the recognizer, which owns this controller.
+        recognizer.controller = self
+        scrollView.addGestureRecognizer(recognizer)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        var view = touch.view
+        while let current = view, current !== scrollView {
+            if let handle = current as? SeriesSelectionHandleView {
+                candidate = handle.actions
+                return candidate != nil
             }
+            view = current.superview
         }
+        return false
+    }
 
-        func gestureRecognizer(
-            _ gestureRecognizer: UIGestureRecognizer,
-            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
-        ) -> Bool {
-            // A drag starting on a selection circle belongs to that handle.
-            guard let scrollView = otherGestureRecognizer.view as? UIScrollView else { return false }
-            return otherGestureRecognizer === scrollView.panGestureRecognizer
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        // A drag starting on a selection circle belongs to selection, not scrolling.
+        otherGestureRecognizer === scrollView?.panGestureRecognizer
+    }
+
+    @objc private func dragged(_ recognizer: UIPanGestureRecognizer) {
+        switch recognizer.state {
+        case .began:
+            actions = candidate
+            fallthrough
+        case .changed:
+            let point = recognizer.location(in: recognizer.view?.window)
+            location = point
+            actions?.onDrag(point)
+            updateAutoscroll(at: point)
+        case .ended:
+            actions?.onDrag(recognizer.location(in: recognizer.view?.window))
+            finish()
+        case .cancelled, .failed:
+            finish()
+        default:
+            break
         }
+    }
+
+    private func finish() {
+        stopAutoscroll()
+        actions?.onFinish()
+        actions = nil
+        candidate = nil
+        location = nil
+    }
+
+    private func updateAutoscroll(at point: CGPoint) {
+        guard let scrollView, let window = scrollView.window else { return }
+        let frame = scrollView.convert(scrollView.bounds, to: window)
+        speed = SeriesSelectionAutoscroll.speed(
+            fingerY: point.y,
+            visibleTop: frame.minY + scrollView.adjustedContentInset.top,
+            visibleBottom: frame.maxY - scrollView.adjustedContentInset.bottom
+        )
+        if speed == 0 {
+            stopAutoscroll()
+        } else if displayLink == nil {
+            let link = CADisplayLink(target: self, selector: #selector(step(_:)))
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+            lastTimestamp = nil
+        }
+    }
+
+    @objc private func step(_ link: CADisplayLink) {
+        guard let scrollView, let location else { stopAutoscroll(); return }
+        let elapsed = lastTimestamp.map { min(0.05, link.timestamp - $0) } ?? link.duration
+        lastTimestamp = link.timestamp
+        let minimum = -scrollView.adjustedContentInset.top
+        let maximum = max(
+            minimum,
+            scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom
+        )
+        let target = min(maximum, max(minimum, scrollView.contentOffset.y + speed * elapsed))
+        guard abs(target - scrollView.contentOffset.y) >= 0.5 else { return }
+        scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: target), animated: false)
+        // The finger rests while rows move beneath it.
+        actions?.onDrag(location)
+    }
+
+    private func stopAutoscroll() {
+        displayLink?.invalidate()
+        displayLink = nil
+        lastTimestamp = nil
+        speed = 0
+    }
+}
+
+enum SeriesSelectionAutoscroll {
+    /// Distance from the visible top or bottom where scrolling begins.
+    static let edgeZone: CGFloat = 72
+    /// Points per second with the finger at, or beyond, the visible edge.
+    static let maximumSpeed: CGFloat = 1_100
+
+    /// Negative scrolls up, positive scrolls down, zero stays put. Speed
+    /// grows as the finger moves deeper into the edge zone.
+    static func speed(fingerY: CGFloat, visibleTop: CGFloat, visibleBottom: CGFloat) -> CGFloat {
+        guard visibleBottom - visibleTop > edgeZone * 2 else { return 0 }
+        let upper = visibleTop + edgeZone
+        let lower = visibleBottom - edgeZone
+        if fingerY < upper {
+            return -maximumSpeed * ramp((upper - fingerY) / edgeZone)
+        }
+        if fingerY > lower {
+            return maximumSpeed * ramp((fingerY - lower) / edgeZone)
+        }
+        return 0
+    }
+
+    private static func ramp(_ depth: CGFloat) -> CGFloat {
+        let clamped = min(1, max(0, depth))
+        return clamped * clamped
     }
 }
 
 private struct BookRow: View {
     let book: Book
-    let downloadState: DownloadState?
+    let download: DownloadRecord?
     var showsReadStatus = true
 
     var body: some View {
@@ -841,9 +1011,14 @@ private struct BookRow: View {
                 if let page = book.readPage, !book.completed {
                     ThemedLinearProgress(value: Double(page) / Double(max(1, book.pageCount)))
                 }
+                if let download, let progress = BookDownloadProgress(record: download) {
+                    BookDownloadProgressView(progress: progress)
+                        .transition(.opacity)
+                }
             }
+            .animation(.snappy(duration: 0.25), value: download.flatMap(BookDownloadProgress.init(record:)) == nil)
             Spacer()
-            BookDownloadIndicator(state: downloadState)
+            BookDownloadIndicator(state: download?.state)
             if showsReadStatus { BookReadStatus(book: book) }
         }
         .contentShape(.rect)
@@ -860,6 +1035,85 @@ private struct BookRow: View {
         return parts.joined(separator: " · ")
     }
 
+}
+
+/// Download progress for an unfinished download, shown beneath its book.
+struct BookDownloadProgress: Equatable {
+    let state: DownloadState
+    let completedPages: Int
+    let pageCount: Int
+    let hasError: Bool
+
+    init?(record: DownloadRecord) {
+        guard record.state != .complete else { return nil }
+        state = record.state
+        completedPages = max(0, min(record.completedPages, record.pageCount))
+        pageCount = max(0, record.pageCount)
+        hasError = record.lastError != nil
+    }
+
+    init(state: DownloadState, completedPages: Int, pageCount: Int, hasError: Bool = false) {
+        self.state = state
+        self.completedPages = completedPages
+        self.pageCount = pageCount
+        self.hasError = hasError
+    }
+
+    var fraction: Double {
+        pageCount > 0 ? Double(completedPages) / Double(pageCount) : 0
+    }
+
+    var label: String {
+        let counts = pageCount > 0 ? "\(completedPages) of \(pageCount)" : nil
+        switch state {
+        case .queued: return completedPages > 0 ? "Queued · \(counts ?? "")" : "Waiting to download"
+        case .downloading: return counts.map { "Downloading · \($0)" } ?? "Downloading"
+        case .paused: return counts.map { "Paused · \($0)" } ?? "Paused"
+        case .failed: return "Download failed"
+        case .complete: return "Downloaded"
+        }
+    }
+}
+
+private struct BookDownloadProgressView: View {
+    let progress: BookDownloadProgress
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ProgressView(value: progress.fraction)
+                .progressViewStyle(.linear)
+                .tint(tint)
+            HStack(spacing: 4) {
+                Image(systemName: symbol)
+                Text(progress.label)
+            }
+            .font(.caption2.monospacedDigit())
+            .foregroundStyle(progress.state == .failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(progress.label)
+        .accessibilityValue(progress.fraction.formatted(.percent.precision(.fractionLength(0))))
+        .accessibilityIdentifier("book.downloadProgress")
+    }
+
+    /// Active downloads keep the series accent inherited from the page.
+    private var tint: Color? {
+        switch progress.state {
+        case .failed: .red
+        case .paused: .orange
+        default: nil
+        }
+    }
+
+    private var symbol: String {
+        switch progress.state {
+        case .queued: "clock"
+        case .downloading: "arrow.down.circle"
+        case .paused: "pause.circle"
+        case .failed: "exclamationmark.triangle"
+        case .complete: "checkmark.circle"
+        }
+    }
 }
 
 private struct BookReadStatus: View {
@@ -882,19 +1136,8 @@ private struct BookDownloadIndicator: View {
             Image(systemName: "arrow.down.circle.fill")
                 .foregroundStyle(.tint)
                 .accessibilityLabel("Downloaded")
-        case .queued, .downloading:
-            ProgressView()
-                .controlSize(.small)
-                .accessibilityLabel("Downloading")
-        case .paused:
-            Image(systemName: "pause.circle.fill")
-                .foregroundStyle(.orange)
-                .accessibilityLabel("Download paused")
-        case .failed:
-            Image(systemName: "exclamationmark.circle.fill")
-                .foregroundStyle(.red)
-                .accessibilityLabel("Download failed")
-        case nil:
+        case .queued, .downloading, .paused, .failed, nil:
+            // Unfinished downloads show their progress beneath the title.
             EmptyView()
         }
     }

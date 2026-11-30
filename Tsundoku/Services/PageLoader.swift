@@ -1,4 +1,5 @@
 import Foundation
+import os
 import UIKit
 
 enum PageLoadPriority: Sendable {
@@ -605,17 +606,24 @@ private extension NSLock {
 }
 
 enum DownloadPaths {
-    private static var baseRoot: URL {
+    private static let baseRoot: URL =
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appending(path: "Downloads", directoryHint: .isDirectory)
-    }
+    /// Every page path passes through `root`, including per-page loops while
+    /// downloading and reading, so the folder is prepared once per process.
+    private static let rootPrepared = OSAllocatedUnfairLock(initialState: false)
 
     static var root: URL {
-        var url = baseRoot
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try? url.setResourceValues(values)
+        let url = baseRoot
+        rootPrepared.withLock { prepared in
+            guard !prepared else { return }
+            var directory = url
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? directory.setResourceValues(values)
+            prepared = FileManager.default.fileExists(atPath: directory.path)
+        }
         return url
     }
 
@@ -625,7 +633,19 @@ enum DownloadPaths {
         return url
     }
 
-    static func page(_ key: PageKey) -> URL { book(key.book).appending(path: String(format: "%06d.page", key.index)) }
+    static func page(_ key: PageKey) -> URL { page(key.index, in: book(key.book)) }
+
+    /// How many of a book's pages are on disk, resolving its folder once.
+    static func storedPageCount(for key: BookKey, pageCount: Int) -> Int {
+        let directory = book(key)
+        return (0..<max(0, pageCount)).filter {
+            FileManager.default.fileExists(atPath: page($0, in: directory).path)
+        }.count
+    }
+
+    private static func page(_ index: Int, in directory: URL) -> URL {
+        directory.appending(path: String(format: "%06d.page", index))
+    }
 
     static func imagePackageMatches(_ value: Book) -> Bool {
         let url = book(value.key).appending(path: "image-revision.json")
@@ -679,5 +699,6 @@ enum DownloadPaths {
         if fileManager.fileExists(atPath: baseRoot.path) {
             try fileManager.removeItem(at: baseRoot)
         }
+        rootPrepared.withLock { $0 = false }
     }
 }
