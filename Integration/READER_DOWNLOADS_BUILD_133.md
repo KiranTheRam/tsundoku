@@ -115,3 +115,58 @@ from an uncommitted working tree (alphabet letter bubble, glass selection panel)
   disabled get-task-allow, the App Group, and no private files. App Store
   Connect reported "Upload succeeded" at 00:00:55 EST on 2026-11-30 and began
   processing. Tester availability is unverified.
+
+## Build 134 follow-up
+
+Feedback from testing build 133, all on the same branch.
+
+- **Dynamic Island:** EPUB text started under the island at the top of a
+  section, and in vertical mode scrolling up to reveal it moved to the
+  previous section. Pages now pad their top and bottom by the safe area in
+  both layouts. The values load with the document and update on rotation.
+- **Cancelling a section move:** pulling past the threshold and then easing
+  back still moved on, because the request was remembered until release. A
+  move now requires the pull to be past the threshold when the finger lifts.
+  The build 72 quick-release fallback (stale offset samples) also requires the
+  finger to still be moving outward. Vertical manga used to change chapters
+  the moment the threshold was crossed; it now waits for release the same way.
+- **Arrow:** stroke 2.5 pt (was 3.5), 46 pt long when flat (was 36). Each half
+  keeps its length as it tilts, to at most 22° (was about 38°). Opacity starts
+  at 0.55 and is full by a third of the pull; appear/disappear fades are 0.1 s.
+- **"1" badges:** the cover badge counts unread books, but Kavita's series
+  lists carry no book counts, so every Kavita series was recorded as one book
+  and every unread cover showed "1". The badge now needs a real multi-book
+  count.
+- **Angels' Blood:** its body text is `<div class="tx">` with
+  `font-size:small; text-align:justify; text-indent:1em`. The reader's size,
+  line-height, alignment and indent rules only targeted `p`, `li` and
+  `blockquote`, so none applied. `EPUBTypographyNormalizer` finds the most-used
+  block class (and same-size variants such as `tx1`) and applies the reader's
+  paragraph rules to it. Other fixed sizes become rem relative to that body
+  size, so headings scale proportionally.
+
+### Validation
+
+- Unit tests: 492 of 494 passed, zero failures, two gated skips (iOS 26.5
+  Tsundoku iPhone 17 Pro). New coverage: normalizer detection and rescaling,
+  rendered WebKit typography and safe-area padding for class-styled text,
+  inset injection, pull cancellation, velocity-gated fallback, arrow
+  geometry/opacity, and the badge rule. Two offscreen WebKit tests flaked once
+  in an earlier full run and passed alone twice; the id-locator test now waits
+  for a settled viewport.
+- Live UI on Tsundoku iPhone 17 Pro and Tsundoku iPad mini (iOS 26.5), all
+  passed: Archangel's Kiss (same Guild Hunter formatting as Angels' Blood)
+  section starts cleared the island in paged and vertical modes; its text grew
+  with the size slider in Live Preview; a short pull did not move; a full pull
+  moved back a section. Sword Art Online - Fairy Dance in Vertical continuous
+  moved from chapter 1's last page to chapter 2 on release. The Library showed
+  no placeholder badges.
+- Kavita state: tests used unread books, because Dune Messiah and Angels'
+  Blood were being read during testing. Archangel's Kiss and Fairy Dance
+  chapter 1 were reset to page 0 afterwards; chapter 2 was never written.
+  Guild Hunter's continue point stayed on Angels' Blood.
+- Distribution: Release archive 1.3 (134) with matching app and widget
+  versions; a local export verified IPA integrity, Apple Distribution
+  signatures, production push and CloudKit, TestFlight entitlement, disabled
+  get-task-allow, and no private files. App Store Connect reported "Upload
+  succeeded" at 00:48:04 EST on 2026-11-30 and began processing.

@@ -44,6 +44,25 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
+- On 2026-11-30, version 1.3/build 134 (same branch) pads EPUB pages by the
+  top and bottom safe area so section starts clear the Dynamic Island in both
+  layouts. Easing a section pull back below the threshold now cancels it, and
+  vertical manga changes chapters on release instead of mid-drag. The arrow
+  is thinner, longer when flat, bends less, and is clearly visible early. Body
+  text styled with classes and fixed sizes (Angels' Blood's `div.tx` with
+  `font-size:small`) now follows size, line height, alignment and indent, and
+  other fixed sizes rescale with it. Unread badges appear only for real
+  multi-book counts; Kavita lists recorded every series as one book, so every
+  unread cover showed "1". The full unit suite passed 492 of 494 with
+  zero failures and two gated skips. Island padding, class-styled typography,
+  pull cancellation thresholds, and vertical manga's release transition passed
+  live on the iPhone 17 Pro and iPad mini, using unread books (Archangel's
+  Kiss, Fairy Dance) that were reset to unread afterwards. The signed export
+  passed app and widget verification. App Store Connect reported Upload
+  succeeded at 00:48:04 EST and began processing. Tester availability is
+  unverified. See the build 134 section of
+  `Integration/READER_DOWNLOADS_BUILD_133.md`.
+
 - On 2026-11-29, `claude/reader-downloads-refresh` (from Forgejo `main`
   `c558476`, plus a commit recording the shipped build 132 working tree)
   prepared version 1.3/build 133. Vertical EPUB sections and manga chapters
@@ -1722,10 +1741,22 @@ Reader layout invariants:
   are cancelled (http/https open in the system browser), so a placeholder `#`
   can never jump to the section top. Locators may be XPath or an element id.
 - Vertical EPUB and vertical manga show `ReaderBoundaryPullIndicator` in the
-  rubber-band gap: a line that bends into a chevron, fully formed at the
-  36-point boundary threshold. Top-edge arrows stay below the top safe area
+  rubber-band gap: a line that bends into a shallow chevron, fully formed at
+  the 36-point boundary threshold. A move happens only if the pull is still
+  past the threshold at release; easing back cancels (EPUB's quick-release
+  fallback also requires outward finger velocity). Vertical manga requests
+  the adjacent book from `scrollViewWillEndDragging`; paged modes still move
+  mid-drag. Top-edge arrows stay below the top safe area
   (Dynamic Island). Pull values go through `ReaderBoundaryPullModel` so the
   reader body does not re-render per frame.
+- EPUB pages pad `.book-content` top and bottom with `--tsundoku-safe-top`/
+  `--tsundoku-safe-bottom`, injected before load (`EPUBContentInsets`) and
+  updated on rotation, so text never sits under the Dynamic Island.
+- `EPUBTypographyNormalizer` treats the most-used block class and its
+  same-size variants as paragraphs for size, line height, alignment and
+  indent, and rewrites fixed publisher font sizes as rem relative to that body
+  size (the root `html` size is the reader's text size). The stored offline
+  fragment stays unnormalized; normalization happens when wrapping.
 - In-reader settings have one toolbar Save (enabled after an edit) that asks
   This Series or Globally; Discard/Close sits on the leading side.
 - EPUB's Black theme uses `#000000` for the page background and `#ffffff` for
