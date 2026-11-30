@@ -91,8 +91,8 @@ enum DownloadThroughputPolicy {
     /// Image downloads account for the file that just arrived instead of
     /// rescanning every page and recursively walking the package after each
     /// completion. This keeps completion work constant as books get larger.
-    static func completedPageCount(current: Int, pageCount: Int) -> Int {
-        min(max(0, pageCount), max(0, current) + 1)
+    static func completedPageCount(current: Int, adding pages: Int = 1, pageCount: Int) -> Int {
+        min(max(0, pageCount), max(0, current) + max(0, pages))
     }
 
     static func packageSize(current: Int64, addingFileBytes bytes: Int64) -> Int64 {
@@ -102,6 +102,28 @@ enum DownloadThroughputPolicy {
     static func packageSize(current: Int64, replacingFileBytes oldBytes: Int64, with newBytes: Int64) -> Int64 {
         max(0, max(0, current) - max(0, oldBytes)) + max(0, newBytes)
     }
+}
+
+enum DownloadProgressPolicy {
+    /// Finished pages wait this long before their progress is written. Every
+    /// write redraws each screen that lists downloads, so a burst of pages
+    /// becomes one write instead of one per page.
+    static let flushInterval: Duration = .milliseconds(500)
+
+    /// Image packages are reconciled against the files on disk when they reach
+    /// their last page, so progress that gets there is written immediately.
+    static func reachesPackageBoundary(completed: Int, pending: Int, pageCount: Int) -> Bool {
+        completed + pending >= max(0, pageCount - 1)
+    }
+}
+
+/// Progress from finished transfers that has not been written yet.
+struct PendingDownloadProgress {
+    let key: BookKey
+    var addedPages = 0
+    var sizeDelta: Int64 = 0
+    /// The newest EPUB manifest, whose counts replace the record's.
+    var manifest: EPUBPackageManifest?
 }
 
 enum DownloadQueuePolicy {
@@ -233,6 +255,11 @@ final class BackgroundDownloadCoordinator: NSObject, URLSessionDownloadDelegate,
     private var pendingReceivedBytes: [String: Int64] = [:]
     private var pendingHandlerEvents = 0
     private var sessionFinishedDeliveringEvents = false
+    /// Creating a background-session task waits on the session's own queue,
+    /// which is busy while transfers finish. Tasks are created here instead of
+    /// on the caller (the main actor); every other task operation waits for
+    /// this queue first, so it always sees the tasks enqueued before it.
+    private let taskCreationQueue = DispatchQueue(label: "com.ram.KomgaReader.download-task-creation")
 
     private lazy var session: URLSession = {
         let configuration = URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
@@ -271,13 +298,30 @@ final class BackgroundDownloadCoordinator: NSObject, URLSessionDownloadDelegate,
     }
 
     func enqueue(_ request: URLRequest, descriptor: DownloadTaskDescriptor, startImmediately: Bool = true) {
-        let task = session.downloadTask(with: request)
-        task.taskDescription = (try? JSONEncoder().encode(descriptor).base64EncodedString())
-        if startImmediately { task.resume() }
+        // Resolve the lazy session on the caller so it is never created twice.
+        let session = session
+        let description = try? JSONEncoder().encode(descriptor).base64EncodedString()
+        taskCreationQueue.async {
+            let task = session.downloadTask(with: request)
+            task.taskDescription = description
+            if startImmediately { task.resume() }
+        }
+    }
+
+    private func finishPendingTaskCreation() async {
+        await withCheckedContinuation { continuation in
+            taskCreationQueue.async { continuation.resume() }
+        }
+    }
+
+    private func allTasks() async -> [URLSessionTask] {
+        let session = session
+        await finishPendingTaskCreation()
+        return await session.allTasks
     }
 
     func tasks() async -> [URLSessionTask] {
-        let tasks = await session.allTasks
+        let tasks = await allTasks()
         return lock.withLock {
             deliveredTaskIDs.formIntersection(Set(tasks.map(\.taskIdentifier)))
             return tasks.filter { !deliveredTaskIDs.contains($0.taskIdentifier) && $0.state != .canceling && $0.state != .completed }
@@ -285,25 +329,25 @@ final class BackgroundDownloadCoordinator: NSObject, URLSessionDownloadDelegate,
     }
 
     func suspend(book: BookKey) async {
-        for task in await session.allTasks where descriptor(from: task)?.belongs(to: book) == true {
+        for task in await allTasks() where descriptor(from: task)?.belongs(to: book) == true {
             task.suspend()
         }
     }
 
     func resume(book: BookKey) async {
-        for task in await session.allTasks where descriptor(from: task)?.belongs(to: book) == true {
+        for task in await allTasks() where descriptor(from: task)?.belongs(to: book) == true {
             task.resume()
         }
     }
 
     func cancel(book: BookKey) async {
-        for task in await session.allTasks where descriptor(from: task)?.belongs(to: book) == true {
+        for task in await allTasks() where descriptor(from: task)?.belongs(to: book) == true {
             task.cancel()
         }
     }
 
     func cancelAll() async {
-        for task in await session.allTasks { task.cancel() }
+        for task in await allTasks() { task.cancel() }
     }
 
     func handleBackgroundEvents() async {
@@ -394,6 +438,9 @@ final class DownloadManager {
     @ObservationIgnored private var clientLoader: ((String) async -> ServerClient?)?
     @ObservationIgnored private var pendingActivitySnapshots: [DownloadActivitySnapshot]?
     @ObservationIgnored private var liveActivityUpdateTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingProgress: [String: PendingDownloadProgress] = [:]
+    @ObservationIgnored private var progressFlushTask: Task<Void, Never>?
+    @ObservationIgnored private var spinePreparations: [UUID: Task<Void, Never>] = [:]
     let transferSpeeds = DownloadTransferSpeeds()
     private(set) var activeCount = 0
     /// Bumped only when a record transitions into `.complete`; drives
@@ -436,8 +483,8 @@ final class DownloadManager {
             catch { return }
             let now = ProcessInfo.processInfo.systemUptime
             let received = coordinator.takeReceivedBytes()
-            let records = (try? container.mainContext.fetch(FetchDescriptor<DownloadRecord>())) ?? []
-            let ids = Set(records.filter { $0.state == .downloading }.map(\.id))
+            let downloading = FetchDescriptor<DownloadRecord>(predicate: #Predicate { $0.stateRaw == "downloading" })
+            let ids = Set(((try? container.mainContext.fetch(downloading)) ?? []).map(\.id))
             transferSpeeds.update(receivedBytes: received, elapsed: now - previousTime, downloadingIDs: ids)
             previousTime = now
         }
@@ -456,6 +503,7 @@ final class DownloadManager {
         transferSpeeds.reset()
         _ = coordinator.takeReceivedBytes()
         isResetting = true
+        for task in Array(spinePreparations.values) { await task.value }
         let preparations = Array(preparationTasks.values)
         preparations.forEach { $0.cancel() }
         let scheduling = schedulingTask
@@ -467,6 +515,9 @@ final class DownloadManager {
         liveActivityUpdateTask?.cancel()
         liveActivityUpdateTask = nil
         pendingActivitySnapshots = nil
+        progressFlushTask?.cancel()
+        progressFlushTask = nil
+        pendingProgress.removeAll()
         await DownloadLiveActivityCoordinator.shared.endAll()
         clients.removeAll()
         preparedBooks.removeAll()
@@ -501,6 +552,7 @@ final class DownloadManager {
         record.enqueuedAt = .now
         preparedBooks.remove(id)
         imageCursors.removeValue(forKey: id)
+        pendingProgress.removeValue(forKey: id)
         try container.mainContext.save()
         refreshCount()
         schedule()
@@ -548,39 +600,70 @@ final class DownloadManager {
         }
         refreshCount()
         for record in admitted where record.state == .downloading {
-            if startingBooks.contains(record.id) { refillAfterPreparation.insert(record.id) }
-            guard let client = clients[record.serverID], let book = record.book,
-                  startingBooks.insert(record.id).inserted else { continue }
-            preparationTasks[book.id] = Task { [weak self] in
-                guard let self else { return }
-                defer {
-                    preparationTasks.removeValue(forKey: book.id)
-                    startingBooks.remove(book.id)
-                    if refillAfterPreparation.remove(book.id) != nil || record.state == .complete || record.state == .failed { schedule() }
+            guard let client = clients[record.serverID], let book = record.book else { continue }
+            startPreparation(record: record, book: book, client: client)
+        }
+    }
+
+    /// Prepares a book's package once, then keeps its share of transfers
+    /// running. A request while one is already running runs again after it.
+    private func startPreparation(record: DownloadRecord, book: Book, client: ServerClient) {
+        guard startingBooks.insert(record.id).inserted else {
+            refillAfterPreparation.insert(record.id)
+            return
+        }
+        preparationTasks[book.id] = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                preparationTasks.removeValue(forKey: book.id)
+                startingBooks.remove(book.id)
+                let wantsRefill = refillAfterPreparation.remove(book.id) != nil
+                if record.state == .complete || record.state == .failed { schedule() }
+                else if wantsRefill { refill(book.id) }
+            }
+            do {
+                if !preparedBooks.contains(book.id) {
+                    let pages = book.contentKind == .epub ? [] : try await client.pages(book: book)
+                    guard record.modelContext != nil, record.state == .downloading, record.book?.contentRevision == book.contentRevision else { return }
+                    try await start(book: book, pages: pages, seriesTitle: record.seriesTitle,
+                        seriesReadingDirection: record.seriesReadingDirection, seriesTags: record.seriesTags, client: client)
+                    if canEnqueue(book: book) { preparedBooks.insert(book.id) }
+                } else if book.contentKind == .epub, let manifest = EPUBOfflinePackage.loadManifest(for: book.key) {
+                    try await enqueueMissingEPUBTasks(book: book, manifest: manifest, client: client)
+                } else {
+                    try await enqueueMissingImageTasks(book: book, pageCount: record.pageCount, client: client)
                 }
-                do {
-                    if !preparedBooks.contains(book.id) {
-                        let pages = book.contentKind == .epub ? [] : try await client.pages(book: book)
-                        guard record.modelContext != nil, record.state == .downloading, record.book?.contentRevision == book.contentRevision else { return }
-                        try await start(book: book, pages: pages, seriesTitle: record.seriesTitle,
-                            seriesReadingDirection: record.seriesReadingDirection, seriesTags: record.seriesTags, client: client)
-                        if canEnqueue(book: book) { preparedBooks.insert(book.id) }
-                    } else if book.contentKind == .epub, let manifest = EPUBOfflinePackage.loadManifest(for: book.key) {
-                        try await enqueueMissingEPUBTasks(book: book, manifest: manifest, client: client)
-                    } else {
-                        try await enqueueMissingImageTasks(book: book, pageCount: record.pageCount, client: client)
-                    }
-                } catch {
-                    guard !isResetting, record.modelContext != nil, record.state == .downloading,
-                          record.book?.contentRevision == book.contentRevision else { return }
-                    record.state = .failed
-                    record.lastError = error.localizedDescription
-                    try? container.mainContext.save()
-                    refreshCount()
-                    schedule()
-                }
+            } catch {
+                guard !isResetting, record.modelContext != nil, record.state == .downloading,
+                      record.book?.contentRevision == book.contentRevision else { return }
+                record.state = .failed
+                record.lastError = error.localizedDescription
+                try? container.mainContext.save()
+                refreshCount()
+                schedule()
             }
         }
+    }
+
+    /// A finished transfer frees one of its book's slots. Refilling only that
+    /// book avoids a full pass over the queue for every page; anything that
+    /// is not a prepared, downloading book takes the full pass instead.
+    private func refill(_ id: String) {
+        guard !isResetting else { return }
+        if startingBooks.contains(id) {
+            refillAfterPreparation.insert(id)
+            return
+        }
+        let fetch = FetchDescriptor<DownloadRecord>(predicate: #Predicate { $0.id == id })
+        guard preparedBooks.contains(id),
+              let record = try? container.mainContext.fetch(fetch).first,
+              record.state == .downloading,
+              let client = clients[record.serverID],
+              let book = record.book else {
+            schedule()
+            return
+        }
+        startPreparation(record: record, book: book, client: client)
     }
 
     private func start(
@@ -663,9 +746,9 @@ final class DownloadManager {
         try DownloadPaths.saveImageRevision(book.contentRevision, for: book.key)
         let manifest = try JSONEncoder().encode(pages)
         try manifest.write(to: package.appending(path: "manifest.json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        let completedPages = pages.indices.filter { index in
-            FileManager.default.fileExists(atPath: DownloadPaths.page(PageKey(book: book.key, index: index)).path)
-        }.count
+        // Counting the files on disk includes pages still pending.
+        pendingProgress.removeValue(forKey: id)
+        let completedPages = DownloadPaths.storedPageCount(for: book.key, pageCount: pages.count)
         record.completedPages = completedPages
         record.sizeBytes = DownloadPaths.packageSize(for: book.key)
         record.state = !pages.isEmpty && completedPages == pages.count ? .complete : DownloadCompletionPolicy.incompleteState(current: record.state)
@@ -769,7 +852,7 @@ final class DownloadManager {
         try context.save()
         try await enqueueMissingEPUBTasks(book: book, manifest: manifest, client: client)
         if let current = EPUBOfflinePackage.loadManifest(for: book.key) {
-            updateEPUBRecord(key: book.key, manifest: current, error: nil, reconcilePackageSize: true)
+            updateEPUBRecord(key: book.key, manifest: current)
         }
         refreshCount()
     }
@@ -798,6 +881,7 @@ final class DownloadManager {
         try container.mainContext.save()
         preparedBooks.remove(record.id)
         imageCursors.removeValue(forKey: record.id)
+        pendingProgress.removeValue(forKey: record.id)
         Task { await coordinator.cancel(book: key); schedule() }
         refreshCount()
     }
@@ -836,51 +920,66 @@ final class DownloadManager {
     }
 
     private func handleBackgroundEvent(_ event: BackgroundDownloadEvent) async {
-        handle(event)
-        // Keep the URLSession event alive until replacement transfers have been
-        // submitted, including independent package preparation for newly freed slots.
+        handle(event, coalescingProgress: true)
+        // Keep the URLSession event alive until its progress is written and
+        // replacement transfers have been submitted, including independent
+        // package preparation for newly freed slots.
         repeat {
+            for task in Array(spinePreparations.values) { await task.value }
+            await progressFlushTask?.value
             await schedulingTask?.value
             for task in Array(preparationTasks.values) { await task.value }
-        } while schedulingTask != nil || !preparationTasks.isEmpty
+        } while !spinePreparations.isEmpty || progressFlushTask != nil
+            || schedulingTask != nil || !preparationTasks.isEmpty
     }
 
-    func handle(_ event: BackgroundDownloadEvent) {
-        defer { schedule() }
+    /// Applies one finished or failed transfer. Background callbacks coalesce
+    /// their progress into one write per `DownloadProgressPolicy.flushInterval`;
+    /// direct callers see it written immediately.
+    func handle(_ event: BackgroundDownloadEvent, coalescingProgress: Bool = false) {
         let descriptor: DownloadTaskDescriptor
         switch event {
         case .finished(let task, _), .failed(let task, _): descriptor = task
         }
         let id = BookKey(serverID: descriptor.serverID, remoteID: descriptor.bookID).id
-        if startingBooks.contains(id) { refillAfterPreparation.insert(id) }
         switch event {
         case .finished(let descriptor, let temporaryURL):
-            guard downloadRecordMatches(descriptor) else {
+            guard let record = matchingRecord(descriptor) else {
                 try? FileManager.default.removeItem(at: temporaryURL)
+                refill(id)
                 return
             }
             switch descriptor.kind {
             case .imagePage:
-                finishImagePage(descriptor: descriptor, temporaryURL: temporaryURL)
+                finishImagePage(record: record, descriptor: descriptor, temporaryURL: temporaryURL, coalescing: coalescingProgress)
             case .epubSpine:
-                finishEPUBSpine(descriptor: descriptor, temporaryURL: temporaryURL)
+                finishEPUBSpine(descriptor: descriptor, temporaryURL: temporaryURL, coalescing: coalescingProgress)
             case .epubResource:
-                finishEPUBResource(descriptor: descriptor, temporaryURL: temporaryURL)
+                finishEPUBResource(descriptor: descriptor, temporaryURL: temporaryURL, coalescing: coalescingProgress)
             }
+            // A slot is free either way; a state change has already queued a
+            // full pass, and otherwise only this book needs another transfer.
+            refill(id)
         case .failed(let descriptor, let message):
-            guard downloadRecordMatches(descriptor) else { return }
+            guard matchingRecord(descriptor) != nil else {
+                refill(id)
+                return
+            }
             updateRecord(descriptor: descriptor, error: message)
+            schedule()
         }
     }
 
-    private func downloadRecordMatches(_ task: DownloadTaskDescriptor) -> Bool {
+    private func matchingRecord(_ task: DownloadTaskDescriptor) -> DownloadRecord? {
         let id = BookKey(serverID: task.serverID, remoteID: task.bookID).id
         let fetch = FetchDescriptor<DownloadRecord>(predicate: #Predicate { $0.id == id })
-        guard let record = try? container.mainContext.fetch(fetch).first else { return false }
-        return DownloadCompletionPolicy.matches(taskRevision: task.contentRevision, packageRevision: record.fileHash)
+        guard let record = try? container.mainContext.fetch(fetch).first,
+              DownloadCompletionPolicy.matches(taskRevision: task.contentRevision, packageRevision: record.fileHash)
+        else { return nil }
+        return record
     }
 
-    private func finishImagePage(descriptor: DownloadTaskDescriptor, temporaryURL: URL) {
+    private func finishImagePage(record: DownloadRecord, descriptor: DownloadTaskDescriptor, temporaryURL: URL, coalescing: Bool) {
         defer { try? FileManager.default.removeItem(at: temporaryURL) }
         let key = BookKey(serverID: descriptor.serverID, remoteID: descriptor.bookID)
         var destination = DownloadPaths.page(PageKey(book: key, index: descriptor.page))
@@ -896,53 +995,85 @@ final class DownloadManager {
             try FileManager.default.moveItem(at: temporaryURL, to: destination)
             try destination.setResourceValues({ var value = URLResourceValues(); value.isExcludedFromBackup = true; return value }())
             let bytes = Int64((try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-            updateImageRecord(descriptor: descriptor, addedFileBytes: bytes)
+            let pending = (pendingProgress[record.id]?.addedPages ?? 0) + 1
+            let boundary = DownloadProgressPolicy.reachesPackageBoundary(
+                completed: record.completedPages, pending: pending, pageCount: record.pageCount
+            )
+            recordProgress(key: key, addedPages: 1, sizeDelta: max(0, bytes), writeNow: !coalescing || boundary)
         } catch {
             updateRecord(descriptor: descriptor, error: error.localizedDescription)
         }
     }
 
-    private func finishEPUBSpine(descriptor: DownloadTaskDescriptor, temporaryURL: URL) {
-        defer { try? FileManager.default.removeItem(at: temporaryURL) }
+    /// Sanitizing a section is the slow part of an EPUB download, so it runs
+    /// off the main actor. Writing the section and updating the manifest stay
+    /// here, after checking the package was not replaced meanwhile.
+    private func finishEPUBSpine(descriptor: DownloadTaskDescriptor, temporaryURL: URL, coalescing: Bool) {
         let key = BookKey(serverID: descriptor.serverID, remoteID: descriptor.bookID)
-        guard var manifest = EPUBOfflinePackage.loadManifest(for: key),
+        guard EPUBOfflinePackage.loadManifest(for: key) != nil,
               let client = clients[descriptor.serverID.description] else {
+            try? FileManager.default.removeItem(at: temporaryURL)
             updateRecord(descriptor: descriptor, error: "Reconnect this server to continue the EPUB download.")
             return
         }
+        let baseURL = client.profile.baseURL
+        let id = UUID()
+        spinePreparations[id] = Task { [weak self] in
+            let prepared = await Task.detached(priority: .utility) {
+                defer { try? FileManager.default.removeItem(at: temporaryURL) }
+                return Result {
+                    try EPUBDocumentBuilder.prepare(
+                        fragment: EPUBDocumentBuilder.unwrapServerPage(Data(contentsOf: temporaryURL)),
+                        preferences: EPUBReaderPreferences(),
+                        baseURL: baseURL
+                    )
+                }
+            }.value
+            guard let self else { return }
+            spinePreparations.removeValue(forKey: id)
+            storeEPUBSpine(prepared, descriptor: descriptor, key: key, coalescing: coalescing)
+        }
+    }
+
+    private func storeEPUBSpine(
+        _ prepared: Result<EPUBPreparedDocument, Error>,
+        descriptor: DownloadTaskDescriptor,
+        key: BookKey,
+        coalescing: Bool
+    ) {
+        guard !isResetting, matchingRecord(descriptor) != nil else { return }
         do {
-            let data = try Data(contentsOf: temporaryURL)
-            let raw = try EPUBDocumentBuilder.unwrapServerPage(data)
-            let prepared = EPUBDocumentBuilder.prepare(
-                fragment: raw,
-                preferences: EPUBReaderPreferences(),
-                baseURL: client.profile.baseURL
-            )
+            let document = try prepared.get()
+            guard var manifest = EPUBOfflinePackage.loadManifest(for: key) else {
+                updateRecord(descriptor: descriptor, error: "The EPUB manifest is missing.")
+                return
+            }
             let destination = EPUBOfflinePackage.spineURL(for: key, index: descriptor.page)
             let previousBytes = fileSize(at: destination)
-            try prepared.fragment.data(using: .utf8)?.write(
+            try document.fragment.data(using: .utf8)?.write(
                 to: destination,
                 options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
             )
             manifest.completedSpineIndexes.insert(descriptor.page)
-            for remoteValue in prepared.resources.values {
+            for remoteValue in document.resources.values {
                 guard let remoteURL = URL(string: remoteValue) else { continue }
                 manifest.resourceFiles[remoteValue] = EPUBDocumentBuilder.resourceFileName(for: remoteURL)
             }
             try EPUBOfflinePackage.saveManifest(manifest, for: key)
-            updateEPUBRecord(
+            recordProgress(
                 key: key,
+                sizeDelta: fileSize(at: destination) - previousBytes,
                 manifest: manifest,
-                error: nil,
-                replacedFileBytes: previousBytes,
-                with: fileSize(at: destination)
+                writeNow: !coalescing || manifest.isComplete
             )
         } catch {
             updateRecord(descriptor: descriptor, error: error.localizedDescription)
         }
+        // Newly discovered resources can be queued now.
+        refill(key.id)
     }
 
-    private func finishEPUBResource(descriptor: DownloadTaskDescriptor, temporaryURL: URL) {
+    private func finishEPUBResource(descriptor: DownloadTaskDescriptor, temporaryURL: URL, coalescing: Bool) {
         defer { try? FileManager.default.removeItem(at: temporaryURL) }
         let key = BookKey(serverID: descriptor.serverID, remoteID: descriptor.bookID)
         guard let remoteValue = descriptor.resourceURL,
@@ -959,12 +1090,11 @@ final class DownloadManager {
             try destination.setResourceValues({ var value = URLResourceValues(); value.isExcludedFromBackup = true; return value }())
             manifest.completedResourceURLs.insert(remoteValue)
             try EPUBOfflinePackage.saveManifest(manifest, for: key)
-            updateEPUBRecord(
+            recordProgress(
                 key: key,
+                sizeDelta: fileSize(at: destination) - previousBytes,
                 manifest: manifest,
-                error: nil,
-                replacedFileBytes: previousBytes,
-                with: fileSize(at: destination)
+                writeNow: !coalescing || manifest.isComplete
             )
         } catch {
             updateRecord(descriptor: descriptor, error: error.localizedDescription)
@@ -1033,42 +1163,16 @@ final class DownloadManager {
         return try? JSONDecoder().decode(Book.self, from: record.payload)
     }
 
-    private func updateEPUBRecord(
-        key: BookKey,
-        manifest: EPUBPackageManifest,
-        error: String?,
-        replacedFileBytes oldBytes: Int64? = nil,
-        with newBytes: Int64? = nil,
-        reconcilePackageSize: Bool = false
-    ) {
+    /// Reconciles an EPUB record with its manifest and the files on disk,
+    /// used when a package starts or resumes.
+    private func updateEPUBRecord(key: BookKey, manifest: EPUBPackageManifest) {
         let id = key.id
         let fetch = FetchDescriptor<DownloadRecord>(predicate: #Predicate { $0.id == id })
         guard let record = try? container.mainContext.fetch(fetch).first else { return }
-        record.pageCount = manifest.spineCount + manifest.resourceFiles.count
-        record.completedPages = manifest.completedSpineIndexes.count + manifest.completedResourceURLs.count
-        if reconcilePackageSize || manifest.isComplete {
-            // Reconcile once when resuming and once at the package boundary so
-            // manifest growth and crash recovery remain exact.
-            record.sizeBytes = DownloadPaths.packageSize(for: key)
-        } else if let oldBytes, let newBytes {
-            record.sizeBytes = DownloadThroughputPolicy.packageSize(
-                current: record.sizeBytes,
-                replacingFileBytes: oldBytes,
-                with: newBytes
-            )
-        }
+        // The manifest and disk already include anything still pending.
+        pendingProgress.removeValue(forKey: id)
         let wasComplete = record.state == .complete
-        if let error {
-            record.lastError = error
-            record.state = .failed
-        } else if manifest.isComplete {
-            record.lastError = nil
-            record.state = .complete
-        } else if record.lastError != nil {
-            record.state = .failed
-        } else {
-            record.state = DownloadCompletionPolicy.incompleteState(current: record.state)
-        }
+        applyEPUBProgress(record, key: key, manifest: manifest, sizeDelta: 0, reconcilePackageSize: true)
         if !wasComplete && record.state == .complete { completedDownloadEventCount &+= 1 }
         record.updatedAt = .now
         try? container.mainContext.save()
@@ -1087,8 +1191,10 @@ final class DownloadManager {
             record.state = .failed
             record.lastError = error
         } else {
+            // Counting the files on disk includes pages still pending.
+            pendingProgress.removeValue(forKey: id)
             let key = BookKey(serverID: descriptor.serverID, remoteID: descriptor.bookID)
-            let completed = (0..<record.pageCount).filter { FileManager.default.fileExists(atPath: DownloadPaths.page(PageKey(book: key, index: $0)).path) }.count
+            let completed = DownloadPaths.storedPageCount(for: key, pageCount: record.pageCount)
             record.completedPages = completed
             record.sizeBytes = DownloadPaths.packageSize(for: key)
             let wasComplete = record.state == .complete
@@ -1107,28 +1213,79 @@ final class DownloadManager {
         refreshCount()
     }
 
-    private func updateImageRecord(descriptor: DownloadTaskDescriptor, addedFileBytes: Int64) {
-        let id = BookKey(serverID: descriptor.serverID, remoteID: descriptor.bookID).id
-        let fetch = FetchDescriptor<DownloadRecord>(predicate: #Predicate { $0.id == id })
-        guard let record = try? container.mainContext.fetch(fetch).first else { return }
-        let wasComplete = record.state == .complete
+    // MARK: Coalesced progress
+
+    /// Holds a finished transfer's progress. Each write to a record redraws
+    /// every screen that lists downloads, so background callbacks wait for
+    /// one write per interval; completion and direct callers write at once.
+    private func recordProgress(
+        key: BookKey,
+        addedPages: Int = 0,
+        sizeDelta: Int64,
+        manifest: EPUBPackageManifest? = nil,
+        writeNow: Bool
+    ) {
+        var entry = pendingProgress[key.id] ?? PendingDownloadProgress(key: key)
+        entry.addedPages += addedPages
+        entry.sizeDelta += sizeDelta
+        if let manifest { entry.manifest = manifest }
+        pendingProgress[key.id] = entry
+        if writeNow {
+            flushProgressNow()
+        } else if progressFlushTask == nil {
+            progressFlushTask = Task { [weak self] in
+                try? await Task.sleep(for: DownloadProgressPolicy.flushInterval)
+                guard let self, !Task.isCancelled else { return }
+                progressFlushTask = nil
+                applyPendingProgress()
+            }
+        }
+    }
+
+    private func flushProgressNow() {
+        progressFlushTask?.cancel()
+        progressFlushTask = nil
+        applyPendingProgress()
+    }
+
+    private func applyPendingProgress() {
+        guard !pendingProgress.isEmpty, !isResetting else { return }
+        let entries = pendingProgress
+        pendingProgress.removeAll()
+        var stateChanged = false
+        for (id, entry) in entries {
+            let fetch = FetchDescriptor<DownloadRecord>(predicate: #Predicate { $0.id == id })
+            guard let record = try? container.mainContext.fetch(fetch).first else { continue }
+            let previous = record.state
+            if let manifest = entry.manifest {
+                applyEPUBProgress(record, key: entry.key, manifest: manifest, sizeDelta: entry.sizeDelta)
+            } else {
+                applyImageProgress(record, key: entry.key, addedPages: entry.addedPages, addedBytes: entry.sizeDelta)
+            }
+            record.updatedAt = .now
+            if record.state != previous { stateChanged = true }
+            if previous != .complete && record.state == .complete { completedDownloadEventCount &+= 1 }
+        }
+        try? container.mainContext.save()
+        refreshCount()
+        // A finished or failed book frees a slot for the next one in line.
+        if stateChanged { schedule() }
+    }
+
+    private func applyImageProgress(_ record: DownloadRecord, key: BookKey, addedPages: Int, addedBytes: Int64) {
         record.completedPages = DownloadThroughputPolicy.completedPageCount(
             current: record.completedPages,
+            adding: addedPages,
             pageCount: record.pageCount
         )
         record.sizeBytes = DownloadThroughputPolicy.packageSize(
             current: record.sizeBytes,
-            addingFileBytes: addedFileBytes
+            addingFileBytes: addedBytes
         )
         if record.completedPages >= max(0, record.pageCount - 1) {
             // Reconcile only at the package boundary. This preserves crash
             // recovery without bringing back a full scan after every page.
-            let key = BookKey(serverID: descriptor.serverID, remoteID: descriptor.bookID)
-            record.completedPages = (0..<record.pageCount).filter {
-                FileManager.default.fileExists(
-                    atPath: DownloadPaths.page(PageKey(book: key, index: $0)).path
-                )
-            }.count
+            record.completedPages = DownloadPaths.storedPageCount(for: key, pageCount: record.pageCount)
             record.sizeBytes = DownloadPaths.packageSize(for: key)
         }
         if record.completedPages == record.pageCount {
@@ -1139,15 +1296,42 @@ final class DownloadManager {
         } else {
             record.state = DownloadCompletionPolicy.incompleteState(current: record.state)
         }
-        if !wasComplete && record.state == .complete { completedDownloadEventCount &+= 1 }
-        record.updatedAt = .now
-        try? container.mainContext.save()
-        refreshCount()
     }
 
+    private func applyEPUBProgress(
+        _ record: DownloadRecord,
+        key: BookKey,
+        manifest: EPUBPackageManifest,
+        sizeDelta: Int64,
+        reconcilePackageSize: Bool = false
+    ) {
+        record.pageCount = manifest.spineCount + manifest.resourceFiles.count
+        record.completedPages = manifest.completedSpineIndexes.count + manifest.completedResourceURLs.count
+        if reconcilePackageSize || manifest.isComplete {
+            // Reconcile once when resuming and once at the package boundary so
+            // manifest growth and crash recovery remain exact.
+            record.sizeBytes = DownloadPaths.packageSize(for: key)
+        } else {
+            record.sizeBytes = max(0, record.sizeBytes + sizeDelta)
+        }
+        if manifest.isComplete {
+            record.lastError = nil
+            record.state = .complete
+        } else if record.lastError != nil {
+            record.state = .failed
+        } else {
+            record.state = DownloadCompletionPolicy.incompleteState(current: record.state)
+        }
+    }
+
+    /// Counts active downloads for the tab badge and refreshes Live Activities
+    /// from unfinished records only; completed downloads have no activity.
     private func refreshCount() {
-        let records = (try? container.mainContext.fetch(FetchDescriptor<DownloadRecord>())) ?? []
-        activeCount = records.filter { $0.state == .queued || $0.state == .downloading }.count
+        let unfinished = FetchDescriptor<DownloadRecord>(predicate: #Predicate { $0.stateRaw != "complete" })
+        let records = (try? container.mainContext.fetch(unfinished)) ?? []
+        let count = records.filter { $0.state == .queued || $0.state == .downloading }.count
+        // Observation notifies on every assignment, and the tab bar reads this.
+        if activeCount != count { activeCount = count }
         pendingActivitySnapshots = records.map(DownloadActivitySnapshot.init)
         guard liveActivityUpdateTask == nil else { return }
         liveActivityUpdateTask = Task { [weak self] in

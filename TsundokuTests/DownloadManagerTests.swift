@@ -48,6 +48,16 @@ final class DownloadManagerTests: XCTestCase {
         )
     }
 
+    func testProgressWritesWaitUntilThePackageBoundary() {
+        XCTAssertEqual(DownloadThroughputPolicy.completedPageCount(current: 10, adding: 5, pageCount: 133), 15)
+        XCTAssertEqual(DownloadThroughputPolicy.completedPageCount(current: 130, adding: 9, pageCount: 133), 133)
+        XCTAssertFalse(DownloadProgressPolicy.reachesPackageBoundary(completed: 100, pending: 30, pageCount: 133))
+        // The second-to-last page reconciles against the files on disk.
+        XCTAssertTrue(DownloadProgressPolicy.reachesPackageBoundary(completed: 100, pending: 32, pageCount: 133))
+        XCTAssertTrue(DownloadProgressPolicy.reachesPackageBoundary(completed: 0, pending: 1, pageCount: 1))
+        XCTAssertLessThanOrEqual(DownloadProgressPolicy.flushInterval, .seconds(1))
+    }
+
     func testLiveActivityVisibilityTracksActiveDownloadStates() {
         XCTAssertTrue(DownloadLiveActivityPolicy.isVisible(for: .queued))
         XCTAssertTrue(DownloadLiveActivityPolicy.isVisible(for: .downloading))

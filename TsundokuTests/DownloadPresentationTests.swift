@@ -188,6 +188,16 @@ final class DownloadPresentationTests: XCTestCase {
         XCTAssertFalse(index.standInSeries(serverID: server).contains(where: \.showsUnreadBadge))
     }
 
+    func testDownloadedGroupsReuseDecodedBooksUntilThePayloadChanges() {
+        let server = ServerID()
+        let item = record(server: server, series: "a", title: "Alpha", volume: 1)
+        XCTAssertEqual(DownloadedSeriesGroup.make([item]).first?.seriesKey?.remoteID, "a")
+        XCTAssertEqual(DownloadedSeriesGroup.make([item]).first?.seriesKey?.remoteID, "a")
+        // The same book moved to another series on the server.
+        item.bookPayload = record(server: server, series: "b", title: "Alpha", volume: 1).bookPayload
+        XCTAssertEqual(DownloadedSeriesGroup.make([item]).first?.seriesKey?.remoteID, "b")
+    }
+
     private func record(server: ServerID, series: String, title: String, volume: Int, state: DownloadState = .complete) -> DownloadRecord {
         let book = Book(key: BookKey(serverID: server, remoteID: String(volume)), seriesKey: SeriesKey(serverID: server, remoteID: series), title: "Volume \(volume)", number: String(volume), numberSort: Double(volume), sizeBytes: 1_024, fileHash: "fixture", mediaType: "image/jpeg", pageCount: 100, readPage: nil, completed: false, readProgressModifiedAt: nil, lastModified: nil)
         let record = DownloadRecord(book: book, seriesTitle: title)

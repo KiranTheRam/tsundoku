@@ -126,10 +126,7 @@ struct DownloadsView: View {
                         .rotationEffect(.degrees(queueExpanded ? 90 : 0))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Text(DownloadSpeedSnapshot.formatted(appState.downloads.transferSpeeds.snapshot.totalMegabitsPerSecond))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("downloads.totalSpeed")
+                    DownloadTotalSpeed(speeds: appState.downloads.transferSpeeds)
                 }
                 .frame(minHeight: 44)
                 .contentShape(.rect)
@@ -664,6 +661,19 @@ private struct DownloadedSeriesCover: View {
     }
 }
 
+/// Reads the once-a-second speed sample in its own view, so only this text
+/// redraws each second rather than the whole Downloads screen.
+private struct DownloadTotalSpeed: View {
+    let speeds: DownloadTransferSpeeds
+
+    var body: some View {
+        Text(DownloadSpeedSnapshot.formatted(speeds.snapshot.totalMegabitsPerSecond))
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .accessibilityIdentifier("downloads.totalSpeed")
+    }
+}
+
 private struct DownloadRow: View {
     let record: DownloadRecord
     let speeds: DownloadTransferSpeeds
@@ -701,6 +711,26 @@ private struct DownloadRow: View {
         }
     }
     private var color: Color { record.state == .failed ? .red : record.state == .complete ? .green : .blue }
+}
+
+/// Downloads keep their book as JSON. Home and Downloads group every
+/// download each time they redraw, so each payload is decoded once and reused
+/// until it changes.
+final class DownloadedBookCache: @unchecked Sendable {
+    static let shared = DownloadedBookCache()
+    private let lock = NSLock()
+    private var entries: [String: (payload: Data, book: Book?)] = [:]
+
+    func book(for record: DownloadRecord) -> Book? {
+        let id = record.id
+        let payload = record.bookPayload
+        lock.lock()
+        defer { lock.unlock() }
+        if let entry = entries[id], entry.payload == payload { return entry.book }
+        let book = try? JSONDecoder().decode(Book.self, from: payload)
+        entries[id] = (payload, book)
+        return book
+    }
 }
 
 /// Server and provider series identities keep equally named series separate.
@@ -742,7 +772,7 @@ struct DownloadedSeriesGroup: Identifiable {
 
     static func make(_ records: [DownloadRecord]) -> [Self] {
         let entries = records.filter { $0.state == .complete }.map { record in
-            (record: record, book: record.book)
+            (record: record, book: DownloadedBookCache.shared.book(for: record))
         }
         let grouped = Dictionary(grouping: entries) { entry in
             let identity = entry.book.map { "series:" + $0.seriesKey.remoteID }

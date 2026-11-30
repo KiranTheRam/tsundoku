@@ -111,6 +111,42 @@ final class DownloadQueueTests: XCTestCase {
         await fixture.stop()
     }
 
+    func testBackgroundPagesShareOneProgressWriteAndTheLastPageCompletesAtOnce() async throws {
+        let fixture = try Fixture()
+        fixture.manager.setParallelDownloadLimit(1)
+        try fixture.manager.enqueue(book: fixture.books[0], seriesTitle: "Queue", client: fixture.client)
+        try await eventually { fixture.coordinator.descriptors.filter { $0.bookID == "1" }.count == 4 }
+        let record = try XCTUnwrap(fixture.records().first { $0.bookID == "1" })
+        let saves = SaveCounter()
+        let observer = NotificationCenter.default.addObserver(
+            forName: ModelContext.didSave, object: fixture.container.mainContext, queue: nil
+        ) { _ in MainActor.assumeIsolated { saves.count += 1 } }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        // Two pages finishing together wait for one write.
+        let first = Task { try await fixture.coordinator.finish(bookID: "1") }
+        let second = Task { try await fixture.coordinator.finish(bookID: "1") }
+        try await eventually {
+            (0...1).allSatisfy { FileManager.default.fileExists(atPath: DownloadPaths.page(PageKey(book: fixture.books[0].key, index: $0)).path) }
+        }
+        XCTAssertEqual(record.completedPages, 0)
+        try await first.value
+        try await second.value
+        XCTAssertEqual(record.completedPages, 2)
+        XCTAssertEqual(record.state, .downloading)
+        XCTAssertEqual(saves.count, 1)
+
+        // The third of four pages reaches the reconcile boundary and writes
+        // without waiting; the last completes the book.
+        try await fixture.coordinator.finish(bookID: "1")
+        XCTAssertEqual(record.completedPages, 3)
+        try await fixture.finishBook("1")
+        XCTAssertEqual(record.state, .complete)
+        XCTAssertEqual(record.completedPages, 4)
+        XCTAssertEqual(fixture.manager.activeCount, 0)
+        await fixture.stop()
+    }
+
     func testRelaunchRestoresQueueAndMigratesOldStableOrder() async throws {
         let fixture = try Fixture()
         let record = DownloadRecord(book: fixture.books[0], seriesTitle: "Queue")
@@ -254,6 +290,10 @@ final class DownloadQueueTests: XCTestCase {
             for book in books { try? FileManager.default.removeItem(at: DownloadPaths.book(book.key)) }
         }
     }
+}
+
+@MainActor private final class SaveCounter {
+    var count = 0
 }
 
 private final class QueueMetadataProtocol: URLProtocol, @unchecked Sendable {
