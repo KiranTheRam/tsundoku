@@ -110,6 +110,7 @@ private struct TabShell: View {
     @State private var settingsPath = NavigationPath()
     @State private var searchActivationID = 0
     @State private var requestedSearchQuery: String?
+    @AppStorage(AppTabLayout.keepsTabBarExpandedKey) private var keepsTabBarExpanded = false
 
     private var usesPadTabLayout: Bool {
         AppTabLayout.usesPadTabLayout(userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
@@ -167,7 +168,10 @@ private struct TabShell: View {
         )
         .tabViewStyle(.tabBarOnly)
         .tint(appState.appAppearanceSettings.theme.accent(for: selection, colorScheme: colorScheme))
-        .tabBarMinimizeBehavior(usesPadTabLayout ? .never : .onScrollDown)
+        .tabBarMinimizeBehavior(AppTabLayout.minimizeBehavior(
+            usesPadTabLayout: usesPadTabLayout,
+            keepsExpanded: keepsTabBarExpanded
+        ))
         .task(id: systemNavigation.pendingRequest?.id) {
             await handleSystemNavigation()
         }
@@ -218,8 +222,17 @@ private struct TabShell: View {
 }
 
 enum AppTabLayout {
+    /// Device-local preference: keep the iPhone tab bar full size while scrolling.
+    static let keepsTabBarExpandedKey = "tabBar.keepsExpanded"
+
     static func usesPadTabLayout(userInterfaceIdiom: UIUserInterfaceIdiom) -> Bool {
         userInterfaceIdiom == .pad
+    }
+
+    /// iPad's bar is always fixed; iPhone shrinks it on scroll unless the
+    /// reader asked for it to stay expanded.
+    static func minimizeBehavior(usesPadTabLayout: Bool, keepsExpanded: Bool) -> TabBarMinimizeBehavior {
+        usesPadTabLayout || keepsExpanded ? .never : .onScrollDown
     }
 
     static func tabBarHorizontalSizeClass(

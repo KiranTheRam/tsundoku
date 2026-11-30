@@ -4,6 +4,13 @@ import Testing
 @testable import Tsundoku
 
 struct ReaderPreferencesTests {
+    @Test func saveScopePromptNamesTheSeriesAndTheDefaultsItWouldChange() {
+        let message = ReaderSettingsSaveScopePrompt.message(seriesTitle: "One Piece", defaultsTitle: "Manga & Comics defaults")
+        #expect(message.contains("\u{201C}One Piece\u{201D}"))
+        #expect(message.contains("Manga & Comics defaults"))
+        #expect(ReaderSettingsSaveScopePrompt.title == "Apply these settings to…")
+    }
+
     @Test func screentoneUsesStripedProgressAndAShadowlessSyncToast() {
         #expect(AppThemeID.screentone.progressFillStyle == .striped)
         #expect(!AppThemeID.screentone.showsProgressToastShadow)

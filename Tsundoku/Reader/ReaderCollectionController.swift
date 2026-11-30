@@ -29,6 +29,8 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     var onPageChanged: ((Int) -> Void)?
     var onPageSettled: ((Int) -> Void)?
     var onBoundaryReached: ((Bool) async -> Bool)?
+    var onBoundaryPull: ((ReaderBoundaryPull?) -> Void)?
+    private var reportedBoundaryPull: ReaderBoundaryPull?
     var onToggleChrome: (() -> Void)?
     var onLiveTextRequested: (() -> Void)?
 
@@ -230,6 +232,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
         guard hasPositionedInitially, !isRestoringLayout, collectionView.bounds.size == laidOutSize else { return }
         reportVisiblePage(settled: false)
         requestAdjacentBookIfOverscrolling(scrollView)
+        reportBoundaryPull(scrollView)
     }
 
     override func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
@@ -425,6 +428,34 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
             maximumOffset: maximumOffset
         ) else { return }
         requestAdjacentBook(next: next)
+    }
+
+    /// Vertical reading shows how far a pull past the chapter edge has gone.
+    /// A fling that merely bounces at the edge never draws the arrow; once a
+    /// drag has drawn it, it recedes with the rubber band after release.
+    private func reportBoundaryPull(_ scrollView: UIScrollView) {
+        guard preferences.mode == .verticalContinuous, let onBoundaryPull else { return }
+        let minimumOffset = -scrollView.adjustedContentInset.top
+        let maximumOffset = max(
+            minimumOffset,
+            scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom
+        )
+        var pull = ReaderBoundaryPull.measure(
+            offset: scrollView.contentOffset.y,
+            minimumOffset: minimumOffset,
+            maximumOffset: maximumOffset,
+            threshold: ReaderBoundaryNavigation.overscrollThreshold
+        )
+        if !scrollView.isDragging || !navigationIsUserInitiated, let current = pull {
+            if let previous = reportedBoundaryPull, previous.next == current.next {
+                pull = current.distance <= previous.distance ? current : previous
+            } else {
+                pull = nil
+            }
+        }
+        guard pull != reportedBoundaryPull else { return }
+        reportedBoundaryPull = pull
+        onBoundaryPull(pull)
     }
 
     private func requestAdjacentBook(next: Bool) {

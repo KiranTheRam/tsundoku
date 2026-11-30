@@ -116,6 +116,44 @@ final class DownloadPresentationTests: XCTestCase {
         XCTAssertEqual(manager.transferSpeeds.snapshot, .empty)
     }
 
+    func testBulkSelectionDeletesWholeSeriesAndChosenUnfinishedBooks() {
+        let server = ServerID()
+        let done1 = record(server: server, series: "a", title: "Alpha", volume: 1)
+        let done2 = record(server: server, series: "a", title: "Alpha", volume: 2)
+        let other = record(server: server, series: "b", title: "Beta", volume: 3)
+        let active = record(server: server, series: "c", title: "Gamma", volume: 4, state: .downloading)
+        let paused = record(server: server, series: "c", title: "Gamma", volume: 5, state: .paused)
+        let groups = DownloadedSeriesGroup.make([done1, done2, other, active, paused])
+        let queue = DownloadQueuePolicy.ordered([active, paused])
+        let alpha = try! XCTUnwrap(groups.first { $0.title == "Alpha" })
+
+        let selected = DownloadSelectionPolicy.records(
+            for: [.series(alpha.id), .book(paused.id)], queue: queue, groups: groups
+        )
+        XCTAssertEqual(Set(selected.map(\.id)), [done1.id, done2.id, paused.id])
+        XCTAssertEqual(DownloadSelectionPolicy.allIDs(queue: queue, groups: groups).count, 4)
+
+        // A finished download leaves the queue, so its stale selection drops.
+        let pruned = DownloadSelectionPolicy.pruned(
+            [.book(active.id), .series(alpha.id), .series("gone")], queue: [paused], groups: groups
+        )
+        XCTAssertEqual(pruned, [.series(alpha.id)])
+    }
+
+    func testSelectionCopyAndDownloadedSeriesCover() {
+        XCTAssertEqual(DownloadSelectionPolicy.title(selectedCount: 0), "Select Downloads")
+        XCTAssertEqual(DownloadSelectionPolicy.title(selectedCount: 3), "3 Selected")
+        XCTAssertEqual(DownloadSelectionPolicy.bookTitle(selectedCount: 0), "Select Books")
+        XCTAssertEqual(DownloadSelectionPolicy.deleteTitle(bookCount: 1), "Delete 1 downloaded book?")
+        XCTAssertEqual(DownloadSelectionPolicy.deleteTitle(bookCount: 12), "Delete 12 downloaded books?")
+
+        let server = ServerID()
+        let group = try! XCTUnwrap(DownloadedSeriesGroup.make([record(server: server, series: "s", title: "Series", volume: 1)]).first)
+        XCTAssertEqual(group.posterSeries?.key, SeriesKey(serverID: server, remoteID: "s"))
+        XCTAssertEqual(group.posterSeries?.id, SeriesKey(serverID: server, remoteID: "s").id)
+        XCTAssertTrue(DownloadedSeriesGroup.summary(bookCount: 1, sizeBytes: 1_024).hasPrefix("1 book · "))
+    }
+
     private func record(server: ServerID, series: String, title: String, volume: Int, state: DownloadState = .complete) -> DownloadRecord {
         let book = Book(key: BookKey(serverID: server, remoteID: String(volume)), seriesKey: SeriesKey(serverID: server, remoteID: series), title: "Volume \(volume)", number: String(volume), numberSort: Double(volume), sizeBytes: 1_024, fileHash: "fixture", mediaType: "image/jpeg", pageCount: 100, readPage: nil, completed: false, readProgressModifiedAt: nil, lastModified: nil)
         let record = DownloadRecord(book: book, seriesTitle: title)

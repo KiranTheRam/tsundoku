@@ -1068,6 +1068,173 @@ final class EPUBTests: XCTestCase {
         XCTAssertEqual(decoded.page, 3)
         XCTAssertEqual(decoded.epubLocator, "//body/main[1]/p[4]")
     }
+
+    @MainActor
+    func testPagedLocatorOpensTheColumnPageContainingTheTarget() async throws {
+        let fragment = (1...80).map { "<p id='p\($0)'>Paragraph \($0). " + String(repeating: "Reading across columns. ", count: 12) + "</p>" }.joined()
+        let prepared = EPUBDocumentBuilder.prepare(
+            fragment: fragment,
+            preferences: EPUBReaderPreferences(mode: .paged),
+            baseURL: URL(string: "https://kavita.example.com")!
+        )
+        let handler = EPUBTestScriptMessageHandler()
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.add(handler, name: "readerEvent")
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 700), configuration: configuration)
+        let loaded = expectation(description: "Paged locator fixture loaded")
+        let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
+        webView.navigationDelegate = delegate
+        webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
+        await fulfillment(of: [loaded], timeout: 3)
+        try await waitForViewport(webView, width: 390)
+        for locator in ["\"p41\"", "\"//body/main[1]/p[57]\""] {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                webView.callAsyncJavaScript(
+                    EPUBRenderReadiness.script(restoration: EPUBReaderScriptTesting.observationScript(
+                        locatorJSON: locator, isPaged: true)),
+                    arguments: [:], in: nil, in: .page
+                ) { result in
+                    continuation.resume(with: result.map { _ in () })
+                }
+            }
+            let target = locator.contains("p41") ? "p41" : "p57"
+            let result = try await webView.evaluateJavaScript("""
+            (() => { const root = document.scrollingElement; const r = document.getElementById('\(target)').getBoundingClientRect();
+              return [root.scrollLeft, root.clientWidth, r.left, root.scrollWidth, document.querySelector('.book-content').scrollWidth]; })()
+            """) as? [NSNumber]
+            let values = try XCTUnwrap(result).map(\.doubleValue)
+            XCTAssertGreaterThan(values[0], 0, "The target is beyond the first page: \(values)")
+            XCTAssertEqual(values[0].truncatingRemainder(dividingBy: values[1]), 0, accuracy: 1)
+            XCTAssertGreaterThanOrEqual(values[2], -1)
+            XCTAssertLessThan(values[2], values[1], "The restored page shows the target's start")
+        }
+    }
+
+    func testKavitaInternalLinksResolveToTheirSectionAndPart() {
+        XCTAssertEqual(
+            EPUBLinkHitTest.action(for: ["page": "4", "part": "chapter-4", "href": "#"]),
+            .navigate(.section(spine: 4, part: "chapter-4"))
+        )
+        XCTAssertEqual(
+            EPUBLinkHitTest.action(for: ["page": " 2 ", "part": NSNull(), "href": "#"]),
+            .navigate(.section(spine: 2, part: nil))
+        )
+        XCTAssertEqual(
+            EPUBLinkHitTest.action(for: ["page": NSNull(), "part": NSNull(), "href": "#note%201"]),
+            .navigate(.anchor("note 1"))
+        )
+        XCTAssertEqual(
+            EPUBLinkHitTest.action(for: ["page": NSNull(), "part": NSNull(), "href": "https://example.com"]),
+            .external
+        )
+    }
+
+    func testChapterHeadingLinksOutsideTheReadingOrderOpenSections() {
+        // Publisher contents pages are often not spine items, so Kavita leaves
+        // their links relative. Those headings lead to Tsundoku's Sections list.
+        XCTAssertEqual(
+            EPUBLinkHitTest.action(for: ["page": NSNull(), "part": NSNull(), "href": "../Text/toc.xhtml"]),
+            .navigate(.tableOfContents)
+        )
+    }
+
+    func testPlaceholderAnchorsAndPlainTextStayOrdinaryTaps() {
+        XCTAssertNil(EPUBLinkHitTest.action(for: nil))
+        XCTAssertNil(EPUBLinkHitTest.action(for: ["page": NSNull(), "part": NSNull(), "href": "#"]))
+        XCTAssertNil(EPUBLinkHitTest.action(for: ["page": NSNull(), "part": NSNull(), "href": "javascript:void(0)"]))
+        XCTAssertNil(EPUBLinkHitTest.action(for: ["page": "-1", "part": NSNull(), "href": ""]))
+    }
+
+    @MainActor
+    func testTappingARenderedKavitaLinkFindsItsDestination() async throws {
+        let fragment = """
+        <h1><a href="javascript:void(0)" kavita-page="2" kavita-part="contents">Chapter One</a></h1>
+        <p id="body">Body text that is not a link.</p>
+        """
+        let prepared = EPUBDocumentBuilder.prepare(
+            fragment: fragment,
+            preferences: EPUBReaderPreferences(mode: .scrolling),
+            baseURL: URL(string: "https://kavita.example.com")!
+        )
+        XCTAssertTrue(prepared.html.contains("kavita-page=\"2\""))
+        let configuration = WKWebViewConfiguration()
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 700), configuration: configuration)
+        let loaded = expectation(description: "Link fixture loaded")
+        let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
+        webView.navigationDelegate = delegate
+        webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
+        await fulfillment(of: [loaded], timeout: 3)
+
+        func center(of selector: String) async throws -> CGPoint {
+            let value = try await webView.evaluateJavaScript("""
+            (() => { const r = document.querySelector('\(selector)').getBoundingClientRect();
+              return [r.left + Math.min(20, r.width / 2), r.top + r.height / 2]; })()
+            """) as? [NSNumber]
+            let point = try XCTUnwrap(value)
+            return CGPoint(x: point[0].doubleValue, y: point[1].doubleValue)
+        }
+
+        let heading = try await center(of: "h1 a")
+        let link = try await webView.evaluateJavaScript(EPUBLinkHitTest.script(x: heading.x, y: heading.y))
+        XCTAssertEqual(
+            EPUBLinkHitTest.action(for: link as? [String: Any]),
+            .navigate(.section(spine: 2, part: "contents"))
+        )
+
+        let text = try await center(of: "#body")
+        let plain = try await webView.evaluateJavaScript(EPUBLinkHitTest.script(x: text.x, y: text.y))
+        XCTAssertNil(EPUBLinkHitTest.action(for: plain as? [String: Any]))
+    }
+
+    @MainActor
+    func testElementIDLocatorRestoresTableOfContentsTarget() async throws {
+        let fragment = """
+        <div style="height:2400px">Opening pages</div>
+        <h2 id="part-two">Part Two</h2>
+        <div style="height:2400px">More text</div>
+        """
+        let prepared = EPUBDocumentBuilder.prepare(
+            fragment: fragment,
+            preferences: EPUBReaderPreferences(mode: .scrolling),
+            baseURL: URL(string: "https://kavita.example.com")!
+        )
+        let handler = EPUBTestScriptMessageHandler()
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.add(handler, name: "readerEvent")
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 700), configuration: configuration)
+        let loaded = expectation(description: "Locator fixture loaded")
+        let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
+        webView.navigationDelegate = delegate
+        webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
+        await fulfillment(of: [loaded], timeout: 3)
+        try await waitForViewport(webView, width: 390)
+
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            webView.callAsyncJavaScript(
+                EPUBRenderReadiness.script(restoration: EPUBReaderScriptTesting.observationScript(
+                    locatorJSON: "\"part-two\"", isPaged: false)),
+                arguments: [:], in: nil, in: .page
+            ) { result in
+                continuation.resume(with: result.map { _ in () })
+            }
+        }
+        let top = try await webView.evaluateJavaScript(
+            "document.getElementById('part-two').getBoundingClientRect().top"
+        ) as? NSNumber
+        XCTAssertEqual(try XCTUnwrap(top).doubleValue, 0, accuracy: 2)
+    }
+}
+
+/// Under a busy full-suite run the WebContent process can lay a page out
+/// before it learns the WebView's size. Real restores run after that.
+@MainActor
+private func waitForViewport(_ webView: WKWebView, width: CGFloat) async throws {
+    for _ in 0..<40 {
+        let value = try await webView.evaluateJavaScript("window.innerWidth") as? NSNumber
+        if let value, abs(value.doubleValue - width) < 1 { return }
+        try await Task.sleep(for: .milliseconds(50))
+    }
 }
 
 @MainActor

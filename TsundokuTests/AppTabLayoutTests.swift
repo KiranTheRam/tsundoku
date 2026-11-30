@@ -1,3 +1,4 @@
+import SwiftUI
 import Testing
 @testable import Tsundoku
 
@@ -16,5 +17,11 @@ struct AppTabLayoutTests {
             contentHorizontalSizeClass: .regular,
             usesPadTabLayout: false
         ) == .regular)
+    }
+
+    @Test func phoneTabBarCanStayExpandedWhilePadAlwaysStaysFixed() {
+        #expect(AppTabLayout.minimizeBehavior(usesPadTabLayout: false, keepsExpanded: false) == .onScrollDown)
+        #expect(AppTabLayout.minimizeBehavior(usesPadTabLayout: false, keepsExpanded: true) == .never)
+        #expect(AppTabLayout.minimizeBehavior(usesPadTabLayout: true, keepsExpanded: false) == .never)
     }
 }

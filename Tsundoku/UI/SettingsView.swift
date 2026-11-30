@@ -50,6 +50,7 @@ struct SettingsView: View {
     @State private var resetNotice: ResetNotice?
     @State private var isResetting = false
     @AppStorage("downloadsWiFiOnly") private var downloadsWiFiOnly = false
+    @AppStorage(AppTabLayout.keepsTabBarExpandedKey) private var keepsTabBarExpanded = false
 
     var body: some View {
         Form {
@@ -63,6 +64,12 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("settings.appearance")
+
+                if !AppTabLayout.usesPadTabLayout(userInterfaceIdiom: UIDevice.current.userInterfaceIdiom) {
+                    Toggle("Keep Tab Bar Expanded", isOn: $keepsTabBarExpanded)
+                        .accessibilityHint("Stops the tab bar from shrinking while you scroll")
+                        .accessibilityIdentifier("settings.keepTabBarExpanded")
+                }
             }
             .themedListRow()
 

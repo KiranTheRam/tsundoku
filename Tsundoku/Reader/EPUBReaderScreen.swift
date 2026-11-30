@@ -109,6 +109,7 @@ struct EPUBReaderScreen: View {
     @State private var prefetchedSpineLocations: [Int: EPUBPrefetchedSpineLocation] = [:]
     @State private var readySpinePresentationIDs: Set<Int> = []
     @State private var spinePrefetchPresentationSequence = 0
+    @State private var boundaryPull = ReaderBoundaryPullModel()
 
     init(
         book: Book,
@@ -185,7 +186,7 @@ struct EPUBReaderScreen: View {
         GeometryReader { geometry in
             ZStack {
                 GeometryReader { fullScreenGeometry in
-                    readerSurface(size: fullScreenGeometry.size)
+                    readerSurface(size: fullScreenGeometry.size, topInset: geometry.safeAreaInsets.top)
                         .onAppear { readerSize = fullScreenGeometry.size }
                         .onChange(of: fullScreenGeometry.size) { _, size in readerSize = size }
                 }
@@ -223,8 +224,17 @@ struct EPUBReaderScreen: View {
 
     private var showsSettings: Bool { settingsPreview != nil }
 
+    /// The rubber-band gap shows the page colour, so the arrow uses its ink.
+    private var boundaryPullInk: Color {
+        switch preferences.theme {
+        case .light: Color(red: 0.09, green: 0.09, blue: 0.09)
+        case .sepia: Color(red: 0.24, green: 0.2, blue: 0.15)
+        case .dark, .black: .white
+        }
+    }
+
     @ViewBuilder
-    private func readerSurface(size: CGSize) -> some View {
+    private func readerSurface(size: CGSize, topInset: CGFloat) -> some View {
         ZStack {
             Color.black.ignoresSafeArea()
             ForEach(spinePresentations) { presentation in
@@ -234,6 +244,11 @@ struct EPUBReaderScreen: View {
 
             if activeSpinePresentationID == nil {
                 ProgressView("Preparing book…").tint(.white).foregroundStyle(.white)
+            }
+
+            if preferences.mode == .scrolling {
+                ReaderBoundaryPullIndicator(model: boundaryPull, ink: boundaryPullInk, topInset: topInset)
+                    .zIndex(4)
             }
 
             if showsSpineLoadingPill {
@@ -288,6 +303,15 @@ struct EPUBReaderScreen: View {
             onToggleChrome: {
                 guard activeSpinePresentationID == presentation.id else { return }
                 withAnimation(.snappy) { showsChrome.toggle() }
+            },
+            onLinkActivated: { destination in
+                guard activeSpinePresentationID == presentation.id else { return }
+                linkActivated(destination)
+            },
+            onBoundaryPull: { pull in
+                let isActive = activeSpinePresentationID == presentation.id
+                    && !isLoadingSpine && pendingSpineTransition == nil && !showsSettings
+                boundaryPull.update(isActive ? pull : nil)
             }
         )
         .id("\(book.id):\(presentation.id)")
@@ -306,8 +330,26 @@ struct EPUBReaderScreen: View {
     }
 
     private func tableOfContentsItemSelected(_ item: EPUBTableOfContentsItem) {
-        let target = min(max(0, item.page), max(0, spineCount - 1))
-        let locator = item.part?.nilIfEmpty
+        navigateWithinBook(spine: item.page, part: item.part)
+    }
+
+    private func linkActivated(_ destination: EPUBLinkDestination) {
+        switch destination {
+        case .section(let spine, let part):
+            navigateWithinBook(spine: spine, part: part)
+        case .anchor(let part):
+            navigateWithinBook(spine: currentSpine, part: part)
+        case .tableOfContents:
+            // The book's own contents page is outside its reading order, so
+            // Tsundoku's Sections list is the closest destination.
+            presentedSheet = .tableOfContents
+        }
+    }
+
+    private func navigateWithinBook(spine: Int, part: String?) {
+        guard !showsSettings, spineCount > 0 else { return }
+        let target = min(max(0, spine), max(0, spineCount - 1))
+        let locator = part?.nilIfEmpty
         guard target != currentSpine || locator != currentLocator else { return }
         Task {
             await loadSpine(
@@ -373,11 +415,17 @@ struct EPUBReaderScreen: View {
                 .accessibilityLabel("Close reader")
                 .accessibilityIdentifier("epub.close")
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(seriesTitle).font(.headline).lineLimit(1)
-                    Text(book.displayTitle).font(.caption).lineLimit(1)
+                Button { presentedSheet = .tableOfContents } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(seriesTitle).font(.headline).lineLimit(1)
+                        Text(book.displayTitle).font(.caption).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(.rect)
                 }
-                Spacer()
+                .disabled(activeSpinePresentationID == nil)
+                .accessibilityHint("Shows the book's sections")
+                .accessibilityIdentifier("epub.titleSections")
                 Button { toggleBookmark() } label: {
                     Image(systemName: currentLocationIsBookmarked ? "bookmark.fill" : "bookmark")
                         .frame(width: topControlSize, height: topControlSize)
@@ -1364,6 +1412,61 @@ enum EPUBSectionSelection {
     }
 }
 
+/// Where a link tapped inside an EPUB section leads.
+enum EPUBLinkDestination: Equatable {
+    /// A spine section, optionally at an element id or XPath within it.
+    case section(spine: Int, part: String?)
+    /// An element id in the section that is showing.
+    case anchor(String)
+    /// A page the reading order does not include, normally the book's own
+    /// contents page. Tsundoku shows its Sections list instead.
+    case tableOfContents
+}
+
+/// Kavita rewrites every book-internal link to `javascript:void(0)` and keeps
+/// its destination in `kavita-page` (spine index) and `kavita-part` (element id).
+/// With content scripts disabled, the reader resolves those itself.
+enum EPUBLinkHitTest {
+    enum Action: Equatable {
+        case navigate(EPUBLinkDestination)
+        case external
+    }
+
+    static func script(x: CGFloat, y: CGFloat) -> String {
+        """
+        (() => {
+          const target = document.elementFromPoint(\(Double(x)), \(Double(y)));
+          const link = target && target.closest ? target.closest('a') : null;
+          if (!link) return null;
+          return {page: link.getAttribute('kavita-page'), part: link.getAttribute('kavita-part'), href: link.getAttribute('href')};
+        })()
+        """
+    }
+
+    static func action(for link: [String: Any]?) -> Action? {
+        guard let link else { return nil }
+        let part = (link["part"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        if let pageValue = link["page"] as? String,
+           let page = Int(pageValue.trimmingCharacters(in: .whitespacesAndNewlines)), page >= 0 {
+            return .navigate(.section(spine: page, part: part))
+        }
+        let href = (link["href"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let lowercased = href.lowercased()
+        if href.isEmpty || href == "#" || lowercased.hasPrefix("javascript:") { return nil }
+        if lowercased.hasPrefix("http://") || lowercased.hasPrefix("https://")
+            || lowercased.hasPrefix("mailto:") || lowercased.hasPrefix("tel:") {
+            return .external
+        }
+        if href.hasPrefix("#") {
+            let fragment = String(href.dropFirst())
+            return (fragment.removingPercentEncoding ?? fragment).nilIfEmpty.map { .navigate(.anchor($0)) }
+        }
+        // A relative link Kavita could not map points outside the reading
+        // order, almost always the publisher's contents page.
+        return .navigate(.tableOfContents)
+    }
+}
+
 private struct EPUBPageNavigationRequest: Equatable {
     enum Direction {
         case previous
@@ -1429,6 +1532,8 @@ private struct EPUBWebView: UIViewRepresentable {
     let onLocationSettled: (String?, Double, Int, Int) -> Void
     let onPageBoundary: (Bool) -> Void
     let onToggleChrome: () -> Void
+    let onLinkActivated: (EPUBLinkDestination) -> Void
+    let onBoundaryPull: (ReaderBoundaryPull?) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
@@ -1441,7 +1546,9 @@ private struct EPUBWebView: UIViewRepresentable {
             onLocationChanged: onLocationChanged,
             onLocationSettled: onLocationSettled,
             onPageBoundary: onPageBoundary,
-            onToggleChrome: onToggleChrome
+            onToggleChrome: onToggleChrome,
+            onLinkActivated: onLinkActivated,
+            onBoundaryPull: onBoundaryPull
         )
     }
 
@@ -1525,6 +1632,8 @@ private struct EPUBWebView: UIViewRepresentable {
         private let onLocationSettled: (String?, Double, Int, Int) -> Void
         private let onPageBoundary: (Bool) -> Void
         private let onToggleChrome: () -> Void
+        private let onLinkActivated: (EPUBLinkDestination) -> Void
+        private let onBoundaryPull: (ReaderBoundaryPull?) -> Void
         private var didRestoreInitialLocation = false
         private var lastNavigationRequestID: Int?
         private var pendingNavigationRequest: EPUBPageNavigationRequest?
@@ -1542,7 +1651,9 @@ private struct EPUBWebView: UIViewRepresentable {
             onLocationChanged: @escaping (String?, Double, Int, Int) -> Void,
             onLocationSettled: @escaping (String?, Double, Int, Int) -> Void,
             onPageBoundary: @escaping (Bool) -> Void,
-            onToggleChrome: @escaping () -> Void
+            onToggleChrome: @escaping () -> Void,
+            onLinkActivated: @escaping (EPUBLinkDestination) -> Void,
+            onBoundaryPull: @escaping (ReaderBoundaryPull?) -> Void
         ) {
             self.mode = mode
             self.documentID = documentID
@@ -1554,6 +1665,8 @@ private struct EPUBWebView: UIViewRepresentable {
             self.onLocationSettled = onLocationSettled
             self.onPageBoundary = onPageBoundary
             self.onToggleChrome = onToggleChrome
+            self.onLinkActivated = onLinkActivated
+            self.onBoundaryPull = onBoundaryPull
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) {
@@ -1596,6 +1709,25 @@ private struct EPUBWebView: UIViewRepresentable {
         @objc func tapped(_ gesture: UITapGestureRecognizer) {
             guard let webView else { return }
             let point = gesture.location(in: webView)
+            guard didRestoreInitialLocation else { handleTap(at: point, in: webView); return }
+            // Content JavaScript is disabled, so the reader resolves links
+            // itself. A tap on a link follows it instead of toggling chrome or
+            // turning the page, wherever the link sits.
+            webView.evaluateJavaScript(EPUBLinkHitTest.script(x: point.x, y: point.y)) { [weak self] result, _ in
+                guard let self, let webView = self.webView else { return }
+                switch EPUBLinkHitTest.action(for: result as? [String: Any]) {
+                case .navigate(let destination):
+                    self.onLinkActivated(destination)
+                case .external:
+                    // WebKit's own link activation opens the system browser.
+                    break
+                case nil:
+                    self.handleTap(at: point, in: webView)
+                }
+            }
+        }
+
+        private func handleTap(at point: CGPoint, in webView: WKWebView) {
             guard mode == .paged else { onToggleChrome(); return }
             let edge = min(64, max(44, webView.bounds.width * 0.15))
             if point.x <= edge {
@@ -1618,10 +1750,12 @@ private struct EPUBWebView: UIViewRepresentable {
                 boundaryGesture.reset()
                 panStartOffset = webView?.scrollView.contentOffset.y
                 panViewportSize = webView?.bounds.size
+                onBoundaryPull(nil)
             }
             if gesture.state == .cancelled || gesture.state == .failed {
                 boundaryGesture.reset()
                 panStartOffset = nil
+                onBoundaryPull(nil)
                 return
             }
             guard gesture.state == .changed || gesture.state == .ended,
@@ -1630,6 +1764,7 @@ private struct EPUBWebView: UIViewRepresentable {
                 boundaryGesture.reset()
                 panStartOffset = nil
                 panViewportSize = nil
+                onBoundaryPull(nil)
                 return
             }
             let minimumOffset = -scrollView.adjustedContentInset.top
@@ -1643,7 +1778,16 @@ private struct EPUBWebView: UIViewRepresentable {
                 minimumOffset: minimumOffset,
                 maximumOffset: maximumOffset
             )
-            guard gesture.state == .ended else { return }
+            guard gesture.state == .ended else {
+                onBoundaryPull(ReaderBoundaryPull.measure(
+                    offset: scrollView.contentOffset.y,
+                    minimumOffset: minimumOffset,
+                    maximumOffset: maximumOffset,
+                    threshold: EPUBSectionBoundaryNavigation.overscrollThreshold
+                ))
+                return
+            }
+            onBoundaryPull(nil)
             let next = boundaryGesture.finish() ?? EPUBSectionBoundaryNavigation.releaseFallback(
                 startOffset: panStartOffset,
                 translation: gesture.translation(in: scrollView).y,
@@ -1697,9 +1841,13 @@ private struct EPUBWebView: UIViewRepresentable {
             decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
         ) {
             guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
-            if navigationAction.navigationType == .linkActivated,
-               url.scheme == "http" || url.scheme == "https" {
-                UIApplication.shared.open(url)
+            if navigationAction.navigationType == .linkActivated {
+                if url.scheme == "http" || url.scheme == "https" {
+                    UIApplication.shared.open(url)
+                }
+                // Book-internal links are resolved by the tap handler. Letting
+                // WebKit follow their placeholder `#` would jump to the top of
+                // the section.
                 decisionHandler(.cancel)
                 return
             }
@@ -1922,7 +2070,26 @@ private struct EPUBWebView: UIViewRepresentable {
                 const root = document.scrollingElement;
                 root.scrollTo({left:(initialPage - 1) * root.clientWidth,behavior:'auto'});
               } else if (initial) {
-                try { const node = document.evaluate(initial, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue; if (node) node.scrollIntoView({block:'start',inline:'start'}); } catch (_) {}
+                let node = null;
+                if (initial.startsWith('/') || initial.startsWith('id(')) {
+                  try { node = document.evaluate(initial, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue; } catch (_) {}
+                } else {
+                  // Table-of-contents entries and in-book links name an element id.
+                  node = document.getElementById(initial) ?? document.getElementsByName(initial)[0] ?? null;
+                }
+                if (node) {
+                  // Explicit offsets also work in hidden WebViews, where
+                  // scrollIntoView can be skipped. Paged mode opens the column
+                  // page that contains the element's start.
+                  const root = document.scrollingElement;
+                  const rect = node.getBoundingClientRect();
+                  if (paged) {
+                    const width = Math.max(1, root.clientWidth);
+                    root.scrollTo({left:Math.floor((root.scrollLeft + rect.left + .5) / width) * width,top:0,behavior:'instant'});
+                  } else {
+                    root.scrollTo({top:root.scrollTop + rect.top,behavior:'instant'});
+                  }
+                }
               } else if (\(initialAtEnd ? "true" : "false")) {
                 const root = document.scrollingElement;
                 root.scrollTo({left:root.scrollWidth,top:root.scrollHeight});
@@ -2172,18 +2339,23 @@ private struct EPUBSettingsPanel: View {
 
     var body: some View {
         NavigationStack {
-            EPUBReaderSettingsForm(
-                preferences: $preferences,
-                saveSection: ReaderSettingsSaveSection(
-                    seriesTitle: seriesTitle,
-                    defaultsTitle: "EPUB Books defaults",
-                    hasChanges: hasChanges,
-                    onSave: onSave
-                )
-            )
-            .navigationTitle("Live Preview")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button(hasChanges ? "Discard" : "Close", action: onDiscard) }
+            EPUBReaderSettingsForm(preferences: $preferences, isLivePreview: true)
+                .navigationTitle("Live Preview")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(hasChanges ? "Discard" : "Close", action: onDiscard)
+                            .accessibilityIdentifier("reader.preferences.discard")
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        ReaderSettingsSaveButton(
+                            seriesTitle: seriesTitle,
+                            defaultsTitle: "EPUB Books defaults",
+                            hasChanges: hasChanges,
+                            onSave: onSave
+                        )
+                    }
+                }
         }
         .preferredColorScheme(.dark)
         .accessibilityIdentifier("epub.settings.livePreview")
@@ -2193,21 +2365,16 @@ private struct EPUBSettingsPanel: View {
 struct EPUBReaderSettingsForm: View {
     @Environment(AppState.self) private var appState
     @Binding var preferences: EPUBReaderPreferences
-    var saveSection: ReaderSettingsSaveSection? = nil
+    var isLivePreview = false
     @State private var showsAdvancedTypography = false
     @State private var showsSavePresetPrompt = false
     @State private var showsResetConfirmation = false
     @State private var presetName = ""
 
-    private var isLivePreview: Bool { saveSection != nil }
-
     var body: some View {
         Group {
-            if let saveSection {
-                Form {
-                    saveSection
-                    sections
-                }
+            if isLivePreview {
+                Form { sections }
             } else {
                 Form { sections.themedListRow() }
                     .themedScrollContent()

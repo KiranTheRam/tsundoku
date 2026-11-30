@@ -172,4 +172,48 @@ struct ReaderBoundaryNavigationTests {
             trackerProgressUnit: progressUnit
         )
     }
+
+    @Test func boundaryPullMeasuresOverscrollPastEitherEdge() {
+        #expect(ReaderBoundaryPull.measure(offset: 500, minimumOffset: 0, maximumOffset: 1_000, threshold: 36) == nil)
+        #expect(ReaderBoundaryPull.measure(offset: 1_000.3, minimumOffset: 0, maximumOffset: 1_000, threshold: 36) == nil)
+
+        let end = ReaderBoundaryPull.measure(offset: 1_018, minimumOffset: 0, maximumOffset: 1_000, threshold: 36)
+        #expect(end?.next == true)
+        #expect(end?.distance == 18)
+        #expect(end?.progress == 0.5)
+        #expect(end?.isArmed == false)
+
+        let start = ReaderBoundaryPull.measure(offset: -50, minimumOffset: 0, maximumOffset: 1_000, threshold: 36)
+        #expect(start?.next == false)
+        #expect(start?.progress == 1)
+        #expect(start?.isArmed == true)
+    }
+
+    @Test func boundaryArrowBendsFromALineIntoAChevronFacingThePull() {
+        let rect = CGRect(x: 0, y: 0, width: 36, height: 14)
+        let flat = ReaderBoundaryArrowShape(bend: 0, pointsUp: true).path(in: rect).boundingRect
+        #expect(flat.height < 0.01)
+
+        let up = ReaderBoundaryArrowShape(bend: 1, pointsUp: true).path(in: rect)
+        #expect(up.boundingRect.height == 14)
+        // An upward arrow's ends sit low and its apex high.
+        #expect(up.currentPoint == CGPoint(x: 36, y: 14))
+
+        let down = ReaderBoundaryArrowShape(bend: 1, pointsUp: false).path(in: rect)
+        #expect(down.currentPoint == CGPoint(x: 36, y: 0))
+
+        let halfway = ReaderBoundaryArrowShape(bend: 0.5, pointsUp: true).path(in: rect).boundingRect
+        #expect(abs(halfway.height - 7) < 0.01)
+    }
+
+    @Test func boundaryArrowStaysClearOfTheDynamicIslandAndHomeIndicator() {
+        // Small pulls hug the safe area instead of hiding under the island.
+        #expect(ReaderBoundaryPullLayout.edgeOffset(distance: 30, safeInset: 62) == 72)
+        // A long pull centres the arrow in the revealed gap.
+        #expect(ReaderBoundaryPullLayout.edgeOffset(distance: 180, safeInset: 62) == 90)
+        #expect(ReaderBoundaryPullLayout.edgeOffset(distance: 400, safeInset: 62) == 96)
+        // The bottom edge only clears the home indicator.
+        #expect(ReaderBoundaryPullLayout.edgeOffset(distance: 10, safeInset: 0) == 20)
+        #expect(ReaderBoundaryPullLayout.edgeOffset(distance: 80, safeInset: 0) == 40)
+    }
 }
