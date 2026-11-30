@@ -352,3 +352,11 @@ little closer to the index, with the same spacing on both.
   get-task-allow, the App Group, and no private files. App Store Connect
   reported "Upload succeeded" at 13:59:49 EST on 2026-11-30 and began
   processing.
+
+## Temporary UI harness removed
+
+After build 138, at Ram's request, the uncommitted XCUITest harness used for
+builds 133–138 was deleted: `Build/reader-downloads-133-ui.yml`,
+`Build/ReaderDownloads133UITests/` (including `Build134UITests` through
+`Build137UITests`), the generated `Build/TsundokuReaderDownloads133UI.xcodeproj`,
+and its Derived Data. The validation results above remain as recorded.
