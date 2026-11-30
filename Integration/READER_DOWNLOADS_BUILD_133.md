@@ -1,0 +1,117 @@
+# Build 133: reader, downloads, and selection refinements
+
+Branch `claude/reader-downloads-refresh`, cut from Forgejo `main` at `c558476`.
+The first commit records the build 132 changes that were uploaded to TestFlight
+from an uncommitted working tree (alphabet letter bubble, glass selection panel).
+
+## Behaviour
+
+### Reader
+
+- **Section/chapter boundary arrow (vertical modes).** Pulling past the start or
+  end of an EPUB section in Vertical scroll, or past a manga chapter/volume edge
+  in Vertical continuous, draws a line in the revealed rubber-band gap. It bends
+  into a chevron as the pull grows and is fully formed (with a light haptic) at
+  the existing 36-point threshold. It points the way the reader is pulling (up at
+  the end, down at the start). EPUB uses the page theme's ink so it stays visible
+  on Light and Sepia; manga uses white on the black gutter. Pull values live in a
+  small `@Observable` model so per-frame updates redraw only the indicator.
+  Paged modes are unchanged. `ReaderBoundaryPullIndicator.swift`.
+- **Single Save button.** Both in-reader settings forms drop the greyed-out
+  "Save for This Series"/"Save Globally" rows. The toolbar now has Discard/Close
+  on the leading side and one Liquid Glass prominent **Save** on the trailing
+  side, enabled once the preview differs. Save asks "Apply these settings to…"
+  with **This Series** and **Globally**; the dialog explains both. The separate
+  build 129 global confirmation is folded into this one prompt. Cancel keeps the
+  preview open. Scope semantics (`ReaderPreferenceScope`) are unchanged.
+- **EPUB internal links.** Kavita rewrites book-internal anchors to
+  `href="javascript:void(0)"` with `kavita-page`/`kavita-part` attributes, and
+  the sanitizer turned those into `href="#"`. With content JavaScript disabled,
+  nothing followed them, and WebKit's `#` navigation could jump to the top of the
+  section. The reader's tap handler now hit-tests the tapped point; a link
+  navigates instead of toggling chrome or turning the page (links win over the
+  paged edge zones). `kavita-page` goes to that section and `kavita-part`; a bare
+  `#id` goes to that element in the current section; a relative link Kavita could
+  not map (normally a publisher contents page outside the spine) opens Sections.
+  Every `linkActivated` WebKit navigation is now cancelled; http(s) still open in
+  the system browser. Locator restoration accepts element ids as well as XPath,
+  so table-of-contents and link fragments land on their element.
+- **Chapter header → table of contents.** Chapter headings that link to the
+  book's contents page now go there (or to Sections when that page is outside the
+  reading order). Tapping the title in the EPUB reader's top bar also opens
+  Sections.
+- **Minimal chrome.** Not implemented; a mockup was produced for review.
+
+### Downloads
+
+- The Downloads tab mirrors the Library: an "On This Device" header with stored
+  size, then a cover grid of downloaded series (`SeriesGridMetrics`, the same
+  2:3 cards) captioned with book count and size. A card opens a downloaded-series
+  page listing its books.
+- Unfinished downloads (downloading, queued, paused, failed) sit in a collapsible
+  "Downloading · N" section at the top with the existing progress rows, total
+  speed, and a pause/resume button per row. The section disappears once nothing is
+  unfinished.
+- **Select** enters multi-select: tap cards (whole series) and unfinished rows,
+  Select All/Deselect All, and Delete from a Liquid Glass bar, behind a
+  confirmation stating the count and size. The downloaded-series page uses native
+  List edit-mode selection for individual books.
+- Series pages show download progress directly beneath each book that is
+  queued/downloading/paused/failed (bar plus "Downloading · 34 of 120").
+
+### Selection and navigation
+
+- Range drags from a selection circle now auto-scroll the list when the finger
+  rests within 72 points of the visible top or bottom (speed ramps up to 1,100
+  pt/s). The drag recognizer moved from each circle onto the list's scroll view, so
+  it survives the starting row being recycled while scrolling.
+- Settings → Appearance → **Keep Tab Bar Expanded** (iPhone only, device-local
+  `@AppStorage`) switches `tabBarMinimizeBehavior` from `.onScrollDown` to
+  `.never`. iPad stays fixed as before.
+
+## Known issue noticed, not changed
+
+- The EPUB bottom-bar layout picker (Paged/Vertical scroll) only takes effect at
+  the next section load when the settings preview is closed, because
+  `reloadSettingsPreview` returns early without a preview. It is not persisted.
+
+## Validation
+
+- Unit tests: 486 of 488 passed, zero failures, two credential-gated skips
+  (iOS 26.5 Tsundoku iPad mini). New coverage: link resolution policy and a
+  rendered-WebKit link hit test, element-id and paged locator restoration,
+  pull measurement and arrow geometry, safe-area arrow placement, Downloads
+  selection/pruning/copy, inline progress labels, auto-scroll speed, the
+  tab-bar minimize policy, and the save-scope prompt.
+- Live UI (temporary XCUITest harness `Build/reader-downloads-133-ui.yml`, not
+  committed) on new iOS 26.5 simulators, Tsundoku iPhone 17 Pro and Tsundoku
+  iPad mini (A17 Pro), connected to the live Kavita server. iPhone 18 needs
+  the iOS 27.2 runtime, which is not installed. All checks passed on both
+  devices except Keep Tab Bar Expanded, which is iPhone only:
+  - Manga and EPUB: Save is disabled until an edit, then asks This Series or
+    Globally; Cancel keeps the preview; Discard closes it.
+  - EPUB title opens Sections; on the book's Contents page, the "Chapter 5"
+    link went from Section 6 to Section 13 without hiding the chrome.
+  - Vertical scroll: a half pull showed the partly bent arrow below the
+    Dynamic Island; a full pull moved back to Section 12.
+  - A range drag held near the bottom selected 49 books in one gesture
+    (earlier Duo run); the same check passed on both new devices.
+  - Starting a download showed "Downloading · N of M" under the book; the
+    Downloads page showed the active section, which disappeared after bulk
+    deletion. A completed download (One Piece Volume 35) appeared as a grid
+    card, opened its downloaded-series page, and was deleted with List
+    selection.
+- Kavita state: Dune Messiah's checkpoint moved during the link and pull
+  checks and was restored to page 11 with its original locator (only the
+  modification timestamp changed). One Piece Volume 16 was unchanged. Test
+  downloads were removed, including from the iPhone Duo, which is back to no
+  downloads.
+- Server-side note: downloading the Dune Messiah EPUB failed at 37 of 42
+  files with "Download failed (403): forbidden" from Kavita. Download code is
+  unchanged in this build; the inline progress showed the failure correctly.
+- Distribution: Release archive 1.3 (133); app and widget versions match. A
+  separate local export verified IPA integrity, Apple Distribution signatures
+  on app and widget, production push and CloudKit, TestFlight entitlement,
+  disabled get-task-allow, the App Group, and no private files. App Store
+  Connect reported "Upload succeeded" at 00:00:55 EST on 2026-11-30 and began
+  processing. Tester availability is unverified.

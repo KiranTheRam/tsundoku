@@ -37,8 +37,38 @@ Important UX preferences established through testing:
   a separate tab.
 - On iPad, Library's Series, Collections, and Readlists use the same segmented
   control as iPhone, centered in the Library navigation bar at the top.
+- Test primarily on the newest iPhone simulator (iPhone 18 once its iOS 27.2
+  runtime is installed; iPhone 17 Pro until then) and an iPad mini. The iPhone
+  Duo serves only a small share of users, so it is a secondary check, never the
+  main device.
 
 ## Current snapshot
+
+- On 2026-11-29, `claude/reader-downloads-refresh` (from Forgejo `main`
+  `c558476`, plus a commit recording the shipped build 132 working tree)
+  prepared version 1.3/build 133. Vertical EPUB sections and manga chapters
+  draw a line that bends into an arrow as the reader pulls past the edge.
+  Both reader settings forms use one Liquid Glass Save button that then asks
+  This Series or Globally. EPUB internal links (Kavita `kavita-page`/
+  `kavita-part`) now navigate, and chapter headings that link to the contents
+  page go there; the EPUB title opens Sections. Downloads is a Library-style
+  cover grid with an unfinished-downloads section that hides when empty,
+  multi-select deletion, and a downloaded-series page. Series rows show
+  inline download progress, range selection auto-scrolls near the edges, and
+  Settings can keep the iPhone tab bar expanded. A minimal reader chrome was
+  mocked up, not built. See `Integration/READER_DOWNLOADS_BUILD_133.md`.
+  The full unit suite passed 486 of 488 tests with zero failures and two
+  gated skips on an iOS 26.5 iPad mini. Live UI checks passed on new iOS 26.5
+  iPhone 17 Pro and iPad mini simulators: both Save scope dialogs, title to
+  Sections, a Contents-page link (Section 6 to 13), the vertical pull arrow
+  moving back a section, range auto-scroll, inline progress, bulk deletion
+  hiding the active section, a completed download in the grid, and Keep Tab
+  Bar Expanded (iPhone). Dune Messiah's Kavita checkpoint was restored to its
+  original page and locator; One Piece was unchanged. A Kavita EPUB resource
+  returned 403 while downloading Dune Messiah (server side, unchanged code).
+  The signed export passed app and widget verification. App Store Connect
+  reported Upload succeeded at 00:00:55 EST on 2026-11-30 and began
+  processing. Tester availability is unverified.
 
 - On 2026-11-26, version 1.3/build 132 added a letter bubble that follows
   the active row of the Library alphabet index while dragging. The series
@@ -1685,6 +1715,19 @@ Reader layout invariants:
   HTML is sanitized and may load only same-origin resources through the
   `tsundoku-resource` scheme. Preserve percent-encoded Kavita `book-resources`
   file paths and derive response MIME types from their `file` query item.
+- EPUB taps hit-test links first (`EPUBLinkHitTest`). Kavita internal anchors
+  carry `kavita-page`/`kavita-part`; a link tap navigates and never toggles
+  chrome or turns the page, even inside the paged edge zones. Relative links
+  Kavita could not map open Sections. All WebKit `linkActivated` navigations
+  are cancelled (http/https open in the system browser), so a placeholder `#`
+  can never jump to the section top. Locators may be XPath or an element id.
+- Vertical EPUB and vertical manga show `ReaderBoundaryPullIndicator` in the
+  rubber-band gap: a line that bends into a chevron, fully formed at the
+  36-point boundary threshold. Top-edge arrows stay below the top safe area
+  (Dynamic Island). Pull values go through `ReaderBoundaryPullModel` so the
+  reader body does not re-render per frame.
+- In-reader settings have one toolbar Save (enabled after an edit) that asks
+  This Series or Globally; Discard/Close sits on the leading side.
 - EPUB's Black theme uses `#000000` for the page background and `#ffffff` for
   text, overriding publisher-supplied content colors. Keep it distinct from the
   existing softer Dark theme.
@@ -1831,6 +1874,14 @@ Host state at handoff:
   crashes at startup. Plain test runs are fine with it.
 - There are duplicate iOS 27 simulators with the same device names. Prefer exact
   IDs/destinations; name-based automation has selected the wrong runtime before.
+- Boot one simulator at a time. On 2026-11-29 three booted simulators filled
+  the internal disk (15 GB to 119 MB); shutting them down returned 9.6 GB.
+- Dedicated build 133 test simulators (iOS 26.5, connected to the live Kavita
+  server through Add Server): Tsundoku iPhone 17 Pro
+  `C6AC57C4-1681-4A1A-BECF-135B6777A019` and Tsundoku iPad mini (A17 Pro)
+  `3A0E6D0B-4F5A-44B0-AC22-2295F2A4237F`. They hold no other downloads, so UI
+  tests may clear their Downloads. iPhone 18 needs the iOS 27.2 runtime
+  (about 8 GB), which is not installed.
 - Disk space is often critically low. Check `df -h /` before builds. It is safe
   to remove disposable `DerivedData`, `.archive-derived-data`, and exported IPA
   directories, but preserve user source/data and the latest archive as needed.
