@@ -170,3 +170,29 @@ Feedback from testing build 133, all on the same branch.
   signatures, production push and CloudKit, TestFlight entitlement, disabled
   get-task-allow, and no private files. App Store Connect reported "Upload
   succeeded" at 00:48:04 EST on 2026-11-30 and began processing.
+
+## Build 135 follow-up
+
+- **Library selector banner:** the A–Z index (build 131) reserved its column
+  with `.contentMargins(.trailing, 30, for: .scrollContent)`, which narrowed
+  everything in the scroll view, so the library selector's banner stopped
+  30 points short of the trailing edge. The margin now applies only to the
+  catalog below the selector, so the banner and its chip row reach the edge.
+  The index starts below the selector's measured height, so its letters never
+  sit on the banner (on the iPhone 17 Pro the "#" otherwise touched it).
+
+### Validation
+
+- Unit tests: 492 of 494 passed, zero failures, two gated skips (iOS 26.5
+  Tsundoku iPad mini).
+- Live UI (temporary `Build135UITests` in the ignored harness) on Tsundoku
+  iPhone 17 Pro and Tsundoku iPad mini, portrait and landscape on iPad: the
+  refresh button sits at the standard 16-point trailing inset in Series and
+  Collections, the index starts below the All Libraries chip row, and the
+  first cover ends before the index column. No reading state was touched.
+- Distribution: Release archive 1.3 (135) with matching app and widget
+  versions; a local export verified IPA integrity, Apple Distribution
+  signatures, production push and CloudKit, TestFlight entitlement, disabled
+  get-task-allow, the App Group, and no private files. App Store Connect
+  reported "Upload succeeded" at 09:42:34 EST on 2026-11-30 and began
+  processing.

@@ -37,12 +37,26 @@ Important UX preferences established through testing:
   a separate tab.
 - On iPad, Library's Series, Collections, and Readlists use the same segmented
   control as iPhone, centered in the Library navigation bar at the top.
+- Library's selector banner spans the full width. Only the catalog below it
+  reserves the A–Z index column, and the index starts below the banner.
 - Test primarily on the newest iPhone simulator (iPhone 18 once its iOS 27.2
   runtime is installed; iPhone 17 Pro until then) and an iPad mini. The iPhone
   Duo serves only a small share of users, so it is a secondary check, never the
   main device.
 
 ## Current snapshot
+
+- On 2026-11-30, version 1.3/build 135 (same branch) makes the Library
+  selector banner span the full width. The A–Z index's 30-point column was
+  reserved with a scroll-content margin that also narrowed the banner; the
+  margin now applies only to the catalog, and the index starts below the
+  banner so its letters never overlap it. The full unit suite passed 492 of
+  494 with zero failures and two gated skips. A temporary UI test confirmed
+  the banner reaches the edge in Series and Collections on the iPhone 17 Pro
+  and iPad mini (portrait and landscape), with the index below the banner
+  and covers clear of the index. The signed export passed app and widget
+  verification. App Store Connect reported Upload succeeded at 09:42:34 EST
+  and began processing. Tester availability is unverified.
 
 - On 2026-11-30, version 1.3/build 134 (same branch) pads EPUB pages by the
   top and bottom safe area so section starts clear the Dynamic Island in both
