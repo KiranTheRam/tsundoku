@@ -1,8 +1,8 @@
 import Foundation
 
-struct ReaderPresentation: Codable, Hashable, Sendable, Identifiable {
+struct ReaderPresentation: Hashable, Sendable, Identifiable {
     let id: UUID
-    var book: Book
+    let book: Book
     let seriesTitle: String
     let seriesReadingDirection: String
     let seriesTags: [String]
@@ -22,28 +22,6 @@ struct ReaderPresentation: Codable, Hashable, Sendable, Identifiable {
         self.seriesReadingDirection = seriesReadingDirection
         self.seriesTags = seriesTags
         self.opensDownloadedPackage = opensDownloadedPackage
-    }
-}
-
-enum ReaderPresentationPersistence {
-    static let key = "readerPresentation.active.v1"
-
-    static func load(from defaults: UserDefaults) -> ReaderPresentation? {
-        guard let data = defaults.data(forKey: key) else { return nil }
-        guard let presentation = try? JSONDecoder().decode(ReaderPresentation.self, from: data) else {
-            defaults.removeObject(forKey: key)
-            return nil
-        }
-        return presentation
-    }
-
-    static func save(_ presentation: ReaderPresentation?, to defaults: UserDefaults) {
-        guard let presentation,
-              let data = try? JSONEncoder().encode(presentation) else {
-            defaults.removeObject(forKey: key)
-            return
-        }
-        defaults.set(data, forKey: key)
     }
 }
 
@@ -871,6 +849,7 @@ struct ReadingCheckpoint: Hashable, Codable, Sendable {
     var forceWrite: Bool?
     var remoteContext: RemoteBookContext?
     var epubLocator: String?
+    var providerAcknowledgedAt: Date?
 
     init(
         book: BookKey,
@@ -926,6 +905,30 @@ struct RemoteProgress: Hashable, Codable, Sendable {
     let completed: Bool
     let modifiedAt: Date?
     let epubLocator: String?
+    var unreadEPUBLocator: String? = nil
+}
+
+struct SupersededProgressWrite: Codable {
+    let checkpoint: ReadingCheckpoint
+    let previousModifiedAt: Date?
+    let startedAt: Date
+    let acknowledgedAt: Date
+    var normalizesFirstPageToUnread: Bool? = nil
+
+    func matches(_ remote: RemoteProgress) -> Bool {
+        guard let modifiedAt = remote.modifiedAt,
+              modifiedAt > (previousModifiedAt ?? .distantPast),
+              modifiedAt >= startedAt, modifiedAt <= acknowledgedAt else { return false }
+        let locator = checkpoint.epubLocator?.nilIfEmpty
+        if remote.position == nil, !remote.completed {
+            if checkpoint.pageCount == 1, !checkpoint.completed, let locator {
+                return remote.unreadEPUBLocator == locator
+            }
+            if normalizesFirstPageToUnread == true { return true }
+        }
+        return remote.position == checkpoint.page && remote.completed == checkpoint.completed
+            && remote.epubLocator?.nilIfEmpty == locator
+    }
 }
 
 enum EPUBReaderMode: String, Codable, CaseIterable, Sendable, Identifiable {
@@ -1155,13 +1158,11 @@ struct EPUBReaderSettings: Codable, Hashable, Sendable {
 enum ReaderProgressChoiceOrigin: Hashable, Sendable {
     case tsundoku
     case provider(String)
-    case downloadedCopy
 
     var label: String {
         switch self {
         case .tsundoku: "Tsundoku"
         case .provider(let name): name
-        case .downloadedCopy: "Downloaded copy"
         }
     }
 }
@@ -1174,7 +1175,6 @@ struct ReaderProgressChoice: Hashable, Sendable, Identifiable {
         switch origin {
         case .tsundoku: "tsundoku"
         case .provider(let name): "provider:\(name)"
-        case .downloadedCopy: "downloaded-copy"
         }
     }
 
@@ -1213,19 +1213,6 @@ enum ReaderProgressConflictPolicy {
         )
     }
 
-    static func defaultPage(
-        localOneBasedPage: Int?,
-        sourceOneBasedPage: Int?,
-        sourceCompleted: Bool,
-        pageCount: Int
-    ) -> Int {
-        guard pageCount > 0 else { return 0 }
-        let oneBasedPage = localOneBasedPage
-            ?? (sourceCompleted ? pageCount : sourceOneBasedPage)
-            ?? 1
-        return clamp(oneBasedPage, pageCount: pageCount) - 1
-    }
-
     private static func clamp(_ oneBasedPage: Int, pageCount: Int) -> Int {
         min(max(1, oneBasedPage), pageCount)
     }
@@ -1239,12 +1226,23 @@ enum ProgressConflictResolution: Equatable, Sendable {
 }
 
 struct ProgressMergePolicy: Sendable {
+    static func pendingTakesPrecedence(
+        _ checkpoint: ReadingCheckpoint, over remoteModifiedAt: Date?, supersededWrite: Bool = false
+    ) -> Bool {
+        if checkpoint.forceWrite == true || checkpoint.intentionalRegression || supersededWrite { return true }
+        guard let remoteModifiedAt else { return true }
+        // A provider date can be rounded to the same timestamp as this
+        // unsent reading event. Keep the durable user action on a tie.
+        return checkpoint.observedAt >= remoteModifiedAt
+    }
+
     func resolve(
         local: ReadingCheckpoint,
         remotePage: Int?,
         remoteCompleted: Bool,
         remoteObservedAt: Date?,
-        remoteEPUBLocator: String? = nil
+        remoteEPUBLocator: String? = nil,
+        supersededWrite: Bool = false
     ) -> ProgressConflictResolution {
         if local.forceWrite == true {
             if local.completed { return .pushCompletion }
@@ -1256,7 +1254,9 @@ struct ProgressMergePolicy: Sendable {
                 : .pushLocal
         }
         if local.intentionalRegression { return .pushRegression }
-        if let remoteObservedAt, remoteObservedAt > local.observedAt { return .keepRemote }
+        guard Self.pendingTakesPrecedence(local, over: remoteObservedAt, supersededWrite: supersededWrite) else {
+            return .keepRemote
+        }
         if local.completed { return .pushCompletion }
         guard let remotePage else { return .pushLocal }
         if remoteCompleted || local.page < remotePage { return .pushRegression }
@@ -1281,9 +1281,12 @@ struct ReaderResumeLocation: Equatable {
 
     static func resolve(
         remote: RemoteProgress?, pending: ReadingCheckpoint?, saved: ReadingCheckpoint?,
-        historyPage: Int?, historyDate: Date?
+        historyPage: Int?, historyDate: Date?, supersededWrite: Bool = false,
+        offlineFallbackPage: Int? = nil
     ) -> Self {
-        if let pending, pendingWins(pending, over: remote) {
+        if let pending, ProgressMergePolicy.pendingTakesPrecedence(
+            pending, over: remote?.modifiedAt, supersededWrite: supersededWrite
+        ) {
             return Self(page: pending.page, locator: pending.epubLocator)
         }
         if let remote {
@@ -1295,12 +1298,7 @@ struct ReaderResumeLocation: Equatable {
             }
             return Self(page: saved.page, locator: saved.epubLocator)
         }
-        return Self(page: historyPage ?? 1, locator: nil)
-    }
-
-    static func pendingWins(_ pending: ReadingCheckpoint, over remote: RemoteProgress?) -> Bool {
-        guard let modifiedAt = remote?.modifiedAt else { return true }
-        return pending.observedAt > modifiedAt
+        return Self(page: historyPage ?? offlineFallbackPage ?? 1, locator: nil)
     }
 
     func zeroBasedPage(pageCount: Int) -> Int {

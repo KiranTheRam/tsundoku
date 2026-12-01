@@ -346,7 +346,7 @@ actor KavitaClient {
             pageCount: pageCount,
             readPage: normalized,
             completed: KavitaProgressPolicy.isComplete(rawPage: progress.pageNum, pageCount: pageCount),
-            readProgressModifiedAt: normalized == nil ? nil : modifiedAt,
+            readProgressModifiedAt: modifiedAt,
             lastModified: nil,
             contentKind: contentKind,
             remoteContext: RemoteBookContext(
@@ -484,11 +484,13 @@ actor KavitaClient {
                 nil
             )
         }
+        let isUnreadSingleSectionEPUB = normalized.position == nil && book.contentKind == .epub && book.pageCount == 1
         return RemoteProgress(
             position: normalized.position,
             completed: KavitaProgressPolicy.isComplete(rawPage: value.pageNum, pageCount: book.pageCount),
-            modifiedAt: normalized.position == nil ? nil : modifiedAt,
-            epubLocator: normalized.locator
+            modifiedAt: modifiedAt,
+            epubLocator: normalized.locator,
+            unreadEPUBLocator: isUnreadSingleSectionEPUB ? value.bookScrollId?.nilIfEmpty : nil
         )
     }
 

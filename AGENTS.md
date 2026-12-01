@@ -23,6 +23,8 @@ also distributes builds to an external TestFlight group, so do not export with
 Important UX preferences established through testing:
 
 - Preserve reader settings across app updates and launches.
+- A normal cold launch opens Home. Returning to the running app keeps the
+  reader open. Reading progress persists independently of the presentation.
 - Reader page content stays neutral; reader chrome must remain dark and legible
   regardless of the page artwork.
 - Reader taps: only the far left/right edges turn pages in paged modes. A center
@@ -59,6 +61,65 @@ Important UX preferences established through testing:
   main device.
 
 ## Current snapshot
+
+- On 2026-12-01, version 1.3/build 148 stops restoring the last open reader
+  on a cold launch and removes the legacy saved presentation. Reading progress
+  remains available when a book is opened again. Progress review fixes preserve
+  Kavita reset timestamps, keep the completion state when a reader closes
+  without movement, use cached progress for offline EPUBs, and distinguish a
+  durable local save from a storage failure during Close. The iPhone 17 Pro
+  suite passed 517 tests with two gated skips and the known offscreen EPUB
+  spread timing failure, which passed in isolation. The targeted progress
+  suite passed 56 tests. Live reader lifecycle checks on iPhone 17 Pro and
+  iPad mini confirmed explicit reader launch, a warm return to the open
+  reader, and a cold launch to Home. The signed app and widget passed export
+  verification. App Store Connect accepted the TestFlight upload at
+  13:24:37 EST and began processing. Tester availability is unverified.
+
+- On 2026-12-01, version 1.3/build 147 routes manga and EPUB through the same
+  checkpoint flow. Reading, app switching, and book transitions save silently.
+  Explicit Close confirms the server or device save and reports a different
+  newer server position when applicable. Resume and upload use the same
+  pending-checkpoint ordering. Manga and PDF only show the comparison for an
+  undated live in-progress page that conflicts with retained local progress
+  and has no queued checkpoint to resolve it. Close preserves the observation
+  time of the same position, including EPUB layout-only changes. The iPhone 17
+  Pro suite passed 514 tests with zero failures and two gated skips. The iPad
+  mini passed 512 tests with two gated skips and an offscreen EPUB WebKit
+  readiness failure. That case also failed in isolation on iPad and passed on
+  iPhone. Live Kavita checks on iPhone confirmed silent app switching and a
+  Close confirmation in both readers. Both original test positions were
+  restored and read back. The signed app and widget passed verification.
+  App Store Connect accepted the TestFlight upload at 11:50:38 EST and began
+  processing. Tester availability is unverified.
+
+- On 2026-12-01, version 1.3/build 146 fixes two reading-progress losses.
+  The durable queue recognizes when the server echoes a superseded write from
+  this device, so its late acknowledgement cannot replace newer queued
+  progress. A single-section Kavita EPUB retains its unfinished locator on
+  the device and still honors a later remote reset or completion. The exit
+  toast identifies the local save. The iPhone 17 Pro suite passed 510 tests
+  with zero failures and two gated skips. The iPad mini progress regressions
+  passed, and its full run hit the known offscreen EPUB WebKit timing failure,
+  which passed in the final iPhone run. A live Kavita check confirmed page 7
+  of Fairy Dance Chapter 3 synced after app switching. Its original position
+  was restored and read back. The app and widget passed signed export
+  verification. App Store Connect accepted the TestFlight upload at
+  11:24:47 EST and began processing. Tester availability is unverified.
+
+- On 2026-12-01, version 1.3/build 145 saves the latest reported manga page
+  or EPUB position silently if a user scroll or page turn is interrupted by
+  leaving the app. EPUB section jumps save as soon as the new section opens.
+  Pending checkpoints remain on the device, and foregrounding resumes provider
+  retries. The iPad mini suite passed 507 tests with zero failures and two
+  gated skips. The iPhone 17 Pro suite hit the known offscreen EPUB WebKit
+  timing failure, which passed in the targeted regression run. Live Kavita
+  app-switch checks on the iPhone confirmed a new section in Dune Messiah
+  and page 5 in Fairy Dance Chapter 3 without closing either reader or showing
+  a sync toast. Both test positions were restored and read back from Kavita.
+  Their progress update timestamps changed. The app and widget passed signed
+  export verification. App Store Connect accepted the TestFlight upload at
+  10:20:01 EST and began processing. Tester availability is unverified.
 
 - On 2026-12-01, version 1.3/build 144 discards a scrub preview if the
   drag is cancelled or the reader controls close. A released drag and an
@@ -1860,24 +1921,42 @@ Content-server progress rules:
 
 1. On reader open, fetch both the live book/progress and its manifest. A live
    server checkpoint wins over CloudKit/local history. A newer unacknowledged local
-   pending checkpoint may win until it is sent.
+   pending checkpoint may win until it is sent. Resume and sync share the
+   pending-checkpoint ordering policy. For image readers the comparison
+   appears only when an undated live in-progress page differs from retained
+   local progress and there is no queued checkpoint to resolve the order.
+   Offline resume uses the local position before cached catalog metadata.
 2. Internal normalized positions are one-based. Komga consumes one-based pages;
    Kavita uses a raw zero-based page index and `pageNum == pageCount` for completion.
+   Keep meaningful Kavita timestamps for raw-zero unread/reset responses.
 3. The initial reader restore updates visible UI but is **not** a settled reading
    event and must not write progress or show a toast.
 4. Settled in-reader page changes are saved locally and synced with a two-second
-   debounce, silently.
-5. Explicit reader Close records an immediate checkpoint, starts a finite UIKit background
-   task, and is the only automatic progress operation that requests a toast.
-   Presentation disappearance or viewport resizing is not a reader exit.
-6. Pending mutations survive launch and retry with backoff. Cancellation caused
-   by replacing a debounce is coordination, not a user-visible error.
+   debounce, silently. EPUB section navigation saves when the new section is
+   presented. If the scene becomes inactive or backgrounds during a user's
+   scroll or page turn, save the latest reported position silently and try to
+   flush it. Initial restore, layout changes, and scrub previews do not count.
+5. Both readers submit checkpoints through the same coordinator. Explicit
+   Close is the only automatic progress operation that requests a toast. It
+   flushes existing pending progress or confirms the position without a write
+   when there is no new reading. Close preserves the observation time and
+   completion of an already saved position. The confirmation distinguishes
+   a durable local save during a provider cooldown or sync failure, a local
+   persistence error, and a different newer server position. Presentation
+   disappearance or viewport resizing is not a reader exit.
+6. Pending mutations survive launch and retry with backoff. Returning to the
+   foreground resumes the active provider's queued retries. A background flush
+   can replace a debounce timer and waits for a provider write already in
+   progress for the same book.
 7. Explicit progress regressions are supported. Komga uses Mark Unread followed
    by a page write when the target is beyond page 1; Kavita accepts a direct raw
    page regression.
 8. A newer server checkpoint beats an older local checkpoint; a newer local
    checkpoint can move forwards or backwards. Do not restore the old “furthest
-   page wins” behavior.
+   page wins” behavior. If a write completes after a new checkpoint is queued
+   for the same book, retain its acknowledgement with that queue entry. A
+   matching provider position and timestamp inside the acknowledged request
+   window represent the superseded local write.
 9. Manual Mark Read/Mark Unread cancels stale pending progress for that book,
    awaits the active provider, refreshes the row, and shows a dedicated
    success/error toast.
@@ -1887,6 +1966,10 @@ Content-server progress rules:
     completion. Honor the reader's explicit completion decision. A deliberate
     forward action beyond the final rendered page confirms a short final section;
     opening, resizing, and Close alone cannot confirm a zero-scroll final spread.
+    For one-section Kavita EPUBs, an unread response can lack a usable locator.
+    Keep a device-local partial locator until a newer server reset or completion.
+    Downloaded EPUBs use cached book progress as the offline fallback when
+    there is no pending checkpoint, saved position, or history.
 
 Reader layout invariants:
 
@@ -2104,11 +2187,10 @@ Host state at handoff:
   crashes at startup. Plain test runs are fine with it.
 - There are duplicate iOS 27 simulators with the same device names. Prefer exact
   IDs/destinations; name-based automation has selected the wrong runtime before.
-- UI tests launch with `-readerPresentation.active.v1 disabled`, but a test
-  that leaves a reader open still saves its session. A later normal launch
-  then reopens that reader, and tapping Close writes a checkpoint. Close
-  readers in tests, or quit the app and delete the key with
-  `xcrun simctl spawn <device> defaults delete <app container>/Library/Preferences/com.kramji12.KomgaReader readerPresentation.active.v1`.
+- Reader presentation is in-memory. A normal cold launch opens Home, and
+  returning to the existing process keeps the reader open. Pending and saved
+  reading progress persist independently. Explicit widget and deep-link
+  navigation still works on cold launch.
 - To screenshot a reader without a UI test, write a JSON
   `SystemNavigationRequest` (`{"id":UUID,"kind":"series","serverID":…,
   "seriesID":…,"bookID":…}`) as data to `tsundoku.system.pending-route.v1`
@@ -2116,7 +2198,7 @@ Host state at handoff:
   (`simctl spawn <device> defaults write <group container>/Library/Preferences/group.com.kramji12.KomgaReader … -data <hex>`),
   then launch the app: it opens the book like a widget tap. `simctl openurl`
   shows a system "Open in" prompt that `simctl` cannot accept. Terminate the
-  app and delete the saved reader session afterwards. Server IDs appear in
+  app afterwards if the reader was left open. Server IDs appear in
   the app's `cachedLibraries.<server>` preference keys.
 - To profile the simulator app, Instruments' `xctrace --attach` hung; macOS
   `sample <pid> <seconds> 1 -file out.txt` works because simulator apps are

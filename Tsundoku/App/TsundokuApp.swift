@@ -44,6 +44,9 @@ struct TsundokuApp: App {
                         appState.refreshEPUBReaderSettings()
                         SystemNavigationRouter.shared.consumeStoredRequest()
                         appState.beginSetupReconciliation()
+                        if let client = appState.activeClient {
+                            appState.progress.resumeAfterBackground(client: client)
+                        }
                         Task { await appState.trackers.verifyHealthOnForeground() }
                     case .background:
                         appState.pauseSetupReconciliation()

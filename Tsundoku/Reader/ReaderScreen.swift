@@ -6,13 +6,13 @@ struct ReaderScreen: View {
     @Environment(ProgressCoordinator.self) private var progress
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     let seriesTitle: String
     let seriesReadingDirection: String
     let seriesTags: [String]
     let opensDownloadedPackage: Bool
-    let onBookChange: (Book) -> Void
     let onClose: (() -> Void)?
 
     @State private var book: Book
@@ -20,6 +20,7 @@ struct ReaderScreen: View {
     @State private var displayUnits: [ReaderDisplayUnit] = []
     @State private var isLandscape = false
     @State private var currentPage = 0
+    @State private var unsettledPage: PageKey?
     @State private var preferences = ReaderPreferences()
     @State private var showsChrome = true
     @State private var didCloseReader = false
@@ -42,7 +43,6 @@ struct ReaderScreen: View {
     @State private var readerTransitionDirection = true
     @State private var progressConflict: ReaderProgressConflict?
     @State private var isResumePositionReady = false
-    @State private var forcesProgressOverride = false
     @State private var conflictSourceRemoteProgress: RemoteProgress?
     @State private var showsPageGrid = false
     @State private var gridBookmarkedPages: Set<Int> = []
@@ -57,7 +57,6 @@ struct ReaderScreen: View {
         seriesReadingDirection: String,
         seriesTags: [String],
         opensDownloadedPackage: Bool = false,
-        onBookChange: @escaping (Book) -> Void = { _ in },
         onClose: (() -> Void)? = nil
     ) {
         _book = State(initialValue: book)
@@ -65,7 +64,6 @@ struct ReaderScreen: View {
         self.seriesReadingDirection = seriesReadingDirection
         self.seriesTags = seriesTags
         self.opensDownloadedPackage = opensDownloadedPackage
-        self.onBookChange = onBookChange
         self.onClose = onClose
     }
 
@@ -101,6 +99,10 @@ struct ReaderScreen: View {
                                 },
                                 onBoundaryPull: { pull in
                                     boundaryPull.update(hostedBookID == book.id ? pull : nil)
+                                },
+                                onReadingPageChanged: { page in
+                                    guard !showsSettings, !didCloseReader, hostedBookID == book.id else { return }
+                                    unsettledPage = PageKey(book: book.key, index: page)
                                 }
                             )
                             .id("\(book.id)-\(preferences.mode.rawValue)-\(preferences.spreadMode.rawValue)")
@@ -225,14 +227,14 @@ struct ReaderScreen: View {
             guard didRestorePreferences else { return }
             rebuildDisplayUnits()
         }
-        .onChange(of: book) { _, updated in
+        .onChange(of: book) { _, _ in
             scrubPage = nil
             boundaryPull.update(nil)
-            onBookChange(updated)
         }
         .onChange(of: canScrubPages) { _, canScrub in
             if !canScrub { scrubPage = nil }
         }
+        .onChange(of: scenePhase) { _, phase in saveInterruptedProgress(phase) }
         .overlay(alignment: .top) {
             if let notice = progress.syncNotice {
                 ProgressSyncToast(notice: notice)
@@ -508,22 +510,12 @@ struct ReaderScreen: View {
             && loadedBook.trackerProgressUnit != .volume
             ? loadedBook.withCatalogLabel(from: book) : loadedBook
         let history = localHistory(for: resolvedBook.key)
-        let local = progress.localResumeLocation(book: resolvedBook, history: history)
-        let source = remote ?? imageProgress(for: resolvedBook)
-        let sourceOrigin: ReaderProgressChoiceOrigin = if remote != nil {
-            .provider(matchingClient?.providerName ?? "Content server")
-        } else {
-            .downloadedCopy
-        }
         book = resolvedBook
         pages = loadedPages
         rebuildDisplayUnits()
-        if let conflict = ReaderProgressConflictPolicy.conflict(
-            localOneBasedPage: local?.page,
-            sourceOneBasedPage: source.position,
-            sourceCompleted: source.completed,
-            sourceOrigin: sourceOrigin,
-            pageCount: loadedPages.count
+        if let remote, let conflict = progress.ambiguousResumeConflict(
+            book: resolvedBook, remote: remote, history: history,
+            providerName: matchingClient?.providerName ?? "Content server", pageCount: loadedPages.count
         ) {
             progressConflict = conflict
             conflictSourceRemoteProgress = remote
@@ -531,16 +523,11 @@ struct ReaderScreen: View {
             return
         }
 
-        currentPage = ReaderProgressConflictPolicy.defaultPage(
-            localOneBasedPage: local?.page,
-            sourceOneBasedPage: source.position,
-            sourceCompleted: source.completed,
-            pageCount: loadedPages.count
+        let location = progress.resumeLocation(
+            book: resolvedBook, remote: remote, history: history,
+            offlineFallbackPage: resolvedBook.completed ? loadedPages.count : resolvedBook.readPage
         )
-        if let remote {
-            let location = progress.resumeLocation(book: resolvedBook, remote: remote, history: history)
-            currentPage = location.zeroBasedPage(pageCount: loadedPages.count)
-        }
+        currentPage = location.zeroBasedPage(pageCount: loadedPages.count)
         lastStatisticsPosition = currentPage + 1
         progressConflict = nil
         conflictSourceRemoteProgress = nil
@@ -564,7 +551,7 @@ struct ReaderScreen: View {
     private func closeReader() {
         guard !didCloseReader else { return }
         didCloseReader = true
-        if isResumePositionReady, progressConflict == nil { flushCurrentPage() }
+        if isResumePositionReady, progressConflict == nil { finishCheckpoint(event: .readerExit) }
         if let onClose {
             onClose()
         } else {
@@ -577,12 +564,8 @@ struct ReaderScreen: View {
         lastStatisticsPosition = choice.oneBasedPage
         switch choice.origin {
         case .provider:
-            forcesProgressOverride = false
             progress.acceptProviderProgress(conflictSourceRemoteProgress, for: book)
-        case .tsundoku, .downloadedCopy:
-            // Keep the explicit choice authoritative for the rest of this
-            // reader session, including pages reached after the chooser.
-            forcesProgressOverride = true
+        case .tsundoku:
             progress.recordExplicitSelection(
                 book: book,
                 oneBasedPage: choice.oneBasedPage,
@@ -631,7 +614,7 @@ struct ReaderScreen: View {
         let sourceBook = book
         let sourcePages = pages
         adjacentTransitionDirection = next
-        flushCurrentPage(noticePolicy: .silent, beginBackgroundExecution: false)
+        finishCheckpoint(event: .bookTransition)
         do {
             let prepared: PreparedReaderBook
             if let cached = preparedAdjacentBook(next: next, sourceBookID: sourceBook.id) {
@@ -665,10 +648,10 @@ struct ReaderScreen: View {
                 )
             withAnimation(readerBookTransitionAnimation) {
                 book = prepared.book
+                unsettledPage = nil
                 preferences = destinationPreferences
                 pages = prepared.pages
                 currentPage = destinationPage
-                forcesProgressOverride = false
                 lastStatisticsPosition = destinationPage + 1
                 if next {
                     preparedNextBook = nil
@@ -825,11 +808,18 @@ struct ReaderScreen: View {
         currentPage = page
     }
 
+    private func saveInterruptedProgress(_ phase: ScenePhase) {
+        guard phase != .active, !didCloseReader,
+              let unsettledPage, unsettledPage.book == book.key else { return }
+        pageSettled(unsettledPage.index, hostedBookID: book.id)
+    }
+
     private func pageSettled(_ page: Int, hostedBookID: String) {
         // The outgoing UIKit reader can finish its drag callbacks while SwiftUI
         // is installing the adjacent book. Never apply a late old-book page to
         // the incoming book's history, statistics, or provider checkpoint.
         guard !showsSettings,
+              !didCloseReader,
               ReaderBookCallbackGate.accepts(hostedBookID: hostedBookID, currentBookID: book.id) else { return }
         currentPage = page
         let position = page + 1
@@ -842,38 +832,26 @@ struct ReaderScreen: View {
             )
         }
         lastStatisticsPosition = position
-        let checkpoint = ReadingCheckpoint(
-            book: book,
-            zeroBasedPage: page,
-            pageCount: pages.count,
-            completed: page == pages.count - 1,
-            forceWrite: forcesProgressOverride
-        )
-        if let client = matchingClient {
-            progress.record(checkpoint, client: client, immediate: checkpoint.completed, noticePolicy: .silent)
-        } else {
-            progress.recordOffline(checkpoint)
-        }
-        recordHistory(page: page + 1)
+        savePage(page, event: scenePhase == .active ? .reading : .appSwitch)
     }
 
-    private func flushCurrentPage(
-        noticePolicy: ProgressNoticePolicy = .afterReaderExit,
-        beginBackgroundExecution: Bool = true
-    ) {
+    private func finishCheckpoint(event: ReaderCheckpointEvent) {
+        if let unsettledPage, unsettledPage.book == book.key {
+            savePage(unsettledPage.index, event: event)
+        } else {
+            progress.finishReaderCheckpoint(book: book, page: currentPage + 1, client: matchingClient, event: event)
+        }
+    }
+
+    private func savePage(_ page: Int, event: ReaderCheckpointEvent) {
         guard !pages.isEmpty else { return }
-        var checkpoint = ReaderBookTransitionPolicy.outgoingCheckpoint(
+        unsettledPage = nil
+        let checkpoint = ReaderBookTransitionPolicy.outgoingCheckpoint(
             book: book,
-            currentPage: currentPage,
+            currentPage: page,
             pageCount: pages.count
         )
-        checkpoint.forceWrite = forcesProgressOverride ? true : nil
-        if let client = matchingClient {
-            progress.record(checkpoint, client: client, immediate: true, noticePolicy: noticePolicy)
-            if beginBackgroundExecution { progress.beginBackgroundFlush(client: client) }
-        } else {
-            progress.recordOffline(checkpoint)
-        }
+        progress.saveReaderCheckpoint(checkpoint, client: matchingClient, event: event)
         recordHistory(page: checkpoint.page)
     }
 

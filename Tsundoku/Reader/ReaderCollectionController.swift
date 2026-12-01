@@ -27,6 +27,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     private var isLiveTextActive = false
     private var liveTextLongPress: UILongPressGestureRecognizer?
     var onPageChanged: ((Int) -> Void)?
+    var onReadingPageChanged: ((Int) -> Void)?
     var onPageSettled: ((Int) -> Void)?
     var onBoundaryReached: ((Bool) async -> Bool)?
     var onBoundaryPull: ((ReaderBoundaryPull?) -> Void)?
@@ -287,8 +288,11 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     }
 
     private func report(page: Int, settled: Bool) {
-        let changes = pageReportingState.changes(for: page, settled: settled)
-        if let visiblePage = changes.visible { onPageChanged?(visiblePage) }
+        let changes = pageReportingState.changes(for: page, settled: settled, userInitiated: navigationIsUserInitiated)
+        if let visiblePage = changes.visible {
+            onPageChanged?(visiblePage)
+            if navigationIsUserInitiated { onReadingPageChanged?(visiblePage) }
+        }
         if let settledPage = changes.settled { onPageSettled?(settledPage) }
     }
 
@@ -528,9 +532,14 @@ struct ReaderPageReportingState {
     private var lastVisiblePage: Int?
     private var lastSettledPage: Int?
 
-    mutating func changes(for page: Int, settled: Bool) -> (visible: Int?, settled: Int?) {
+    mutating func changes(for page: Int, settled: Bool, userInitiated: Bool = false) -> (visible: Int?, settled: Int?) {
         let visibleChange = page == lastVisiblePage ? nil : page
-        if visibleChange != nil { lastVisiblePage = page }
+        if visibleChange != nil {
+            lastVisiblePage = page
+            // A different visible page may have been saved while the app was
+            // inactive. Report the actual resting page even if it returns.
+            if userInitiated && !settled { lastSettledPage = nil }
+        }
 
         let settledChange = settled && page != lastSettledPage ? page : nil
         if settledChange != nil { lastSettledPage = page }

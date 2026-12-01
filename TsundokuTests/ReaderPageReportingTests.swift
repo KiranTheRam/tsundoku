@@ -36,4 +36,14 @@ struct ReaderPageReportingTests {
         #expect(changes.visible == 72)
         #expect(changes.settled == 72)
     }
+
+    @Test
+    func returningToEarlierPageSettlesAfterUserNavigationWasInterrupted() {
+        var state = ReaderPageReportingState()
+        _ = state.changes(for: 3, settled: true, userInitiated: true)
+        _ = state.changes(for: 4, settled: false, userInitiated: true)
+        _ = state.changes(for: 3, settled: false, userInitiated: true)
+
+        #expect(state.changes(for: 3, settled: true, userInitiated: true).settled == 3)
+    }
 }

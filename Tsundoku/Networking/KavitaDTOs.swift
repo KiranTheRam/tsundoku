@@ -637,6 +637,16 @@ enum KavitaEPUBProgressPolicy {
     // both the real second section and a later unread reset to raw page zero.
     private static let firstSectionMarker = "[boolean('tsundoku-first-section')]"
 
+    static func retainsLocalLocator(_ saved: ReadingCheckpoint, for book: Book, over remote: RemoteProgress) -> Bool {
+        // A raw page zero write may succeed without creating a server row.
+        // An unread reset with a newer timestamp must still clear the locator.
+        guard book.contentKind == .epub, book.pageCount == 1,
+              remote.position == nil, !remote.completed, saved.pageCount == 1,
+              !saved.completed, let locator = saved.epubLocator?.nilIfEmpty else { return false }
+        let acknowledgedAt = remote.unreadEPUBLocator == locator ? saved.providerAcknowledgedAt : nil
+        return (remote.modifiedAt ?? .distantPast) <= max(saved.observedAt, acknowledgedAt ?? .distantPast)
+    }
+
     static func storedProgress(
         position: Int,
         pageCount: Int,
