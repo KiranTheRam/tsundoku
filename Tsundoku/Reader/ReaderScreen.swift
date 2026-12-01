@@ -140,11 +140,13 @@ struct ReaderScreen: View {
                     .zIndex(30)
                 }
 
-                if showsChrome, progressConflict == nil {
-                    readerChrome(bottomSafeArea: rootGeometry.safeAreaInsets.bottom)
-                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
-                        .zIndex(10)
+                ReaderChromeLayer {
+                    if showsChrome, progressConflict == nil {
+                        readerChrome(bottomSafeArea: rootGeometry.safeAreaInsets.bottom)
+                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    }
                 }
+                .zIndex(10)
                 if showsAdjacentLoadingPill, let next = adjacentTransitionDirection {
                     Label(next ? "Loading next book…" : "Loading previous book…", systemImage: "books.vertical")
                         .font(.subheadline.weight(.semibold))
@@ -252,8 +254,9 @@ struct ReaderScreen: View {
         .alert("Reader error", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) { Button("OK", role: .cancel) {} } message: { Text(errorMessage ?? "") }
     }
 
-    /// `bottomSafeArea` lets the bottom panel drop into the home indicator's
-    /// area, level with where the system tab bar sits.
+    /// Laid out in a container that ignores the bottom safe area (see
+    /// `readerChromeLayer`), so the bottom panel can drop into the home
+    /// indicator's area, level with where the system tab bar sits.
     private func readerChrome(bottomSafeArea: CGFloat) -> some View {
         let topControlSize = ReaderChromeMetrics.topControlSize(
             isRegularWidth: horizontalSizeClass == .regular
@@ -414,7 +417,6 @@ struct ReaderScreen: View {
             .padding(.bottom, ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: bottomSafeArea))
         }
         .foregroundStyle(.white)
-        .ignoresSafeArea(.container, edges: .bottom)
     }
 
     private func openPageGrid() {
@@ -1045,6 +1047,20 @@ enum ReaderBookTransitionPolicy {
 enum ReaderBookCallbackGate {
     static func accepts(hostedBookID: String, currentBookID: String) -> Bool {
         hostedBookID == currentBookID
+    }
+}
+
+/// Hosts the reader chrome. It ignores the bottom safe area itself, outside
+/// the chrome's show/hide transition: inside a transition SwiftUI lays the
+/// chrome out within the safe area until the animation ends, so the bottom
+/// panel would appear 34 points high and then drop to its place.
+struct ReaderChromeLayer<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ZStack { content }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .ignoresSafeArea(.container, edges: .bottom)
     }
 }
 
