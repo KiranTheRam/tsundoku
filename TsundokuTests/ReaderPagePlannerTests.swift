@@ -75,14 +75,14 @@ final class ReaderPagePlannerTests: XCTestCase {
         XCTAssertEqual(ReaderChromeMetrics.bottomPanelOuterPadding, 6)
     }
 
-    func testReaderBottomChromeSitsAsLowAsTheSystemTabBar() {
-        // iPhone portrait: 34-point home indicator area, tab bar 21 points up
-        // (was 40 for the panel: the area plus the 6-point outer padding).
-        XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 34), 21)
-        // iPad mini: 20-point area, tab bar about 15.5 points up (was 26).
-        XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 20), 16)
-        // iPhone landscape: 21-point area (was 27).
-        XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 21), 16)
+    func testReaderBottomChromeSitsJustBelowTheSystemTabBar() {
+        // iPhone portrait: 34-point home indicator area. The tab bar sits 21
+        // points up and the home indicator's top edge 13.
+        XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 34), 17)
+        // iPad mini: 20-point area, tab bar about 15.5 points up.
+        XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 20), 13)
+        // iPhone landscape: 21-point area.
+        XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 21), 13)
         // Without a home indicator the panel keeps its outer padding.
         XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 0), 6)
     }
@@ -90,12 +90,36 @@ final class ReaderPagePlannerTests: XCTestCase {
     func testReaderPanelsSitAsFarFromTheSidesAsTheBottomPanelFromTheBottom() {
         // Equal gaps keep the bottom panel's concentric lower corners an even
         // distance from the screen's corners.
-        XCTAssertEqual(ReaderChromeMetrics.panelSideInset(safeAreaBottom: 34), 21)
-        // iPad mini and iPhone landscape keep the previous 16 points.
+        XCTAssertEqual(ReaderChromeMetrics.panelSideInset(safeAreaBottom: 34), 17)
+        // iPad mini, iPhone landscape and devices without a home indicator
+        // keep at least 16 points.
         XCTAssertEqual(ReaderChromeMetrics.panelSideInset(safeAreaBottom: 20), 16)
         XCTAssertEqual(ReaderChromeMetrics.panelSideInset(safeAreaBottom: 21), 16)
-        // Without a home indicator the panels never move closer to the sides.
         XCTAssertEqual(ReaderChromeMetrics.panelSideInset(safeAreaBottom: 0), 16)
+    }
+
+    func testReaderTopBarWrapsOnlyTheDynamicIsland() {
+        // Dynamic Island iPhones in portrait: 59 (iPhone 14 Pro to 16), 62
+        // (iPhone 16 Pro and 17), 68.
+        for top: CGFloat in [59, 62, 68] {
+            XCTAssertTrue(ReaderChromeMetrics.topBarWrapsDynamicIsland(topSafeArea: top, isRegularWidth: false))
+        }
+        // Notched iPhones, landscape and iPad keep the row below the safe area.
+        for top: CGFloat in [0, 20, 44, 47, 48, 50] {
+            XCTAssertFalse(ReaderChromeMetrics.topBarWrapsDynamicIsland(topSafeArea: top, isRegularWidth: false))
+        }
+        XCTAssertFalse(ReaderChromeMetrics.topBarWrapsDynamicIsland(topSafeArea: 62, isRegularWidth: true))
+    }
+
+    func testReaderIslandBarCentresItsButtonRowOnTheIsland() {
+        for top: CGFloat in [59, 62, 68] {
+            let inset = ReaderChromeMetrics.islandBarScreenInset(topSafeArea: top)
+            let rowCentre = inset + ReaderChromeMetrics.islandBarRowTopPadding + 22
+            XCTAssertEqual(rowCentre, top / 2, accuracy: 0.5)
+        }
+        XCTAssertEqual(ReaderChromeMetrics.islandBarScreenInset(topSafeArea: 62), 7)
+        // The panel never touches the screen's top edge.
+        XCTAssertEqual(ReaderChromeMetrics.islandBarScreenInset(topSafeArea: 40), 4)
     }
 
     func testReaderSliderHandleIsSmallerThanTheSystemHandle() {

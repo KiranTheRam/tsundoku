@@ -1,14 +1,11 @@
 import SwiftUI
 
 /// Reader chrome uses these fixed values regardless of the selected app theme.
-/// Page artwork can have any luminance, so these controls remain near-black.
+/// Page artwork can have any luminance, so the panels are dark Liquid Glass: a
+/// black tint and a forced dark appearance keep the white controls legible.
 enum DesignTokens {
     static let readerPanelCornerRadius: CGFloat = 18
-    static let readerPanelFillOpacity: Double = 0.82
-    static let readerHairlineOpacity: Double = 0.16
-    static let readerShadowOpacity: Double = 0.24
-    static let floatingShadowRadius: CGFloat = 12
-    static let floatingShadowYOffset: CGFloat = 5
+    static let readerGlassTintOpacity: Double = 0.5
 }
 
 enum AppSurfaceStyle {

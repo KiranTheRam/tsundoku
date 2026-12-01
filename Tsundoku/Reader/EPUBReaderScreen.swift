@@ -200,7 +200,7 @@ struct EPUBReaderScreen: View {
 
                 ReaderChromeLayer {
                     if showsChrome && !showsSettings {
-                        readerChrome(bottomSafeArea: geometry.safeAreaInsets.bottom)
+                        readerChrome(safeArea: geometry.safeAreaInsets)
                             .transition(.opacity.combined(with: .scale(scale: 0.98)))
                     }
                 }
@@ -409,17 +409,16 @@ struct EPUBReaderScreen: View {
         errorMessage = "This section could not finish loading. You can keep reading and try the transition again."
     }
 
-    /// Laid out in a container that ignores the bottom safe area (see
-    /// `readerChromeLayer`), so the bottom panel can drop into the home
-    /// indicator's area, level with where the system tab bar sits.
-    private func readerChrome(bottomSafeArea: CGFloat) -> some View {
-        let topControlSize = ReaderChromeMetrics.topControlSize(
-            isRegularWidth: horizontalSizeClass == .regular
-        )
-        let sideInset = ReaderChromeMetrics.panelSideInset(safeAreaBottom: bottomSafeArea)
+    /// Laid out in a container that ignores the top and bottom safe areas
+    /// (see `ReaderChromeLayer`), so the top panel can wrap the Dynamic
+    /// Island and the bottom panel can drop into the home indicator's area.
+    private func readerChrome(safeArea: EdgeInsets) -> some View {
+        let isRegularWidth = horizontalSizeClass == .regular
+        let topControlSize = ReaderChromeMetrics.topControlSize(isRegularWidth: isRegularWidth)
+        let sideInset = ReaderChromeMetrics.panelSideInset(safeAreaBottom: safeArea.bottom)
 
         return VStack {
-            HStack {
+            ReaderTopBar(safeArea: safeArea, isRegularWidth: isRegularWidth) {
                 Button { closeReader() } label: {
                     Image(systemName: "xmark")
                         .frame(width: topControlSize, height: topControlSize)
@@ -427,18 +426,20 @@ struct EPUBReaderScreen: View {
                 }
                 .accessibilityLabel("Close reader")
                 .accessibilityIdentifier("epub.close")
-
+            } title: { centered in
                 Button { presentedSheet = .tableOfContents } label: {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: centered ? .center : .leading, spacing: 2) {
                         Text(seriesTitle).font(.headline).lineLimit(1)
                         Text(book.displayTitle).font(.caption).lineLimit(1)
+                            .foregroundStyle(centered ? .secondary : .primary)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: centered ? .center : .leading)
                     .contentShape(.rect)
                 }
                 .disabled(activeSpinePresentationID == nil)
                 .accessibilityHint("Shows the book's sections")
                 .accessibilityIdentifier("epub.titleSections")
+            } actions: {
                 Button { toggleBookmark() } label: {
                     Image(systemName: currentLocationIsBookmarked ? "bookmark.fill" : "bookmark")
                         .frame(width: topControlSize, height: topControlSize)
@@ -464,12 +465,6 @@ struct EPUBReaderScreen: View {
                 .accessibilityLabel("Reader options")
                 .accessibilityIdentifier("epub.readerOptions")
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .readerChromePanel()
-            .padding(.horizontal, sideInset)
-            .padding(.top, 8)
 
             Spacer()
 
@@ -494,6 +489,9 @@ struct EPUBReaderScreen: View {
                     Spacer()
                     VStack(spacing: 2) {
                         Text(pageAndSectionLabel)
+                            .font(.subheadline.monospacedDigit())
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                         Menu {
                             Picker("Reader layout", selection: $preferences.mode) {
                                 ForEach(EPUBReaderMode.allCases) { mode in
@@ -506,6 +504,7 @@ struct EPUBReaderScreen: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Text("\(Int((overallPercentage * 100).rounded()))% · \(preferences.mode.title)")
+                                    .font(.footnote)
                                 Image(systemName: "chevron.up.chevron.down")
                                     .font(.caption2)
                             }
@@ -513,7 +512,6 @@ struct EPUBReaderScreen: View {
                         }
                         .accessibilityLabel("Reader layout, \(preferences.mode.title)")
                     }
-                    .font(.caption)
                     Spacer()
                     Button { requestPageTurn(next: true) } label: {
                         Image(systemName: "chevron.forward").frame(width: 44, height: 44)
@@ -527,7 +525,7 @@ struct EPUBReaderScreen: View {
             .padding(.vertical, ReaderChromeMetrics.bottomPanelVerticalPadding)
             .readerChromePanel()
             .padding(.horizontal, sideInset)
-            .padding(.bottom, ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: bottomSafeArea))
+            .padding(.bottom, ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: safeArea.bottom))
         }
         .foregroundStyle(.white)
     }
@@ -559,8 +557,7 @@ struct EPUBReaderScreen: View {
         .foregroundStyle(.white)
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(.black.opacity(DesignTokens.readerPanelFillOpacity), in: Capsule())
-        .overlay { Capsule().stroke(.white.opacity(DesignTokens.readerHairlineOpacity), lineWidth: 1) }
+        .readerGlass(in: Capsule())
         .allowsHitTesting(false)
         .transition(.opacity)
         .accessibilityIdentifier("epub.sectionLoading")

@@ -62,6 +62,26 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
+- On 2026-12-01, version 1.3/build 150 (same branch) refines the reader
+  chrome at Ram's request. The bottom panel sits a little lower: 17 points
+  from the bottom on iPhone (was 21) and 13 on iPad mini (was 16), still
+  clear of the home indicator, with 17-point sides on iPhone. On iPhones
+  with a Dynamic Island the top panel (`ReaderTopBar`) rises to 7 points
+  from the top and sides and wraps the island: close on the left, bookmark
+  and options on the right, the title centred below; its top corners follow
+  the screen. iPad, landscape and notched iPhones keep the row below the
+  safe area. The bottom panel's page label is now subheadline (was caption)
+  and its mode line footnote. All reader panels are dark Liquid Glass (50%
+  black tint, forced dark appearance) instead of 82% black. A temporary
+  harness compared glass tints, island layouts and the show/hide fade
+  (smooth, about 0.25 seconds, no pop). The iPhone 17 Pro suite passed 520 of 523
+  with two gated skips and one offscreen EPUB WebKit timing failure
+  (`testPagedLocatorOpensTheColumnPageContainingTheTarget`), which passed
+  twice alone. Screenshots of both readers on the iPhone 17 Pro and iPad
+  mini measured the new positions; Kavita progress was unchanged. Simulator
+  screenshots omit the Dynamic Island and home indicator, so their
+  clearance was checked against their known geometry, not on screen.
+
 - On 2026-12-01, `claude/concentric-reader-chrome` (from Forgejo `main`
   `d779907`) prepared version 1.3/build 149. The readers' panels use
   `ConcentricRectangle` with an 18-point minimum, so a panel corner near a
@@ -2083,20 +2103,35 @@ Reader layout invariants:
   preserving 44-point button hit targets.
 - The bottom chrome panel extends into the bottom safe area and sits
   `ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom:)` from the
-  physical screen edge, level with iOS 26's tab bar (21 points on iPhone,
-  16 on iPad mini, the outer padding without a home indicator). Do not move
-  it lower: it would crowd the home indicator. The chrome is hosted in
-  `ReaderChromeLayer`, which ignores the bottom safe area outside the
-  chrome's show/hide transition. Do not move that `.ignoresSafeArea` back
-  inside the transitioned view: SwiftUI then lays the chrome out within the
-  safe area for the whole animation and the bar visibly drops into place.
-- `readerChromePanel()` draws a `ConcentricRectangle` with
+  physical screen edge: 17 points on iPhone and 13 on iPad mini (lowered
+  from the tab bar's 21 and 16 at Ram's request in build 150), the outer
+  padding without a home indicator. The iPhone home indicator's top edge
+  is 13 points up, so do not go lower without checking it on a device
+  (simulator screenshots do not show the home indicator). The chrome is
+  hosted in `ReaderChromeLayer`, which ignores the top and bottom safe
+  areas outside the chrome's show/hide transition; the panels position
+  themselves from the root view's insets. Do not move that
+  `.ignoresSafeArea` back inside the transitioned view: SwiftUI then lays
+  the chrome out within the safe area for the whole animation and the bars
+  visibly jump into place.
+- `readerChromePanel()` is dark Liquid Glass (`readerGlass(in:)`: regular
+  glass with a 50% black tint and a forced dark appearance, so white
+  controls stay legible on bright pages) in a `ConcentricRectangle` with
   `DesignTokens.readerPanelCornerRadius` (18) as the minimum, so corners near
   a screen corner follow the display and the rest stay 18. Both panels use
   `ReaderChromeMetrics.panelSideInset(safeAreaBottom:)` horizontally, which
   equals the bottom gap (minimum 16) so the concentric curve stays even. Keep
   the shape's position-dependent radius in mind when moving a panel:
-  `ConcentricRectangle` resolves from the panel's laid-out frame.
+  `ConcentricRectangle` resolves from the panel's laid-out frame. A clear,
+  hit-testable background keeps near-miss taps from turning pages.
+- Both readers' top panel is `ReaderTopBar`. On a compact-width iPhone with
+  a Dynamic Island (`topBarWrapsDynamicIsland`: top safe area of 55 or more,
+  which only island iPhones have in portrait) it rises to
+  `islandBarScreenInset` from the top and sides (7 points on an iPhone 17
+  Pro), with close on the left and the actions on the right of the island,
+  their 44-point row centred on the island, and the title centred below.
+  Notched iPhones keep the row below the safe area because a notch is wider
+  than the island. iPad and landscape also keep the row.
 - Image-reader Live Text is off at every reader open. Attach VisionKit's
   interaction only while it is on, keep its supplementary buttons hidden, and
   let the first tap away from a selection only clear it. Page thumbnails come
@@ -2115,9 +2150,10 @@ Reader layout invariants:
   points from the leading edge at the minimum).
 - `Tsundoku/UI/Shared/DesignSystem.swift` holds the shared visual tokens
   (radii, hairlines, shadows), `displayHeader()` rounded headers, and the
-  `cardSurface`/`floatingSurface` material language. Reader panels stay opaque
-  near-black by decision (materials would sample bright pages). Liquid Glass
-  adoption was explicitly declined by the user.
+  `cardSurface`/`floatingSurface` material language. Reader panels were
+  opaque near-black until build 150, when Ram asked for system Liquid Glass
+  there; they are dark-tinted glass (see `readerChromePanel()`). Elsewhere
+  in the app Liquid Glass is used only where already noted.
 - iOS 26.5 ignores `NSAccentColorName` at runtime, so the app accent (with its
   dark-mode variant) is applied via `.tint(Color(.accent))` at the app root in
   `TsundokuApp.swift`; do not remove it assuming the asset alone suffices.
