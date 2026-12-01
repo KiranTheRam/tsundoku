@@ -193,7 +193,7 @@ struct EPUBReaderScreen: View {
                 .ignoresSafeArea()
 
                 if showsChrome && !showsSettings {
-                    readerChrome
+                    readerChrome(bottomSafeArea: geometry.safeAreaInsets.bottom)
                         .transition(.opacity.combined(with: .scale(scale: 0.98)))
                         .zIndex(10)
                 }
@@ -402,7 +402,9 @@ struct EPUBReaderScreen: View {
         errorMessage = "This section could not finish loading. You can keep reading and try the transition again."
     }
 
-    private var readerChrome: some View {
+    /// `bottomSafeArea` lets the bottom panel drop into the home indicator's
+    /// area, level with where the system tab bar sits.
+    private func readerChrome(bottomSafeArea: CGFloat) -> some View {
         let topControlSize = ReaderChromeMetrics.topControlSize(
             isRegularWidth: horizontalSizeClass == .regular
         )
@@ -520,9 +522,10 @@ struct EPUBReaderScreen: View {
             .padding(.vertical, ReaderChromeMetrics.bottomPanelVerticalPadding)
             .readerChromePanel()
             .padding(.horizontal)
-            .padding(.bottom, ReaderChromeMetrics.bottomPanelOuterPadding)
+            .padding(.bottom, ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: bottomSafeArea))
         }
         .foregroundStyle(.white)
+        .ignoresSafeArea(.container, edges: .bottom)
     }
 
     private var overallPercentage: Double {

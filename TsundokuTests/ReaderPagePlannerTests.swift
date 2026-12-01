@@ -75,6 +75,18 @@ final class ReaderPagePlannerTests: XCTestCase {
         XCTAssertEqual(ReaderChromeMetrics.bottomPanelOuterPadding, 6)
     }
 
+    func testReaderBottomChromeSitsAsLowAsTheSystemTabBar() {
+        // iPhone portrait: 34-point home indicator area, tab bar 21 points up
+        // (was 40 for the panel: the area plus the 6-point outer padding).
+        XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 34), 21)
+        // iPad mini: 20-point area, tab bar about 15.5 points up (was 26).
+        XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 20), 16)
+        // iPhone landscape: 21-point area (was 27).
+        XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 21), 16)
+        // Without a home indicator the panel keeps its outer padding.
+        XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 0), 6)
+    }
+
     func testReaderTopChromeUsesLargerTargetsAtRegularWidth() {
         XCTAssertEqual(ReaderChromeMetrics.topControlSize(isRegularWidth: false), 44)
         XCTAssertEqual(ReaderChromeMetrics.topControlSize(isRegularWidth: true), 56)

@@ -141,7 +141,7 @@ struct ReaderScreen: View {
                 }
 
                 if showsChrome, progressConflict == nil {
-                    readerChrome
+                    readerChrome(bottomSafeArea: rootGeometry.safeAreaInsets.bottom)
                         .transition(.opacity.combined(with: .scale(scale: 0.98)))
                         .zIndex(10)
                 }
@@ -252,7 +252,9 @@ struct ReaderScreen: View {
         .alert("Reader error", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) { Button("OK", role: .cancel) {} } message: { Text(errorMessage ?? "") }
     }
 
-    private var readerChrome: some View {
+    /// `bottomSafeArea` lets the bottom panel drop into the home indicator's
+    /// area, level with where the system tab bar sits.
+    private func readerChrome(bottomSafeArea: CGFloat) -> some View {
         let topControlSize = ReaderChromeMetrics.topControlSize(
             isRegularWidth: horizontalSizeClass == .regular
         )
@@ -407,9 +409,10 @@ struct ReaderScreen: View {
             .padding(.vertical, ReaderChromeMetrics.bottomPanelVerticalPadding)
             .readerChromePanel()
             .padding(.horizontal)
-            .padding(.bottom, ReaderChromeMetrics.bottomPanelOuterPadding)
+            .padding(.bottom, ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: bottomSafeArea))
         }
         .foregroundStyle(.white)
+        .ignoresSafeArea(.container, edges: .bottom)
     }
 
     private func openPageGrid() {
@@ -1081,6 +1084,16 @@ enum ReaderChromeMetrics {
     static let bottomPanelHorizontalPadding: CGFloat = 12
     static let bottomPanelVerticalPadding: CGFloat = 8
     static let bottomPanelOuterPadding: CGFloat = 6
+    /// The bottom panel's distance from the physical bottom edge of the
+    /// screen, level with iOS 26's tab bar. The tab bar's bottom edge sits
+    /// 21 points up on an iPhone (34-point home indicator area) and 15.5 on
+    /// an iPad mini (20); this is the line through those two measurements,
+    /// so the panel stays as clear of the home indicator as the tab bar.
+    /// Without a home indicator the panel keeps the outer padding.
+    static func bottomPanelScreenInset(safeAreaBottom: CGFloat) -> CGFloat {
+        guard safeAreaBottom > 0 else { return bottomPanelOuterPadding }
+        return (7.5 + 0.4 * safeAreaBottom).rounded()
+    }
 
     static func topControlSize(isRegularWidth: Bool) -> CGFloat {
         isRegularWidth ? 56 : 44
