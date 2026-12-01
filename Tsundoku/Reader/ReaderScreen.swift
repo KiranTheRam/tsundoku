@@ -317,15 +317,16 @@ struct ReaderScreen: View {
             }
             VStack(spacing: ReaderChromeMetrics.bottomPanelSpacing) {
                 if let sliderRange = ReaderChromeMetrics.pageSliderRange(pageCount: pages.count) {
-                    Slider(
-                        value: Binding(get: { Double(currentPage) }, set: { value in
+                    ReaderPageSlider(
+                        value: Double(currentPage),
+                        range: sliderRange,
+                        label: "Page",
+                        onChange: { value in
                             currentPage = Int(value)
                             // Only a drag inside an editing session scrubs; the
                             // preview and ticks never follow programmatic moves.
                             if isScrubbing { scrubPage = Int(value) }
-                        }),
-                        in: sliderRange,
-                        step: 1,
+                        },
                         onEditingChanged: { isEditing in
                             if isEditing {
                                 guard ReaderScrubPolicy.acceptsEditingBegan(at: .now, lastEndedAt: lastScrubEndedAt) else { return }
@@ -340,6 +341,7 @@ struct ReaderScreen: View {
                             }
                         }
                     )
+                    .accessibilityIdentifier("reader.pageSlider")
                 } else if pages.isEmpty {
                     ProgressView()
                         .tint(.white)

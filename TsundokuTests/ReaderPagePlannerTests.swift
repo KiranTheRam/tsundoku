@@ -87,6 +87,42 @@ final class ReaderPagePlannerTests: XCTestCase {
         XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 0), 6)
     }
 
+    func testReaderSliderHandleIsSmallerThanTheSystemHandle() {
+        // iOS 26's slider handle is about 37 × 24 points.
+        XCTAssertEqual(ReaderPageSliderGeometry.thumbSize, CGSize(width: 28, height: 18))
+        // The row keeps the system slider's height so the panel does not grow.
+        XCTAssertEqual(ReaderPageSliderGeometry.height, 31)
+    }
+
+    func testReaderSliderHandleTravelsTheTrackAndMapsBackToWholeValues() {
+        let range = 0.0...46.0
+        let width: CGFloat = 328
+        // The handle's edges meet the track's ends.
+        XCTAssertEqual(ReaderPageSliderGeometry.thumbCenter(value: 0, range: range, width: width), 14)
+        XCTAssertEqual(ReaderPageSliderGeometry.thumbCenter(value: 46, range: range, width: width), 314)
+        XCTAssertEqual(ReaderPageSliderGeometry.thumbCenter(value: 23, range: range, width: width), 164)
+        for page in stride(from: 0.0, through: 46, by: 1) {
+            let center = ReaderPageSliderGeometry.thumbCenter(value: page, range: range, width: width)
+            XCTAssertEqual(ReaderPageSliderGeometry.value(thumbCenter: center, range: range, width: width), page)
+        }
+        // Dragging past either end clamps, and values snap to whole pages.
+        XCTAssertEqual(ReaderPageSliderGeometry.value(thumbCenter: -40, range: range, width: width), 0)
+        XCTAssertEqual(ReaderPageSliderGeometry.value(thumbCenter: 900, range: range, width: width), 46)
+        XCTAssertEqual(ReaderPageSliderGeometry.value(thumbCenter: 166, range: range, width: width), 23)
+        XCTAssertEqual(ReaderPageSliderGeometry.value(thumbCenter: 168, range: range, width: width), 24)
+        XCTAssertEqual(ReaderPageSliderGeometry.value(thumbCenter: 14, range: 1.0...1.0, width: width), 1)
+    }
+
+    func testReaderSliderOnlyStartsADragOnTheHandle() {
+        // A 44-point target around the smaller handle; a touch elsewhere on
+        // the track never jumps pages.
+        XCTAssertTrue(ReaderPageSliderGeometry.grabs(offset: 0))
+        XCTAssertTrue(ReaderPageSliderGeometry.grabs(offset: -22))
+        XCTAssertTrue(ReaderPageSliderGeometry.grabs(offset: 22))
+        XCTAssertFalse(ReaderPageSliderGeometry.grabs(offset: 23))
+        XCTAssertFalse(ReaderPageSliderGeometry.grabs(offset: -60))
+    }
+
     func testReaderTopChromeUsesLargerTargetsAtRegularWidth() {
         XCTAssertEqual(ReaderChromeMetrics.topControlSize(isRegularWidth: false), 44)
         XCTAssertEqual(ReaderChromeMetrics.topControlSize(isRegularWidth: true), 56)

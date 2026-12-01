@@ -466,18 +466,15 @@ struct EPUBReaderScreen: View {
 
             VStack(spacing: ReaderChromeMetrics.bottomPanelSpacing) {
                 if let sliderRange = ReaderChromeMetrics.pageSliderRange(pageCount: spineCount) {
-                    Slider(
-                        value: Binding(
-                            get: { scrubSpine ?? Double(currentSpine) },
-                            set: { scrubSpine = $0 }
-                        ),
-                        in: sliderRange,
-                        step: 1,
+                    ReaderPageSlider(
+                        value: scrubSpine ?? Double(currentSpine),
+                        range: sliderRange,
+                        label: "Section",
+                        onChange: { scrubSpine = $0 },
                         onEditingChanged: { isEditing in
                             if !isEditing { commitSectionScrub() }
                         }
                     )
-                    .accessibilityLabel("Section")
                     .accessibilityIdentifier("epub.sectionSlider")
                 }
                 HStack {
