@@ -417,15 +417,19 @@ struct EPUBReaderScreen: View {
     }
 
     /// Laid out in a container that ignores the top and bottom safe areas
-    /// (see `ReaderChromeLayer`), so the top panel can wrap the Dynamic
-    /// Island and the bottom panel can drop into the home indicator's area.
+    /// (see `ReaderChromeLayer`), so the top panel can sit just under the
+    /// Dynamic Island and the bottom panel can drop into the home
+    /// indicator's area.
     private func readerChrome(safeArea: EdgeInsets) -> some View {
         let isRegularWidth = horizontalSizeClass == .regular
         let topControlSize = ReaderChromeMetrics.topControlSize(isRegularWidth: isRegularWidth)
         let sideInset = ReaderChromeMetrics.panelSideInset(safeAreaBottom: safeArea.bottom)
+        let topBarScreenTop = ReaderChromeMetrics.topBarScreenTop(
+            topSafeArea: safeArea.top, isRegularWidth: isRegularWidth
+        )
 
         return VStack {
-            ReaderTopBar(safeArea: safeArea, isRegularWidth: isRegularWidth) {
+            HStack {
                 Button { closeReader() } label: {
                     Image(systemName: "xmark")
                         .readerTopBarSymbol()
@@ -434,12 +438,11 @@ struct EPUBReaderScreen: View {
                 }
                 .accessibilityLabel("Close reader")
                 .accessibilityIdentifier("epub.close")
-            } title: {
-                let lines = titleLines
+
                 Button { presentedSheet = .tableOfContents } label: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(lines.primary).font(.headline).lineLimit(1)
-                        if let secondary = lines.secondary {
+                        Text(titleLines.primary).font(.headline).lineLimit(1)
+                        if let secondary = titleLines.secondary {
                             Text(secondary).font(.caption).lineLimit(1)
                         }
                     }
@@ -449,7 +452,6 @@ struct EPUBReaderScreen: View {
                 .disabled(activeSpinePresentationID == nil)
                 .accessibilityHint("Shows the book's sections")
                 .accessibilityIdentifier("epub.titleSections")
-            } actions: {
                 Button { toggleBookmark() } label: {
                     Image(systemName: currentLocationIsBookmarked ? "bookmark.fill" : "bookmark")
                         .readerTopBarSymbol()
@@ -477,6 +479,12 @@ struct EPUBReaderScreen: View {
                 .accessibilityLabel("Reader options")
                 .accessibilityIdentifier("epub.readerOptions")
             }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .readerChromePanel()
+            .padding(.horizontal, sideInset)
+            .padding(.top, topBarScreenTop)
 
             Spacer()
 
@@ -583,7 +591,7 @@ struct EPUBReaderScreen: View {
         .foregroundStyle(.white)
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background { Capsule().readerPanelFill() }
+        .background(.black.opacity(DesignTokens.readerPanelFillOpacity), in: Capsule())
         .overlay { Capsule().stroke(.white.opacity(DesignTokens.readerHairlineOpacity), lineWidth: 1) }
         .allowsHitTesting(false)
         .transition(.opacity)

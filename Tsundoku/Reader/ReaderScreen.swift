@@ -259,15 +259,20 @@ struct ReaderScreen: View {
     }
 
     /// Laid out in a container that ignores the top and bottom safe areas
-    /// (see `ReaderChromeLayer`), so the top panel can wrap the Dynamic
-    /// Island and the bottom panel can drop into the home indicator's area.
+    /// (see `ReaderChromeLayer`), so the top panel can sit just under the
+    /// Dynamic Island and the bottom panel can drop into the home
+    /// indicator's area.
     private func readerChrome(safeArea: EdgeInsets) -> some View {
         let isRegularWidth = horizontalSizeClass == .regular
         let topControlSize = ReaderChromeMetrics.topControlSize(isRegularWidth: isRegularWidth)
         let sideInset = ReaderChromeMetrics.panelSideInset(safeAreaBottom: safeArea.bottom)
+        let titleLines = ReaderTitleLines.image(seriesTitle: seriesTitle, bookTitle: book.displayTitle)
+        let topBarScreenTop = ReaderChromeMetrics.topBarScreenTop(
+            topSafeArea: safeArea.top, isRegularWidth: isRegularWidth
+        )
 
         return VStack {
-            ReaderTopBar(safeArea: safeArea, isRegularWidth: isRegularWidth) {
+            HStack {
                 Button { closeReader() } label: {
                     Image(systemName: "xmark")
                         .readerTopBarSymbol()
@@ -276,16 +281,15 @@ struct ReaderScreen: View {
                 }
                 .accessibilityLabel("Close reader")
                 .accessibilityIdentifier("reader.close")
-            } title: {
-                let lines = ReaderTitleLines.image(seriesTitle: seriesTitle, bookTitle: book.displayTitle)
+
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(lines.primary).font(.headline).lineLimit(1)
-                    if let secondary = lines.secondary {
+                    Text(titleLines.primary).font(.headline).lineLimit(1)
+                    if let secondary = titleLines.secondary {
                         Text(secondary).font(.caption).lineLimit(1)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } actions: {
+                .layoutPriority(1)
+                Spacer()
                 Button { toggleBookmark() } label: {
                     Image(systemName: isCurrentPageBookmarked ? "bookmark.fill" : "bookmark")
                         .readerTopBarSymbol()
@@ -311,6 +315,12 @@ struct ReaderScreen: View {
                 .accessibilityLabel("Reader options")
                 .accessibilityIdentifier("reader.readerOptions")
             }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .readerChromePanel()
+            .padding(.horizontal, sideInset)
+            .padding(.top, topBarScreenTop)
             Spacer()
             if let scrubPage, !pages.isEmpty {
                 ReaderScrubPreview(
@@ -1057,7 +1067,7 @@ extension View {
                 corners: .concentric(minimum: .fixed(DesignTokens.readerPanelCornerRadius))
             )
             shape
-                .readerPanelFill()
+                .fill(.black.opacity(DesignTokens.readerPanelFillOpacity))
                 .overlay {
                     shape.stroke(.white.opacity(DesignTokens.readerHairlineOpacity), lineWidth: 1)
                 }
@@ -1078,13 +1088,6 @@ extension View {
     /// stay inside their 44-point buttons.
     func readerTopBarSymbol() -> some View {
         font(.title2).dynamicTypeSize(...DynamicTypeSize.xLarge)
-    }
-}
-
-extension Shape {
-    /// The reader panels' slightly translucent near-black fill.
-    func readerPanelFill() -> some View {
-        fill(.black.opacity(DesignTokens.readerPanelFillOpacity))
     }
 }
 

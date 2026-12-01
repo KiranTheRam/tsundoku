@@ -101,12 +101,13 @@ final class ReaderPagePlannerTests: XCTestCase {
     func testReaderTopBarSitsJustBelowTheDynamicIsland() {
         // Dynamic Island iPhones in portrait (59, 62 and 68-point safe
         // areas): 6 points above the bottom of the safe area, below the
-        // island, which ends about 13 points above it.
+        // island, which ends about 11 points above it (50.7 of 62 on an
+        // iPhone 17 Pro).
         for top: CGFloat in [59, 62, 68] {
             XCTAssertTrue(ReaderChromeMetrics.hasDynamicIslandAbove(topSafeArea: top, isRegularWidth: false))
             let barTop = ReaderChromeMetrics.topBarScreenTop(topSafeArea: top, isRegularWidth: false)
             XCTAssertEqual(barTop, top - 6)
-            XCTAssertGreaterThan(barTop, top - 13)
+            XCTAssertGreaterThan(barTop, top - 11)
         }
         XCTAssertEqual(ReaderChromeMetrics.topBarScreenTop(topSafeArea: 62, isRegularWidth: false), 56)
         // Notched iPhones, landscape and iPad keep the bar 8 points below the

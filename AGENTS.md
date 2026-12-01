@@ -2174,21 +2174,22 @@ Reader layout invariants:
   the shape's position-dependent radius in mind when moving a panel:
   `ConcentricRectangle` resolves from the panel's laid-out frame. The
   panel's hit-testable fill keeps near-miss taps from turning pages.
-- Both readers' top panel is `ReaderTopBar`: the original single row (close,
-  the title leading, the actions) with 22-point symbols
-  (`readerTopBarSymbol()`). On a compact-width iPhone with a Dynamic Island
-  (`hasDynamicIslandAbove`: top safe area of 55 or more, which only island
-  iPhones have in portrait) it starts `topBarScreenTop` = 6 points above the
-  bottom of the safe area, just under the island (56 points on an iPhone 17
-  Pro, whose island measures 14 to 50.7 points; it used to start at 70).
-  Notched iPhones, iPad and landscape keep it 8 points below the safe area.
-  Builds 150 and 151 wrapped the panel around the island; Ram reverted to
-  the original shape in build 152.
-- Top bar titles use `ReaderTitleLines`, which drops a second line that
-  repeats the first. EPUB shows the current contents entry
-  (`EPUBSectionSelection.currentTitle`: the entry the Sections list checks,
-  else the nearest earlier entry) over the book title, or the book over the
-  series before the first entry. Manga shows the series over the book.
+- Both readers' top panel is the original single row (close, the title
+  leading, the actions) with 22-point symbols (`readerTopBarSymbol()`). On a
+  compact-width iPhone with a Dynamic Island (`hasDynamicIslandAbove`: a top
+  safe area of 55 or more, which only island iPhones have in portrait),
+  `ReaderChromeMetrics.topBarScreenTop` places it 6 points above the bottom
+  of the safe area, just under the island (56 points on an iPhone 17 Pro,
+  whose island measures 14 to 50.7 points; it used to start at 70). Notched
+  iPhones, iPad and landscape keep it 8 points below the safe area. Builds
+  150 and 151 wrapped the panel around the island; Ram reverted to the
+  original shape in build 152.
+- Top bar titles use `ReaderTitleLines` (`ReaderTitleLines.swift`), which
+  drops a second line that repeats the first. EPUB shows the current
+  contents entry (`EPUBSectionSelection.currentTitle`: the entry the
+  Sections list checks, else the nearest earlier entry) over the book title,
+  or the book over the series before the first entry. Manga shows the
+  series over the book.
 - Image-reader Live Text is off at every reader open. Attach VisionKit's
   interaction only while it is on, keep its supplementary buttons hidden, and
   let the first tap away from a selection only clear it. Page thumbnails come

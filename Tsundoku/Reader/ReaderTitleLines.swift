@@ -1,35 +1,4 @@
-import SwiftUI
-
-/// The readers' top panel: close, the title and the actions on one row. On an
-/// iPhone with a Dynamic Island in portrait it sits just below the island;
-/// elsewhere (iPad, landscape, a notch, no cutout) just below the top safe
-/// area.
-///
-/// The reader chrome is laid out ignoring the top and bottom safe areas (see
-/// `ReaderChromeLayer`), so `safeArea` carries the root view's insets.
-struct ReaderTopBar<Close: View, Title: View, Actions: View>: View {
-    let safeArea: EdgeInsets
-    let isRegularWidth: Bool
-    @ViewBuilder let close: Close
-    @ViewBuilder let title: Title
-    @ViewBuilder let actions: Actions
-
-    var body: some View {
-        HStack {
-            close
-            title
-            actions
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .readerChromePanel()
-        .padding(.horizontal, ReaderChromeMetrics.panelSideInset(safeAreaBottom: safeArea.bottom))
-        .padding(.top, ReaderChromeMetrics.topBarScreenTop(
-            topSafeArea: safeArea.top, isRegularWidth: isRegularWidth
-        ))
-    }
-}
+import Foundation
 
 /// The two lines of a reader's title. A line that repeats the one above it
 /// is dropped, so a book named like its series is shown once.
