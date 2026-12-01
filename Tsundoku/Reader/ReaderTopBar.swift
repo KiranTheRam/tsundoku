@@ -1,10 +1,9 @@
 import SwiftUI
 
 /// The readers' top panel: close, the title and the actions on one row. On an
-/// iPhone with a Dynamic Island in portrait the panel rises to the top of the
-/// screen and wraps the island, with the row just below it, and its top
-/// corners follow the screen's corners. Elsewhere (iPad, landscape, a notch,
-/// no cutout) the panel sits below the top safe area.
+/// iPhone with a Dynamic Island in portrait it sits just below the island;
+/// elsewhere (iPad, landscape, a notch, no cutout) just below the top safe
+/// area.
 ///
 /// The reader chrome is laid out ignoring the top and bottom safe areas (see
 /// `ReaderChromeLayer`), so `safeArea` carries the root view's insets.
@@ -16,10 +15,6 @@ struct ReaderTopBar<Close: View, Title: View, Actions: View>: View {
     @ViewBuilder let actions: Actions
 
     var body: some View {
-        let wrapsIsland = ReaderChromeMetrics.topBarWrapsDynamicIsland(
-            topSafeArea: safeArea.top, isRegularWidth: isRegularWidth
-        )
-        let islandInset = ReaderChromeMetrics.islandBarScreenInset(topSafeArea: safeArea.top)
         HStack {
             close
             title
@@ -28,15 +23,11 @@ struct ReaderTopBar<Close: View, Title: View, Actions: View>: View {
         .buttonStyle(.plain)
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        // Room for the island above the row.
-        .padding(.top, wrapsIsland
-            ? ReaderChromeMetrics.islandBarRowTop(topSafeArea: safeArea.top) - islandInset - 4
-            : 0)
         .readerChromePanel()
-        .padding(.horizontal, wrapsIsland
-            ? islandInset
-            : ReaderChromeMetrics.panelSideInset(safeAreaBottom: safeArea.bottom))
-        .padding(.top, wrapsIsland ? islandInset : safeArea.top + 8)
+        .padding(.horizontal, ReaderChromeMetrics.panelSideInset(safeAreaBottom: safeArea.bottom))
+        .padding(.top, ReaderChromeMetrics.topBarScreenTop(
+            topSafeArea: safeArea.top, isRegularWidth: isRegularWidth
+        ))
     }
 }
 

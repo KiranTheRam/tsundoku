@@ -1046,32 +1046,31 @@ struct ReaderChromeLayer<Content: View>: View {
 }
 
 extension View {
-    /// The reader's dark Liquid Glass panel. A corner close to one of the
-    /// screen's rounded corners follows its curve (`ConcentricRectangle`), so
-    /// panels at the screen's edges match each device's display. Every other
+    /// The reader's near-black panel. A corner close to one of the screen's
+    /// rounded corners follows its curve (`ConcentricRectangle`), so panels
+    /// at the screen's edges match each device's display. Every other
     /// corner, and any corner whose concentric radius would be smaller, keeps
     /// `DesignTokens.readerPanelCornerRadius`.
     func readerChromePanel() -> some View {
-        let shape = ConcentricRectangle(
-            corners: .concentric(minimum: .fixed(DesignTokens.readerPanelCornerRadius))
-        )
-        return background {
-            // The reader owns full-screen edge-tap gestures. Make the
-            // complete panel interactive so a near-miss around a control
-            // cannot fall through and turn a page.
-            Color.clear
-                .contentShape(shape)
+        background {
+            let shape = ConcentricRectangle(
+                corners: .concentric(minimum: .fixed(DesignTokens.readerPanelCornerRadius))
+            )
+            shape
+                .readerPanelFill()
+                .overlay {
+                    shape.stroke(.white.opacity(DesignTokens.readerHairlineOpacity), lineWidth: 1)
+                }
+                .shadow(
+                    color: .black.opacity(DesignTokens.readerShadowOpacity),
+                    radius: DesignTokens.floatingShadowRadius,
+                    y: DesignTokens.floatingShadowYOffset
+                )
+                // The reader owns full-screen edge-tap gestures. Make the
+                // complete panel interactive so a near-miss around a control
+                // cannot fall through and turn a page.
                 .onTapGesture { }
         }
-        .readerGlass(in: shape)
-    }
-
-    /// Standard Liquid Glass for reader chrome, kept in the dark appearance so
-    /// white controls stay legible whatever the artwork. With Reduce
-    /// Transparency on, iOS draws it as an opaque dark panel.
-    func readerGlass(in shape: some Shape) -> some View {
-        glassEffect(.regular, in: shape)
-            .environment(\.colorScheme, .dark)
     }
 
     /// The top bar's close, bookmark and options symbols: 22 points at the
@@ -1079,6 +1078,13 @@ extension View {
     /// stay inside their 44-point buttons.
     func readerTopBarSymbol() -> some View {
         font(.title2).dynamicTypeSize(...DynamicTypeSize.xLarge)
+    }
+}
+
+extension Shape {
+    /// The reader panels' slightly translucent near-black fill.
+    func readerPanelFill() -> some View {
+        fill(.black.opacity(DesignTokens.readerPanelFillOpacity))
     }
 }
 
@@ -1106,29 +1112,23 @@ enum ReaderChromeMetrics {
         max(16, bottomPanelScreenInset(safeAreaBottom: safeAreaBottom))
     }
 
-    /// Whether the top panel rises to the top of the screen around the
-    /// Dynamic Island. Only iPhones with an island have a portrait top safe
-    /// area of 59 points or more (notched iPhones have 44 to 50; iPad and
-    /// landscape iPhones have none with the status bar hidden). A notch is
-    /// wider than the island, so those keep the row below the safe area.
-    static func topBarWrapsDynamicIsland(topSafeArea: CGFloat, isRegularWidth: Bool) -> Bool {
+    /// Whether the device has a Dynamic Island at the top of the screen. Only
+    /// iPhones with an island have a portrait top safe area of 59 points or
+    /// more (notched iPhones have 44 to 50; iPad and landscape iPhones have
+    /// none with the status bar hidden).
+    static func hasDynamicIslandAbove(topSafeArea: CGFloat, isRegularWidth: Bool) -> Bool {
         !isRegularWidth && topSafeArea >= 55
     }
 
-    /// The gap above and beside the top panel when it wraps the Dynamic
-    /// Island: a few points above the island, which starts about 11 points
-    /// down. The gap is the same on the top and the sides, so the panel's top
-    /// corners stay concentric with the screen's: 7 points on an iPhone 17
-    /// Pro (62-point safe area).
-    static func islandBarScreenInset(topSafeArea: CGFloat) -> CGFloat {
-        max(4, (topSafeArea / 2 - 24).rounded())
-    }
-
-    /// Where the top panel's row of controls starts when the panel wraps the
-    /// Dynamic Island: 6 points above the bottom of the top safe area, just
-    /// below the island (which ends about 13 points above it).
-    static func islandBarRowTop(topSafeArea: CGFloat) -> CGFloat {
-        topSafeArea - 6
+    /// The top panel's distance from the top of the screen. Below a Dynamic
+    /// Island it starts 6 points above the bottom of the top safe area, just
+    /// under the island: 56 points on an iPhone 17 Pro, whose island spans
+    /// 14 to 50.7 points (measured in the simulator), where the panel used
+    /// to start at 70. Elsewhere it stays 8 points below the safe area.
+    static func topBarScreenTop(topSafeArea: CGFloat, isRegularWidth: Bool) -> CGFloat {
+        hasDynamicIslandAbove(topSafeArea: topSafeArea, isRegularWidth: isRegularWidth)
+            ? topSafeArea - 6
+            : topSafeArea + 8
     }
 
     static func topControlSize(isRegularWidth: Bool) -> CGFloat {

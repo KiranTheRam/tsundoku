@@ -98,35 +98,24 @@ final class ReaderPagePlannerTests: XCTestCase {
         XCTAssertEqual(ReaderChromeMetrics.panelSideInset(safeAreaBottom: 0), 16)
     }
 
-    func testReaderTopBarWrapsOnlyTheDynamicIsland() {
-        // Dynamic Island iPhones in portrait: 59 (iPhone 14 Pro to 16), 62
-        // (iPhone 16 Pro and 17), 68.
+    func testReaderTopBarSitsJustBelowTheDynamicIsland() {
+        // Dynamic Island iPhones in portrait (59, 62 and 68-point safe
+        // areas): 6 points above the bottom of the safe area, below the
+        // island, which ends about 13 points above it.
         for top: CGFloat in [59, 62, 68] {
-            XCTAssertTrue(ReaderChromeMetrics.topBarWrapsDynamicIsland(topSafeArea: top, isRegularWidth: false))
+            XCTAssertTrue(ReaderChromeMetrics.hasDynamicIslandAbove(topSafeArea: top, isRegularWidth: false))
+            let barTop = ReaderChromeMetrics.topBarScreenTop(topSafeArea: top, isRegularWidth: false)
+            XCTAssertEqual(barTop, top - 6)
+            XCTAssertGreaterThan(barTop, top - 13)
         }
-        // Notched iPhones, landscape and iPad keep the row below the safe area.
+        XCTAssertEqual(ReaderChromeMetrics.topBarScreenTop(topSafeArea: 62, isRegularWidth: false), 56)
+        // Notched iPhones, landscape and iPad keep the bar 8 points below the
+        // safe area.
         for top: CGFloat in [0, 20, 44, 47, 48, 50] {
-            XCTAssertFalse(ReaderChromeMetrics.topBarWrapsDynamicIsland(topSafeArea: top, isRegularWidth: false))
+            XCTAssertFalse(ReaderChromeMetrics.hasDynamicIslandAbove(topSafeArea: top, isRegularWidth: false))
+            XCTAssertEqual(ReaderChromeMetrics.topBarScreenTop(topSafeArea: top, isRegularWidth: false), top + 8)
         }
-        XCTAssertFalse(ReaderChromeMetrics.topBarWrapsDynamicIsland(topSafeArea: 62, isRegularWidth: true))
-    }
-
-    func testReaderIslandBarWrapsTheIslandWithItsRowBelowIt() {
-        // The bar starts a few points from the top, above the island.
-        XCTAssertEqual(ReaderChromeMetrics.islandBarScreenInset(topSafeArea: 59), 6)
-        XCTAssertEqual(ReaderChromeMetrics.islandBarScreenInset(topSafeArea: 62), 7)
-        XCTAssertEqual(ReaderChromeMetrics.islandBarScreenInset(topSafeArea: 68), 10)
-        // The panel never touches the screen's top edge.
-        XCTAssertEqual(ReaderChromeMetrics.islandBarScreenInset(topSafeArea: 40), 4)
-        // The row of controls starts below the island (which ends about 13
-        // points above the bottom of the safe area) and above where the bar
-        // used to start (8 points below the safe area).
-        for top: CGFloat in [59, 62, 68] {
-            let rowTop = ReaderChromeMetrics.islandBarRowTop(topSafeArea: top)
-            XCTAssertGreaterThan(rowTop, top - 13)
-            XCTAssertLessThan(rowTop, top + 8)
-            XCTAssertGreaterThan(rowTop, ReaderChromeMetrics.islandBarScreenInset(topSafeArea: top) + 4)
-        }
+        XCTAssertEqual(ReaderChromeMetrics.topBarScreenTop(topSafeArea: 62, isRegularWidth: true), 70)
     }
 
     func testReaderSliderHandleIsSmallerThanTheSystemHandle() {

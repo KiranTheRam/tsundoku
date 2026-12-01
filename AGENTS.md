@@ -62,6 +62,25 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
+- On 2026-12-01, version 1.3/build 152 (same branch) reverts the reader
+  bars' Liquid Glass at Ram's request. Both bars and the other reader panels
+  are the earlier near-black style again, at 90% black instead of 82% so
+  they are only slightly translucent (a blur under the black was tried and
+  dimmed the controls). The top bar is the original single row again,
+  moved up just under the Dynamic Island: 56 points from the top on an
+  iPhone 17 Pro (was 70), measured 5 points below the island. It keeps the
+  22-point symbols from build 151. iPad, landscape and notched iPhones
+  keep it below the safe area. Everything else from builds 149 to 151
+  stays: concentric corners, the lower bottom bar, larger bottom text, the
+  section title, the glass slider handle and the held EPUB scrub. The iPad
+  mini suite passed 522 of 525 with two gated skips and one offscreen EPUB
+  WebKit timing failure (`testRenderReadinessWaitsForRestorationAndLayout
+  WithoutFixedDelay`, run alongside the archive), which passed twice alone.
+  The chrome and title tests passed, the slider harness passed its six drag
+  tests on a black panel (the glass handle now shows the track through it), and
+  screenshots on the iPhone 17 Pro and iPad mini checked both readers.
+  Dune Messiah and the test books' Kavita progress were unchanged.
+
 - On 2026-12-01, version 1.3/build 151 (same branch) follows Ram's review
   of build 150. The top panel keeps wrapping the Dynamic Island, but close,
   the title and the actions are back on one row (now just below the island)
@@ -2140,27 +2159,28 @@ Reader layout invariants:
   `.ignoresSafeArea` back inside the transitioned view: SwiftUI then lays
   the chrome out within the safe area for the whole animation and the bars
   visibly jump into place.
-- `readerChromePanel()` is dark Liquid Glass (`readerGlass(in:)`: standard
-  regular glass with no tint, in a forced dark appearance so white controls
-  stay legible; build 150's 50% black tint made it look solid black, and
-  with Reduce Transparency on iOS draws it opaque) in a `ConcentricRectangle` with
+- `readerChromePanel()` is a slightly translucent near-black panel
+  (`readerPanelFill()`: 90% black, a white hairline and a soft shadow). Builds
+  150 and 151 tried Liquid Glass there; Ram reverted it in build 152 and
+  asked for a little less transparency than the original 82%. The panel is a
+  `ConcentricRectangle` with
   `DesignTokens.readerPanelCornerRadius` (18) as the minimum, so corners near
   a screen corner follow the display and the rest stay 18. Both panels use
   `ReaderChromeMetrics.panelSideInset(safeAreaBottom:)` horizontally, which
   equals the bottom gap (minimum 16) so the concentric curve stays even. Keep
   the shape's position-dependent radius in mind when moving a panel:
-  `ConcentricRectangle` resolves from the panel's laid-out frame. A clear,
-  hit-testable background keeps near-miss taps from turning pages.
-- Both readers' top panel is `ReaderTopBar`: close, the title (leading) and
-  the actions on one row, with 22-point symbols (`readerTopBarSymbol()`). On
-  a compact-width iPhone with a Dynamic Island (`topBarWrapsDynamicIsland`:
-  top safe area of 55 or more, which only island iPhones have in portrait)
-  the panel rises to `islandBarScreenInset` from the top and sides (7 points
-  on an iPhone 17 Pro) and wraps the island, with the row starting at
-  `islandBarRowTop` just below it. Ram chose that over buttons beside the
-  island, round button backgrounds, separate glass pieces and a black
-  expanded-island look. Notched iPhones, iPad and landscape keep the panel
-  below the safe area.
+  `ConcentricRectangle` resolves from the panel's laid-out frame. The
+  panel's hit-testable fill keeps near-miss taps from turning pages.
+- Both readers' top panel is `ReaderTopBar`: the original single row (close,
+  the title leading, the actions) with 22-point symbols
+  (`readerTopBarSymbol()`). On a compact-width iPhone with a Dynamic Island
+  (`hasDynamicIslandAbove`: top safe area of 55 or more, which only island
+  iPhones have in portrait) it starts `topBarScreenTop` = 6 points above the
+  bottom of the safe area, just under the island (56 points on an iPhone 17
+  Pro, whose island measures 14 to 50.7 points; it used to start at 70).
+  Notched iPhones, iPad and landscape keep it 8 points below the safe area.
+  Builds 150 and 151 wrapped the panel around the island; Ram reverted to
+  the original shape in build 152.
 - Top bar titles use `ReaderTitleLines`, which drops a second line that
   repeats the first. EPUB shows the current contents entry
   (`EPUBSectionSelection.currentTitle`: the entry the Sections list checks,
@@ -2176,8 +2196,8 @@ Reader layout invariants:
   (`Tsundoku/Reader/ReaderPageSlider.swift`), not the system `Slider`, so the
   handle can stay 28 × 18 points; while dragged it grows to 44 × 28 and
   becomes clear Liquid Glass in the light appearance (Ram's choice; over
-  the glass bar it reads as a soft lens, since glass cannot show other
-  glass). A drag must start within
+  the black panel it shows the track through it like a lens). A drag must
+  start within
   `ReaderPageSliderGeometry.grabRadius` of the handle. A scrub updates a preview
   until release. EPUB keeps the slider on a released section
   (`pendingSectionScrub`) until it is presented or fails, so it does not
@@ -2189,10 +2209,10 @@ Reader layout invariants:
   points from the leading edge at the minimum).
 - `Tsundoku/UI/Shared/DesignSystem.swift` holds the shared visual tokens
   (radii, hairlines, shadows), `displayHeader()` rounded headers, and the
-  `cardSurface`/`floatingSurface` material language. Reader panels were
-  opaque near-black until build 150, when Ram asked for system Liquid Glass
-  there; they are dark-tinted glass (see `readerChromePanel()`). Elsewhere
-  in the app Liquid Glass is used only where already noted.
+  `cardSurface`/`floatingSurface` material language. Reader panels stay
+  near-black (see `readerChromePanel()`); Liquid Glass was tried there in
+  builds 150 and 151 and reverted at Ram's request. Only the slider handle
+  uses glass, while dragged.
 - iOS 26.5 ignores `NSAccentColorName` at runtime, so the app accent (with its
   dark-mode variant) is applied via `.tint(Color(.accent))` at the app root in
   `TsundokuApp.swift`; do not remove it assuming the asset alone suffices.

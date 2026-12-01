@@ -583,7 +583,8 @@ struct EPUBReaderScreen: View {
         .foregroundStyle(.white)
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .readerGlass(in: Capsule())
+        .background { Capsule().readerPanelFill() }
+        .overlay { Capsule().stroke(.white.opacity(DesignTokens.readerHairlineOpacity), lineWidth: 1) }
         .allowsHitTesting(false)
         .transition(.opacity)
         .accessibilityIdentifier("epub.sectionLoading")
