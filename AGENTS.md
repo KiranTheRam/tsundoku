@@ -80,7 +80,9 @@ Important UX preferences established through testing:
   turning a page, confirmed the panels; Kavita progress for both books was
   unchanged. Landscape was not checked visually: its panels sit inside the
   side safe areas, away from the corners, so they keep 18-point corners and
-  16-point sides.
+  16-point sides. The signed export passed app and widget verification. App
+  Store Connect reported Upload succeeded at 14:19:57 EST and began
+  processing. Tester availability is unverified.
 
 - On 2026-12-01, version 1.3/build 148 stops restoring the last open reader
   on a cold launch and removes the legacy saved presentation. Reading progress
