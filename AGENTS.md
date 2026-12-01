@@ -65,8 +65,12 @@ Important UX preferences established through testing:
   accessibility adjustment still navigate, and a second manga scrub can
   start immediately with its thumbnail and selection feedback. The iPhone
   17 Pro suite passed 504 tests with two gated skips and one failure in the
-  known offscreen EPUB WebKit timing test, which passed alone. The signed
-  App Store export passed app and widget verification.
+  known offscreen EPUB WebKit timing test, which passed alone. A temporary
+  slider UI harness passed track taps, consecutive drags, and removing and
+  restoring the slider mid-drag on the iPhone 17 Pro and iPad mini. The
+  signed App Store export passed app and widget verification. App Store
+  Connect accepted the upload at 09:51:09 EST and began processing.
+  Tester availability is unverified.
 
 - On 2026-12-01, version 1.3/build 143 (same branch) keeps the readers'
   bottom bar in place while the controls fade in and out. Since build 141
