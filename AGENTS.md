@@ -79,7 +79,10 @@ Important UX preferences established through testing:
   The chrome and title tests passed, the slider harness passed its six drag
   tests on a black panel (the glass handle now shows the track through it), and
   screenshots on the iPhone 17 Pro and iPad mini checked both readers.
-  Dune Messiah and the test books' Kavita progress were unchanged.
+  Dune Messiah and the test books' Kavita progress were unchanged. The
+  signed export passed app and widget verification. App Store Connect
+  reported Upload succeeded at 16:08:37 EST and began processing. Tester
+  availability is unverified.
 
 - On 2026-12-01, version 1.3/build 151 (same branch) follows Ram's review
   of build 150. The top panel keeps wrapping the Dynamic Island, but close,
