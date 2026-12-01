@@ -416,6 +416,7 @@ struct EPUBReaderScreen: View {
         let topControlSize = ReaderChromeMetrics.topControlSize(
             isRegularWidth: horizontalSizeClass == .regular
         )
+        let sideInset = ReaderChromeMetrics.panelSideInset(safeAreaBottom: bottomSafeArea)
 
         return VStack {
             HStack {
@@ -467,7 +468,7 @@ struct EPUBReaderScreen: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .readerChromePanel()
-            .padding(.horizontal)
+            .padding(.horizontal, sideInset)
             .padding(.top, 8)
 
             Spacer()
@@ -525,7 +526,7 @@ struct EPUBReaderScreen: View {
             .padding(.horizontal, ReaderChromeMetrics.bottomPanelHorizontalPadding)
             .padding(.vertical, ReaderChromeMetrics.bottomPanelVerticalPadding)
             .readerChromePanel()
-            .padding(.horizontal)
+            .padding(.horizontal, sideInset)
             .padding(.bottom, ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: bottomSafeArea))
         }
         .foregroundStyle(.white)

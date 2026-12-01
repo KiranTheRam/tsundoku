@@ -62,6 +62,26 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
+- On 2026-12-01, `claude/concentric-reader-chrome` (from Forgejo `main`
+  `d779907`) prepared version 1.3/build 149. The readers' panels use
+  `ConcentricRectangle` with an 18-point minimum, so a panel corner near a
+  rounded screen corner follows the display's curve. On the iPhone 17 Pro
+  (62-point display corners) the bottom panel's lower corners measure 41
+  points (62 minus the 21-point gap) and every other corner stays 18. Both
+  panels now sit `ReaderChromeMetrics.panelSideInset` from the sides, equal
+  to the bottom gap but never under 16 (21 on iPhone, was 16), so the curve
+  stays an even distance from the screen corner. The iPad mini (21.5-point
+  corners, 16-point gap) would get 5.5-point concentric corners, so it keeps
+  18 and is unchanged. A temporary harness app measured the radii, including
+  uniform and no-minimum variants that were not used. The iPhone 17 Pro
+  suite passed 518 of 521 with two gated skips and the known offscreen EPUB
+  spread timing failure, which passed alone. Screenshots of both readers on
+  the iPhone 17 Pro and iPad mini, opened through the pending route without
+  turning a page, confirmed the panels; Kavita progress for both books was
+  unchanged. Landscape was not checked visually: its panels sit inside the
+  side safe areas, away from the corners, so they keep 18-point corners and
+  16-point sides.
+
 - On 2026-12-01, version 1.3/build 148 stops restoring the last open reader
   on a cold launch and removes the legacy saved presentation. Reading progress
   remains available when a book is opened again. Progress review fixes preserve
@@ -2068,6 +2088,13 @@ Reader layout invariants:
   chrome's show/hide transition. Do not move that `.ignoresSafeArea` back
   inside the transitioned view: SwiftUI then lays the chrome out within the
   safe area for the whole animation and the bar visibly drops into place.
+- `readerChromePanel()` draws a `ConcentricRectangle` with
+  `DesignTokens.readerPanelCornerRadius` (18) as the minimum, so corners near
+  a screen corner follow the display and the rest stay 18. Both panels use
+  `ReaderChromeMetrics.panelSideInset(safeAreaBottom:)` horizontally, which
+  equals the bottom gap (minimum 16) so the concentric curve stays even. Keep
+  the shape's position-dependent radius in mind when moving a panel:
+  `ConcentricRectangle` resolves from the panel's laid-out frame.
 - Image-reader Live Text is off at every reader open. Attach VisionKit's
   interaction only while it is on, keep its supplementary buttons hidden, and
   let the first tap away from a selection only clear it. Page thumbnails come

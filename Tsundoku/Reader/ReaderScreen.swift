@@ -265,6 +265,7 @@ struct ReaderScreen: View {
         let topControlSize = ReaderChromeMetrics.topControlSize(
             isRegularWidth: horizontalSizeClass == .regular
         )
+        let sideInset = ReaderChromeMetrics.panelSideInset(safeAreaBottom: bottomSafeArea)
 
         return VStack {
             HStack {
@@ -309,7 +310,7 @@ struct ReaderScreen: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .readerChromePanel()
-            .padding(.horizontal)
+            .padding(.horizontal, sideInset)
             .padding(.top, 8)
             Spacer()
             if let scrubPage, !pages.isEmpty {
@@ -410,7 +411,7 @@ struct ReaderScreen: View {
             .padding(.horizontal, ReaderChromeMetrics.bottomPanelHorizontalPadding)
             .padding(.vertical, ReaderChromeMetrics.bottomPanelVerticalPadding)
             .readerChromePanel()
-            .padding(.horizontal)
+            .padding(.horizontal, sideInset)
             .padding(.bottom, ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: bottomSafeArea))
         }
         .foregroundStyle(.white)
@@ -1043,13 +1044,20 @@ struct ReaderChromeLayer<Content: View>: View {
 }
 
 extension View {
+    /// The reader's dark panel. A corner close to one of the screen's rounded
+    /// corners follows its curve (`ConcentricRectangle`), so the bottom
+    /// panel's lower corners match each device's display. Every other corner,
+    /// and any corner whose concentric radius would be smaller, keeps
+    /// `DesignTokens.readerPanelCornerRadius`.
     func readerChromePanel() -> some View {
         background {
-            RoundedRectangle(cornerRadius: DesignTokens.readerPanelCornerRadius, style: .continuous)
+            let shape = ConcentricRectangle(
+                corners: .concentric(minimum: .fixed(DesignTokens.readerPanelCornerRadius))
+            )
+            shape
                 .fill(.black.opacity(DesignTokens.readerPanelFillOpacity))
                 .overlay {
-                    RoundedRectangle(cornerRadius: DesignTokens.readerPanelCornerRadius, style: .continuous)
-                        .stroke(.white.opacity(DesignTokens.readerHairlineOpacity), lineWidth: 1)
+                    shape.stroke(.white.opacity(DesignTokens.readerHairlineOpacity), lineWidth: 1)
                 }
                 .shadow(
                     color: .black.opacity(DesignTokens.readerShadowOpacity),
@@ -1078,6 +1086,14 @@ enum ReaderChromeMetrics {
     static func bottomPanelScreenInset(safeAreaBottom: CGFloat) -> CGFloat {
         guard safeAreaBottom > 0 else { return bottomPanelOuterPadding }
         return (7.5 + 0.4 * safeAreaBottom).rounded()
+    }
+
+    /// The panels' horizontal padding. It matches the bottom inset, so the
+    /// bottom panel's lower corners sit an even distance from the screen's
+    /// corners and stay concentric with them (21 points on iPhone, 16 on iPad
+    /// mini). It is never less than the previous 16 points.
+    static func panelSideInset(safeAreaBottom: CGFloat) -> CGFloat {
+        max(16, bottomPanelScreenInset(safeAreaBottom: safeAreaBottom))
     }
 
     static func topControlSize(isRegularWidth: Bool) -> CGFloat {

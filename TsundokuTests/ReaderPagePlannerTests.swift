@@ -87,6 +87,17 @@ final class ReaderPagePlannerTests: XCTestCase {
         XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 0), 6)
     }
 
+    func testReaderPanelsSitAsFarFromTheSidesAsTheBottomPanelFromTheBottom() {
+        // Equal gaps keep the bottom panel's concentric lower corners an even
+        // distance from the screen's corners.
+        XCTAssertEqual(ReaderChromeMetrics.panelSideInset(safeAreaBottom: 34), 21)
+        // iPad mini and iPhone landscape keep the previous 16 points.
+        XCTAssertEqual(ReaderChromeMetrics.panelSideInset(safeAreaBottom: 20), 16)
+        XCTAssertEqual(ReaderChromeMetrics.panelSideInset(safeAreaBottom: 21), 16)
+        // Without a home indicator the panels never move closer to the sides.
+        XCTAssertEqual(ReaderChromeMetrics.panelSideInset(safeAreaBottom: 0), 16)
+    }
+
     func testReaderSliderHandleIsSmallerThanTheSystemHandle() {
         // iOS 26's slider handle is about 37 × 24 points.
         XCTAssertEqual(ReaderPageSliderGeometry.thumbSize, CGSize(width: 28, height: 18))
