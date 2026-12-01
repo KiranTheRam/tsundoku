@@ -166,7 +166,11 @@ struct EPUBReaderScreen: View {
                 reloadSettingsPreview(for: value)
             }
             .onChange(of: book) { _, updated in
+                scrubSpine = nil
                 onBookChange(updated)
+            }
+            .onChange(of: canScrubSections) { _, canScrub in
+                if !canScrub { scrubSpine = nil }
             }
             .onDisappear(perform: readerDidDisappear)
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
@@ -473,11 +477,10 @@ struct EPUBReaderScreen: View {
                         value: scrubSpine ?? Double(currentSpine),
                         range: sliderRange,
                         label: "Section",
-                        onChange: { scrubSpine = $0 },
-                        onEditingChanged: { isEditing in
-                            if !isEditing { commitSectionScrub() }
-                        }
+                        onPreview: { scrubSpine = canScrubSections ? $0 : nil },
+                        onCommit: commitSectionScrub
                     )
+                    .disabled(!canScrubSections)
                     .accessibilityIdentifier("epub.sectionSlider")
                 }
                 HStack {
@@ -561,10 +564,13 @@ struct EPUBReaderScreen: View {
         .accessibilityIdentifier("epub.sectionLoading")
     }
 
-    private func commitSectionScrub() {
-        guard let value = scrubSpine else { return }
+    private var canScrubSections: Bool {
+        showsChrome && !showsSettings && presentedSheet == nil && !didCloseReader
+    }
+
+    private func commitSectionScrub(_ value: Double) {
+        guard canScrubSections else { return }
         let target = EPUBSectionScrub.commitTarget(value: value, spineCount: spineCount)
-        scrubSpine = nil
         guard target != currentSpine else { return }
         Task {
             await loadSpine(

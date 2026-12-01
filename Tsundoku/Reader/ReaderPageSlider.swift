@@ -9,13 +9,10 @@ struct ReaderPageSlider: View {
     let value: Double
     let range: ClosedRange<Double>
     let label: String
-    /// A new whole-number value while dragging.
-    let onChange: (Double) -> Void
-    /// `true` when a drag on the handle starts, `false` when it ends or is
-    /// cancelled.
-    let onEditingChanged: (Bool) -> Void
+    let onPreview: (Double?) -> Void
+    let onCommit: (Double) -> Void
 
-    @State private var grabOffset: CGFloat?
+    @State private var drag: ReaderPageSliderDrag?
     @State private var ignoresTouch = false
     @GestureState private var isTouching = false
 
@@ -39,59 +36,72 @@ struct ReaderPageSlider: View {
                     .fill(.white)
                     .frame(width: thumb.width, height: thumb.height)
                     .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
-                    .scaleEffect(grabOffset == nil ? 1 : 1.15)
-                    .animation(.snappy(duration: 0.15), value: grabOffset == nil)
+                    .scaleEffect(drag == nil ? 1 : 1.15)
+                    .animation(.snappy(duration: 0.15), value: drag == nil)
                     .position(x: center, y: midY)
             }
             .contentShape(.rect)
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .updating($isTouching) { _, touching, _ in touching = true }
-                    .onChanged { drag in
-                        if grabOffset == nil, !ignoresTouch {
-                            let offset = drag.startLocation.x - center
-                            if ReaderPageSliderGeometry.grabs(offset: offset) {
-                                grabOffset = offset
-                                onEditingChanged(true)
-                            } else {
-                                ignoresTouch = true
-                            }
+                    .onChanged { gesture in
+                        guard !ignoresTouch else { return }
+                        if drag == nil {
+                            drag = ReaderPageSliderDrag(startX: gesture.startLocation.x, value: value, range: range, width: width)
+                            ignoresTouch = drag == nil
                         }
-                        guard let grabOffset else { return }
-                        let newValue = ReaderPageSliderGeometry.value(
-                            thumbCenter: drag.location.x - grabOffset,
-                            range: range,
-                            width: width
-                        )
-                        if newValue != value { onChange(newValue) }
+                        guard let drag else { return }
+                        onPreview(drag.target(at: gesture.location.x, range: range, width: width))
+                    }
+                    .onEnded { gesture in
+                        let target = drag?.target(at: gesture.location.x, range: range, width: width)
+                        resetDrag()
+                        if let target { onCommit(target) }
                     }
             )
         }
         .frame(height: ReaderPageSliderGeometry.height)
         .flipsForRightToLeftLayoutDirection(true)
-        // @GestureState resets on both end and cancellation, so a system
-        // interruption still ends the scrub.
+        // A cancelled gesture resets @GestureState without calling onEnded.
         .onChange(of: isTouching) { _, touching in
-            guard !touching else { return }
-            if grabOffset != nil {
-                grabOffset = nil
-                onEditingChanged(false)
-            }
-            ignoresTouch = false
+            if !touching { resetDrag() }
         }
+        .onDisappear(perform: resetDrag)
         .accessibilityRepresentation {
             Slider(
-                value: Binding(get: { value }, set: { newValue in
-                    onEditingChanged(true)
-                    onChange(newValue.rounded())
-                    onEditingChanged(false)
-                }),
+                value: Binding(get: { value }, set: { onCommit($0.rounded()) }),
                 in: range,
                 step: 1
             ) {
                 Text(label)
             }
         }
+    }
+
+    private func resetDrag() {
+        if drag != nil {
+            drag = nil
+            onPreview(nil)
+        }
+        ignoresTouch = false
+    }
+}
+
+struct ReaderPageSliderDrag {
+    private let offset: CGFloat
+    private let startValue: Double
+
+    init?(startX: CGFloat, value: Double, range: ClosedRange<Double>, width: CGFloat) {
+        let center = ReaderPageSliderGeometry.thumbCenter(value: value, range: range, width: width)
+        let offset = startX - center
+        guard ReaderPageSliderGeometry.grabs(offset: offset) else { return nil }
+        self.offset = offset
+        startValue = value
+    }
+
+    func target(at x: CGFloat, range: ClosedRange<Double>, width: CGFloat) -> Double? {
+        let target = ReaderPageSliderGeometry.value(thumbCenter: x - offset, range: range, width: width)
+        return target == startValue ? nil : target
     }
 }
 

@@ -30,9 +30,7 @@ struct ReaderScreen: View {
     @State private var navigationRequestID = 0
     @State private var centersVerticalNavigation = false
     @State private var didRestorePreferences = false
-    @State private var isScrubbing = false
     @State private var scrubPage: Int?
-    @State private var lastScrubEndedAt = Date.distantPast
     @State private var bookmarkFeedbackTrigger = 0
     @State private var adjacentBookFeedbackTrigger = 0
     @State private var lastStatisticsPosition: Int?
@@ -228,8 +226,12 @@ struct ReaderScreen: View {
             rebuildDisplayUnits()
         }
         .onChange(of: book) { _, updated in
+            scrubPage = nil
             boundaryPull.update(nil)
             onBookChange(updated)
+        }
+        .onChange(of: canScrubPages) { _, canScrub in
+            if !canScrub { scrubPage = nil }
         }
         .overlay(alignment: .top) {
             if let notice = progress.syncNotice {
@@ -239,7 +241,7 @@ struct ReaderScreen: View {
             }
         }
         .animation(.snappy(duration: 0.3), value: progress.syncNotice)
-        .sensoryFeedback(.selection, trigger: currentPage) { _, _ in scrubPage != nil }
+        .sensoryFeedback(.selection, trigger: scrubPage) { _, page in page != nil }
         .sensoryFeedback(.impact(weight: .light), trigger: bookmarkFeedbackTrigger) { old, new in new > old }
         .sensoryFeedback(.impact(weight: .medium), trigger: adjacentBookFeedbackTrigger) { old, new in new > old }
         .sensoryFeedback(.impact(weight: .light), trigger: liveTextFeedbackTrigger) { old, new in new > old }
@@ -321,29 +323,22 @@ struct ReaderScreen: View {
             VStack(spacing: ReaderChromeMetrics.bottomPanelSpacing) {
                 if let sliderRange = ReaderChromeMetrics.pageSliderRange(pageCount: pages.count) {
                     ReaderPageSlider(
-                        value: Double(currentPage),
+                        value: Double(scrubPage ?? currentPage),
                         range: sliderRange,
                         label: "Page",
-                        onChange: { value in
-                            currentPage = Int(value)
-                            // Only a drag inside an editing session scrubs; the
-                            // preview and ticks never follow programmatic moves.
-                            if isScrubbing { scrubPage = Int(value) }
+                        onPreview: { value in
+                            scrubPage = canScrubPages ? value.map { Int($0) } : nil
                         },
-                        onEditingChanged: { isEditing in
-                            if isEditing {
-                                guard ReaderScrubPolicy.acceptsEditingBegan(at: .now, lastEndedAt: lastScrubEndedAt) else { return }
-                                isScrubbing = true
-                            } else {
-                                isScrubbing = false
-                                scrubPage = nil
-                                lastScrubEndedAt = .now
-                                lastStatisticsPosition = currentPage + 1
-                                centersVerticalNavigation = false
-                                navigationRequestID &+= 1
-                            }
+                        onCommit: { value in
+                            let page = Int(value)
+                            guard canScrubPages, pages.indices.contains(page), page != currentPage else { return }
+                            currentPage = page
+                            lastStatisticsPosition = page + 1
+                            centersVerticalNavigation = false
+                            navigationRequestID &+= 1
                         }
                     )
+                    .disabled(!canScrubPages)
                     .accessibilityIdentifier("reader.pageSlider")
                 } else if pages.isEmpty {
                     ProgressView()
@@ -554,11 +549,16 @@ struct ReaderScreen: View {
 
     private var currentPageLabel: String {
         guard !pages.isEmpty else { return "Loading pages…" }
-        if let range = displayUnits.first(where: { $0.segments.contains { $0.pageIndex == currentPage } })?.pageRange,
+        let displayedPage = scrubPage ?? currentPage
+        if let range = displayUnits.first(where: { $0.segments.contains { $0.pageIndex == displayedPage } })?.pageRange,
            range.lowerBound != range.upperBound {
             return "Pages \(range.lowerBound + 1)–\(range.upperBound + 1) of \(pages.count)"
         }
-        return "Page \(currentPage + 1) of \(pages.count)"
+        return "Page \(displayedPage + 1) of \(pages.count)"
+    }
+
+    private var canScrubPages: Bool {
+        showsChrome && progressConflict == nil && !showsSettings && !showsPageGrid && !didCloseReader
     }
 
     private func closeReader() {
@@ -1083,17 +1083,6 @@ extension View {
                 // cannot fall through and turn a page.
                 .onTapGesture { }
         }
-    }
-}
-
-enum ReaderScrubPolicy {
-    /// iOS 26's Slider can report a new editing session in the same run-loop
-    /// turn as the release that ended the previous one, and never end it. No
-    /// finger lifts and lands again this quickly, so that report is ignored.
-    static let spuriousBeginWindow: TimeInterval = 0.15
-
-    static func acceptsEditingBegan(at date: Date, lastEndedAt: Date) -> Bool {
-        date.timeIntervalSince(lastEndedAt) > spuriousBeginWindow
     }
 }
 

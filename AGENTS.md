@@ -60,6 +60,14 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
+- On 2026-12-01, version 1.3/build 144 discards a scrub preview if the
+  drag is cancelled or the reader controls close. A released drag and an
+  accessibility adjustment still navigate, and a second manga scrub can
+  start immediately with its thumbnail and selection feedback. The iPhone
+  17 Pro suite passed 504 tests with two gated skips and one failure in the
+  known offscreen EPUB WebKit timing test, which passed alone. The signed
+  App Store export passed app and widget verification.
+
 - On 2026-12-01, version 1.3/build 143 (same branch) keeps the readers'
   bottom bar in place while the controls fade in and out. Since build 141
   the bar extended into the home-indicator area with `.ignoresSafeArea`
@@ -1979,14 +1987,12 @@ Reader layout invariants:
   from provider thumbnail routes or on-device bytes, never from new
   full-resolution downloads. Kavita's first thumbnail request for a book must
   run alone.
-- iOS 26 SwiftUI `Slider` can report editing began immediately after a release
-  and never end it. Keep `ReaderScrubPolicy` and drive scrub-only behavior from
-  drag-set values, not `onEditingChanged` alone.
 - The readers' page and section sliders are `ReaderPageSlider`
   (`Tsundoku/Reader/ReaderPageSlider.swift`), not the system `Slider`, so the
   handle can stay 28 × 18 points. A drag must start within
-  `ReaderPageSliderGeometry.grabRadius` of the handle; editing ends through
-  `@GestureState`, so a cancelled touch still ends a scrub. It exposes a
+  `ReaderPageSliderGeometry.grabRadius` of the handle. A scrub updates a preview
+  until release. A cancelled drag or hidden chrome discards the preview, and
+  a new drag can start immediately. The slider exposes a
   system slider through `accessibilityRepresentation` (`reader.pageSlider`,
   `epub.sectionSlider`). XCUITest's `adjust(toNormalizedSliderPosition:)`
   cannot drive it; drag with coordinates instead (the handle's centre is 14
