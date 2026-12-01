@@ -11,3 +11,8 @@ Tsundoku.xcodeproj/project.xcworkspace/xcuserdata/
 kavita_creds.txt
 *_creds.txt
 *.xcarchive/
+*_cred.txt
+.handoff/
+generated_images/
+*.xcresult
+*.ipa
