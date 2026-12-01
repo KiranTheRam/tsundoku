@@ -1,8 +1,8 @@
 # Tsundoku agent handoff
 
 This is the authoritative onboarding document for coding agents working in
-`/Users/ram/AI/reader`. Read it before changing the project. The similarly named
-`agents.me` exists only as a pointer to this file.
+this repository (checked out at `/Volumes/Samsung 2TB/AI/tsundoku`). Read it
+before changing the project.
 
 ## Product and user expectations
 
@@ -59,6 +59,34 @@ Important UX preferences established through testing:
   main device.
 
 ## Current snapshot
+
+- On 2026-11-30, `claude/lower-reader-controls` (from Forgejo `main`
+  `4f5b9e1`) prepared version 1.3/build 141. Both readers' bottom control
+  panel now sits level with iOS 26's tab bar: 21 points from the bottom
+  edge on iPhone (was 40) and 16 on iPad mini (was 26), clear of the home
+  indicator. Only its position changed. The full unit suite passed 501 of
+  503 with zero failures and two gated skips on the iPhone 17 Pro.
+  Screenshots on the iPhone 17 Pro and iPad mini measured the panel in both
+  readers, using unread SAO Progressive 6 and Fairy Dance Chapter 3 opened
+  through the widget pending route without turning a page; Kavita progress
+  stayed unread and no saved reader session remains. The signed export
+  passed app and widget verification (`Build/verify.py`). App Store Connect
+  reported Upload succeeded at 23:15:23 EST and began processing. Tester
+  availability is unverified.
+  The same branch cleaned the repository: it removed the shipped theme
+  exploration (`design_ideas/`), the build 133 save-scope mockup (`work/`),
+  and two App Store Connect screenshots that showed account details
+  (`Integration/Completion119/*.jpg`). `.gitignore` now also covers
+  `mal_cred.txt`-style files, `generated_images/`, `.handoff/`, `*.xcresult`
+  and `*.ipa`. Ignored local leftovers were deleted (about 22 GB): old
+  DerivedData and archive build folders in the repository root, and
+  everything in `Build/` except the export options, `verify.py`, `Shots/`
+  (App Store screenshot studio), the `Scripts` link, and archives from build
+  67 onwards.
+  Build 140 (minimal floating reader chrome from the newer mockup in
+  `generated_images/`) was uploaded to TestFlight earlier that day, but Ram
+  rejected the design; its branch `claude/minimal-reader-settings` was
+  deleted unmerged and `main` never had it.
 
 - On 2026-11-30, version 1.3/build 139 (same branch) adds the Library's
   library selector to Downloads, filtering unfinished and downloaded books
@@ -1891,6 +1919,11 @@ Reader layout invariants:
   font readiness before restoring a section's position.
 - Manga and EPUB bottom chrome share compact padding/spacing constants while
   preserving 44-point button hit targets.
+- The bottom chrome panel extends into the bottom safe area and sits
+  `ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom:)` from the
+  physical screen edge, level with iOS 26's tab bar (21 points on iPhone,
+  16 on iPad mini, the outer padding without a home indicator). Do not move
+  it lower: it would crowd the home indicator.
 - Image-reader Live Text is off at every reader open. Attach VisionKit's
   interaction only while it is on, keep its supplementary buttons hidden, and
   let the first tap away from a selection only clear it. Page thumbnails come
@@ -2005,6 +2038,15 @@ Host state at handoff:
   then reopens that reader, and tapping Close writes a checkpoint. Close
   readers in tests, or quit the app and delete the key with
   `xcrun simctl spawn <device> defaults delete <app container>/Library/Preferences/com.kramji12.KomgaReader readerPresentation.active.v1`.
+- To screenshot a reader without a UI test, write a JSON
+  `SystemNavigationRequest` (`{"id":UUID,"kind":"series","serverID":…,
+  "seriesID":…,"bookID":…}`) as data to `tsundoku.system.pending-route.v1`
+  in the app group's preferences
+  (`simctl spawn <device> defaults write <group container>/Library/Preferences/group.com.kramji12.KomgaReader … -data <hex>`),
+  then launch the app: it opens the book like a widget tap. `simctl openurl`
+  shows a system "Open in" prompt that `simctl` cannot accept. Terminate the
+  app and delete the saved reader session afterwards. Server IDs appear in
+  the app's `cachedLibraries.<server>` preference keys.
 - To profile the simulator app, Instruments' `xctrace --attach` hung; macOS
   `sample <pid> <seconds> 1 -file out.txt` works because simulator apps are
   host processes (match `.../Tsundoku.app/Tsundoku -readerPresentation`).
@@ -2020,6 +2062,13 @@ Host state at handoff:
 - Disk space is often critically low. Check `df -h /` before builds. It is safe
   to remove disposable `DerivedData`, `.archive-derived-data`, and exported IPA
   directories, but preserve user source/data and the latest archive as needed.
+- `Build/` is ignored by Git. Keep `ExportOptions.plist` (upload),
+  `ExportOptions-132-local.plist` (local verification export), `verify.py`,
+  `Shots/` (App Store screenshot studio and its images), the `Scripts` link
+  (temporary UI-test projects generated into `Build/` need it), and archives
+  of builds TestFlight can still install (uploaded within 90 days). dSYMs are
+  uploaded with each build, so older archives are not needed. Put test
+  results and logs in a scratch folder, or delete them after a build.
 
 Regenerate after changing `project.yml` when XcodeGen is available:
 
@@ -2081,7 +2130,11 @@ xcodebuild archive -quiet \
 
 4. Verify the archive build number and entitlements. App icons must be valid
    raster assets; an earlier SVG icon caused `ITMS-90013 Corrupt Image File`.
-5. Upload using the checked-in `Build/ExportOptions.plist`:
+   Export locally with `Build/ExportOptions-132-local.plist` to
+   `Build/Tsundoku-<BUILD>-local`, then run `python3 Build/verify.py <BUILD>`
+   from the repository root (signature, entitlements, versions, dSYMs,
+   icons, private files).
+5. Upload using the local (Git-ignored) `Build/ExportOptions.plist`:
 
 ```sh
 rm -rf "Build/Tsundoku-<BUILD>-export"
