@@ -30,9 +30,7 @@ struct ReaderScreen: View {
     @State private var navigationRequestID = 0
     @State private var centersVerticalNavigation = false
     @State private var didRestorePreferences = false
-    @State private var isScrubbing = false
     @State private var scrubPage: Int?
-    @State private var lastScrubEndedAt = Date.distantPast
     @State private var bookmarkFeedbackTrigger = 0
     @State private var adjacentBookFeedbackTrigger = 0
     @State private var lastStatisticsPosition: Int?
@@ -140,11 +138,13 @@ struct ReaderScreen: View {
                     .zIndex(30)
                 }
 
-                if showsChrome, progressConflict == nil {
-                    readerChrome
-                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
-                        .zIndex(10)
+                ReaderChromeLayer {
+                    if showsChrome, progressConflict == nil {
+                        readerChrome(bottomSafeArea: rootGeometry.safeAreaInsets.bottom)
+                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    }
                 }
+                .zIndex(10)
                 if showsAdjacentLoadingPill, let next = adjacentTransitionDirection {
                     Label(next ? "Loading next book…" : "Loading previous book…", systemImage: "books.vertical")
                         .font(.subheadline.weight(.semibold))
@@ -226,8 +226,12 @@ struct ReaderScreen: View {
             rebuildDisplayUnits()
         }
         .onChange(of: book) { _, updated in
+            scrubPage = nil
             boundaryPull.update(nil)
             onBookChange(updated)
+        }
+        .onChange(of: canScrubPages) { _, canScrub in
+            if !canScrub { scrubPage = nil }
         }
         .overlay(alignment: .top) {
             if let notice = progress.syncNotice {
@@ -237,7 +241,7 @@ struct ReaderScreen: View {
             }
         }
         .animation(.snappy(duration: 0.3), value: progress.syncNotice)
-        .sensoryFeedback(.selection, trigger: currentPage) { _, _ in scrubPage != nil }
+        .sensoryFeedback(.selection, trigger: scrubPage) { _, page in page != nil }
         .sensoryFeedback(.impact(weight: .light), trigger: bookmarkFeedbackTrigger) { old, new in new > old }
         .sensoryFeedback(.impact(weight: .medium), trigger: adjacentBookFeedbackTrigger) { old, new in new > old }
         .sensoryFeedback(.impact(weight: .light), trigger: liveTextFeedbackTrigger) { old, new in new > old }
@@ -252,7 +256,10 @@ struct ReaderScreen: View {
         .alert("Reader error", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) { Button("OK", role: .cancel) {} } message: { Text(errorMessage ?? "") }
     }
 
-    private var readerChrome: some View {
+    /// Laid out in a container that ignores the bottom safe area (see
+    /// `readerChromeLayer`), so the bottom panel can drop into the home
+    /// indicator's area, level with where the system tab bar sits.
+    private func readerChrome(bottomSafeArea: CGFloat) -> some View {
         let topControlSize = ReaderChromeMetrics.topControlSize(
             isRegularWidth: horizontalSizeClass == .regular
         )
@@ -315,29 +322,24 @@ struct ReaderScreen: View {
             }
             VStack(spacing: ReaderChromeMetrics.bottomPanelSpacing) {
                 if let sliderRange = ReaderChromeMetrics.pageSliderRange(pageCount: pages.count) {
-                    Slider(
-                        value: Binding(get: { Double(currentPage) }, set: { value in
-                            currentPage = Int(value)
-                            // Only a drag inside an editing session scrubs; the
-                            // preview and ticks never follow programmatic moves.
-                            if isScrubbing { scrubPage = Int(value) }
-                        }),
-                        in: sliderRange,
-                        step: 1,
-                        onEditingChanged: { isEditing in
-                            if isEditing {
-                                guard ReaderScrubPolicy.acceptsEditingBegan(at: .now, lastEndedAt: lastScrubEndedAt) else { return }
-                                isScrubbing = true
-                            } else {
-                                isScrubbing = false
-                                scrubPage = nil
-                                lastScrubEndedAt = .now
-                                lastStatisticsPosition = currentPage + 1
-                                centersVerticalNavigation = false
-                                navigationRequestID &+= 1
-                            }
+                    ReaderPageSlider(
+                        value: Double(scrubPage ?? currentPage),
+                        range: sliderRange,
+                        label: "Page",
+                        onPreview: { value in
+                            scrubPage = canScrubPages ? value.map { Int($0) } : nil
+                        },
+                        onCommit: { value in
+                            let page = Int(value)
+                            guard canScrubPages, pages.indices.contains(page), page != currentPage else { return }
+                            currentPage = page
+                            lastStatisticsPosition = page + 1
+                            centersVerticalNavigation = false
+                            navigationRequestID &+= 1
                         }
                     )
+                    .disabled(!canScrubPages)
+                    .accessibilityIdentifier("reader.pageSlider")
                 } else if pages.isEmpty {
                     ProgressView()
                         .tint(.white)
@@ -407,7 +409,7 @@ struct ReaderScreen: View {
             .padding(.vertical, ReaderChromeMetrics.bottomPanelVerticalPadding)
             .readerChromePanel()
             .padding(.horizontal)
-            .padding(.bottom, ReaderChromeMetrics.bottomPanelOuterPadding)
+            .padding(.bottom, ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: bottomSafeArea))
         }
         .foregroundStyle(.white)
     }
@@ -547,11 +549,16 @@ struct ReaderScreen: View {
 
     private var currentPageLabel: String {
         guard !pages.isEmpty else { return "Loading pages…" }
-        if let range = displayUnits.first(where: { $0.segments.contains { $0.pageIndex == currentPage } })?.pageRange,
+        let displayedPage = scrubPage ?? currentPage
+        if let range = displayUnits.first(where: { $0.segments.contains { $0.pageIndex == displayedPage } })?.pageRange,
            range.lowerBound != range.upperBound {
             return "Pages \(range.lowerBound + 1)–\(range.upperBound + 1) of \(pages.count)"
         }
-        return "Page \(currentPage + 1) of \(pages.count)"
+        return "Page \(displayedPage + 1) of \(pages.count)"
+    }
+
+    private var canScrubPages: Bool {
+        showsChrome && progressConflict == nil && !showsSettings && !showsPageGrid && !didCloseReader
     }
 
     private func closeReader() {
@@ -1043,6 +1050,20 @@ enum ReaderBookCallbackGate {
     }
 }
 
+/// Hosts the reader chrome. It ignores the bottom safe area itself, outside
+/// the chrome's show/hide transition: inside a transition SwiftUI lays the
+/// chrome out within the safe area until the animation ends, so the bottom
+/// panel would appear 34 points high and then drop to its place.
+struct ReaderChromeLayer<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ZStack { content }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .ignoresSafeArea(.container, edges: .bottom)
+    }
+}
+
 extension View {
     func readerChromePanel() -> some View {
         background {
@@ -1065,22 +1086,21 @@ extension View {
     }
 }
 
-enum ReaderScrubPolicy {
-    /// iOS 26's Slider can report a new editing session in the same run-loop
-    /// turn as the release that ended the previous one, and never end it. No
-    /// finger lifts and lands again this quickly, so that report is ignored.
-    static let spuriousBeginWindow: TimeInterval = 0.15
-
-    static func acceptsEditingBegan(at date: Date, lastEndedAt: Date) -> Bool {
-        date.timeIntervalSince(lastEndedAt) > spuriousBeginWindow
-    }
-}
-
 enum ReaderChromeMetrics {
     static let bottomPanelSpacing: CGFloat = 6
     static let bottomPanelHorizontalPadding: CGFloat = 12
     static let bottomPanelVerticalPadding: CGFloat = 8
     static let bottomPanelOuterPadding: CGFloat = 6
+    /// The bottom panel's distance from the physical bottom edge of the
+    /// screen, level with iOS 26's tab bar. The tab bar's bottom edge sits
+    /// 21 points up on an iPhone (34-point home indicator area) and 15.5 on
+    /// an iPad mini (20); this is the line through those two measurements,
+    /// so the panel stays as clear of the home indicator as the tab bar.
+    /// Without a home indicator the panel keeps the outer padding.
+    static func bottomPanelScreenInset(safeAreaBottom: CGFloat) -> CGFloat {
+        guard safeAreaBottom > 0 else { return bottomPanelOuterPadding }
+        return (7.5 + 0.4 * safeAreaBottom).rounded()
+    }
 
     static func topControlSize(isRegularWidth: Bool) -> CGFloat {
         isRegularWidth ? 56 : 44

@@ -18,12 +18,24 @@ struct ReaderPageNavigatorTests {
             > ReaderPageThumbnailMetrics.minimumCellWidth(isRegularWidth: false))
     }
 
-    @Test("A slider editing session reported in the same instant as a release is ignored")
-    func spuriousScrubBeginIsIgnored() {
-        let released = Date(timeIntervalSinceReferenceDate: 1_000)
-        #expect(!ReaderScrubPolicy.acceptsEditingBegan(at: released.addingTimeInterval(0.001), lastEndedAt: released))
-        #expect(ReaderScrubPolicy.acceptsEditingBegan(at: released.addingTimeInterval(0.4), lastEndedAt: released))
-        #expect(ReaderScrubPolicy.acceptsEditingBegan(at: released, lastEndedAt: .distantPast))
+    @Test("Reader slider can regrab immediately from the last committed page")
+    func sliderRegrabsAtCommittedPage() throws {
+        let range = 0.0...10.0
+        let width: CGFloat = 128
+        let firstDrag = try #require(ReaderPageSliderDrag(startX: 14, value: 0, range: range, width: width))
+        let page = try #require(firstDrag.target(at: 44, range: range, width: width))
+        let nextDrag = try #require(ReaderPageSliderDrag(startX: 48, value: page, range: range, width: width))
+        #expect(nextDrag.target(at: 68, range: range, width: width) == 5)
+    }
+
+    @Test("A slider drag returning to its starting page has no jump target")
+    func sliderDragBackToStartIsNoOp() throws {
+        let range = 0.0...10.0
+        let width: CGFloat = 128
+        let drag = try #require(ReaderPageSliderDrag(startX: 36, value: 2, range: range, width: width))
+        #expect(drag.target(at: 66, range: range, width: width) == 5)
+        #expect(drag.target(at: 36, range: range, width: width) == nil)
+        #expect(ReaderPageSliderDrag(startX: 57, value: 2, range: range, width: width) == nil)
     }
 
     @Test("Live Text claims touches only while it is on and over text or a selection")

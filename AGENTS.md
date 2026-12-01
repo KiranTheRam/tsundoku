@@ -1,8 +1,8 @@
 # Tsundoku agent handoff
 
 This is the authoritative onboarding document for coding agents working in
-`/Users/ram/AI/reader`. Read it before changing the project. The similarly named
-`agents.me` exists only as a pointer to this file.
+this repository (checked out at `/Volumes/Samsung 2TB/AI/tsundoku`). Read it
+before changing the project.
 
 ## Product and user expectations
 
@@ -59,6 +59,91 @@ Important UX preferences established through testing:
   main device.
 
 ## Current snapshot
+
+- On 2026-12-01, version 1.3/build 144 discards a scrub preview if the
+  drag is cancelled or the reader controls close. A released drag and an
+  accessibility adjustment still navigate, and a second manga scrub can
+  start immediately with its thumbnail and selection feedback. The iPhone
+  17 Pro suite passed 504 tests with two gated skips and one failure in the
+  known offscreen EPUB WebKit timing test, which passed alone. A temporary
+  slider UI harness passed track taps, consecutive drags, and removing and
+  restoring the slider mid-drag on the iPhone 17 Pro and iPad mini. The
+  signed App Store export passed app and widget verification. App Store
+  Connect accepted the upload at 09:51:09 EST and began processing.
+  Tester availability is unverified.
+
+- On 2026-12-01, version 1.3/build 143 (same branch) keeps the readers'
+  bottom bar in place while the controls fade in and out. Since build 141
+  the bar extended into the home-indicator area with `.ignoresSafeArea`
+  inside the chrome, but during the chrome's show/hide transition SwiftUI
+  laid it out within the safe area, so it appeared about 35 points high
+  and dropped into place when the animation ended (and jumped up before
+  fading out). The chrome now sits in `ReaderChromeLayer`, which ignores
+  the bottom safe area outside the transition. Simulator screen recordings
+  of centre taps, tracked frame by frame, showed the jump before the fix
+  and only the existing 98% zoom (a few points) after, in the manga reader
+  on the iPhone 17 Pro and iPad mini and the EPUB reader on the iPhone; the
+  resting position is unchanged. The full unit suite passed 504 of 506 with
+  zero failures and two gated skips on the iPhone 17 Pro. Centre taps only
+  toggle chrome, so no progress changed. The signed export passed app and
+  widget verification. App Store Connect reported Upload succeeded at
+  09:13:04 EST and began processing. Tester availability is unverified.
+  A Codex session (XcodeBuildMCP) was working in this repository at the
+  same time and ran tests on the shared iPhone simulator and
+  `XcodeDerivedData/Tsundoku`, leaving an app without entitlements that
+  crashed in CloudKit at launch; this work used a separate derived data
+  folder and reinstalled a signed build.
+
+- On 2026-12-01, version 1.3/build 142 (same branch) makes the reader
+  slider's handle smaller. iOS 26's system slider handle (about 37 × 24
+  points) cannot be resized (`controlSize` has no effect), so both readers'
+  page and section sliders are now `ReaderPageSlider`: a 28 × 18-point
+  handle on a 4-point track, in a 31-point row (the system slider's height,
+  so the panel keeps its size and position). A drag must start within 22
+  points of the handle's centre, so a track tap never jumps. The track,
+  previously invisible on the black panel in light mode, now shows. The
+  full unit suite passed 503 of 506 with the known EPUB WebKit timing
+  failure (it passed alone) and two gated skips on the iPhone 17 Pro. A
+  temporary harness app with the slider alone passed drag, near-miss grab,
+  track tap, clamping and accessibility-role UI tests on the iPhone 17 Pro
+  and iPad mini. In the real manga reader a drag moved Fairy Dance Chapter
+  3 from page 1 to 24 and a track tap did not; Kavita recorded page 24, and
+  the chapter was then marked unread again (`pageNum` 0, which now has a
+  progress row dated 2026-12-01 where it previously had none). Screenshots
+  confirmed both readers' panels on both devices. Old Tsundoku build data in
+  `/Volumes/Samsung 2TB/AI/XcodeDerivedData` (about 30 GB) and
+  `generated_images/` were deleted.
+  The signed export passed app and widget verification. App Store Connect
+  reported Upload succeeded at 08:21:04 EST and began processing. Tester
+  availability is unverified.
+
+- On 2026-11-30, `claude/lower-reader-controls` (from Forgejo `main`
+  `4f5b9e1`) prepared version 1.3/build 141. Both readers' bottom control
+  panel now sits level with iOS 26's tab bar: 21 points from the bottom
+  edge on iPhone (was 40) and 16 on iPad mini (was 26), clear of the home
+  indicator. Only its position changed. The full unit suite passed 501 of
+  503 with zero failures and two gated skips on the iPhone 17 Pro.
+  Screenshots on the iPhone 17 Pro and iPad mini measured the panel in both
+  readers, using unread SAO Progressive 6 and Fairy Dance Chapter 3 opened
+  through the widget pending route without turning a page; Kavita progress
+  stayed unread and no saved reader session remains. The signed export
+  passed app and widget verification (`Build/verify.py`). App Store Connect
+  reported Upload succeeded at 23:15:23 EST and began processing. Tester
+  availability is unverified.
+  The same branch cleaned the repository: it removed the shipped theme
+  exploration (`design_ideas/`), the build 133 save-scope mockup (`work/`),
+  and two App Store Connect screenshots that showed account details
+  (`Integration/Completion119/*.jpg`). `.gitignore` now also covers
+  `mal_cred.txt`-style files, `generated_images/`, `.handoff/`, `*.xcresult`
+  and `*.ipa`. Ignored local leftovers were deleted (about 22 GB): old
+  DerivedData and archive build folders in the repository root, and
+  everything in `Build/` except the export options, `verify.py`, `Shots/`
+  (App Store screenshot studio), the `Scripts` link, and archives from build
+  67 onwards.
+  Build 140 (minimal floating reader chrome from a mockup in
+  `generated_images/`, since deleted) was uploaded to TestFlight earlier that day, but Ram
+  rejected the design; its branch `claude/minimal-reader-settings` was
+  deleted unmerged and `main` never had it.
 
 - On 2026-11-30, version 1.3/build 139 (same branch) adds the Library's
   library selector to Downloads, filtering unfinished and downloaded books
@@ -1891,15 +1976,31 @@ Reader layout invariants:
   font readiness before restoring a section's position.
 - Manga and EPUB bottom chrome share compact padding/spacing constants while
   preserving 44-point button hit targets.
+- The bottom chrome panel extends into the bottom safe area and sits
+  `ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom:)` from the
+  physical screen edge, level with iOS 26's tab bar (21 points on iPhone,
+  16 on iPad mini, the outer padding without a home indicator). Do not move
+  it lower: it would crowd the home indicator. The chrome is hosted in
+  `ReaderChromeLayer`, which ignores the bottom safe area outside the
+  chrome's show/hide transition. Do not move that `.ignoresSafeArea` back
+  inside the transitioned view: SwiftUI then lays the chrome out within the
+  safe area for the whole animation and the bar visibly drops into place.
 - Image-reader Live Text is off at every reader open. Attach VisionKit's
   interaction only while it is on, keep its supplementary buttons hidden, and
   let the first tap away from a selection only clear it. Page thumbnails come
   from provider thumbnail routes or on-device bytes, never from new
   full-resolution downloads. Kavita's first thumbnail request for a book must
   run alone.
-- iOS 26 SwiftUI `Slider` can report editing began immediately after a release
-  and never end it. Keep `ReaderScrubPolicy` and drive scrub-only behavior from
-  drag-set values, not `onEditingChanged` alone.
+- The readers' page and section sliders are `ReaderPageSlider`
+  (`Tsundoku/Reader/ReaderPageSlider.swift`), not the system `Slider`, so the
+  handle can stay 28 × 18 points. A drag must start within
+  `ReaderPageSliderGeometry.grabRadius` of the handle. A scrub updates a preview
+  until release. A cancelled drag or hidden chrome discards the preview, and
+  a new drag can start immediately. The slider exposes a
+  system slider through `accessibilityRepresentation` (`reader.pageSlider`,
+  `epub.sectionSlider`). XCUITest's `adjust(toNormalizedSliderPosition:)`
+  cannot drive it; drag with coordinates instead (the handle's centre is 14
+  points from the leading edge at the minimum).
 - `Tsundoku/UI/Shared/DesignSystem.swift` holds the shared visual tokens
   (radii, hairlines, shadows), `displayHeader()` rounded headers, and the
   `cardSurface`/`floatingSurface` material language. Reader panels stay opaque
@@ -1988,7 +2089,10 @@ Host state at handoff:
   the bundle identifier, or disconnect those accounts without a test requiring
   reauthorization. Use external Derived Data under
   `/Volumes/Samsung 2TB/AI/XcodeDerivedData/Tsundoku` because the host volume is
-  constrained.
+  constrained. `ScreenshotStudio` and `TsundokuShots` beside it hold the App
+  Store screenshot builds that `Build/Shots` scripts read; put other one-off
+  derived data, test results and logs in a scratch folder and delete them
+  afterwards.
 - On 2026-07-17 the simulator device set briefly lived on the Samsung 2TB
   external drive via a `~/Library/Developer/CoreSimulator` symlink; the
   simulator service cannot use that volume (macOS denies it removable-volume
@@ -2005,6 +2109,15 @@ Host state at handoff:
   then reopens that reader, and tapping Close writes a checkpoint. Close
   readers in tests, or quit the app and delete the key with
   `xcrun simctl spawn <device> defaults delete <app container>/Library/Preferences/com.kramji12.KomgaReader readerPresentation.active.v1`.
+- To screenshot a reader without a UI test, write a JSON
+  `SystemNavigationRequest` (`{"id":UUID,"kind":"series","serverID":…,
+  "seriesID":…,"bookID":…}`) as data to `tsundoku.system.pending-route.v1`
+  in the app group's preferences
+  (`simctl spawn <device> defaults write <group container>/Library/Preferences/group.com.kramji12.KomgaReader … -data <hex>`),
+  then launch the app: it opens the book like a widget tap. `simctl openurl`
+  shows a system "Open in" prompt that `simctl` cannot accept. Terminate the
+  app and delete the saved reader session afterwards. Server IDs appear in
+  the app's `cachedLibraries.<server>` preference keys.
 - To profile the simulator app, Instruments' `xctrace --attach` hung; macOS
   `sample <pid> <seconds> 1 -file out.txt` works because simulator apps are
   host processes (match `.../Tsundoku.app/Tsundoku -readerPresentation`).
@@ -2020,6 +2133,13 @@ Host state at handoff:
 - Disk space is often critically low. Check `df -h /` before builds. It is safe
   to remove disposable `DerivedData`, `.archive-derived-data`, and exported IPA
   directories, but preserve user source/data and the latest archive as needed.
+- `Build/` is ignored by Git. Keep `ExportOptions.plist` (upload),
+  `ExportOptions-132-local.plist` (local verification export), `verify.py`,
+  `Shots/` (App Store screenshot studio and its images), the `Scripts` link
+  (temporary UI-test projects generated into `Build/` need it), and archives
+  of builds TestFlight can still install (uploaded within 90 days). dSYMs are
+  uploaded with each build, so older archives are not needed. Put test
+  results and logs in a scratch folder, or delete them after a build.
 
 Regenerate after changing `project.yml` when XcodeGen is available:
 
@@ -2081,7 +2201,11 @@ xcodebuild archive -quiet \
 
 4. Verify the archive build number and entitlements. App icons must be valid
    raster assets; an earlier SVG icon caused `ITMS-90013 Corrupt Image File`.
-5. Upload using the checked-in `Build/ExportOptions.plist`:
+   Export locally with `Build/ExportOptions-132-local.plist` to
+   `Build/Tsundoku-<BUILD>-local`, then run `python3 Build/verify.py <BUILD>`
+   from the repository root (signature, entitlements, versions, dSYMs,
+   icons, private files).
+5. Upload using the local (Git-ignored) `Build/ExportOptions.plist`:
 
 ```sh
 rm -rf "Build/Tsundoku-<BUILD>-export"

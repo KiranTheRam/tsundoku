@@ -166,7 +166,11 @@ struct EPUBReaderScreen: View {
                 reloadSettingsPreview(for: value)
             }
             .onChange(of: book) { _, updated in
+                scrubSpine = nil
                 onBookChange(updated)
+            }
+            .onChange(of: canScrubSections) { _, canScrub in
+                if !canScrub { scrubSpine = nil }
             }
             .onDisappear(perform: readerDidDisappear)
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
@@ -192,11 +196,13 @@ struct EPUBReaderScreen: View {
                 }
                 .ignoresSafeArea()
 
-                if showsChrome && !showsSettings {
-                    readerChrome
-                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
-                        .zIndex(10)
+                ReaderChromeLayer {
+                    if showsChrome && !showsSettings {
+                        readerChrome(bottomSafeArea: geometry.safeAreaInsets.bottom)
+                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    }
                 }
+                .zIndex(10)
             }
             .overlay(alignment: .bottom) {
                 if let settingsPreview {
@@ -402,7 +408,10 @@ struct EPUBReaderScreen: View {
         errorMessage = "This section could not finish loading. You can keep reading and try the transition again."
     }
 
-    private var readerChrome: some View {
+    /// Laid out in a container that ignores the bottom safe area (see
+    /// `readerChromeLayer`), so the bottom panel can drop into the home
+    /// indicator's area, level with where the system tab bar sits.
+    private func readerChrome(bottomSafeArea: CGFloat) -> some View {
         let topControlSize = ReaderChromeMetrics.topControlSize(
             isRegularWidth: horizontalSizeClass == .regular
         )
@@ -464,18 +473,14 @@ struct EPUBReaderScreen: View {
 
             VStack(spacing: ReaderChromeMetrics.bottomPanelSpacing) {
                 if let sliderRange = ReaderChromeMetrics.pageSliderRange(pageCount: spineCount) {
-                    Slider(
-                        value: Binding(
-                            get: { scrubSpine ?? Double(currentSpine) },
-                            set: { scrubSpine = $0 }
-                        ),
-                        in: sliderRange,
-                        step: 1,
-                        onEditingChanged: { isEditing in
-                            if !isEditing { commitSectionScrub() }
-                        }
+                    ReaderPageSlider(
+                        value: scrubSpine ?? Double(currentSpine),
+                        range: sliderRange,
+                        label: "Section",
+                        onPreview: { scrubSpine = canScrubSections ? $0 : nil },
+                        onCommit: commitSectionScrub
                     )
-                    .accessibilityLabel("Section")
+                    .disabled(!canScrubSections)
                     .accessibilityIdentifier("epub.sectionSlider")
                 }
                 HStack {
@@ -520,7 +525,7 @@ struct EPUBReaderScreen: View {
             .padding(.vertical, ReaderChromeMetrics.bottomPanelVerticalPadding)
             .readerChromePanel()
             .padding(.horizontal)
-            .padding(.bottom, ReaderChromeMetrics.bottomPanelOuterPadding)
+            .padding(.bottom, ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: bottomSafeArea))
         }
         .foregroundStyle(.white)
     }
@@ -559,10 +564,13 @@ struct EPUBReaderScreen: View {
         .accessibilityIdentifier("epub.sectionLoading")
     }
 
-    private func commitSectionScrub() {
-        guard let value = scrubSpine else { return }
+    private var canScrubSections: Bool {
+        showsChrome && !showsSettings && presentedSheet == nil && !didCloseReader
+    }
+
+    private func commitSectionScrub(_ value: Double) {
+        guard canScrubSections else { return }
         let target = EPUBSectionScrub.commitTarget(value: value, spineCount: spineCount)
-        scrubSpine = nil
         guard target != currentSpine else { return }
         Task {
             await loadSpine(

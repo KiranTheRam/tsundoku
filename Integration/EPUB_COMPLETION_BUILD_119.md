@@ -90,8 +90,8 @@ both version-train errors reported for build 118.
   **Waiting for Review**. Submission ID: `043480e1-8597-42fb-98c5-0446dab98b2a`.
 - Automatic release after approval and immediate release to all users are enabled.
   The build is submitted, not yet approved or publicly available.
-- Confirmation screenshots: `Completion119/testflight.jpg` and
-  `Completion119/app-store-submission.jpg`.
+- App Store Connect confirmation screenshots were removed from the repository
+  on 2026-11-30 because they showed account details.
 
 No additional sign-in or manual release action is currently required. Apple must
 complete external beta review and public App Review before those audiences gain
