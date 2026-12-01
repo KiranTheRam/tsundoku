@@ -80,7 +80,10 @@ Important UX preferences established through testing:
   twice alone. Screenshots of both readers on the iPhone 17 Pro and iPad
   mini measured the new positions; Kavita progress was unchanged. Simulator
   screenshots omit the Dynamic Island and home indicator, so their
-  clearance was checked against their known geometry, not on screen.
+  clearance was checked against their known geometry, not on screen. The signed
+  export passed app and widget verification. App Store Connect reported
+  Upload succeeded at 15:05:11 EST and began processing. Tester
+  availability is unverified.
 
 - On 2026-12-01, `claude/concentric-reader-chrome` (from Forgejo `main`
   `d779907`) prepared version 1.3/build 149. The readers' panels use
