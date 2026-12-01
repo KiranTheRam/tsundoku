@@ -34,9 +34,9 @@ struct ProgressSyncToast: View {
         switch notice.state {
         case .syncing:
             ProgressView().controlSize(.small)
-        case .succeeded:
+        case .succeeded, .savedOnDevice, .keptServerPosition, .positionUnchanged:
             Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-        case .failed:
+        case .saveFailed, .failed:
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
         }
     }
@@ -55,9 +55,17 @@ struct ProgressSyncToast: View {
             case .markRead: "Marked read in \(notice.providerName)"
             case .markUnread: "Marked unread in \(notice.providerName)"
             }
+        case .savedOnDevice:
+            "Progress saved on this device"
+        case .keptServerPosition:
+            "Kept progress from \(notice.providerName)"
+        case .positionUnchanged:
+            "Reading position unchanged"
+        case .saveFailed:
+            "Couldn't save reading progress"
         case .failed:
             switch notice.operation {
-            case .progress: "Progress couldn't be saved"
+            case .progress: "Couldn't sync reading progress"
             case .markRead: "Couldn't mark as read"
             case .markUnread: "Couldn't mark as unread"
             }
@@ -71,13 +79,20 @@ struct ProgressSyncToast: View {
         case .markRead(let title), .markUnread(let title): subject = title
         }
         switch notice.state {
-        case .syncing, .succeeded: return subject
-        case .failed(let message): return "\(subject) · \(message)"
+        case .syncing, .succeeded, .savedOnDevice, .keptServerPosition, .positionUnchanged: return subject
+        case .saveFailed(let message), .failed(let message): return "\(subject) · \(message)"
         }
     }
 
-    private var foregroundColor: Color { if case .failed = notice.state { .red } else { .primary } }
-    private var borderColor: Color { if case .failed = notice.state { .red.opacity(0.35) } else { .primary.opacity(0.1) } }
+    private var isFailure: Bool {
+        switch notice.state {
+        case .saveFailed, .failed: true
+        default: false
+        }
+    }
+
+    private var foregroundColor: Color { isFailure ? .red : .primary }
+    private var borderColor: Color { isFailure ? .red.opacity(0.35) : .primary.opacity(0.1) }
 }
 
 struct TrackerSyncToast: View {
@@ -127,9 +142,9 @@ enum ManualSyncFeedback: Equatable {
             return nil
         case .markRead, .markUnread:
             switch state {
-            case .syncing: return nil
+            case .syncing, .savedOnDevice, .keptServerPosition, .positionUnchanged: return nil
             case .succeeded: return .success
-            case .failed: return .error
+            case .saveFailed, .failed: return .error
             }
         }
     }

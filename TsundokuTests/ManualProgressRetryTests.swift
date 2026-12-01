@@ -83,6 +83,69 @@ struct ManualProgressRetryTests {
         #expect(fixture.coordinator.pendingCheckpoint(for: fixture.books[1].key)?.page == 7)
     }
 
+    @Test func backgroundFlushWaitsForAnEarlierWriteAndSendsTheLatestCheckpointSilently() async throws {
+        let gate = RetryPauseGate()
+        let fixture = try fixture(mode: .success, pause: {}, count: 1)
+        let book = fixture.books[0]
+        fixture.coordinator.onAcknowledged = { checkpoint in
+            if checkpoint.page == 3 { await gate.pause() }
+        }
+        let earlierFlush = Task { await fixture.coordinator.retryPending(client: fixture.client) }
+        await gate.waitUntilPaused()
+        let latest = ReadingCheckpoint(book: book, zeroBasedPage: 6)
+        fixture.coordinator.record(latest, client: fixture.client)
+        #expect(fixture.coordinator.savedCheckpoint(for: book.key) == latest)
+
+        let backgroundFlush = Task { await fixture.coordinator.flushAllImmediately(client: fixture.client) }
+        try? await Task.sleep(for: .milliseconds(50))
+        await gate.resume()
+        await backgroundFlush.value
+        await earlierFlush.value
+
+        #expect(fixture.probe.patchedPages == [3, 7])
+        #expect(fixture.coordinator.pendingCheckpoint(for: book.key) == nil)
+        #expect(fixture.coordinator.syncNotice == nil)
+    }
+
+    @Test func closingOnAnAcknowledgedPageStillConfirmsTheNewQueueEntry() async throws {
+        let gate = RetryPauseGate()
+        let fixture = try fixture(mode: .success, pause: {}, count: 1)
+        let book = fixture.books[0]
+        fixture.coordinator.onAcknowledged = { _ in await gate.pause() }
+        let earlier = Task { await fixture.coordinator.retryPending(client: fixture.client) }
+        await gate.waitUntilPaused()
+        #expect(fixture.coordinator.pendingCheckpoint(for: book.key) == nil)
+        fixture.coordinator.onAcknowledged = nil
+        fixture.coordinator.saveReaderCheckpoint(
+            ReadingCheckpoint(book: book, zeroBasedPage: 2), client: fixture.client, event: .readerExit
+        )
+        let closing = Task { await fixture.coordinator.flushAllImmediately(client: fixture.client) }
+        try? await Task.sleep(for: .milliseconds(50))
+        await gate.resume()
+        await earlier.value
+        await closing.value
+
+        #expect(fixture.probe.gets == ["b1", "b1"])
+        #expect(fixture.coordinator.pendingCheckpoint(for: book.key) == nil)
+        #expect(fixture.coordinator.syncNotice?.state == .succeeded)
+    }
+
+    @Test(arguments: [false, true])
+    func closeConfirmsLocalPersistenceWhenProviderCannotSync(coolingDown: Bool) async throws {
+        let fixture = try fixture(mode: coolingDown ? .rateLimited : .partialFailure, pause: {}, count: 1)
+        let book = fixture.books[0]
+        if coolingDown {
+            await fixture.coordinator.retryAllManually(client: fixture.client)
+            #expect(fixture.coordinator.rateLimitUntil(for: book.key.serverID) != nil)
+        }
+        fixture.coordinator.finishReaderCheckpoint(book: book, page: 3, client: fixture.client, event: .readerExit)
+        await fixture.coordinator.flushAllImmediately(client: fixture.client)
+        #expect(fixture.coordinator.syncNotice?.state == .savedOnDevice)
+        #expect(fixture.coordinator.pendingCheckpoint(for: book.key)?.page == 3)
+        #expect(fixture.probe.gets == ["b1"])
+        #expect(fixture.probe.patchedPages.isEmpty)
+    }
+
     @Test func kavitaPropagatesRateLimitWithoutAutomaticTransportRetries() async throws {
         let host = "\(UUID().uuidString.lowercased()).example.invalid"
         let probe = RetryHTTPProbe(mode: .rateLimited)

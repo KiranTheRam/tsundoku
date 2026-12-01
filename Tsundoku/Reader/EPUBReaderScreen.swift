@@ -31,7 +31,7 @@ enum EPUBPreferenceReloadPolicy {
 /// forward action at its boundary confirms completion in that case; layout,
 /// restoration, and Close cannot infer it from the section number alone.
 struct EPUBCompletionState {
-    private var confirmedBookEnd = false
+    private(set) var confirmedBookEnd = false
 
     mutating func confirmBoundary(next: Bool, spine: Int, spineCount: Int) {
         if next, spineCount > 0, spine == spineCount - 1 { confirmedBookEnd = true }
@@ -61,11 +61,11 @@ struct EPUBReaderScreen: View {
     @Environment(ProgressCoordinator.self) private var progress
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
     let seriesTitle: String
-    let onBookChange: (Book) -> Void
     let onClose: (() -> Void)?
     @State private var book: Book
     @State private var preferences = EPUBReaderPreferences()
@@ -75,6 +75,7 @@ struct EPUBReaderScreen: View {
     @State private var currentSpine = 0
     @State private var currentLocator: String?
     @State private var currentPercentage = 0.0
+    @State private var unsettledLocation: (locator: String?, percentage: Double)?
     @State private var completionState = EPUBCompletionState()
     @State private var currentRenderedPage = 1
     @State private var renderedPageCount = 1
@@ -114,12 +115,10 @@ struct EPUBReaderScreen: View {
     init(
         book: Book,
         seriesTitle: String,
-        onBookChange: @escaping (Book) -> Void = { _ in },
         onClose: (() -> Void)? = nil
     ) {
         _book = State(initialValue: book)
         self.seriesTitle = seriesTitle
-        self.onBookChange = onBookChange
         self.onClose = onClose
     }
 
@@ -165,12 +164,15 @@ struct EPUBReaderScreen: View {
             .onChange(of: preferences) { _, value in
                 reloadSettingsPreview(for: value)
             }
-            .onChange(of: book) { _, updated in
+            .onChange(of: book) { _, _ in
                 scrubSpine = nil
-                onBookChange(updated)
             }
             .onChange(of: canScrubSections) { _, canScrub in
                 if !canScrub { scrubSpine = nil }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase != .active, !didCloseReader, let unsettledLocation else { return }
+                saveReadingPosition(locator: unsettledLocation.locator, percentage: unsettledLocation.percentage)
             }
             .onDisappear(perform: readerDidDisappear)
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
@@ -286,22 +288,21 @@ struct EPUBReaderScreen: View {
                 ? pageNavigationRequest
                 : nil,
             onReady: { spinePresentationReady(presentation.id) },
-            onLocationChanged: { locator, percentage, page, pageCount in
+            onLocationChanged: { locator, percentage, page, pageCount, userInitiated in
                 locationChanged(
                     presentationID: presentation.id,
                     locator: locator,
                     percentage: percentage,
                     page: page,
-                    pageCount: pageCount
+                    pageCount: pageCount,
+                    userInitiated: userInitiated
                 )
             },
-            onLocationSettled: { locator, percentage, page, pageCount in
+            onLocationSettled: { locator, percentage in
                 locationSettled(
                     presentationID: presentation.id,
                     locator: locator,
-                    percentage: percentage,
-                    page: page,
-                    pageCount: pageCount
+                    percentage: percentage
                 )
             },
             onPageBoundary: { next in
@@ -585,7 +586,7 @@ struct EPUBReaderScreen: View {
     private func closeReader() {
         guard !didCloseReader else { return }
         didCloseReader = true
-        flushCurrentLocation()
+        finishCheckpoint(event: .readerExit)
         if let onClose {
             onClose()
         } else {
@@ -665,7 +666,10 @@ struct EPUBReaderScreen: View {
             } else {
                 throw ServerClientError.unsupported("This EPUB is not fully downloaded and the server is offline.")
             }
-            let location = progress.resumeLocation(book: book, remote: remote, history: localHistory)
+            let location = progress.resumeLocation(
+                book: book, remote: remote, history: localHistory,
+                offlineFallbackPage: book.completed ? spineCount : book.readPage
+            )
             currentSpine = location.zeroBasedPage(pageCount: spineCount)
             lastStatisticsPosition = currentSpine + 1
             currentLocator = location.locator
@@ -726,7 +730,8 @@ struct EPUBReaderScreen: View {
                     renderedPage: prefetchedLocation?.renderedPage,
                     renderedPageCount: prefetchedLocation?.renderedPageCount,
                     next: next,
-                    resetsStatisticsBaseline: resetsStatisticsBaseline
+                    resetsStatisticsBaseline: resetsStatisticsBaseline,
+                    savesProgress: requestedSpine != nil
                 )
                 if isReady {
                     spinePresentationReady(prefetchedPresentationID)
@@ -777,7 +782,8 @@ struct EPUBReaderScreen: View {
                 renderedPage: renderedPage,
                 renderedPageCount: nil,
                 next: next,
-                resetsStatisticsBaseline: resetsStatisticsBaseline
+                resetsStatisticsBaseline: resetsStatisticsBaseline,
+                savesProgress: requestedSpine != nil
             )
         } catch is CancellationError {
             guard spineLoadSequence == requestID else { return }
@@ -929,7 +935,8 @@ struct EPUBReaderScreen: View {
         renderedPage: Int?,
         renderedPageCount: Int?,
         next: Bool?,
-        resetsStatisticsBaseline: Bool
+        resetsStatisticsBaseline: Bool,
+        savesProgress: Bool
     ) {
         spineTransitionCleanupTask?.cancel()
         spinePresentations.removeAll {
@@ -946,7 +953,8 @@ struct EPUBReaderScreen: View {
             renderedPage: renderedPage,
             renderedPageCount: renderedPageCount,
             next: next,
-            resetsStatisticsBaseline: resetsStatisticsBaseline
+            resetsStatisticsBaseline: resetsStatisticsBaseline,
+            savesProgress: savesProgress
         )
         revealedSpinePresentationID = nil
     }
@@ -986,7 +994,7 @@ struct EPUBReaderScreen: View {
     }
 
     private func activateSpinePresentation(_ presentationID: Int) {
-        guard let transition = pendingSpineTransition,
+        guard !didCloseReader, let transition = pendingSpineTransition,
               transition.presentationID == presentationID,
               spinePresentations.contains(where: { $0.id == presentationID }) else { return }
         let outgoingPresentationID = activeSpinePresentationID
@@ -1011,6 +1019,10 @@ struct EPUBReaderScreen: View {
         refreshBookmarkState(locator: transition.locator)
         activeSpinePresentationID = presentationID
         isLoadingSpine = false
+        unsettledLocation = nil
+        if transition.savesProgress {
+            saveReadingPosition(locator: currentLocator, percentage: currentPercentage)
+        }
         withAnimation(.snappy) { showsSpineLoadingPill = false }
         withAnimation(spineTransitionAnimation) {
             revealedSpinePresentationID = presentationID
@@ -1050,7 +1062,8 @@ struct EPUBReaderScreen: View {
         locator: String?,
         percentage: Double,
         page: Int,
-        pageCount: Int
+        pageCount: Int,
+        userInitiated: Bool
     ) {
         // Late callbacks from the outgoing WebView cannot overwrite the newly
         // activated section's restored position.
@@ -1065,12 +1078,16 @@ struct EPUBReaderScreen: View {
             )
             return
         }
-        guard !isLoadingSpine, activeSpinePresentationID == presentationID else { return }
+        guard !didCloseReader, !isLoadingSpine, activeSpinePresentationID == presentationID else { return }
         let bookmarkLocationChanged = currentLocator != locator
+        let moved = bookmarkLocationChanged || currentPercentage != percentage || currentRenderedPage != page
         currentLocator = locator
         currentPercentage = percentage
         currentRenderedPage = max(1, min(page, pageCount))
         renderedPageCount = max(1, pageCount)
+        if userInitiated, moved, !showsSettings {
+            unsettledLocation = (locator, percentage)
+        }
         if bookmarkLocationChanged {
             refreshBookmarkState(locator: locator)
         }
@@ -1080,18 +1097,14 @@ struct EPUBReaderScreen: View {
     private func locationSettled(
         presentationID: Int,
         locator: String?,
-        percentage: Double,
-        page: Int,
-        pageCount: Int
+        percentage: Double
     ) {
-        guard !showsSettings, !isLoadingSpine, activeSpinePresentationID == presentationID else { return }
-        locationChanged(
-            presentationID: presentationID,
-            locator: locator,
-            percentage: percentage,
-            page: page,
-            pageCount: pageCount
-        )
+        guard !didCloseReader, !showsSettings, !isLoadingSpine,
+              activeSpinePresentationID == presentationID else { return }
+        saveReadingPosition(locator: locator, percentage: percentage)
+    }
+
+    private func saveReadingPosition(locator: String?, percentage: Double) {
         let position = currentSpine + 1
         if let previous = lastStatisticsPosition {
             appState.recordReadingAdvance(
@@ -1103,45 +1116,37 @@ struct EPUBReaderScreen: View {
         }
         lastStatisticsPosition = position
         completionState.readingPositionChanged()
-        let completed = completionState.isComplete(
-            spine: currentSpine, spineCount: spineCount, percentage: percentage
-        )
-        let checkpoint = ReadingCheckpoint(
-            book: book,
-            zeroBasedPage: currentSpine,
-            pageCount: spineCount,
-            completed: completed,
-            epubLocator: locator
-        )
-        if let client = matchingClient {
-            progress.record(checkpoint, client: client, immediate: completed, noticePolicy: .silent)
-        } else {
-            progress.recordOffline(checkpoint)
-        }
-        recordHistory(page: currentSpine + 1)
+        saveCheckpoint(locator: locator, percentage: percentage, event: scenePhase == .active ? .reading : .appSwitch)
     }
 
-    private func flushCurrentLocation(
-        noticePolicy: ProgressNoticePolicy = .afterReaderExit,
-        beginBackgroundExecution: Bool = true
-    ) {
-        guard spineCount > 0 else { return }
+    private func finishCheckpoint(event: ReaderCheckpointEvent) {
+        guard activeSpinePresentationID != nil else { return }
+        if let unsettledLocation {
+            saveCheckpoint(locator: unsettledLocation.locator, percentage: unsettledLocation.percentage, event: event)
+        } else if completionState.confirmedBookEnd {
+            saveCheckpoint(locator: currentLocator, percentage: currentPercentage, event: event)
+        } else {
+            progress.finishReaderCheckpoint(book: book, page: currentSpine + 1, client: matchingClient, event: event)
+        }
+    }
+
+    private func saveCheckpoint(locator: String?, percentage: Double, event: ReaderCheckpointEvent) {
+        guard spineCount > 0, activeSpinePresentationID != nil else { return }
+        let preserveSettledLocator = unsettledLocation == nil
+        unsettledLocation = nil
         let checkpoint = ReadingCheckpoint(
             book: book,
             zeroBasedPage: currentSpine,
             pageCount: spineCount,
             completed: completionState.isComplete(
-                spine: currentSpine, spineCount: spineCount, percentage: currentPercentage
+                spine: currentSpine, spineCount: spineCount, percentage: percentage
             ),
-            epubLocator: currentLocator
+            epubLocator: locator
         )
-        if let client = matchingClient {
-            progress.record(checkpoint, client: client, immediate: true, noticePolicy: noticePolicy)
-            if beginBackgroundExecution { progress.beginBackgroundFlush(client: client) }
-        } else {
-            progress.recordOffline(checkpoint)
-        }
-        recordHistory(page: currentSpine + 1)
+        progress.saveReaderCheckpoint(
+            checkpoint, client: matchingClient, event: event, preserveSettledLocator: preserveSettledLocator
+        )
+        recordHistory(page: checkpoint.page)
     }
 
     private func requestPageTurn(next: Bool) {
@@ -1175,7 +1180,7 @@ struct EPUBReaderScreen: View {
 
     private func moveToAdjacent(next: Bool) async {
         defer { isLoadingSpine = false }
-        flushCurrentLocation(noticePolicy: .silent, beginBackgroundExecution: false)
+        finishCheckpoint(event: .bookTransition)
         guard let client = matchingClient else { return }
         do {
             let adjacent = try await client.adjacentBook(from: book, next: next)
@@ -1199,6 +1204,7 @@ struct EPUBReaderScreen: View {
 
     private func resetSpinePresentations() {
         completionState.readingPositionChanged()
+        unsettledLocation = nil
         spineLoadSequence &+= 1
         spineTransitionCleanupTask?.cancel()
         spineTransitionCleanupTask = nil
@@ -1554,6 +1560,7 @@ private struct EPUBSpineTransition {
     let renderedPageCount: Int?
     let next: Bool?
     let resetsStatisticsBaseline: Bool
+    let savesProgress: Bool
 }
 
 private struct EPUBWebView: UIViewRepresentable {
@@ -1571,8 +1578,8 @@ private struct EPUBWebView: UIViewRepresentable {
     let contentInsets: EPUBContentInsets
     let navigationRequest: EPUBPageNavigationRequest?
     let onReady: () -> Void
-    let onLocationChanged: (String?, Double, Int, Int) -> Void
-    let onLocationSettled: (String?, Double, Int, Int) -> Void
+    let onLocationChanged: (String?, Double, Int, Int, Bool) -> Void
+    let onLocationSettled: (String?, Double) -> Void
     let onPageBoundary: (Bool) -> Void
     let onToggleChrome: () -> Void
     let onLinkActivated: (EPUBLinkDestination) -> Void
@@ -1673,8 +1680,8 @@ private struct EPUBWebView: UIViewRepresentable {
         private let initialAtEnd: Bool
         private let initialRenderedPage: Int?
         private let onReady: () -> Void
-        private let onLocationChanged: (String?, Double, Int, Int) -> Void
-        private let onLocationSettled: (String?, Double, Int, Int) -> Void
+        private let onLocationChanged: (String?, Double, Int, Int, Bool) -> Void
+        private let onLocationSettled: (String?, Double) -> Void
         private let onPageBoundary: (Bool) -> Void
         private let onToggleChrome: () -> Void
         private let onLinkActivated: (EPUBLinkDestination) -> Void
@@ -1702,8 +1709,8 @@ private struct EPUBWebView: UIViewRepresentable {
             initialAtEnd: Bool,
             initialRenderedPage: Int?,
             onReady: @escaping () -> Void,
-            onLocationChanged: @escaping (String?, Double, Int, Int) -> Void,
-            onLocationSettled: @escaping (String?, Double, Int, Int) -> Void,
+            onLocationChanged: @escaping (String?, Double, Int, Int, Bool) -> Void,
+            onLocationSettled: @escaping (String?, Double) -> Void,
             onPageBoundary: @escaping (Bool) -> Void,
             onToggleChrome: @escaping () -> Void,
             onLinkActivated: @escaping (EPUBLinkDestination) -> Void,
@@ -1756,8 +1763,9 @@ private struct EPUBWebView: UIViewRepresentable {
             let page = max(1, (body["page"] as? NSNumber)?.intValue ?? 1)
             let pageCount = max(page, (body["pageCount"] as? NSNumber)?.intValue ?? 1)
             let settled = body["settled"] as? Bool ?? false
-            onLocationChanged(locator, percentage, page, pageCount)
-            if settled { onLocationSettled(locator, percentage, page, pageCount) }
+            let userInitiated = body["userInitiated"] as? Bool ?? false
+            onLocationChanged(locator, percentage, page, pageCount, userInitiated)
+            if settled { onLocationSettled(locator, percentage) }
         }
 
         @objc func tapped(_ gesture: UITapGestureRecognizer) {
@@ -2025,7 +2033,7 @@ private struct EPUBWebView: UIViewRepresentable {
                     percentage,
                     caret:caret && target.contains(caret.startContainer) ? caret.cloneRange() : null};
                 }
-                window.webkit.messageHandlers.readerEvent.postMessage({locator:xpath(stableAnchor?.node ?? target), percentage:stableAnchor?.percentage ?? percentage, page, pageCount, settled:!!settled});
+                window.webkit.messageHandlers.readerEvent.postMessage({locator:xpath(stableAnchor?.node ?? target), percentage:stableAnchor?.percentage ?? percentage, page, pageCount, userInitiated:userScroll, settled:!!settled});
               };
               window.tsundokuTurnPage = direction => {
                 if (restoringLayout || viewportChanged() || turnInProgress) return true;

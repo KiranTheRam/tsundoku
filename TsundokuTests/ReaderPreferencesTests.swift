@@ -285,7 +285,7 @@ struct ReaderPreferencesTests {
     }
 
     @MainActor
-    @Test func appStateRestoresAnOpenReaderAcrossRelaunchesUntilItIsClosed() throws {
+    @Test func openReaderIsSessionOnlyAndItsProgressSurvivesRelaunch() throws {
         let suiteName = "ReaderPresentationTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -295,45 +295,43 @@ struct ReaderPreferencesTests {
 
         firstState.presentReader(
             book: book,
-            seriesTitle: "Persistent series",
+            seriesTitle: "Series",
             seriesReadingDirection: "RIGHT_TO_LEFT",
             seriesTags: ["Manga"]
         )
 
-        let relaunchedState = AppState(modelContainer: container, credentials: CredentialStore(), defaults: defaults)
-        let restored = try #require(relaunchedState.presentedReader)
-        #expect(restored.book == book)
-        #expect(restored.seriesTitle == "Persistent series")
-        #expect(restored.seriesReadingDirection == "RIGHT_TO_LEFT")
-        #expect(restored.seriesTags == ["Manga"])
+        #expect(firstState.presentedReader?.book == book)
+        #expect(defaults.object(forKey: "readerPresentation.active.v1") == nil)
+        let checkpoint = ReadingCheckpoint(book: book, zeroBasedPage: 8)
+        firstState.progress.recordOffline(checkpoint)
 
-        relaunchedState.dismissReader()
-        let stateAfterClosing = AppState(modelContainer: container, credentials: CredentialStore(), defaults: defaults)
-        #expect(stateAfterClosing.presentedReader == nil)
+        let relaunchedState = AppState(modelContainer: container, credentials: CredentialStore(), defaults: defaults)
+        #expect(relaunchedState.presentedReader == nil)
+        #expect(relaunchedState.progress.pendingCheckpoint(for: book.key) == checkpoint)
     }
 
     @MainActor
-    @Test func adjacentBookChangesUpdateTheRestorableReaderSession() throws {
-        let suiteName = "ReaderBookTransitionPersistenceTests.\(UUID().uuidString)"
+    @Test func upgradeDiscardsAnOpenReaderFromAnOlderBuild() throws {
+        let suiteName = "LegacyReaderPresentationTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let container = try AppModelContainer.make(inMemory: true)
-        let state = AppState(modelContainer: container, credentials: CredentialStore(), defaults: defaults)
-        let serverID = ServerID()
-        let firstBook = readerBook(serverID: serverID, remoteID: "1", title: "Volume 1")
-        let secondBook = readerBook(serverID: serverID, remoteID: "2", title: "Volume 2")
-
-        state.presentReader(
-            book: firstBook,
-            seriesTitle: "Persistent series",
-            seriesReadingDirection: "RIGHT_TO_LEFT",
-            seriesTags: []
-        )
-        let presentationID = try #require(state.presentedReader?.id)
-        state.updatePresentedReaderBook(secondBook, presentationID: presentationID)
+        let book = readerBook(serverID: ServerID(), title: "Volume 1")
+        let legacy = LegacyReaderPresentation(book: book)
+        defaults.set(try JSONEncoder().encode(legacy), forKey: "readerPresentation.active.v1")
 
         let relaunchedState = AppState(modelContainer: container, credentials: CredentialStore(), defaults: defaults)
-        #expect(relaunchedState.presentedReader?.book == secondBook)
+        #expect(relaunchedState.presentedReader == nil)
+        #expect(defaults.object(forKey: "readerPresentation.active.v1") == nil)
+    }
+
+    private struct LegacyReaderPresentation: Encodable {
+        var id = UUID()
+        let book: Book
+        var seriesTitle = "Series"
+        var seriesReadingDirection = "RIGHT_TO_LEFT"
+        var seriesTags: [String] = []
+        var opensDownloadedPackage = false
     }
 
     private func readerBook(serverID: ServerID, remoteID: String = "book", title: String) -> Book {

@@ -152,6 +152,7 @@ import SwiftData
 
     // A server-directed cooldown survives navigation and app relaunch.
     var rateLimitedUntil: Date?
+    var supersededWritePayload: Data?
 
     init(checkpoint: ReadingCheckpoint) {
         id = checkpoint.book.id

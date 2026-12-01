@@ -105,7 +105,8 @@ final class AppState {
         downloads.setClientLoader { [weak self] serverID in
             await self?.downloadClient(serverID: serverID)
         }
-        presentedReader = ReaderPresentationPersistence.load(from: defaults)
+        // Reader presentation is session-only. Progress has its own store.
+        defaults.removeObject(forKey: "readerPresentation.active.v1")
         trackers.setSnapshotLoader { [weak self] serverID, seriesID in
             guard let serverID = ServerID(string: serverID),
                   let client = self?.client(for: serverID) else { return nil }
@@ -142,30 +143,18 @@ final class AppState {
         seriesTags: [String],
         opensDownloadedPackage: Bool = false
     ) {
-        let presentation = ReaderPresentation(
+        presentedReader = ReaderPresentation(
             book: book,
             seriesTitle: seriesTitle,
             seriesReadingDirection: seriesReadingDirection,
             seriesTags: seriesTags,
             opensDownloadedPackage: opensDownloadedPackage
         )
-        presentedReader = presentation
-        ReaderPresentationPersistence.save(presentation, to: defaults)
-    }
-
-    func updatePresentedReaderBook(_ book: Book, presentationID: UUID) {
-        guard var presentation = presentedReader, presentation.id == presentationID else { return }
-        presentation.book = book
-        // Keep the live full-screen-cover item stable. Changing its data while
-        // it is presented can make SwiftUI replace the cover; only the durable
-        // restoration payload needs to follow an adjacent-book transition.
-        ReaderPresentationPersistence.save(presentation, to: defaults)
     }
 
     func dismissReader() {
         guard presentedReader != nil else { return }
         presentedReader = nil
-        ReaderPresentationPersistence.save(nil, to: defaults)
         readerDismissalRevision &+= 1
     }
 

@@ -19,20 +19,6 @@ struct ReaderProgressConflictTests {
     }
 
     @Test
-    func downloadedCheckpointIsLabeledAndCompared() throws {
-        let conflict = try #require(ReaderProgressConflictPolicy.conflict(
-            localOneBasedPage: 30,
-            sourceOneBasedPage: 12,
-            sourceCompleted: false,
-            sourceOrigin: .downloadedCopy,
-            pageCount: 50
-        ))
-
-        #expect(conflict.source.label == "Downloaded copy")
-        #expect(conflict.source.zeroBasedPage == 11)
-    }
-
-    @Test
     func pendingCheckpointRepresentsTsundokuProgress() throws {
         let conflict = try #require(ReaderProgressConflictPolicy.conflict(
             localOneBasedPage: 5,
@@ -64,18 +50,12 @@ struct ReaderProgressConflictTests {
     }
 
     @Test
-    func defaultResumeKeepsExistingPrecedenceWhenThereIsNoConflict() {
-        #expect(ReaderProgressConflictPolicy.defaultPage(
-            localOneBasedPage: 7,
-            sourceOneBasedPage: 10,
-            sourceCompleted: false,
-            pageCount: 20
-        ) == 6)
-        #expect(ReaderProgressConflictPolicy.defaultPage(
-            localOneBasedPage: nil,
-            sourceOneBasedPage: 10,
-            sourceCompleted: false,
-            pageCount: 20
-        ) == 9)
+    func offlineCatalogPageIsOnlyAFallback() {
+        #expect(ReaderResumeLocation.resolve(
+            remote: nil, pending: nil, saved: nil, historyPage: 7, historyDate: nil, offlineFallbackPage: 10
+        ).page == 7)
+        #expect(ReaderResumeLocation.resolve(
+            remote: nil, pending: nil, saved: nil, historyPage: nil, historyDate: nil, offlineFallbackPage: 10
+        ).page == 10)
     }
 }

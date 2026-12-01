@@ -23,9 +23,6 @@ struct RootView: View {
                 EPUBReaderScreen(
                     book: presentation.book,
                     seriesTitle: presentation.seriesTitle,
-                    onBookChange: { book in
-                        appState.updatePresentedReaderBook(book, presentationID: presentation.id)
-                    },
                     onClose: { appState.dismissReader() }
                 )
             } else {
@@ -35,9 +32,6 @@ struct RootView: View {
                     seriesReadingDirection: presentation.seriesReadingDirection,
                     seriesTags: presentation.seriesTags,
                     opensDownloadedPackage: presentation.opensDownloadedPackage,
-                    onBookChange: { book in
-                        appState.updatePresentedReaderBook(book, presentationID: presentation.id)
-                    },
                     onClose: { appState.dismissReader() }
                 )
             }
@@ -86,12 +80,9 @@ struct RootView: View {
     private var presentedReaderBinding: Binding<ReaderPresentation?> {
         Binding(
             get: { appState.presentedReader },
-            set: { proposed in
-                // A reader closes only through its explicit close action. Keep
-                // the durable session if the presentation system tears down a
-                // cover while the scene moves through the app switcher.
-                guard proposed != nil else { return }
-            }
+            // Scene transitions may tear down the cover temporarily. The
+            // explicit Close action owns dismissal and its progress notice.
+            set: { _ in }
         )
     }
 }
