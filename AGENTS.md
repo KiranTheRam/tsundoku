@@ -62,6 +62,26 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
+- On 2026-12-01, version 1.3/build 151 (same branch) follows Ram's review
+  of build 150. The top panel keeps wrapping the Dynamic Island, but close,
+  the title and the actions are back on one row (now just below the island)
+  with larger 22-point symbols. Options with buttons beside the island,
+  round button backgrounds, separate glass pieces and a black expanded
+  island were mocked up and declined. EPUB's top title is the current
+  contents entry over the book (Dune Messiah showed its name twice), and no
+  title line repeats the one above it. The panels are untinted dark glass:
+  Ram's screenshot showed build 150's bars solid black, which the simulator
+  reproduced with Reduce Transparency, and the 50% black tint also made
+  them read as black over dark pages. The slider handle becomes glass while
+  dragged, as the system slider's did. Releasing an EPUB section scrub no
+  longer snaps the handle back while the section loads. The full suite
+  passed 524 of 526 with zero failures and two gated skips on the iPhone 17
+  Pro and again on the iPad mini with the final code. A temporary slider harness
+  passed six drag UI tests with the glass handle. Screenshots on the iPhone
+  17 Pro and iPad mini checked both readers, including Dune Messiah
+  (Chapter 6, section 14) opened without turning a page; its Kavita
+  progress and the other test books' were unchanged.
+
 - On 2026-12-01, version 1.3/build 150 (same branch) refines the reader
   chrome at Ram's request. The bottom panel sits a little lower: 17 points
   from the bottom on iPhone (was 21) and 13 on iPad mini (was 16), still
@@ -2117,9 +2137,10 @@ Reader layout invariants:
   `.ignoresSafeArea` back inside the transitioned view: SwiftUI then lays
   the chrome out within the safe area for the whole animation and the bars
   visibly jump into place.
-- `readerChromePanel()` is dark Liquid Glass (`readerGlass(in:)`: regular
-  glass with a 50% black tint and a forced dark appearance, so white
-  controls stay legible on bright pages) in a `ConcentricRectangle` with
+- `readerChromePanel()` is dark Liquid Glass (`readerGlass(in:)`: standard
+  regular glass with no tint, in a forced dark appearance so white controls
+  stay legible; build 150's 50% black tint made it look solid black, and
+  with Reduce Transparency on iOS draws it opaque) in a `ConcentricRectangle` with
   `DesignTokens.readerPanelCornerRadius` (18) as the minimum, so corners near
   a screen corner follow the display and the rest stay 18. Both panels use
   `ReaderChromeMetrics.panelSideInset(safeAreaBottom:)` horizontally, which
@@ -2127,14 +2148,21 @@ Reader layout invariants:
   the shape's position-dependent radius in mind when moving a panel:
   `ConcentricRectangle` resolves from the panel's laid-out frame. A clear,
   hit-testable background keeps near-miss taps from turning pages.
-- Both readers' top panel is `ReaderTopBar`. On a compact-width iPhone with
-  a Dynamic Island (`topBarWrapsDynamicIsland`: top safe area of 55 or more,
-  which only island iPhones have in portrait) it rises to
-  `islandBarScreenInset` from the top and sides (7 points on an iPhone 17
-  Pro), with close on the left and the actions on the right of the island,
-  their 44-point row centred on the island, and the title centred below.
-  Notched iPhones keep the row below the safe area because a notch is wider
-  than the island. iPad and landscape also keep the row.
+- Both readers' top panel is `ReaderTopBar`: close, the title (leading) and
+  the actions on one row, with 22-point symbols (`readerTopBarSymbol()`). On
+  a compact-width iPhone with a Dynamic Island (`topBarWrapsDynamicIsland`:
+  top safe area of 55 or more, which only island iPhones have in portrait)
+  the panel rises to `islandBarScreenInset` from the top and sides (7 points
+  on an iPhone 17 Pro) and wraps the island, with the row starting at
+  `islandBarRowTop` just below it. Ram chose that over buttons beside the
+  island, round button backgrounds, separate glass pieces and a black
+  expanded-island look. Notched iPhones, iPad and landscape keep the panel
+  below the safe area.
+- Top bar titles use `ReaderTitleLines`, which drops a second line that
+  repeats the first. EPUB shows the current contents entry
+  (`EPUBSectionSelection.currentTitle`: the entry the Sections list checks,
+  else the nearest earlier entry) over the book title, or the book over the
+  series before the first entry. Manga shows the series over the book.
 - Image-reader Live Text is off at every reader open. Attach VisionKit's
   interaction only while it is on, keep its supplementary buttons hidden, and
   let the first tap away from a selection only clear it. Page thumbnails come
@@ -2143,9 +2171,14 @@ Reader layout invariants:
   run alone.
 - The readers' page and section sliders are `ReaderPageSlider`
   (`Tsundoku/Reader/ReaderPageSlider.swift`), not the system `Slider`, so the
-  handle can stay 28 × 18 points. A drag must start within
+  handle can stay 28 × 18 points; while dragged it grows to 44 × 28 and
+  becomes clear Liquid Glass in the light appearance (Ram's choice; over
+  the glass bar it reads as a soft lens, since glass cannot show other
+  glass). A drag must start within
   `ReaderPageSliderGeometry.grabRadius` of the handle. A scrub updates a preview
-  until release. A cancelled drag or hidden chrome discards the preview, and
+  until release. EPUB keeps the slider on a released section
+  (`pendingSectionScrub`) until it is presented or fails, so it does not
+  spring back while the section loads. A cancelled drag or hidden chrome discards the preview, and
   a new drag can start immediately. The slider exposes a
   system slider through `accessibilityRepresentation` (`reader.pageSlider`,
   `epub.sectionSlider`). XCUITest's `adjust(toNormalizedSliderPosition:)`

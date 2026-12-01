@@ -111,20 +111,29 @@ final class ReaderPagePlannerTests: XCTestCase {
         XCTAssertFalse(ReaderChromeMetrics.topBarWrapsDynamicIsland(topSafeArea: 62, isRegularWidth: true))
     }
 
-    func testReaderIslandBarCentresItsButtonRowOnTheIsland() {
-        for top: CGFloat in [59, 62, 68] {
-            let inset = ReaderChromeMetrics.islandBarScreenInset(topSafeArea: top)
-            let rowCentre = inset + ReaderChromeMetrics.islandBarRowTopPadding + 22
-            XCTAssertEqual(rowCentre, top / 2, accuracy: 0.5)
-        }
+    func testReaderIslandBarWrapsTheIslandWithItsRowBelowIt() {
+        // The bar starts a few points from the top, above the island.
+        XCTAssertEqual(ReaderChromeMetrics.islandBarScreenInset(topSafeArea: 59), 6)
         XCTAssertEqual(ReaderChromeMetrics.islandBarScreenInset(topSafeArea: 62), 7)
+        XCTAssertEqual(ReaderChromeMetrics.islandBarScreenInset(topSafeArea: 68), 10)
         // The panel never touches the screen's top edge.
         XCTAssertEqual(ReaderChromeMetrics.islandBarScreenInset(topSafeArea: 40), 4)
+        // The row of controls starts below the island (which ends about 13
+        // points above the bottom of the safe area) and above where the bar
+        // used to start (8 points below the safe area).
+        for top: CGFloat in [59, 62, 68] {
+            let rowTop = ReaderChromeMetrics.islandBarRowTop(topSafeArea: top)
+            XCTAssertGreaterThan(rowTop, top - 13)
+            XCTAssertLessThan(rowTop, top + 8)
+            XCTAssertGreaterThan(rowTop, ReaderChromeMetrics.islandBarScreenInset(topSafeArea: top) + 4)
+        }
     }
 
     func testReaderSliderHandleIsSmallerThanTheSystemHandle() {
         // iOS 26's slider handle is about 37 × 24 points.
         XCTAssertEqual(ReaderPageSliderGeometry.thumbSize, CGSize(width: 28, height: 18))
+        // While dragged it grows into a glass lens, like the system handle.
+        XCTAssertEqual(ReaderPageSliderGeometry.grabbedThumbSize, CGSize(width: 44, height: 28))
         // The row keeps the system slider's height so the panel does not grow.
         XCTAssertEqual(ReaderPageSliderGeometry.height, 31)
     }

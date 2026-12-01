@@ -21,7 +21,6 @@ struct ReaderPageSlider: View {
             let width = proxy.size.width
             let midY = proxy.size.height / 2
             let center = ReaderPageSliderGeometry.thumbCenter(value: value, range: range, width: width)
-            let thumb = ReaderPageSliderGeometry.thumbSize
             let track = ReaderPageSliderGeometry.trackHeight
             ZStack {
                 Capsule()
@@ -32,12 +31,7 @@ struct ReaderPageSlider: View {
                     .fill(.tint)
                     .frame(width: center, height: track)
                     .position(x: center / 2, y: midY)
-                Capsule()
-                    .fill(.white)
-                    .frame(width: thumb.width, height: thumb.height)
-                    .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
-                    .scaleEffect(drag == nil ? 1 : 1.15)
-                    .animation(.snappy(duration: 0.15), value: drag == nil)
+                ReaderPageSliderThumb(isGrabbed: drag != nil)
                     .position(x: center, y: midY)
             }
             .contentShape(.rect)
@@ -87,6 +81,34 @@ struct ReaderPageSlider: View {
     }
 }
 
+/// The handle: white at rest; while grabbed it grows into a Liquid Glass lens
+/// over the track, like the system slider's handle. The glass uses the light
+/// appearance, which reads as a lens on the dark bar.
+private struct ReaderPageSliderThumb: View {
+    let isGrabbed: Bool
+
+    var body: some View {
+        let size = isGrabbed ? ReaderPageSliderGeometry.grabbedThumbSize : ReaderPageSliderGeometry.thumbSize
+        ZStack {
+            if isGrabbed {
+                Capsule()
+                    .fill(.clear)
+                    .glassEffect(.clear, in: Capsule())
+                    .environment(\.colorScheme, .light)
+                    .transition(.opacity)
+            } else {
+                Capsule()
+                    .fill(.white)
+                    .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+                    .transition(.opacity)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .animation(.snappy(duration: 0.18), value: isGrabbed)
+        .allowsHitTesting(false)
+    }
+}
+
 struct ReaderPageSliderDrag {
     private let offset: CGFloat
     private let startValue: Double
@@ -108,6 +130,8 @@ struct ReaderPageSliderDrag {
 enum ReaderPageSliderGeometry {
     /// About three quarters of iOS 26's 37 × 24-point slider handle.
     static let thumbSize = CGSize(width: 28, height: 18)
+    /// The glass lens the handle grows into while it is dragged.
+    static let grabbedThumbSize = CGSize(width: 44, height: 28)
     static let trackHeight: CGFloat = 4
     /// The system slider's height, so the panel keeps its size.
     static let height: CGFloat = 31

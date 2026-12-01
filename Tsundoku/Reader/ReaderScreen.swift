@@ -270,21 +270,25 @@ struct ReaderScreen: View {
             ReaderTopBar(safeArea: safeArea, isRegularWidth: isRegularWidth) {
                 Button { closeReader() } label: {
                     Image(systemName: "xmark")
+                        .readerTopBarSymbol()
                         .frame(width: topControlSize, height: topControlSize)
                         .contentShape(.rect)
                 }
                 .accessibilityLabel("Close reader")
                 .accessibilityIdentifier("reader.close")
-            } title: { centered in
-                VStack(alignment: centered ? .center : .leading, spacing: 2) {
-                    Text(seriesTitle).font(.headline).lineLimit(1)
-                    Text(book.displayTitle).font(.caption).lineLimit(1)
-                        .foregroundStyle(centered ? .secondary : .primary)
+            } title: {
+                let lines = ReaderTitleLines.image(seriesTitle: seriesTitle, bookTitle: book.displayTitle)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(lines.primary).font(.headline).lineLimit(1)
+                    if let secondary = lines.secondary {
+                        Text(secondary).font(.caption).lineLimit(1)
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             } actions: {
                 Button { toggleBookmark() } label: {
                     Image(systemName: isCurrentPageBookmarked ? "bookmark.fill" : "bookmark")
+                        .readerTopBarSymbol()
                         .frame(width: topControlSize, height: topControlSize)
                         .contentShape(.rect)
                 }
@@ -300,6 +304,7 @@ struct ReaderScreen: View {
                     .accessibilityIdentifier("reader.settings")
                 } label: {
                     Image(systemName: "ellipsis.circle")
+                        .readerTopBarSymbol()
                         .frame(width: topControlSize, height: topControlSize)
                         .contentShape(.rect)
                 }
@@ -1061,12 +1066,19 @@ extension View {
         .readerGlass(in: shape)
     }
 
-    /// Dark Liquid Glass for reader chrome. The tint and the forced dark
-    /// appearance keep it dark over bright pages, so white controls stay
-    /// legible whatever the artwork.
+    /// Standard Liquid Glass for reader chrome, kept in the dark appearance so
+    /// white controls stay legible whatever the artwork. With Reduce
+    /// Transparency on, iOS draws it as an opaque dark panel.
     func readerGlass(in shape: some Shape) -> some View {
-        glassEffect(.regular.tint(.black.opacity(DesignTokens.readerGlassTintOpacity)), in: shape)
+        glassEffect(.regular, in: shape)
             .environment(\.colorScheme, .dark)
+    }
+
+    /// The top bar's close, bookmark and options symbols: 22 points at the
+    /// default text size, about the Dynamic Island's height, capped so they
+    /// stay inside their 44-point buttons.
+    func readerTopBarSymbol() -> some View {
+        font(.title2).dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
 }
 
@@ -1104,16 +1116,20 @@ enum ReaderChromeMetrics {
     }
 
     /// The gap above and beside the top panel when it wraps the Dynamic
-    /// Island. The island is centred in the top safe area, so the 44-point
-    /// button row (below `islandBarRowTopPadding`) is centred on it. The gap
-    /// is the same on the top and the sides, so the panel's top corners stay
-    /// concentric with the screen's: 7 points on an iPhone 17 Pro (62-point
-    /// safe area).
+    /// Island: a few points above the island, which starts about 11 points
+    /// down. The gap is the same on the top and the sides, so the panel's top
+    /// corners stay concentric with the screen's: 7 points on an iPhone 17
+    /// Pro (62-point safe area).
     static func islandBarScreenInset(topSafeArea: CGFloat) -> CGFloat {
-        max(4, (topSafeArea / 2 - 22 - islandBarRowTopPadding).rounded())
+        max(4, (topSafeArea / 2 - 24).rounded())
     }
 
-    static let islandBarRowTopPadding: CGFloat = 2
+    /// Where the top panel's row of controls starts when the panel wraps the
+    /// Dynamic Island: 6 points above the bottom of the top safe area, just
+    /// below the island (which ends about 13 points above it).
+    static func islandBarRowTop(topSafeArea: CGFloat) -> CGFloat {
+        topSafeArea - 6
+    }
 
     static func topControlSize(isRegularWidth: Bool) -> CGFloat {
         isRegularWidth ? 56 : 44
