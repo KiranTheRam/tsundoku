@@ -80,7 +80,10 @@ Important UX preferences established through testing:
   passed six drag UI tests with the glass handle. Screenshots on the iPhone
   17 Pro and iPad mini checked both readers, including Dune Messiah
   (Chapter 6, section 14) opened without turning a page; its Kavita
-  progress and the other test books' were unchanged.
+  progress and the other test books' were unchanged. The signed export
+  passed app and widget verification. App Store Connect reported Upload
+  succeeded at 15:44:26 EST and began processing. Tester availability is
+  unverified.
 
 - On 2026-12-01, version 1.3/build 150 (same branch) refines the reader
   chrome at Ram's request. The bottom panel sits a little lower: 17 points
