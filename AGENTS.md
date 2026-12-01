@@ -60,6 +60,29 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
+- On 2026-12-01, version 1.3/build 142 (same branch) makes the reader
+  slider's handle smaller. iOS 26's system slider handle (about 37 × 24
+  points) cannot be resized (`controlSize` has no effect), so both readers'
+  page and section sliders are now `ReaderPageSlider`: a 28 × 18-point
+  handle on a 4-point track, in a 31-point row (the system slider's height,
+  so the panel keeps its size and position). A drag must start within 22
+  points of the handle's centre, so a track tap never jumps. The track,
+  previously invisible on the black panel in light mode, now shows. The
+  full unit suite passed 503 of 506 with the known EPUB WebKit timing
+  failure (it passed alone) and two gated skips on the iPhone 17 Pro. A
+  temporary harness app with the slider alone passed drag, near-miss grab,
+  track tap, clamping and accessibility-role UI tests on the iPhone 17 Pro
+  and iPad mini. In the real manga reader a drag moved Fairy Dance Chapter
+  3 from page 1 to 24 and a track tap did not; Kavita recorded page 24, and
+  the chapter was then marked unread again (`pageNum` 0, which now has a
+  progress row dated 2026-12-01 where it previously had none). Screenshots
+  confirmed both readers' panels on both devices. Old Tsundoku build data in
+  `/Volumes/Samsung 2TB/AI/XcodeDerivedData` (about 30 GB) and
+  `generated_images/` were deleted.
+  The signed export passed app and widget verification. App Store Connect
+  reported Upload succeeded at 08:21:04 EST and began processing. Tester
+  availability is unverified.
+
 - On 2026-11-30, `claude/lower-reader-controls` (from Forgejo `main`
   `4f5b9e1`) prepared version 1.3/build 141. Both readers' bottom control
   panel now sits level with iOS 26's tab bar: 21 points from the bottom
@@ -83,8 +106,8 @@ Important UX preferences established through testing:
   everything in `Build/` except the export options, `verify.py`, `Shots/`
   (App Store screenshot studio), the `Scripts` link, and archives from build
   67 onwards.
-  Build 140 (minimal floating reader chrome from the newer mockup in
-  `generated_images/`) was uploaded to TestFlight earlier that day, but Ram
+  Build 140 (minimal floating reader chrome from a mockup in
+  `generated_images/`, since deleted) was uploaded to TestFlight earlier that day, but Ram
   rejected the design; its branch `claude/minimal-reader-settings` was
   deleted unmerged and `main` never had it.
 
@@ -1933,6 +1956,15 @@ Reader layout invariants:
 - iOS 26 SwiftUI `Slider` can report editing began immediately after a release
   and never end it. Keep `ReaderScrubPolicy` and drive scrub-only behavior from
   drag-set values, not `onEditingChanged` alone.
+- The readers' page and section sliders are `ReaderPageSlider`
+  (`Tsundoku/Reader/ReaderPageSlider.swift`), not the system `Slider`, so the
+  handle can stay 28 × 18 points. A drag must start within
+  `ReaderPageSliderGeometry.grabRadius` of the handle; editing ends through
+  `@GestureState`, so a cancelled touch still ends a scrub. It exposes a
+  system slider through `accessibilityRepresentation` (`reader.pageSlider`,
+  `epub.sectionSlider`). XCUITest's `adjust(toNormalizedSliderPosition:)`
+  cannot drive it; drag with coordinates instead (the handle's centre is 14
+  points from the leading edge at the minimum).
 - `Tsundoku/UI/Shared/DesignSystem.swift` holds the shared visual tokens
   (radii, hairlines, shadows), `displayHeader()` rounded headers, and the
   `cardSurface`/`floatingSurface` material language. Reader panels stay opaque
@@ -2021,7 +2053,10 @@ Host state at handoff:
   the bundle identifier, or disconnect those accounts without a test requiring
   reauthorization. Use external Derived Data under
   `/Volumes/Samsung 2TB/AI/XcodeDerivedData/Tsundoku` because the host volume is
-  constrained.
+  constrained. `ScreenshotStudio` and `TsundokuShots` beside it hold the App
+  Store screenshot builds that `Build/Shots` scripts read; put other one-off
+  derived data, test results and logs in a scratch folder and delete them
+  afterwards.
 - On 2026-07-17 the simulator device set briefly lived on the Samsung 2TB
   external drive via a `~/Library/Developer/CoreSimulator` symlink; the
   simulator service cannot use that volume (macOS denies it removable-volume
