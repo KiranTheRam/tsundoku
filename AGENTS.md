@@ -60,6 +60,28 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
+- On 2026-12-01, version 1.3/build 143 (same branch) keeps the readers'
+  bottom bar in place while the controls fade in and out. Since build 141
+  the bar extended into the home-indicator area with `.ignoresSafeArea`
+  inside the chrome, but during the chrome's show/hide transition SwiftUI
+  laid it out within the safe area, so it appeared about 35 points high
+  and dropped into place when the animation ended (and jumped up before
+  fading out). The chrome now sits in `ReaderChromeLayer`, which ignores
+  the bottom safe area outside the transition. Simulator screen recordings
+  of centre taps, tracked frame by frame, showed the jump before the fix
+  and only the existing 98% zoom (a few points) after, in the manga reader
+  on the iPhone 17 Pro and iPad mini and the EPUB reader on the iPhone; the
+  resting position is unchanged. The full unit suite passed 504 of 506 with
+  zero failures and two gated skips on the iPhone 17 Pro. Centre taps only
+  toggle chrome, so no progress changed. The signed export passed app and
+  widget verification. App Store Connect reported Upload succeeded at
+  09:13:04 EST and began processing. Tester availability is unverified.
+  A Codex session (XcodeBuildMCP) was working in this repository at the
+  same time and ran tests on the shared iPhone simulator and
+  `XcodeDerivedData/Tsundoku`, leaving an app without entitlements that
+  crashed in CloudKit at launch; this work used a separate derived data
+  folder and reinstalled a signed build.
+
 - On 2026-12-01, version 1.3/build 142 (same branch) makes the reader
   slider's handle smaller. iOS 26's system slider handle (about 37 × 24
   points) cannot be resized (`controlSize` has no effect), so both readers'
@@ -1946,7 +1968,11 @@ Reader layout invariants:
   `ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom:)` from the
   physical screen edge, level with iOS 26's tab bar (21 points on iPhone,
   16 on iPad mini, the outer padding without a home indicator). Do not move
-  it lower: it would crowd the home indicator.
+  it lower: it would crowd the home indicator. The chrome is hosted in
+  `ReaderChromeLayer`, which ignores the bottom safe area outside the
+  chrome's show/hide transition. Do not move that `.ignoresSafeArea` back
+  inside the transitioned view: SwiftUI then lays the chrome out within the
+  safe area for the whole animation and the bar visibly drops into place.
 - Image-reader Live Text is off at every reader open. Attach VisionKit's
   interaction only while it is on, keep its supplementary buttons hidden, and
   let the first tap away from a selection only clear it. Page thumbnails come
