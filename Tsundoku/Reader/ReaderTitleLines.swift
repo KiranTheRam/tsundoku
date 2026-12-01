@@ -6,19 +6,25 @@ struct ReaderTitleLines: Equatable {
     let primary: String
     let secondary: String?
 
+    /// An empty primary line is replaced by the secondary one.
     init(primary: String, secondary: String?) {
-        self.primary = primary
-        let secondary = secondary?.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.secondary = secondary.flatMap { value in
-            value.isEmpty || Self.matches(value, primary) ? nil : value
+        let primary = primary.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedSecondary = secondary?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let secondary = trimmedSecondary.isEmpty ? nil : trimmedSecondary
+        guard !primary.isEmpty else {
+            self.primary = secondary ?? ""
+            self.secondary = nil
+            return
         }
+        self.primary = primary
+        self.secondary = secondary.flatMap { Self.matches($0, primary) ? nil : $0 }
     }
 
     /// EPUB: the current section's contents entry, with the book below. Before
     /// the first entry (or without a contents list) the book, with the series
     /// below.
     static func epub(sectionTitle: String?, bookTitle: String, seriesTitle: String) -> ReaderTitleLines {
-        if let sectionTitle = sectionTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !sectionTitle.isEmpty {
+        if let sectionTitle, !sectionTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return ReaderTitleLines(primary: sectionTitle, secondary: bookTitle)
         }
         return ReaderTitleLines(primary: bookTitle, secondary: seriesTitle)

@@ -79,10 +79,10 @@ final class ReaderPagePlannerTests: XCTestCase {
         // iPhone portrait: 34-point home indicator area. The tab bar sits 21
         // points up and the home indicator's top edge 13.
         XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 34), 17)
-        // iPad mini: 20-point area, tab bar about 15.5 points up.
-        XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 20), 13)
-        // iPhone landscape: 21-point area.
-        XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 21), 13)
+        // iPad mini (20-point area, tab bar about 15.5 points up) and iPhone
+        // landscape (21) stay level with the tab bar, clear of the indicator.
+        XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 20), 15)
+        XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 21), 15)
         // Without a home indicator the panel keeps its outer padding.
         XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 0), 6)
     }

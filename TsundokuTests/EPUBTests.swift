@@ -898,6 +898,21 @@ final class EPUBTests: XCTestCase {
         )
     }
 
+    func testSectionSelectionIgnoresALocatorFromAnotherSection() {
+        // Chapter files can share XPaths, so a locator in section 14 must
+        // not select an entry in section 3 that happens to use the same one.
+        let early = EPUBTableOfContentsItem(title: "Chapter 1", part: "//body/h1[1]", page: 3)
+        let current = EPUBTableOfContentsItem(title: "Chapter 6", part: "//body/h2[1]", page: 14)
+        XCTAssertEqual(
+            EPUBSectionSelection.selectedID(in: [early, current], currentSpine: 14, currentLocator: "//body/h1[1]"),
+            current.id
+        )
+        XCTAssertEqual(
+            EPUBSectionSelection.currentTitle(in: [early, current], currentSpine: 14, currentLocator: "//body/h1[1]"),
+            "Chapter 6"
+        )
+    }
+
     func testBookmarkLocationHasUsableFallbackBeforeWebViewReports() {
         XCTAssertEqual(EPUBBookmarkLocation.normalized(nil), "//body")
         XCTAssertEqual(EPUBBookmarkLocation.normalized(""), "//body")
@@ -963,6 +978,16 @@ final class EPUBTests: XCTestCase {
             ReaderTitleLines(primary: "Fairy Dance", secondary: "Chapter 003")
         )
         XCTAssertNil(ReaderTitleLines.image(seriesTitle: "Oneshot", bookTitle: "Oneshot").secondary)
+        // Server names with stray spaces still count as repeats.
+        XCTAssertEqual(
+            ReaderTitleLines.image(seriesTitle: "Oneshot ", bookTitle: " Oneshot"),
+            ReaderTitleLines(primary: "Oneshot", secondary: nil)
+        )
+        // An empty first line is replaced by the second.
+        XCTAssertEqual(
+            ReaderTitleLines.image(seriesTitle: "  ", bookTitle: "Chapter 003"),
+            ReaderTitleLines(primary: "Chapter 003", secondary: nil)
+        )
     }
 
     func testCustomResourceURLRoundTripsWithoutCredential() throws {

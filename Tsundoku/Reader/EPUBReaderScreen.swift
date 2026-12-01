@@ -91,7 +91,10 @@ struct EPUBReaderScreen: View {
     @State private var pageNavigationSequence = 0
     @State private var scrubSpine: Double?
     /// The section a released scrub is loading. The slider stays on it until
-    /// the section is presented (or fails), instead of springing back.
+    /// a section is presented or the load ends without one, instead of
+    /// springing back. Cleared where loads end, not by observing
+    /// `isLoadingSpine`: a prefetched section can start and finish in one
+    /// update, which `onChange` never sees.
     @State private var pendingSectionScrub: Int?
     @State private var isLoadingSpine = false
     @State private var showsSpineLoadingPill = false
@@ -170,9 +173,6 @@ struct EPUBReaderScreen: View {
             .onChange(of: book) { _, _ in
                 scrubSpine = nil
                 pendingSectionScrub = nil
-            }
-            .onChange(of: isLoadingSpine) { _, isLoading in
-                if !isLoading { pendingSectionScrub = nil }
             }
             .onChange(of: canScrubSections) { _, canScrub in
                 if !canScrub { scrubSpine = nil }
@@ -412,6 +412,7 @@ struct EPUBReaderScreen: View {
         cancelSpinePrefetches()
         spinePresentations.removeAll { $0.id != activeSpinePresentationID }
         isLoadingSpine = false
+        pendingSectionScrub = nil
         showsSpineLoadingPill = false
         errorMessage = "This section could not finish loading. You can keep reading and try the transition again."
     }
@@ -482,7 +483,7 @@ struct EPUBReaderScreen: View {
             .buttonStyle(.plain)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .readerChromePanel()
+            .readerChromePanel(followsScreenCorners: true)
             .padding(.horizontal, sideInset)
             .padding(.top, topBarScreenTop)
 
@@ -545,7 +546,7 @@ struct EPUBReaderScreen: View {
             }
             .padding(.horizontal, ReaderChromeMetrics.bottomPanelHorizontalPadding)
             .padding(.vertical, ReaderChromeMetrics.bottomPanelVerticalPadding)
-            .readerChromePanel()
+            .readerChromePanel(followsScreenCorners: true)
             .padding(.horizontal, sideInset)
             .padding(.bottom, ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: safeArea.bottom))
         }
@@ -822,10 +823,12 @@ struct EPUBReaderScreen: View {
         } catch is CancellationError {
             guard spineLoadSequence == requestID else { return }
             isLoadingSpine = false
+            pendingSectionScrub = nil
             withAnimation(.snappy) { showsSpineLoadingPill = false }
         } catch {
             guard spineLoadSequence == requestID else { return }
             isLoadingSpine = false
+            pendingSectionScrub = nil
             withAnimation(.snappy) { showsSpineLoadingPill = false }
             errorMessage = error.localizedDescription
         }
@@ -1053,6 +1056,7 @@ struct EPUBReaderScreen: View {
         refreshBookmarkState(locator: transition.locator)
         activeSpinePresentationID = presentationID
         isLoadingSpine = false
+        pendingSectionScrub = nil
         unsettledLocation = nil
         if transition.savesProgress {
             saveReadingPosition(locator: currentLocator, percentage: currentPercentage)
@@ -1248,6 +1252,7 @@ struct EPUBReaderScreen: View {
         pendingSpineTransition = nil
         revealedSpinePresentationID = nil
         isLoadingSpine = false
+        pendingSectionScrub = nil
         showsSpineLoadingPill = false
         pageNavigationRequest = nil
     }
@@ -1462,8 +1467,10 @@ enum EPUBSectionSelection {
         currentLocator: String?
     ) -> String? {
         let flattened = flatten(items)
+        // Locators repeat across sections (every chapter file can start with
+        // the same XPath), so an exact match counts only in this section.
         if let locator = currentLocator?.nilIfEmpty,
-           let exact = flattened.first(where: { $0.part?.nilIfEmpty == locator }) {
+           let exact = flattened.first(where: { $0.page == currentSpine && $0.part?.nilIfEmpty == locator }) {
             return exact.id
         }
         return flattened.first(where: { $0.page == currentSpine })?.id

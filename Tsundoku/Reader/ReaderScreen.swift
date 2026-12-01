@@ -318,7 +318,7 @@ struct ReaderScreen: View {
             .buttonStyle(.plain)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .readerChromePanel()
+            .readerChromePanel(followsScreenCorners: true)
             .padding(.horizontal, sideInset)
             .padding(.top, topBarScreenTop)
             Spacer()
@@ -421,7 +421,7 @@ struct ReaderScreen: View {
             }
             .padding(.horizontal, ReaderChromeMetrics.bottomPanelHorizontalPadding)
             .padding(.vertical, ReaderChromeMetrics.bottomPanelVerticalPadding)
-            .readerChromePanel()
+            .readerChromePanel(followsScreenCorners: true)
             .padding(.horizontal, sideInset)
             .padding(.bottom, ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: safeArea.bottom))
         }
@@ -1056,16 +1056,17 @@ struct ReaderChromeLayer<Content: View>: View {
 }
 
 extension View {
-    /// The reader's near-black panel. A corner close to one of the screen's
-    /// rounded corners follows its curve (`ConcentricRectangle`), so panels
-    /// at the screen's edges match each device's display. Every other
-    /// corner, and any corner whose concentric radius would be smaller, keeps
-    /// `DesignTokens.readerPanelCornerRadius`.
-    func readerChromePanel() -> some View {
-        background {
-            let shape = ConcentricRectangle(
-                corners: .concentric(minimum: .fixed(DesignTokens.readerPanelCornerRadius))
-            )
+    /// The reader's near-black panel. With `followsScreenCorners` (the two
+    /// chrome bars), a corner close to one of the screen's rounded corners
+    /// follows its curve (`ConcentricRectangle`), so the bottom bar's lower
+    /// corners match each device's display. All other corners, and every
+    /// corner of the other panels, keep `DesignTokens.readerPanelCornerRadius`.
+    func readerChromePanel(followsScreenCorners: Bool = false) -> some View {
+        let radius = DesignTokens.readerPanelCornerRadius
+        let shape = followsScreenCorners
+            ? AnyShape(ConcentricRectangle(corners: .concentric(minimum: .fixed(radius))))
+            : AnyShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        return background {
             shape
                 .fill(.black.opacity(DesignTokens.readerPanelFillOpacity))
                 .overlay {
@@ -1078,7 +1079,9 @@ extension View {
                 )
                 // The reader owns full-screen edge-tap gestures. Make the
                 // complete panel interactive so a near-miss around a control
-                // cannot fall through and turn a page.
+                // cannot fall through and turn a page. The hit shape keeps
+                // 18-point corners where the drawn corners are larger.
+                .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
                 .onTapGesture { }
         }
     }
@@ -1097,20 +1100,23 @@ enum ReaderChromeMetrics {
     static let bottomPanelVerticalPadding: CGFloat = 8
     static let bottomPanelOuterPadding: CGFloat = 6
     /// The bottom panel's distance from the physical bottom edge of the
-    /// screen: 17 points on an iPhone (34-point home indicator area) and 13
-    /// on an iPad mini (20), a little lower than iOS 26's tab bar (21 and
-    /// 15.5) and still clear of the home indicator, whose top edge is 13
-    /// points up on an iPhone. This is the line through those two values.
-    /// Without a home indicator the panel keeps the outer padding.
+    /// screen. On an iPhone in portrait (34-point home indicator area) it is
+    /// 17 points, 4 points lower than iOS 26's tab bar and 4 above the home
+    /// indicator, whose top edge is 13 points up. With the smaller areas of
+    /// iPad and landscape (20 to 21 points) it stays 15, level with the tab
+    /// bar (15.5 on an iPad mini): the indicator's clearance there has not
+    /// been measured, and the line through 17 would reach it. Without a home
+    /// indicator the panel keeps the outer padding.
     static func bottomPanelScreenInset(safeAreaBottom: CGFloat) -> CGFloat {
         guard safeAreaBottom > 0 else { return bottomPanelOuterPadding }
-        return ((51 + 2 * safeAreaBottom) / 7).rounded()
+        return max(15, ((51 + 2 * safeAreaBottom) / 7).rounded())
     }
 
-    /// The panels' horizontal padding. It matches the bottom inset, so the
-    /// bottom panel's lower corners sit an even distance from the screen's
-    /// corners and stay concentric with them (17 points on iPhone, 16 on iPad
-    /// mini). It is never less than 16 points.
+    /// The panels' horizontal padding: the bottom inset, so on an iPhone in
+    /// portrait the bottom panel's lower corners sit an even 17 points from
+    /// the screen's corners and stay concentric with them, but never less
+    /// than 16 (iPad and landscape, whose screen corners are too small or
+    /// too far away for a concentric corner).
     static func panelSideInset(safeAreaBottom: CGFloat) -> CGFloat {
         max(16, bottomPanelScreenInset(safeAreaBottom: safeAreaBottom))
     }

@@ -62,6 +62,18 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
+- On 2026-12-01, after build 152, the branch was cleaned up and reviewed
+  for Forgejo PR #14 (not uploaded as a new build). Code left by the
+  reverted island and glass experiments (`ReaderTopBar`, a fill helper)
+  was removed; the manga reader matched build 152 pixel for pixel. A code
+  review then led to fixes: the EPUB slider could stick on a scrubbed
+  section when a prefetched section loaded within one update; the bottom
+  bar on iPad and in landscape went back up to 15 points (13 reached the
+  home indicator's likely position); taps by the bottom bar's larger
+  corners could turn pages; concentric corners now apply only to the two
+  chrome bars; a locator from another section could pick the wrong
+  contents entry; and titles with stray spaces could repeat.
+
 - On 2026-12-01, version 1.3/build 152 (same branch) reverts the reader
   bars' Liquid Glass at Ram's request. Both bars and the other reader panels
   are the earlier near-black style again, at 90% black instead of 82% so
@@ -2123,7 +2135,9 @@ Reader layout invariants:
   disabled in paged mode and snap restores/turns to exact viewport boundaries.
   The user-facing term for an EPUB spine item is “Section.” The bottom bar shows
   the rendered `Page X of Y`, while Reader Options > Sections provides the TOC
-  and quick jumps with exactly one current section checked, even when Kavita
+  and quick jumps with exactly one current section checked (a locator
+  match counts only in the current section, since chapter files can share
+  XPaths), even when Kavita
   assigns several TOC entries to the same spine. The bottom layout label opens a
   Paged/Vertical scroll picker. EPUB bookmarks use the current XPath with a body
   fallback before WebKit reports its first location and update the icon
@@ -2151,29 +2165,33 @@ Reader layout invariants:
   preserving 44-point button hit targets.
 - The bottom chrome panel extends into the bottom safe area and sits
   `ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom:)` from the
-  physical screen edge: 17 points on iPhone and 13 on iPad mini (lowered
-  from the tab bar's 21 and 16 at Ram's request in build 150), the outer
-  padding without a home indicator. The iPhone home indicator's top edge
-  is 13 points up, so do not go lower without checking it on a device
-  (simulator screenshots do not show the home indicator). The chrome is
+  physical screen edge: 17 points on an iPhone in portrait (lowered from
+  the tab bar's 21 at Ram's request in build 150) and 15 on iPad and in
+  landscape (level with the tab bar; build 150 to 152 used 13 there, which
+  a code review flagged as reaching the home indicator), the outer padding
+  without a home indicator. The iPhone home indicator's top edge is 13
+  points up, so do not go lower without checking it on a device (simulator
+  screenshots do not show the home indicator). The chrome is
   hosted in `ReaderChromeLayer`, which ignores the top and bottom safe
   areas outside the chrome's show/hide transition; the panels position
   themselves from the root view's insets. Do not move that
   `.ignoresSafeArea` back inside the transitioned view: SwiftUI then lays
   the chrome out within the safe area for the whole animation and the bars
   visibly jump into place.
-- `readerChromePanel()` is a slightly translucent near-black panel
-  (`readerPanelFill()`: 90% black, a white hairline and a soft shadow). Builds
-  150 and 151 tried Liquid Glass there; Ram reverted it in build 152 and
-  asked for a little less transparency than the original 82%. The panel is a
-  `ConcentricRectangle` with
+- `readerChromePanel()` is a slightly translucent near-black panel (90%
+  black, a white hairline and a soft shadow). Builds 150 and 151 tried
+  Liquid Glass there; Ram reverted it in build 152 and asked for a little
+  less transparency than the original 82%. The two chrome bars pass
+  `followsScreenCorners: true`, which draws a `ConcentricRectangle` with
   `DesignTokens.readerPanelCornerRadius` (18) as the minimum, so corners near
-  a screen corner follow the display and the rest stay 18. Both panels use
-  `ReaderChromeMetrics.panelSideInset(safeAreaBottom:)` horizontally, which
-  equals the bottom gap (minimum 16) so the concentric curve stays even. Keep
-  the shape's position-dependent radius in mind when moving a panel:
-  `ConcentricRectangle` resolves from the panel's laid-out frame. The
-  panel's hit-testable fill keeps near-miss taps from turning pages.
+  a screen corner follow the display and the rest stay 18; banners, pills,
+  the page grid header and other panels keep an 18-point rounded rectangle.
+  Both bars use `ReaderChromeMetrics.panelSideInset(safeAreaBottom:)`
+  horizontally, the bottom gap with a minimum of 16, so on an iPhone in
+  portrait the concentric curve stays even. `ConcentricRectangle` resolves
+  from the panel's laid-out frame, so its radius changes when a bar moves.
+  The panel's tap catcher keeps an 18-point rounded hit shape so near-miss
+  taps by the larger drawn corners cannot fall through and turn a page.
 - Both readers' top panel is the original single row (close, the title
   leading, the actions) with 22-point symbols (`readerTopBarSymbol()`). On a
   compact-width iPhone with a Dynamic Island (`hasDynamicIslandAbove`: a top
@@ -2204,8 +2222,11 @@ Reader layout invariants:
   start within
   `ReaderPageSliderGeometry.grabRadius` of the handle. A scrub updates a preview
   until release. EPUB keeps the slider on a released section
-  (`pendingSectionScrub`) until it is presented or fails, so it does not
-  spring back while the section loads. A cancelled drag or hidden chrome discards the preview, and
+  (`pendingSectionScrub`) until a section is presented or the load ends, so
+  it does not spring back while the section loads. It is cleared where
+  loads end (activation, failure, the stall watchdog, reset), not by
+  observing `isLoadingSpine`, because a prefetched section can start and
+  finish in one update. A cancelled drag or hidden chrome discards the preview, and
   a new drag can start immediately. The slider exposes a
   system slider through `accessibilityRepresentation` (`reader.pageSlider`,
   `epub.sectionSlider`). XCUITest's `adjust(toNormalizedSliderPosition:)`
