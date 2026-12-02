@@ -898,6 +898,21 @@ final class EPUBTests: XCTestCase {
         )
     }
 
+    func testSectionSelectionIgnoresALocatorFromAnotherSection() {
+        // Chapter files can share XPaths, so a locator in section 14 must
+        // not select an entry in section 3 that happens to use the same one.
+        let early = EPUBTableOfContentsItem(title: "Chapter 1", part: "//body/h1[1]", page: 3)
+        let current = EPUBTableOfContentsItem(title: "Chapter 6", part: "//body/h2[1]", page: 14)
+        XCTAssertEqual(
+            EPUBSectionSelection.selectedID(in: [early, current], currentSpine: 14, currentLocator: "//body/h1[1]"),
+            current.id
+        )
+        XCTAssertEqual(
+            EPUBSectionSelection.currentTitle(in: [early, current], currentSpine: 14, currentLocator: "//body/h1[1]"),
+            "Chapter 6"
+        )
+    }
+
     func testBookmarkLocationHasUsableFallbackBeforeWebViewReports() {
         XCTAssertEqual(EPUBBookmarkLocation.normalized(nil), "//body")
         XCTAssertEqual(EPUBBookmarkLocation.normalized(""), "//body")
@@ -910,6 +925,69 @@ final class EPUBTests: XCTestCase {
         XCTAssertEqual(EPUBSectionScrub.commitTarget(value: 25, spineCount: 10), 9)
         XCTAssertEqual(EPUBSectionScrub.commitTarget(value: 9.6, spineCount: 10), 9)
         XCTAssertEqual(EPUBSectionScrub.commitTarget(value: 5, spineCount: 0), 0)
+    }
+
+    func testReleasedSectionScrubHoldsTheSliderUntilTheSectionLoads() {
+        // Dragging shows the preview; after release the slider stays on the
+        // requested section until it is presented, instead of springing back.
+        XCTAssertEqual(EPUBSectionScrub.sliderValue(preview: 20.4, pending: nil, current: 13), 20.4)
+        XCTAssertEqual(EPUBSectionScrub.sliderValue(preview: nil, pending: 20, current: 13), 20)
+        XCTAssertEqual(EPUBSectionScrub.sliderValue(preview: nil, pending: nil, current: 20), 20)
+        // A new drag takes over from a section still loading.
+        XCTAssertEqual(EPUBSectionScrub.sliderValue(preview: 5, pending: 20, current: 13), 5)
+    }
+
+    func testTopBarTitleIsTheCurrentContentsEntry() {
+        let toc = [
+            EPUBTableOfContentsItem(title: "Book One", part: nil, page: 2, children: [
+                EPUBTableOfContentsItem(title: "Chapter 1", part: nil, page: 3),
+                EPUBTableOfContentsItem(title: "Chapter 2", part: nil, page: 6)
+            ]),
+            EPUBTableOfContentsItem(title: "Appendix", part: nil, page: 30)
+        ]
+        let title = { (spine: Int) in
+            EPUBSectionSelection.currentTitle(in: toc, currentSpine: spine, currentLocator: nil)
+        }
+        // Before the first entry (cover, title page) there is no section title.
+        XCTAssertNil(title(0))
+        XCTAssertEqual(title(2), "Book One")
+        XCTAssertEqual(title(3), "Chapter 1")
+        // A chapter that spans several sections keeps its title.
+        XCTAssertEqual(title(5), "Chapter 1")
+        XCTAssertEqual(title(29), "Chapter 2")
+        XCTAssertEqual(title(31), "Appendix")
+        XCTAssertNil(EPUBSectionSelection.currentTitle(in: [], currentSpine: 4, currentLocator: nil))
+    }
+
+    func testTopBarShowsTheSectionOverTheBookAndNeverRepeatsALine() {
+        XCTAssertEqual(
+            ReaderTitleLines.epub(sectionTitle: "Chapter 3", bookTitle: "Dune Messiah", seriesTitle: "Dune Messiah"),
+            ReaderTitleLines(primary: "Chapter 3", secondary: "Dune Messiah")
+        )
+        // Without a section title, a book named like its series appears once.
+        let unnamed = ReaderTitleLines.epub(sectionTitle: nil, bookTitle: "Dune Messiah", seriesTitle: "Dune Messiah")
+        XCTAssertEqual(unnamed.primary, "Dune Messiah")
+        XCTAssertNil(unnamed.secondary)
+        XCTAssertEqual(
+            ReaderTitleLines.epub(sectionTitle: "  ", bookTitle: "SAO Progressive 6", seriesTitle: "SAO Progressive"),
+            ReaderTitleLines(primary: "SAO Progressive 6", secondary: "SAO Progressive")
+        )
+        XCTAssertNil(ReaderTitleLines.epub(sectionTitle: "dune messiah", bookTitle: "Dune Messiah", seriesTitle: "x").secondary)
+        XCTAssertEqual(
+            ReaderTitleLines.image(seriesTitle: "Fairy Dance", bookTitle: "Chapter 003"),
+            ReaderTitleLines(primary: "Fairy Dance", secondary: "Chapter 003")
+        )
+        XCTAssertNil(ReaderTitleLines.image(seriesTitle: "Oneshot", bookTitle: "Oneshot").secondary)
+        // Server names with stray spaces still count as repeats.
+        XCTAssertEqual(
+            ReaderTitleLines.image(seriesTitle: "Oneshot ", bookTitle: " Oneshot"),
+            ReaderTitleLines(primary: "Oneshot", secondary: nil)
+        )
+        // An empty first line is replaced by the second.
+        XCTAssertEqual(
+            ReaderTitleLines.image(seriesTitle: "  ", bookTitle: "Chapter 003"),
+            ReaderTitleLines(primary: "Chapter 003", secondary: nil)
+        )
     }
 
     func testCustomResourceURLRoundTripsWithoutCredential() throws {

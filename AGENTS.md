@@ -62,6 +62,118 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
+- On 2026-12-01, after build 152, the branch was cleaned up and reviewed
+  for Forgejo PR #14 (not uploaded as a new build). Code left by the
+  reverted island and glass experiments (`ReaderTopBar`, a fill helper)
+  was removed; the manga reader matched build 152 pixel for pixel. A code
+  review then led to fixes: the EPUB slider could stick on a scrubbed
+  section when a prefetched section loaded within one update; the bottom
+  bar on iPad and in landscape went back up to 15 points (13 reached the
+  home indicator's likely position); taps by the bottom bar's larger
+  corners could turn pages; concentric corners now apply only to the two
+  chrome bars; a locator from another section could pick the wrong
+  contents entry; and titles with stray spaces could repeat. A last
+  tidy-up (no behaviour change) passed the EPUB and chrome suites. Stale
+  local leftovers were deleted: `Build/` logs, test results, local exports
+  and unpacked checks from builds 144 to 148 (their archives stay), old
+  UI-test caches in `~/Library/Developer/Xcode/DerivedData`, and the
+  build 144 slider harness on both test simulators. `.gitignore` now also
+  covers agent and editor folders (`.claude/`, `.codex/`), signing files
+  (`*.p8`, `*.p12`, provisioning profiles, certificates), `.env` files,
+  logs and dSYMs. On Ram's instruction PR #14 was merged into Forgejo
+  `main` and the public GitHub repository was brought up to date (see the
+  GitHub note under the remotes below).
+
+- On 2026-12-01, version 1.3/build 152 (same branch) reverts the reader
+  bars' Liquid Glass at Ram's request. Both bars and the other reader panels
+  are the earlier near-black style again, at 90% black instead of 82% so
+  they are only slightly translucent (a blur under the black was tried and
+  dimmed the controls). The top bar is the original single row again,
+  moved up just under the Dynamic Island: 56 points from the top on an
+  iPhone 17 Pro (was 70), measured 5 points below the island. It keeps the
+  22-point symbols from build 151. iPad, landscape and notched iPhones
+  keep it below the safe area. Everything else from builds 149 to 151
+  stays: concentric corners, the lower bottom bar, larger bottom text, the
+  section title, the glass slider handle and the held EPUB scrub. The iPad
+  mini suite passed 522 of 525 with two gated skips and one offscreen EPUB
+  WebKit timing failure (`testRenderReadinessWaitsForRestorationAndLayout
+  WithoutFixedDelay`, run alongside the archive), which passed twice alone.
+  The chrome and title tests passed, the slider harness passed its six drag
+  tests on a black panel (the glass handle now shows the track through it), and
+  screenshots on the iPhone 17 Pro and iPad mini checked both readers.
+  Dune Messiah and the test books' Kavita progress were unchanged. The
+  signed export passed app and widget verification. App Store Connect
+  reported Upload succeeded at 16:08:37 EST and began processing. Tester
+  availability is unverified.
+
+- On 2026-12-01, version 1.3/build 151 (same branch) follows Ram's review
+  of build 150. The top panel keeps wrapping the Dynamic Island, but close,
+  the title and the actions are back on one row (now just below the island)
+  with larger 22-point symbols. Options with buttons beside the island,
+  round button backgrounds, separate glass pieces and a black expanded
+  island were mocked up and declined. EPUB's top title is the current
+  contents entry over the book (Dune Messiah showed its name twice), and no
+  title line repeats the one above it. The panels are untinted dark glass:
+  Ram's screenshot showed build 150's bars solid black, which the simulator
+  reproduced with Reduce Transparency, and the 50% black tint also made
+  them read as black over dark pages. The slider handle becomes glass while
+  dragged, as the system slider's did. Releasing an EPUB section scrub no
+  longer snaps the handle back while the section loads. The full suite
+  passed 524 of 526 with zero failures and two gated skips on the iPhone 17
+  Pro and again on the iPad mini with the final code. A temporary slider harness
+  passed six drag UI tests with the glass handle. Screenshots on the iPhone
+  17 Pro and iPad mini checked both readers, including Dune Messiah
+  (Chapter 6, section 14) opened without turning a page; its Kavita
+  progress and the other test books' were unchanged. The signed export
+  passed app and widget verification. App Store Connect reported Upload
+  succeeded at 15:44:26 EST and began processing. Tester availability is
+  unverified.
+
+- On 2026-12-01, version 1.3/build 150 (same branch) refines the reader
+  chrome at Ram's request. The bottom panel sits a little lower: 17 points
+  from the bottom on iPhone (was 21) and 13 on iPad mini (was 16), still
+  clear of the home indicator, with 17-point sides on iPhone. On iPhones
+  with a Dynamic Island the top panel (`ReaderTopBar`) rises to 7 points
+  from the top and sides and wraps the island: close on the left, bookmark
+  and options on the right, the title centred below; its top corners follow
+  the screen. iPad, landscape and notched iPhones keep the row below the
+  safe area. The bottom panel's page label is now subheadline (was caption)
+  and its mode line footnote. All reader panels are dark Liquid Glass (50%
+  black tint, forced dark appearance) instead of 82% black. A temporary
+  harness compared glass tints, island layouts and the show/hide fade
+  (smooth, about 0.25 seconds, no pop). The iPhone 17 Pro suite passed 520 of 523
+  with two gated skips and one offscreen EPUB WebKit timing failure
+  (`testPagedLocatorOpensTheColumnPageContainingTheTarget`), which passed
+  twice alone. Screenshots of both readers on the iPhone 17 Pro and iPad
+  mini measured the new positions; Kavita progress was unchanged. Simulator
+  screenshots omit the Dynamic Island and home indicator, so their
+  clearance was checked against their known geometry, not on screen. The signed
+  export passed app and widget verification. App Store Connect reported
+  Upload succeeded at 15:05:11 EST and began processing. Tester
+  availability is unverified.
+
+- On 2026-12-01, `claude/concentric-reader-chrome` (from Forgejo `main`
+  `d779907`) prepared version 1.3/build 149. The readers' panels use
+  `ConcentricRectangle` with an 18-point minimum, so a panel corner near a
+  rounded screen corner follows the display's curve. On the iPhone 17 Pro
+  (62-point display corners) the bottom panel's lower corners measure 41
+  points (62 minus the 21-point gap) and every other corner stays 18. Both
+  panels now sit `ReaderChromeMetrics.panelSideInset` from the sides, equal
+  to the bottom gap but never under 16 (21 on iPhone, was 16), so the curve
+  stays an even distance from the screen corner. The iPad mini (21.5-point
+  corners, 16-point gap) would get 5.5-point concentric corners, so it keeps
+  18 and is unchanged. A temporary harness app measured the radii, including
+  uniform and no-minimum variants that were not used. The iPhone 17 Pro
+  suite passed 518 of 521 with two gated skips and the known offscreen EPUB
+  spread timing failure, which passed alone. Screenshots of both readers on
+  the iPhone 17 Pro and iPad mini, opened through the pending route without
+  turning a page, confirmed the panels; Kavita progress for both books was
+  unchanged. Landscape was not checked visually: its panels sit inside the
+  side safe areas, away from the corners, so they keep 18-point corners and
+  16-point sides. The signed export passed app and widget verification. App
+  Store Connect reported Upload succeeded at 14:19:57 EST and began
+  processing. Tester availability is unverified.
+
 - On 2026-12-01, version 1.3/build 148 stops restoring the last open reader
   on a cold launch and removes the legacy saved presentation. Reading progress
   remains available when a book is opened again. Progress review fixes preserve
@@ -1811,6 +1923,26 @@ Important UX preferences established through testing:
   `forgejo` and points to `https://forgejo.ram-home.org/kiran/tsundoku.git` on
   branch `main`. The separate `origin` remote points to GitHub; do not use a
   Forgejo token with it.
+- The GitHub repository (`origin`, KiranTheRam/tsundoku) is **public**.
+  Update it only when Ram asks, and never push Forgejo history to it
+  directly: commit `f557811` added two App Store Connect screenshots with
+  account details (`Integration/Completion119/app-store-submission.jpg`
+  and `testflight.jpg`; removed from the tree in `dff93b6`), and they must
+  not reach GitHub. GitHub's `main` is Forgejo's `main` with those two
+  files filtered out of history, so its commit IDs differ from Forgejo's
+  from `f557811` on. To update it: clone Forgejo `main` alone into a
+  scratch folder (`git clone --no-local --single-branch --branch main`),
+  run `git filter-repo --force --invert-paths --path
+  Integration/Completion119/app-store-submission.jpg --path
+  Integration/Completion119/testflight.jpg --prune-empty never
+  --prune-degenerate never`, check that GitHub's current `main` is an
+  ancestor of the result (the filter is deterministic, so it should be a
+  fast-forward) and that the final tree matches Forgejo's, scan the new
+  commits for secrets, then push only `main` (no tags or other branches)
+  with the `gh` login. Already public through GitHub: the Komga and Kavita
+  hostnames, team ID, bundle ID, App Store Connect app ID and the commit
+  author email. Screenshots under `Integration/` show test fixtures and
+  pages from commercial books and manga.
 - The annotated Forgejo rollback tag
   `checkpoint/pre-code-review-2026-08-25-build-65` resolves to pre-review commit
   `0f7300e28d948df7e1c96ddfc8c976b720a919bb`.
@@ -2033,7 +2165,9 @@ Reader layout invariants:
   disabled in paged mode and snap restores/turns to exact viewport boundaries.
   The user-facing term for an EPUB spine item is “Section.” The bottom bar shows
   the rendered `Page X of Y`, while Reader Options > Sections provides the TOC
-  and quick jumps with exactly one current section checked, even when Kavita
+  and quick jumps with exactly one current section checked (a locator
+  match counts only in the current section, since chapter files can share
+  XPaths), even when Kavita
   assigns several TOC entries to the same spine. The bottom layout label opens a
   Paged/Vertical scroll picker. EPUB bookmarks use the current XPath with a body
   fallback before WebKit reports its first location and update the icon
@@ -2061,13 +2195,49 @@ Reader layout invariants:
   preserving 44-point button hit targets.
 - The bottom chrome panel extends into the bottom safe area and sits
   `ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom:)` from the
-  physical screen edge, level with iOS 26's tab bar (21 points on iPhone,
-  16 on iPad mini, the outer padding without a home indicator). Do not move
-  it lower: it would crowd the home indicator. The chrome is hosted in
-  `ReaderChromeLayer`, which ignores the bottom safe area outside the
-  chrome's show/hide transition. Do not move that `.ignoresSafeArea` back
-  inside the transitioned view: SwiftUI then lays the chrome out within the
-  safe area for the whole animation and the bar visibly drops into place.
+  physical screen edge: 17 points on an iPhone in portrait (lowered from
+  the tab bar's 21 at Ram's request in build 150) and 15 on iPad and in
+  landscape (level with the tab bar; build 150 to 152 used 13 there, which
+  a code review flagged as reaching the home indicator), the outer padding
+  without a home indicator. The iPhone home indicator's top edge is 13
+  points up, so do not go lower without checking it on a device (simulator
+  screenshots do not show the home indicator). The chrome is
+  hosted in `ReaderChromeLayer`, which ignores the top and bottom safe
+  areas outside the chrome's show/hide transition; the panels position
+  themselves from the root view's insets. Do not move that
+  `.ignoresSafeArea` back inside the transitioned view: SwiftUI then lays
+  the chrome out within the safe area for the whole animation and the bars
+  visibly jump into place.
+- `readerChromePanel()` is a slightly translucent near-black panel (90%
+  black, a white hairline and a soft shadow). Builds 150 and 151 tried
+  Liquid Glass there; Ram reverted it in build 152 and asked for a little
+  less transparency than the original 82%. The two chrome bars pass
+  `followsScreenCorners: true`, which draws a `ConcentricRectangle` with
+  `DesignTokens.readerPanelCornerRadius` (18) as the minimum, so corners near
+  a screen corner follow the display and the rest stay 18; banners, pills,
+  the page grid header and other panels keep an 18-point rounded rectangle.
+  Both bars use `ReaderChromeMetrics.panelSideInset(safeAreaBottom:)`
+  horizontally, the bottom gap with a minimum of 16, so on an iPhone in
+  portrait the concentric curve stays even. `ConcentricRectangle` resolves
+  from the panel's laid-out frame, so its radius changes when a bar moves.
+  The panel's tap catcher keeps an 18-point rounded hit shape so near-miss
+  taps by the larger drawn corners cannot fall through and turn a page.
+- Both readers' top panel is the original single row (close, the title
+  leading, the actions) with 22-point symbols (`readerTopBarSymbol()`). On a
+  compact-width iPhone with a Dynamic Island (`hasDynamicIslandAbove`: a top
+  safe area of 55 or more, which only island iPhones have in portrait),
+  `ReaderChromeMetrics.topBarScreenTop` places it 6 points above the bottom
+  of the safe area, just under the island (56 points on an iPhone 17 Pro,
+  whose island measures 14 to 50.7 points; it used to start at 70). Notched
+  iPhones, iPad and landscape keep it 8 points below the safe area. Builds
+  150 and 151 wrapped the panel around the island; Ram reverted to the
+  original shape in build 152.
+- Top bar titles use `ReaderTitleLines` (`ReaderTitleLines.swift`), which
+  drops a second line that repeats the first. EPUB shows the current
+  contents entry (`EPUBSectionSelection.currentTitle`: the entry the
+  Sections list checks, else the nearest earlier entry) over the book title,
+  or the book over the series before the first entry. Manga shows the
+  series over the book.
 - Image-reader Live Text is off at every reader open. Attach VisionKit's
   interaction only while it is on, keep its supplementary buttons hidden, and
   let the first tap away from a selection only clear it. Page thumbnails come
@@ -2076,9 +2246,17 @@ Reader layout invariants:
   run alone.
 - The readers' page and section sliders are `ReaderPageSlider`
   (`Tsundoku/Reader/ReaderPageSlider.swift`), not the system `Slider`, so the
-  handle can stay 28 × 18 points. A drag must start within
+  handle can stay 28 × 18 points; while dragged it grows to 44 × 28 and
+  becomes clear Liquid Glass in the light appearance (Ram's choice; over
+  the black panel it shows the track through it like a lens). A drag must
+  start within
   `ReaderPageSliderGeometry.grabRadius` of the handle. A scrub updates a preview
-  until release. A cancelled drag or hidden chrome discards the preview, and
+  until release. EPUB keeps the slider on a released section
+  (`pendingSectionScrub`) until a section is presented or the load ends, so
+  it does not spring back while the section loads. It is cleared where
+  loads end (activation, failure, the stall watchdog, reset), not by
+  observing `isLoadingSpine`, because a prefetched section can start and
+  finish in one update. A cancelled drag or hidden chrome discards the preview, and
   a new drag can start immediately. The slider exposes a
   system slider through `accessibilityRepresentation` (`reader.pageSlider`,
   `epub.sectionSlider`). XCUITest's `adjust(toNormalizedSliderPosition:)`
@@ -2086,9 +2264,10 @@ Reader layout invariants:
   points from the leading edge at the minimum).
 - `Tsundoku/UI/Shared/DesignSystem.swift` holds the shared visual tokens
   (radii, hairlines, shadows), `displayHeader()` rounded headers, and the
-  `cardSurface`/`floatingSurface` material language. Reader panels stay opaque
-  near-black by decision (materials would sample bright pages). Liquid Glass
-  adoption was explicitly declined by the user.
+  `cardSurface`/`floatingSurface` material language. Reader panels stay
+  near-black (see `readerChromePanel()`); Liquid Glass was tried there in
+  builds 150 and 151 and reverted at Ram's request. Only the slider handle
+  uses glass, while dragged.
 - iOS 26.5 ignores `NSAccentColorName` at runtime, so the app accent (with its
   dark-mode variant) is applied via `.tint(Color(.accent))` at the app root in
   `TsundokuApp.swift`; do not remove it assuming the asset alone suffices.

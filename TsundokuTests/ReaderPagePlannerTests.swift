@@ -75,21 +75,55 @@ final class ReaderPagePlannerTests: XCTestCase {
         XCTAssertEqual(ReaderChromeMetrics.bottomPanelOuterPadding, 6)
     }
 
-    func testReaderBottomChromeSitsAsLowAsTheSystemTabBar() {
-        // iPhone portrait: 34-point home indicator area, tab bar 21 points up
-        // (was 40 for the panel: the area plus the 6-point outer padding).
-        XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 34), 21)
-        // iPad mini: 20-point area, tab bar about 15.5 points up (was 26).
-        XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 20), 16)
-        // iPhone landscape: 21-point area (was 27).
-        XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 21), 16)
+    func testReaderBottomChromeSitsJustBelowTheSystemTabBar() {
+        // iPhone portrait: 34-point home indicator area. The tab bar sits 21
+        // points up and the home indicator's top edge 13.
+        XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 34), 17)
+        // iPad mini (20-point area, tab bar about 15.5 points up) and iPhone
+        // landscape (21) stay level with the tab bar, clear of the indicator.
+        XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 20), 15)
+        XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 21), 15)
         // Without a home indicator the panel keeps its outer padding.
         XCTAssertEqual(ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: 0), 6)
+    }
+
+    func testReaderPanelsSitAsFarFromTheSidesAsTheBottomPanelFromTheBottom() {
+        // Equal gaps keep the bottom panel's concentric lower corners an even
+        // distance from the screen's corners.
+        XCTAssertEqual(ReaderChromeMetrics.panelSideInset(safeAreaBottom: 34), 17)
+        // iPad mini, iPhone landscape and devices without a home indicator
+        // keep at least 16 points.
+        XCTAssertEqual(ReaderChromeMetrics.panelSideInset(safeAreaBottom: 20), 16)
+        XCTAssertEqual(ReaderChromeMetrics.panelSideInset(safeAreaBottom: 21), 16)
+        XCTAssertEqual(ReaderChromeMetrics.panelSideInset(safeAreaBottom: 0), 16)
+    }
+
+    func testReaderTopBarSitsJustBelowTheDynamicIsland() {
+        // Dynamic Island iPhones in portrait (59, 62 and 68-point safe
+        // areas): 6 points above the bottom of the safe area, below the
+        // island, which ends about 11 points above it (50.7 of 62 on an
+        // iPhone 17 Pro).
+        for top: CGFloat in [59, 62, 68] {
+            XCTAssertTrue(ReaderChromeMetrics.hasDynamicIslandAbove(topSafeArea: top, isRegularWidth: false))
+            let barTop = ReaderChromeMetrics.topBarScreenTop(topSafeArea: top, isRegularWidth: false)
+            XCTAssertEqual(barTop, top - 6)
+            XCTAssertGreaterThan(barTop, top - 11)
+        }
+        XCTAssertEqual(ReaderChromeMetrics.topBarScreenTop(topSafeArea: 62, isRegularWidth: false), 56)
+        // Notched iPhones, landscape and iPad keep the bar 8 points below the
+        // safe area.
+        for top: CGFloat in [0, 20, 44, 47, 48, 50] {
+            XCTAssertFalse(ReaderChromeMetrics.hasDynamicIslandAbove(topSafeArea: top, isRegularWidth: false))
+            XCTAssertEqual(ReaderChromeMetrics.topBarScreenTop(topSafeArea: top, isRegularWidth: false), top + 8)
+        }
+        XCTAssertEqual(ReaderChromeMetrics.topBarScreenTop(topSafeArea: 62, isRegularWidth: true), 70)
     }
 
     func testReaderSliderHandleIsSmallerThanTheSystemHandle() {
         // iOS 26's slider handle is about 37 × 24 points.
         XCTAssertEqual(ReaderPageSliderGeometry.thumbSize, CGSize(width: 28, height: 18))
+        // While dragged it grows into a glass lens, like the system handle.
+        XCTAssertEqual(ReaderPageSliderGeometry.grabbedThumbSize, CGSize(width: 44, height: 28))
         // The row keeps the system slider's height so the panel does not grow.
         XCTAssertEqual(ReaderPageSliderGeometry.height, 31)
     }

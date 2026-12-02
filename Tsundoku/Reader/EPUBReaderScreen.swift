@@ -90,6 +90,12 @@ struct EPUBReaderScreen: View {
     @State private var pageNavigationRequest: EPUBPageNavigationRequest?
     @State private var pageNavigationSequence = 0
     @State private var scrubSpine: Double?
+    /// The section a released scrub is loading. The slider stays on it until
+    /// a section is presented or the load ends without one, instead of
+    /// springing back. Cleared where loads end, not by observing
+    /// `isLoadingSpine`: a prefetched section can start and finish in one
+    /// update, which `onChange` never sees.
+    @State private var pendingSectionScrub: Int?
     @State private var isLoadingSpine = false
     @State private var showsSpineLoadingPill = false
     @State private var bookmarkFeedbackTrigger = 0
@@ -166,6 +172,7 @@ struct EPUBReaderScreen: View {
             }
             .onChange(of: book) { _, _ in
                 scrubSpine = nil
+                pendingSectionScrub = nil
             }
             .onChange(of: canScrubSections) { _, canScrub in
                 if !canScrub { scrubSpine = nil }
@@ -200,7 +207,7 @@ struct EPUBReaderScreen: View {
 
                 ReaderChromeLayer {
                     if showsChrome && !showsSettings {
-                        readerChrome(bottomSafeArea: geometry.safeAreaInsets.bottom)
+                        readerChrome(safeArea: geometry.safeAreaInsets)
                             .transition(.opacity.combined(with: .scale(scale: 0.98)))
                     }
                 }
@@ -405,22 +412,28 @@ struct EPUBReaderScreen: View {
         cancelSpinePrefetches()
         spinePresentations.removeAll { $0.id != activeSpinePresentationID }
         isLoadingSpine = false
+        pendingSectionScrub = nil
         showsSpineLoadingPill = false
         errorMessage = "This section could not finish loading. You can keep reading and try the transition again."
     }
 
-    /// Laid out in a container that ignores the bottom safe area (see
-    /// `readerChromeLayer`), so the bottom panel can drop into the home
-    /// indicator's area, level with where the system tab bar sits.
-    private func readerChrome(bottomSafeArea: CGFloat) -> some View {
-        let topControlSize = ReaderChromeMetrics.topControlSize(
-            isRegularWidth: horizontalSizeClass == .regular
+    /// Laid out in a container that ignores the top and bottom safe areas
+    /// (see `ReaderChromeLayer`), so the top panel can sit just under the
+    /// Dynamic Island and the bottom panel can drop into the home
+    /// indicator's area.
+    private func readerChrome(safeArea: EdgeInsets) -> some View {
+        let isRegularWidth = horizontalSizeClass == .regular
+        let topControlSize = ReaderChromeMetrics.topControlSize(isRegularWidth: isRegularWidth)
+        let sideInset = ReaderChromeMetrics.panelSideInset(safeAreaBottom: safeArea.bottom)
+        let topBarScreenTop = ReaderChromeMetrics.topBarScreenTop(
+            topSafeArea: safeArea.top, isRegularWidth: isRegularWidth
         )
 
         return VStack {
             HStack {
                 Button { closeReader() } label: {
                     Image(systemName: "xmark")
+                        .readerTopBarSymbol()
                         .frame(width: topControlSize, height: topControlSize)
                         .contentShape(.rect)
                 }
@@ -429,8 +442,10 @@ struct EPUBReaderScreen: View {
 
                 Button { presentedSheet = .tableOfContents } label: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(seriesTitle).font(.headline).lineLimit(1)
-                        Text(book.displayTitle).font(.caption).lineLimit(1)
+                        Text(titleLines.primary).font(.headline).lineLimit(1)
+                        if let secondary = titleLines.secondary {
+                            Text(secondary).font(.caption).lineLimit(1)
+                        }
                     }
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(.rect)
@@ -440,6 +455,7 @@ struct EPUBReaderScreen: View {
                 .accessibilityIdentifier("epub.titleSections")
                 Button { toggleBookmark() } label: {
                     Image(systemName: currentLocationIsBookmarked ? "bookmark.fill" : "bookmark")
+                        .readerTopBarSymbol()
                         .frame(width: topControlSize, height: topControlSize)
                         .contentShape(.rect)
                 }
@@ -457,6 +473,7 @@ struct EPUBReaderScreen: View {
                     .disabled(activeSpinePresentationID == nil || isLoadingSpine)
                 } label: {
                     Image(systemName: "ellipsis.circle")
+                        .readerTopBarSymbol()
                         .frame(width: topControlSize, height: topControlSize)
                         .contentShape(.rect)
                 }
@@ -466,16 +483,18 @@ struct EPUBReaderScreen: View {
             .buttonStyle(.plain)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .readerChromePanel()
-            .padding(.horizontal)
-            .padding(.top, 8)
+            .readerChromePanel(followsScreenCorners: true)
+            .padding(.horizontal, sideInset)
+            .padding(.top, topBarScreenTop)
 
             Spacer()
 
             VStack(spacing: ReaderChromeMetrics.bottomPanelSpacing) {
                 if let sliderRange = ReaderChromeMetrics.pageSliderRange(pageCount: spineCount) {
                     ReaderPageSlider(
-                        value: scrubSpine ?? Double(currentSpine),
+                        value: EPUBSectionScrub.sliderValue(
+                            preview: scrubSpine, pending: pendingSectionScrub, current: currentSpine
+                        ),
                         range: sliderRange,
                         label: "Section",
                         onPreview: { scrubSpine = canScrubSections ? $0 : nil },
@@ -493,6 +512,9 @@ struct EPUBReaderScreen: View {
                     Spacer()
                     VStack(spacing: 2) {
                         Text(pageAndSectionLabel)
+                            .font(.subheadline.monospacedDigit())
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                         Menu {
                             Picker("Reader layout", selection: $preferences.mode) {
                                 ForEach(EPUBReaderMode.allCases) { mode in
@@ -505,6 +527,7 @@ struct EPUBReaderScreen: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Text("\(Int((overallPercentage * 100).rounded()))% · \(preferences.mode.title)")
+                                    .font(.footnote)
                                 Image(systemName: "chevron.up.chevron.down")
                                     .font(.caption2)
                             }
@@ -512,7 +535,6 @@ struct EPUBReaderScreen: View {
                         }
                         .accessibilityLabel("Reader layout, \(preferences.mode.title)")
                     }
-                    .font(.caption)
                     Spacer()
                     Button { requestPageTurn(next: true) } label: {
                         Image(systemName: "chevron.forward").frame(width: 44, height: 44)
@@ -524,9 +546,9 @@ struct EPUBReaderScreen: View {
             }
             .padding(.horizontal, ReaderChromeMetrics.bottomPanelHorizontalPadding)
             .padding(.vertical, ReaderChromeMetrics.bottomPanelVerticalPadding)
-            .readerChromePanel()
-            .padding(.horizontal)
-            .padding(.bottom, ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: bottomSafeArea))
+            .readerChromePanel(followsScreenCorners: true)
+            .padding(.horizontal, sideInset)
+            .padding(.bottom, ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: safeArea.bottom))
         }
         .foregroundStyle(.white)
     }
@@ -540,8 +562,20 @@ struct EPUBReaderScreen: View {
         scrubSpine.map { EPUBSectionScrub.commitTarget(value: $0, spineCount: spineCount) }
     }
 
+    private var titleLines: ReaderTitleLines {
+        ReaderTitleLines.epub(
+            sectionTitle: EPUBSectionSelection.currentTitle(
+                in: tableOfContents,
+                currentSpine: currentSpine,
+                currentLocator: currentLocator
+            ),
+            bookTitle: book.displayTitle,
+            seriesTitle: seriesTitle
+        )
+    }
+
     private var pageAndSectionLabel: String {
-        let displaySpine = scrubSectionIndex ?? currentSpine
+        let displaySpine = scrubSectionIndex ?? pendingSectionScrub ?? currentSpine
         let showsSpread = preferences.mode == .paged && preferences.twoPageLandscape
             && UIDevice.current.userInterfaceIdiom == .pad
             && readerSize.width >= 700 && readerSize.width > readerSize.height
@@ -573,6 +607,7 @@ struct EPUBReaderScreen: View {
         guard canScrubSections else { return }
         let target = EPUBSectionScrub.commitTarget(value: value, spineCount: spineCount)
         guard target != currentSpine else { return }
+        pendingSectionScrub = target
         Task {
             await loadSpine(
                 spine: target,
@@ -788,10 +823,12 @@ struct EPUBReaderScreen: View {
         } catch is CancellationError {
             guard spineLoadSequence == requestID else { return }
             isLoadingSpine = false
+            pendingSectionScrub = nil
             withAnimation(.snappy) { showsSpineLoadingPill = false }
         } catch {
             guard spineLoadSequence == requestID else { return }
             isLoadingSpine = false
+            pendingSectionScrub = nil
             withAnimation(.snappy) { showsSpineLoadingPill = false }
             errorMessage = error.localizedDescription
         }
@@ -1019,6 +1056,7 @@ struct EPUBReaderScreen: View {
         refreshBookmarkState(locator: transition.locator)
         activeSpinePresentationID = presentationID
         isLoadingSpine = false
+        pendingSectionScrub = nil
         unsettledLocation = nil
         if transition.savesProgress {
             saveReadingPosition(locator: currentLocator, percentage: currentPercentage)
@@ -1214,6 +1252,7 @@ struct EPUBReaderScreen: View {
         pendingSpineTransition = nil
         revealedSpinePresentationID = nil
         isLoadingSpine = false
+        pendingSectionScrub = nil
         showsSpineLoadingPill = false
         pageNavigationRequest = nil
     }
@@ -1327,6 +1366,12 @@ enum EPUBSectionScrub {
     static func commitTarget(value: Double, spineCount: Int) -> Int {
         min(max(0, Int(value)), max(0, spineCount - 1))
     }
+
+    /// The slider follows a drag, then the released section while it loads,
+    /// then the presented section.
+    static func sliderValue(preview: Double?, pending: Int?, current: Int) -> Double {
+        preview ?? pending.map(Double.init) ?? Double(current)
+    }
 }
 
 enum EPUBSectionBoundaryNavigation {
@@ -1421,12 +1466,40 @@ enum EPUBSectionSelection {
         currentSpine: Int,
         currentLocator: String?
     ) -> String? {
+        selectedItem(in: flatten(items), currentSpine: currentSpine, currentLocator: currentLocator)?.id
+    }
+
+    /// The title of the contents entry the reader is in: the entry the
+    /// Sections list checks, or else the last entry that starts before the
+    /// current section (a chapter can span several sections). Nil before the
+    /// first entry or without a contents list.
+    static func currentTitle(
+        in items: [EPUBTableOfContentsItem],
+        currentSpine: Int,
+        currentLocator: String?
+    ) -> String? {
         let flattened = flatten(items)
-        if let locator = currentLocator?.nilIfEmpty,
-           let exact = flattened.first(where: { $0.part?.nilIfEmpty == locator }) {
-            return exact.id
+        if let selected = selectedItem(in: flattened, currentSpine: currentSpine, currentLocator: currentLocator) {
+            return selected.title
         }
-        return flattened.first(where: { $0.page == currentSpine })?.id
+        // The nearest earlier start; among entries sharing it, the later one.
+        let earlier = flattened.filter { $0.page < currentSpine }
+        let nearestStart = earlier.map(\.page).max()
+        return earlier.last { $0.page == nearestStart }?.title
+    }
+
+    private static func selectedItem(
+        in flattened: [EPUBTableOfContentsItem],
+        currentSpine: Int,
+        currentLocator: String?
+    ) -> EPUBTableOfContentsItem? {
+        // Locators repeat across sections (every chapter file can start with
+        // the same XPath), so an exact match counts only in this section.
+        if let locator = currentLocator?.nilIfEmpty,
+           let exact = flattened.first(where: { $0.page == currentSpine && $0.part?.nilIfEmpty == locator }) {
+            return exact
+        }
+        return flattened.first { $0.page == currentSpine }
     }
 
     private static func flatten(_ items: [EPUBTableOfContentsItem]) -> [EPUBTableOfContentsItem] {

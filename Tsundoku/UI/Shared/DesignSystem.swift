@@ -1,10 +1,11 @@
 import SwiftUI
 
 /// Reader chrome uses these fixed values regardless of the selected app theme.
-/// Page artwork can have any luminance, so these controls remain near-black.
+/// Page artwork can have any luminance, so these controls remain near-black,
+/// only slightly translucent.
 enum DesignTokens {
     static let readerPanelCornerRadius: CGFloat = 18
-    static let readerPanelFillOpacity: Double = 0.82
+    static let readerPanelFillOpacity: Double = 0.9
     static let readerHairlineOpacity: Double = 0.16
     static let readerShadowOpacity: Double = 0.24
     static let floatingShadowRadius: CGFloat = 12

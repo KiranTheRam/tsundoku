@@ -142,7 +142,7 @@ struct ReaderScreen: View {
 
                 ReaderChromeLayer {
                     if showsChrome, progressConflict == nil {
-                        readerChrome(bottomSafeArea: rootGeometry.safeAreaInsets.bottom)
+                        readerChrome(safeArea: rootGeometry.safeAreaInsets)
                             .transition(.opacity.combined(with: .scale(scale: 0.98)))
                     }
                 }
@@ -258,18 +258,24 @@ struct ReaderScreen: View {
         .alert("Reader error", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) { Button("OK", role: .cancel) {} } message: { Text(errorMessage ?? "") }
     }
 
-    /// Laid out in a container that ignores the bottom safe area (see
-    /// `readerChromeLayer`), so the bottom panel can drop into the home
-    /// indicator's area, level with where the system tab bar sits.
-    private func readerChrome(bottomSafeArea: CGFloat) -> some View {
-        let topControlSize = ReaderChromeMetrics.topControlSize(
-            isRegularWidth: horizontalSizeClass == .regular
+    /// Laid out in a container that ignores the top and bottom safe areas
+    /// (see `ReaderChromeLayer`), so the top panel can sit just under the
+    /// Dynamic Island and the bottom panel can drop into the home
+    /// indicator's area.
+    private func readerChrome(safeArea: EdgeInsets) -> some View {
+        let isRegularWidth = horizontalSizeClass == .regular
+        let topControlSize = ReaderChromeMetrics.topControlSize(isRegularWidth: isRegularWidth)
+        let sideInset = ReaderChromeMetrics.panelSideInset(safeAreaBottom: safeArea.bottom)
+        let titleLines = ReaderTitleLines.image(seriesTitle: seriesTitle, bookTitle: book.displayTitle)
+        let topBarScreenTop = ReaderChromeMetrics.topBarScreenTop(
+            topSafeArea: safeArea.top, isRegularWidth: isRegularWidth
         )
 
         return VStack {
             HStack {
                 Button { closeReader() } label: {
                     Image(systemName: "xmark")
+                        .readerTopBarSymbol()
                         .frame(width: topControlSize, height: topControlSize)
                         .contentShape(.rect)
                 }
@@ -277,13 +283,16 @@ struct ReaderScreen: View {
                 .accessibilityIdentifier("reader.close")
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(seriesTitle).font(.headline).lineLimit(1)
-                    Text(book.displayTitle).font(.caption).lineLimit(1)
+                    Text(titleLines.primary).font(.headline).lineLimit(1)
+                    if let secondary = titleLines.secondary {
+                        Text(secondary).font(.caption).lineLimit(1)
+                    }
                 }
                 .layoutPriority(1)
                 Spacer()
                 Button { toggleBookmark() } label: {
                     Image(systemName: isCurrentPageBookmarked ? "bookmark.fill" : "bookmark")
+                        .readerTopBarSymbol()
                         .frame(width: topControlSize, height: topControlSize)
                         .contentShape(.rect)
                 }
@@ -299,6 +308,7 @@ struct ReaderScreen: View {
                     .accessibilityIdentifier("reader.settings")
                 } label: {
                     Image(systemName: "ellipsis.circle")
+                        .readerTopBarSymbol()
                         .frame(width: topControlSize, height: topControlSize)
                         .contentShape(.rect)
                 }
@@ -308,9 +318,9 @@ struct ReaderScreen: View {
             .buttonStyle(.plain)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .readerChromePanel()
-            .padding(.horizontal)
-            .padding(.top, 8)
+            .readerChromePanel(followsScreenCorners: true)
+            .padding(.horizontal, sideInset)
+            .padding(.top, topBarScreenTop)
             Spacer()
             if let scrubPage, !pages.isEmpty {
                 ReaderScrubPreview(
@@ -369,9 +379,11 @@ struct ReaderScreen: View {
                     Spacer(minLength: 4)
                     VStack(spacing: 2) {
                         Text(currentPageLabel)
-                        Text(preferences.mode.title).foregroundStyle(.secondary)
+                            .font(.subheadline.monospacedDigit())
+                        Text(preferences.mode.title)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
-                    .font(.caption)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     Spacer(minLength: 4)
@@ -409,9 +421,9 @@ struct ReaderScreen: View {
             }
             .padding(.horizontal, ReaderChromeMetrics.bottomPanelHorizontalPadding)
             .padding(.vertical, ReaderChromeMetrics.bottomPanelVerticalPadding)
-            .readerChromePanel()
-            .padding(.horizontal)
-            .padding(.bottom, ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: bottomSafeArea))
+            .readerChromePanel(followsScreenCorners: true)
+            .padding(.horizontal, sideInset)
+            .padding(.bottom, ReaderChromeMetrics.bottomPanelScreenInset(safeAreaBottom: safeArea.bottom))
         }
         .foregroundStyle(.white)
     }
@@ -1028,28 +1040,37 @@ enum ReaderBookCallbackGate {
     }
 }
 
-/// Hosts the reader chrome. It ignores the bottom safe area itself, outside
-/// the chrome's show/hide transition: inside a transition SwiftUI lays the
-/// chrome out within the safe area until the animation ends, so the bottom
-/// panel would appear 34 points high and then drop to its place.
+/// Hosts the reader chrome. It ignores the top and bottom safe areas itself,
+/// outside the chrome's show/hide transition: inside a transition SwiftUI
+/// lays the chrome out within the safe area until the animation ends, so the
+/// panels would appear displaced and then jump to their places. The chrome
+/// positions its panels from the root view's safe-area insets instead.
 struct ReaderChromeLayer<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
         ZStack { content }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .ignoresSafeArea(.container, edges: .bottom)
+            .ignoresSafeArea(.container, edges: [.top, .bottom])
     }
 }
 
 extension View {
-    func readerChromePanel() -> some View {
-        background {
-            RoundedRectangle(cornerRadius: DesignTokens.readerPanelCornerRadius, style: .continuous)
+    /// The reader's near-black panel. With `followsScreenCorners` (the two
+    /// chrome bars), a corner close to one of the screen's rounded corners
+    /// follows its curve (`ConcentricRectangle`), so the bottom bar's lower
+    /// corners match each device's display. All other corners, and every
+    /// corner of the other panels, keep `DesignTokens.readerPanelCornerRadius`.
+    func readerChromePanel(followsScreenCorners: Bool = false) -> some View {
+        let radius = DesignTokens.readerPanelCornerRadius
+        let shape = followsScreenCorners
+            ? AnyShape(ConcentricRectangle(corners: .concentric(minimum: .fixed(radius))))
+            : AnyShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        return background {
+            shape
                 .fill(.black.opacity(DesignTokens.readerPanelFillOpacity))
                 .overlay {
-                    RoundedRectangle(cornerRadius: DesignTokens.readerPanelCornerRadius, style: .continuous)
-                        .stroke(.white.opacity(DesignTokens.readerHairlineOpacity), lineWidth: 1)
+                    shape.stroke(.white.opacity(DesignTokens.readerHairlineOpacity), lineWidth: 1)
                 }
                 .shadow(
                     color: .black.opacity(DesignTokens.readerShadowOpacity),
@@ -1058,9 +1079,17 @@ extension View {
                 )
                 // The reader owns full-screen edge-tap gestures. Make the
                 // complete panel interactive so a near-miss around a control
-                // cannot fall through and turn a page.
+                // cannot fall through and turn a page. The hit shape keeps
+                // 18-point corners where the drawn corners are larger.
+                .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
                 .onTapGesture { }
         }
+    }
+
+    /// The top bar's close, bookmark and options symbols: 22 points at the
+    /// default text size, capped so they stay inside their 44-point buttons.
+    func readerTopBarSymbol() -> some View {
+        font(.title2).dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
 }
 
@@ -1070,14 +1099,44 @@ enum ReaderChromeMetrics {
     static let bottomPanelVerticalPadding: CGFloat = 8
     static let bottomPanelOuterPadding: CGFloat = 6
     /// The bottom panel's distance from the physical bottom edge of the
-    /// screen, level with iOS 26's tab bar. The tab bar's bottom edge sits
-    /// 21 points up on an iPhone (34-point home indicator area) and 15.5 on
-    /// an iPad mini (20); this is the line through those two measurements,
-    /// so the panel stays as clear of the home indicator as the tab bar.
-    /// Without a home indicator the panel keeps the outer padding.
+    /// screen. On an iPhone in portrait (34-point home indicator area) it is
+    /// 17 points, 4 points lower than iOS 26's tab bar and 4 above the home
+    /// indicator, whose top edge is 13 points up. With the smaller areas of
+    /// iPad and landscape (20 to 21 points) it stays 15, level with the tab
+    /// bar (15.5 on an iPad mini): the indicator's clearance there has not
+    /// been measured, and the line through 17 would reach it. Without a home
+    /// indicator the panel keeps the outer padding.
     static func bottomPanelScreenInset(safeAreaBottom: CGFloat) -> CGFloat {
         guard safeAreaBottom > 0 else { return bottomPanelOuterPadding }
-        return (7.5 + 0.4 * safeAreaBottom).rounded()
+        return max(15, ((51 + 2 * safeAreaBottom) / 7).rounded())
+    }
+
+    /// The panels' horizontal padding: the bottom inset, so on an iPhone in
+    /// portrait the bottom panel's lower corners sit an even 17 points from
+    /// the screen's corners and stay concentric with them, but never less
+    /// than 16 (iPad and landscape, whose screen corners are too small or
+    /// too far away for a concentric corner).
+    static func panelSideInset(safeAreaBottom: CGFloat) -> CGFloat {
+        max(16, bottomPanelScreenInset(safeAreaBottom: safeAreaBottom))
+    }
+
+    /// Whether the device has a Dynamic Island at the top of the screen. Only
+    /// iPhones with an island have a portrait top safe area of 59 points or
+    /// more; notched iPhones have 44 to 50, so the test is 55. iPad and
+    /// landscape iPhones have none with the status bar hidden.
+    static func hasDynamicIslandAbove(topSafeArea: CGFloat, isRegularWidth: Bool) -> Bool {
+        !isRegularWidth && topSafeArea >= 55
+    }
+
+    /// The top panel's distance from the top of the screen. Below a Dynamic
+    /// Island it starts 6 points above the bottom of the top safe area, just
+    /// under the island: 56 points on an iPhone 17 Pro, whose island spans
+    /// 14 to 50.7 points (measured in the simulator), where the panel used
+    /// to start at 70. Elsewhere it stays 8 points below the safe area.
+    static func topBarScreenTop(topSafeArea: CGFloat, isRegularWidth: Bool) -> CGFloat {
+        hasDynamicIslandAbove(topSafeArea: topSafeArea, isRegularWidth: isRegularWidth)
+            ? topSafeArea - 6
+            : topSafeArea + 8
     }
 
     static func topControlSize(isRegularWidth: Bool) -> CGFloat {
