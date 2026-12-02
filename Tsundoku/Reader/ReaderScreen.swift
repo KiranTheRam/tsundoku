@@ -1087,8 +1087,7 @@ extension View {
     }
 
     /// The top bar's close, bookmark and options symbols: 22 points at the
-    /// default text size, about the Dynamic Island's height, capped so they
-    /// stay inside their 44-point buttons.
+    /// default text size, capped so they stay inside their 44-point buttons.
     func readerTopBarSymbol() -> some View {
         font(.title2).dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
@@ -1123,8 +1122,8 @@ enum ReaderChromeMetrics {
 
     /// Whether the device has a Dynamic Island at the top of the screen. Only
     /// iPhones with an island have a portrait top safe area of 59 points or
-    /// more (notched iPhones have 44 to 50; iPad and landscape iPhones have
-    /// none with the status bar hidden).
+    /// more; notched iPhones have 44 to 50, so the test is 55. iPad and
+    /// landscape iPhones have none with the status bar hidden.
     static func hasDynamicIslandAbove(topSafeArea: CGFloat, isRegularWidth: Bool) -> Bool {
         !isRegularWidth && topSafeArea >= 55
     }

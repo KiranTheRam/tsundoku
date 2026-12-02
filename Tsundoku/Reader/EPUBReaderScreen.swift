@@ -1466,14 +1466,7 @@ enum EPUBSectionSelection {
         currentSpine: Int,
         currentLocator: String?
     ) -> String? {
-        let flattened = flatten(items)
-        // Locators repeat across sections (every chapter file can start with
-        // the same XPath), so an exact match counts only in this section.
-        if let locator = currentLocator?.nilIfEmpty,
-           let exact = flattened.first(where: { $0.page == currentSpine && $0.part?.nilIfEmpty == locator }) {
-            return exact.id
-        }
-        return flattened.first(where: { $0.page == currentSpine })?.id
+        selectedItem(in: flatten(items), currentSpine: currentSpine, currentLocator: currentLocator)?.id
     }
 
     /// The title of the contents entry the reader is in: the entry the
@@ -1486,16 +1479,27 @@ enum EPUBSectionSelection {
         currentLocator: String?
     ) -> String? {
         let flattened = flatten(items)
-        if let id = selectedID(in: items, currentSpine: currentSpine, currentLocator: currentLocator),
-           let selected = flattened.first(where: { $0.id == id }) {
+        if let selected = selectedItem(in: flattened, currentSpine: currentSpine, currentLocator: currentLocator) {
             return selected.title
         }
         // The nearest earlier start; among entries sharing it, the later one.
         let earlier = flattened.filter { $0.page < currentSpine }
-        return earlier.reduce(nil as EPUBTableOfContentsItem?) { best, item in
-            guard let best, best.page > item.page else { return item }
-            return best
-        }?.title
+        let nearestStart = earlier.map(\.page).max()
+        return earlier.last { $0.page == nearestStart }?.title
+    }
+
+    private static func selectedItem(
+        in flattened: [EPUBTableOfContentsItem],
+        currentSpine: Int,
+        currentLocator: String?
+    ) -> EPUBTableOfContentsItem? {
+        // Locators repeat across sections (every chapter file can start with
+        // the same XPath), so an exact match counts only in this section.
+        if let locator = currentLocator?.nilIfEmpty,
+           let exact = flattened.first(where: { $0.page == currentSpine && $0.part?.nilIfEmpty == locator }) {
+            return exact
+        }
+        return flattened.first { $0.page == currentSpine }
     }
 
     private static func flatten(_ items: [EPUBTableOfContentsItem]) -> [EPUBTableOfContentsItem] {
