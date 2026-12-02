@@ -16,3 +16,24 @@ kavita_creds.txt
 generated_images/
 *.xcresult
 *.ipa
+
+# Local agent and editor state
+.claude/
+.codex/
+.vscode/
+.idea/
+
+# Signing material and local secrets
+*.p8
+*.p12
+*.cer
+*.certSigningRequest
+*.mobileprovision
+*.provisionprofile
+.env
+.env.*
+
+# Build logs and symbols
+*.log
+*.dSYM/
+*.dSYM.zip

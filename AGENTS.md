@@ -72,7 +72,17 @@ Important UX preferences established through testing:
   home indicator's likely position); taps by the bottom bar's larger
   corners could turn pages; concentric corners now apply only to the two
   chrome bars; a locator from another section could pick the wrong
-  contents entry; and titles with stray spaces could repeat.
+  contents entry; and titles with stray spaces could repeat. A last
+  tidy-up (no behaviour change) passed the EPUB and chrome suites. Stale
+  local leftovers were deleted: `Build/` logs, test results, local exports
+  and unpacked checks from builds 144 to 148 (their archives stay), old
+  UI-test caches in `~/Library/Developer/Xcode/DerivedData`, and the
+  build 144 slider harness on both test simulators. `.gitignore` now also
+  covers agent and editor folders (`.claude/`, `.codex/`), signing files
+  (`*.p8`, `*.p12`, provisioning profiles, certificates), `.env` files,
+  logs and dSYMs. On Ram's instruction PR #14 was merged into Forgejo
+  `main` and the public GitHub repository was brought up to date (see the
+  GitHub note under the remotes below).
 
 - On 2026-12-01, version 1.3/build 152 (same branch) reverts the reader
   bars' Liquid Glass at Ram's request. Both bars and the other reader panels
@@ -1913,6 +1923,26 @@ Important UX preferences established through testing:
   `forgejo` and points to `https://forgejo.ram-home.org/kiran/tsundoku.git` on
   branch `main`. The separate `origin` remote points to GitHub; do not use a
   Forgejo token with it.
+- The GitHub repository (`origin`, KiranTheRam/tsundoku) is **public**.
+  Update it only when Ram asks, and never push Forgejo history to it
+  directly: commit `f557811` added two App Store Connect screenshots with
+  account details (`Integration/Completion119/app-store-submission.jpg`
+  and `testflight.jpg`; removed from the tree in `dff93b6`), and they must
+  not reach GitHub. GitHub's `main` is Forgejo's `main` with those two
+  files filtered out of history, so its commit IDs differ from Forgejo's
+  from `f557811` on. To update it: clone Forgejo `main` alone into a
+  scratch folder (`git clone --no-local --single-branch --branch main`),
+  run `git filter-repo --force --invert-paths --path
+  Integration/Completion119/app-store-submission.jpg --path
+  Integration/Completion119/testflight.jpg --prune-empty never
+  --prune-degenerate never`, check that GitHub's current `main` is an
+  ancestor of the result (the filter is deterministic, so it should be a
+  fast-forward) and that the final tree matches Forgejo's, scan the new
+  commits for secrets, then push only `main` (no tags or other branches)
+  with the `gh` login. Already public through GitHub: the Komga and Kavita
+  hostnames, team ID, bundle ID, App Store Connect app ID and the commit
+  author email. Screenshots under `Integration/` show test fixtures and
+  pages from commercial books and manga.
 - The annotated Forgejo rollback tag
   `checkpoint/pre-code-review-2026-08-25-build-65` resolves to pre-review commit
   `0f7300e28d948df7e1c96ddfc8c976b720a919bb`.
