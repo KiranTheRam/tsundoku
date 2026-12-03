@@ -3,7 +3,7 @@ import XCTest
 @testable import Tsundoku
 
 final class ProviderMigrationTests: XCTestCase {
-    func testLegacyProfileDefaultsToKomgaWithoutChangingID() throws {
+    func testLegacyProfileDecodesAsRetiredKomgaWithoutChangingID() throws {
         let id = ServerID(UUID(uuidString: "11111111-1111-1111-1111-111111111111")!)
         let profile = ServerProfile(
             id: id,
@@ -17,7 +17,7 @@ final class ProviderMigrationTests: XCTestCase {
         let legacy = try removing(keys: ["kind"], from: JSONEncoder().encode(profile))
         let decoded = try JSONDecoder().decode(ServerProfile.self, from: legacy)
         XCTAssertEqual(decoded.id, id)
-        XCTAssertEqual(decoded.kind, .komga)
+        XCTAssertEqual(decoded.kind, .retiredKomga)
     }
 
     func testLegacyBookGetsImageContentAndRemoteContext() throws {
@@ -71,10 +71,10 @@ final class ProviderMigrationTests: XCTestCase {
             userID: "user",
             username: "reader",
             isActive: true,
-            kind: .komga
+            kind: .kavita
         )
         let client = ServerClient(
-            komga: KomgaClient(profile: activeProfile, apiKey: "unused"),
+            kavita: KavitaClient(profile: activeProfile, authKey: "unused", deviceID: "test"),
             profile: activeProfile
         )
         let foreignServerID = ServerID()

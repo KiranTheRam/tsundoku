@@ -300,9 +300,9 @@ extension ReviewRegressionTests {
 
     @Test func catalogRefreshChangesTaskIdentityWithoutChangingCatalogIdentity() {
         let server = ServerID()
-        let original = CatalogLoadSource(serverID: server, clientServerID: server, libraryID: "library", refreshRevision: 0)
-        let refreshed = CatalogLoadSource(serverID: server, clientServerID: server, libraryID: "library", refreshRevision: 1)
+        let original = CatalogLoadSource(serverID: server, clientServerID: server, refreshRevision: 0)
+        let refreshed = CatalogLoadSource(serverID: server, clientServerID: server, refreshRevision: 1)
         #expect(original != refreshed)
-        #expect(original.serverID == refreshed.serverID && original.libraryID == refreshed.libraryID)
+        #expect(original.serverID == refreshed.serverID && original.clientServerID == refreshed.clientServerID)
     }
 }

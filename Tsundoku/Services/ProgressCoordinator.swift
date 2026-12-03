@@ -716,19 +716,10 @@ final class ProgressCoordinator {
             switch resolution {
             case .keepRemote:
                 break
-            case .pushLocal:
+            case .pushLocal, .pushRegression:
                 try await client.markProgress(book: book, position: checkpoint.page, locator: checkpoint.epubLocator)
             case .pushCompletion:
                 try await client.markProgress(book: book, position: checkpoint.page, completed: true, locator: checkpoint.epubLocator)
-            case .pushRegression:
-                if client.capabilities.regressionRequiresReset {
-                    try await client.markUnread(book: book)
-                    if checkpoint.page > 1 {
-                        try await client.markProgress(book: book, position: checkpoint.page, locator: checkpoint.epubLocator)
-                    }
-                } else {
-                    try await client.markProgress(book: book, position: checkpoint.page, locator: checkpoint.epubLocator)
-                }
             }
             let acknowledgedAt = Date().addingTimeInterval(0.001)
             guard isCurrent(checkpoint) else {
@@ -739,8 +730,7 @@ final class ProgressCoordinator {
                     let write = SupersededProgressWrite(
                         checkpoint: checkpoint, previousModifiedAt: remote.modifiedAt,
                         startedAt: writeStartedAt, acknowledgedAt: acknowledgedAt,
-                        normalizesFirstPageToUnread: client.profile.kind == .kavita
-                            && checkpoint.page == 1 && !checkpoint.completed && checkpoint.epubLocator?.nilIfEmpty == nil
+                        normalizesFirstPageToUnread: checkpoint.page == 1 && !checkpoint.completed && checkpoint.epubLocator?.nilIfEmpty == nil
                     )
                     record.supersededWritePayload = try? JSONEncoder().encode(write)
                     try? container.mainContext.save()
@@ -749,7 +739,7 @@ final class ProgressCoordinator {
             }
             retryTasks[checkpoint.book.id]?.cancel()
             retryTasks[checkpoint.book.id] = nil
-            let savedSingleSectionLocator = retainedLocalLocator || (resolution != .keepRemote && client.profile.kind == .kavita
+            let savedSingleSectionLocator = retainedLocalLocator || (resolution != .keepRemote
                 && book.contentKind == .epub && checkpoint.pageCount == 1
                 && !checkpoint.completed && checkpoint.epubLocator?.nilIfEmpty != nil)
             let keepingNewerServerPosition = resolution == .keepRemote && !retainedLocalLocator && !ProgressMergePolicy.pendingTakesPrecedence(

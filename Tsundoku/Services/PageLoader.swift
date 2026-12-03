@@ -262,7 +262,7 @@ actor PageLoader {
         destination: URL
     ) async -> Data? {
         let bookResource = "\(book.key.id):\(book.contentRevision)"
-        if client.capabilities.pageThumbnailsNeedWarmup, !warmedThumbnailBooks.contains(bookResource) {
+        if !warmedThumbnailBooks.contains(bookResource) {
             if let warmup = thumbnailWarmups[bookResource] {
                 _ = await warmup.value
             } else {

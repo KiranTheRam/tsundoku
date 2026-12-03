@@ -1,9 +1,3 @@
-# Komga integration environment
+# Kavita integration testing
 
-Place test CBZ, CBR, and PDF books under `fixtures`, then run:
-
-```sh
-docker compose up -d
-```
-
-Open `http://localhost:25600`, create the first user, add `/data` as a library, and grant the test user `PAGE_STREAMING`. This state is intentionally outside the application test bundle so restricted users, changed hashes, pagination, and credential expiry can be exercised against a real Komga 1.25 server.
+Use a Kavita 0.9.0.2 or later test server with manga, comics and EPUB libraries. Run `KavitaLiveIntegrationTests` with `KAVITA_LIVE_URL` and `KAVITA_LIVE_AUTH_KEY` set locally to exercise catalog browsing, page retrieval and an EPUB progress round trip. The test restores the book’s original reading position.

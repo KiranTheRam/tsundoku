@@ -14,6 +14,60 @@ final class KavitaTests: XCTestCase {
         XCTAssertEqual(input.pastedAuthKey, "secret")
     }
 
+    func testPasswordSignInExchangesLoginForARevocableAuthKey() async throws {
+        KavitaMockURLProtocol.handler = { request in
+            let body = switch request.url?.lastPathComponent {
+            case "login": #"{"token":"login-token"}"#
+            case "create-auth-key": #"{"id":42,"key":"reader-key"}"#
+            default: "{}"
+            }
+            return KavitaMockURLProtocol.response(request, body: body)
+        }
+        let signIn = passwordSignIn()
+        let key = try await signIn.createKey(username: "reader", password: "fixture-password", name: "Tsundoku test")
+        XCTAssertEqual(key.value, "reader-key")
+        try await signIn.revoke(key)
+
+        let requests = KavitaMockURLProtocol.requests
+        XCTAssertEqual(requests.map { $0.url?.path ?? "" }, [
+            "/kavita/api/Account/login", "/kavita/api/Account/create-auth-key", "/kavita/api/Account/auth-key",
+        ])
+        XCTAssertEqual(requests.map { $0.httpMethod ?? "" }, ["POST", "POST", "DELETE"])
+        XCTAssertNil(requests.first?.value(forHTTPHeaderField: "Authorization"))
+        XCTAssertEqual(requests.dropFirst().map { $0.value(forHTTPHeaderField: "Authorization") ?? "" },
+                       ["Bearer login-token", "Bearer login-token"])
+        XCTAssertEqual(requests.last?.url?.query, "authKeyId=42")
+        let loginBody = try XCTUnwrap(KavitaMockURLProtocol.requestBodies["/kavita/api/Account/login"])
+        let login = try XCTUnwrap(JSONSerialization.jsonObject(with: loginBody) as? [String: String])
+        XCTAssertEqual(login, ["username": "reader", "password": "fixture-password"])
+        let createBody = try XCTUnwrap(KavitaMockURLProtocol.requestBodies["/kavita/api/Account/create-auth-key"])
+        let creation = try XCTUnwrap(JSONSerialization.jsonObject(with: createBody) as? [String: Any])
+        XCTAssertEqual(creation["name"] as? String, "Tsundoku test")
+        XCTAssertEqual(creation["keyLength"] as? Int, 32)
+        XCTAssertNil(creation["password"])
+    }
+
+    func testRejectedPasswordDoesNotAttemptToCreateKeyOrExposeResponseBody() async throws {
+        KavitaMockURLProtocol.handler = { request in
+            KavitaMockURLProtocol.response(request, status: 401, body: #"{"message":"fixture-password"}"#)
+        }
+        do {
+            _ = try await passwordSignIn().createKey(username: "reader", password: "fixture-password", name: "Tsundoku test")
+            XCTFail("Expected login rejection")
+        } catch let error as KavitaPasswordSignInError {
+            XCTAssertEqual(error, .loginRejected)
+            XCTAssertFalse(error.localizedDescription.contains("fixture-password"))
+        }
+        XCTAssertEqual(KavitaMockURLProtocol.requests.count, 1)
+    }
+
+    private func passwordSignIn() -> KavitaPasswordSignIn {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [KavitaMockURLProtocol.self]
+        return KavitaPasswordSignIn(baseURL: URL(string: "https://example.com/kavita")!,
+                                    session: URLSession(configuration: config))
+    }
+
     func testVersionComparisonAndGate() throws {
         XCTAssertLessThan(try XCTUnwrap(KavitaVersion("0.9.0.1")), try XCTUnwrap(KavitaVersion("0.9.0.2")))
         XCTAssertEqual(KavitaVersion("0.9.0.2"), KavitaVersion("0.9.0.2.0"))

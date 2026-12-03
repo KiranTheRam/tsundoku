@@ -1,6 +1,6 @@
 import Foundation
 
-enum KomgaURLValidationError: LocalizedError, Equatable {
+enum ServerURLValidationError: LocalizedError, Equatable {
     case invalidURL
     case unsupportedScheme
     case publicHTTP
@@ -16,18 +16,18 @@ enum KomgaURLValidationError: LocalizedError, Equatable {
     }
 }
 
-enum KomgaURLValidator {
+enum ServerURLValidator {
     static func validate(_ input: String) throws -> URL {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard var components = URLComponents(string: trimmed), let scheme = components.scheme?.lowercased(), let host = components.host, !host.isEmpty else {
-            throw KomgaURLValidationError.invalidURL
+            throw ServerURLValidationError.invalidURL
         }
-        guard components.user == nil, components.password == nil else { throw KomgaURLValidationError.embeddedCredentials }
-        guard scheme == "https" || scheme == "http" else { throw KomgaURLValidationError.unsupportedScheme }
-        if scheme == "http", !isLocalHost(host) { throw KomgaURLValidationError.publicHTTP }
+        guard components.user == nil, components.password == nil else { throw ServerURLValidationError.embeddedCredentials }
+        guard scheme == "https" || scheme == "http" else { throw ServerURLValidationError.unsupportedScheme }
+        if scheme == "http", !isLocalHost(host) { throw ServerURLValidationError.publicHTTP }
         components.scheme = scheme
         components.path = components.path.replacingOccurrences(of: #"/+$"#, with: "", options: .regularExpression)
-        guard let url = components.url else { throw KomgaURLValidationError.invalidURL }
+        guard let url = components.url else { throw ServerURLValidationError.invalidURL }
         return url
     }
 
@@ -54,7 +54,7 @@ enum KavitaURLParser {
     static func parse(_ input: String) throws -> KavitaConnectionInput {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard var components = URLComponents(string: trimmed), let host = components.host else {
-            throw KomgaURLValidationError.invalidURL
+            throw ServerURLValidationError.invalidURL
         }
         let pastedKey = components.queryItems?
             .first { $0.name.caseInsensitiveCompare("apiKey") == .orderedSame }?
@@ -71,9 +71,9 @@ enum KavitaURLParser {
         while components.path.count > 1 && components.path.hasSuffix("/") {
             components.path.removeLast()
         }
-        guard let candidate = components.url else { throw KomgaURLValidationError.invalidURL }
-        let validated = try KomgaURLValidator.validate(candidate.absoluteString)
-        guard validated.host == host else { throw KomgaURLValidationError.invalidURL }
+        guard let candidate = components.url else { throw ServerURLValidationError.invalidURL }
+        let validated = try ServerURLValidator.validate(candidate.absoluteString)
+        guard validated.host == host else { throw ServerURLValidationError.invalidURL }
         return KavitaConnectionInput(
             baseURL: validated,
             pastedAuthKey: pastedKey?.isEmpty == false ? pastedKey : nil

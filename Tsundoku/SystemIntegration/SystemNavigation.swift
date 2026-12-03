@@ -25,6 +25,9 @@ extension AppState {
               let seriesID = request.seriesID else {
             throw ServerClientError.unsupported("Tsundoku couldn't identify that series.")
         }
+        guard !retiredServerIDs.contains(requestedServerID.description) else {
+            throw ServerClientError.unsupported("That series belongs to a server Tsundoku no longer supports.")
+        }
         let matchingCachedSeries = try? modelContainer.mainContext.fetch(
             FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate { $0.remoteID == seriesID })
         )

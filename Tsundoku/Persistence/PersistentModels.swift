@@ -9,7 +9,7 @@ import SwiftData
     var userID: String = ""
     var username: String = ""
     var isActive: Bool = false
-    var providerRaw: String = ServerKind.komga.rawValue
+    var providerRaw: String = ServerKind.retiredKomga.rawValue
     var modifiedAt: Date = Date()
 
     init(profile: ServerProfile) {
@@ -32,7 +32,7 @@ import SwiftData
             userID: userID,
             username: username,
             isActive: isActive,
-            kind: ServerKind(rawValue: providerRaw) ?? .komga
+            kind: ServerKind(rawValue: providerRaw) ?? .retiredKomga
         )
     }
 }

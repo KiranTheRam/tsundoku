@@ -146,9 +146,9 @@ struct LibraryView: View {
 
     @ViewBuilder private var libraryContent: some View {
         if scope == .collections {
-            CollectionsCatalogView(libraryID: isServerWideScope ? nil : selectedLibrary, refreshRevision: catalogRefreshRevision)
+            CollectionsCatalogView(refreshRevision: catalogRefreshRevision)
         } else if scope == .readLists {
-            ReadListsCatalogView(libraryID: isServerWideScope ? nil : selectedLibrary, refreshRevision: catalogRefreshRevision)
+            ReadListsCatalogView(refreshRevision: catalogRefreshRevision)
         } else if isLoading && items.isEmpty {
             SeriesGridSkeleton().padding()
         } else if let errorMessage, items.isEmpty {
@@ -176,14 +176,7 @@ struct LibraryView: View {
     }
 
     private var isServerWideScope: Bool {
-        guard scope != .series,
-              let serverID = appState.activeProfile?.id,
-              let client = appState.client(for: serverID) else {
-            return false
-        }
-        return scope == .collections
-            ? !client.capabilities.collectionsAreLibraryScoped
-            : !client.capabilities.readingListsAreLibraryScoped
+        scope != .series && appState.activeClient != nil
     }
 
     private var catalogTaskID: String {

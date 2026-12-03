@@ -2,7 +2,6 @@ import SwiftUI
 
 struct CollectionsCatalogView: View {
     @Environment(AppState.self) private var appState
-    let libraryID: String?
     var refreshRevision = 0
     @State private var values: [CatalogCollection] = []
     @State private var errorMessage: String?
@@ -56,7 +55,7 @@ struct CollectionsCatalogView: View {
 
     private func load() async {
         let source = loadSource
-        if loadedSource?.serverID != source.serverID || loadedSource?.libraryID != source.libraryID {
+        if loadedSource?.serverID != source.serverID {
             values = []
             errorMessage = nil
             hasLoaded = false
@@ -72,7 +71,7 @@ struct CollectionsCatalogView: View {
             return
         }
         do {
-            let fetched = try await client.allCollections(libraryID: libraryID)
+            let fetched = try await client.allCollections()
             guard activeLoadID == loadID, loadSource == source else { return }
             values = fetched.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             errorMessage = nil
@@ -89,7 +88,6 @@ struct CollectionsCatalogView: View {
         CatalogLoadSource(
             serverID: appState.activeProfile?.id,
             clientServerID: appState.activeClient?.profile.id,
-            libraryID: libraryID,
             refreshRevision: refreshRevision
         )
     }
@@ -147,7 +145,6 @@ private struct CollectionDetailView: View {
 
 struct ReadListsCatalogView: View {
     @Environment(AppState.self) private var appState
-    let libraryID: String?
     var refreshRevision = 0
     @State private var values: [CatalogReadingList] = []
     @State private var errorMessage: String?
@@ -202,7 +199,7 @@ struct ReadListsCatalogView: View {
 
     private func load() async {
         let source = loadSource
-        if loadedSource?.serverID != source.serverID || loadedSource?.libraryID != source.libraryID {
+        if loadedSource?.serverID != source.serverID {
             values = []
             errorMessage = nil
             hasLoaded = false
@@ -218,7 +215,7 @@ struct ReadListsCatalogView: View {
             return
         }
         do {
-            let fetched = try await client.allReadLists(libraryID: libraryID)
+            let fetched = try await client.allReadLists()
             guard activeLoadID == loadID, loadSource == source else { return }
             values = fetched.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             errorMessage = nil
@@ -235,7 +232,6 @@ struct ReadListsCatalogView: View {
         CatalogLoadSource(
             serverID: appState.activeProfile?.id,
             clientServerID: appState.activeClient?.profile.id,
-            libraryID: libraryID,
             refreshRevision: refreshRevision
         )
     }
@@ -324,7 +320,6 @@ private struct ReadListDetailView: View {
 struct CatalogLoadSource: Hashable {
     let serverID: ServerID?
     let clientServerID: ServerID?
-    let libraryID: String?
     var refreshRevision = 0
 }
 

@@ -84,7 +84,7 @@ enum DownloadPackagePolicy {
 }
 
 enum DownloadThroughputPolicy {
-    /// Six concurrent transfers keeps Komga/Kavita downloads moving without
+    /// Six concurrent transfers keeps Kavita downloads moving without
     /// overwhelming the server or allowing one book to monopolize the device.
     static let maximumConnectionsPerHost = 6
 
@@ -434,6 +434,7 @@ final class DownloadManager {
     @ObservationIgnored private var imageCursors: [String: Int] = [:]
     @ObservationIgnored private var isResetting = false
     @ObservationIgnored private var enqueueingEPUBBooks: Set<String> = []
+    @ObservationIgnored private var retiredServerIDs: Set<String> = []
     @ObservationIgnored private var clients: [String: ServerClient] = [:]
     @ObservationIgnored private var clientLoader: ((String) async -> ServerClient?)?
     @ObservationIgnored private var pendingActivitySnapshots: [DownloadActivitySnapshot]?
@@ -492,6 +493,12 @@ final class DownloadManager {
 
     func setClientLoader(_ loader: @escaping (String) async -> ServerClient?) {
         clientLoader = loader
+    }
+
+    func setRetiredServerIDs(_ ids: Set<String>) {
+        retiredServerIDs = ids
+        refreshCount()
+        schedule()
     }
 
     func register(_ client: ServerClient) {
@@ -573,7 +580,8 @@ final class DownloadManager {
     }
 
     private func scheduleQueue() async {
-        let records = (try? container.mainContext.fetch(FetchDescriptor<DownloadRecord>())) ?? []
+        let records = ((try? container.mainContext.fetch(FetchDescriptor<DownloadRecord>())) ?? [])
+            .filter { !retiredServerIDs.contains($0.serverID) }
         if let clientLoader {
             let servers = Set(records.filter { $0.state == .queued || $0.state == .downloading }.map(\.serverID))
             for server in servers where clients[server] == nil {
@@ -593,10 +601,14 @@ final class DownloadManager {
         for record in admitted { record.state = .downloading }
         try? container.mainContext.save()
         let tasks = await coordinator.tasks()
-        for task in tasks where task.state == .running {
+        for task in tasks {
             guard let descriptor = DownloadTaskDescriptor.decode(task.taskDescription) else { continue }
             let id = BookKey(serverID: descriptor.serverID, remoteID: descriptor.bookID).id
-            if !ids.contains(id) { task.suspend() }
+            if retiredServerIDs.contains(descriptor.serverID.description) {
+                task.cancel()
+            } else if task.state == .running && !ids.contains(id) {
+                task.suspend()
+            }
         }
         refreshCount()
         for record in admitted where record.state == .downloading {
@@ -971,6 +983,7 @@ final class DownloadManager {
     }
 
     private func matchingRecord(_ task: DownloadTaskDescriptor) -> DownloadRecord? {
+        guard !retiredServerIDs.contains(task.serverID.description) else { return nil }
         let id = BookKey(serverID: task.serverID, remoteID: task.bookID).id
         let fetch = FetchDescriptor<DownloadRecord>(predicate: #Predicate { $0.id == id })
         guard let record = try? container.mainContext.fetch(fetch).first,
@@ -1328,7 +1341,8 @@ final class DownloadManager {
     /// from unfinished records only; completed downloads have no activity.
     private func refreshCount() {
         let unfinished = FetchDescriptor<DownloadRecord>(predicate: #Predicate { $0.stateRaw != "complete" })
-        let records = (try? container.mainContext.fetch(unfinished)) ?? []
+        let records = ((try? container.mainContext.fetch(unfinished)) ?? [])
+            .filter { !retiredServerIDs.contains($0.serverID) }
         let count = records.filter { $0.state == .queued || $0.state == .downloading }.count
         // Observation notifies on every assignment, and the tab bar reads this.
         if activeCount != count { activeCount = count }

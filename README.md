@@ -1,8 +1,8 @@
 # Tsundoku
 
-Tsundoku is a native Swift 6/SwiftUI reader for iPhone and iPad. It targets iOS/iPadOS 26+, Komga 1.25+, and Kavita 0.9.0.2+.
+Tsundoku is a native Swift 6/SwiftUI reader for iPhone and iPad. It targets iOS/iPadOS 26+ and Kavita 0.9.0.2+.
 
-The app is personal/internal TestFlight software. Komga and Kavita are first-class content providers; no third-party source extensions are used.
+The app is personal/internal TestFlight software.
 
 ## Privacy
 
@@ -12,8 +12,8 @@ iCloud synchronization.
 
 ## Current implementation
 
-- Multiple mixed Komga and Kavita profiles with server-scoped identifiers and synchronizable Keychain credentials.
-- Provider-neutral libraries, series, collections, reading lists, search, recent updates, covers, chapter adjacency, downloads, and progress synchronization.
+- Multiple Kavita profiles with server-scoped identifiers and synchronizable Keychain credentials.
+- Kavita libraries, series, collections, reading lists, search, recent updates, covers, chapter adjacency, downloads, and progress synchronization.
 - HTTPS enforcement with a narrow exception for private, link-local, loopback, `.local`, and unqualified LAN HTTP hosts.
 - Offline catalog fallback that remains visible while a server refresh is in progress or unavailable.
 - Cloud-synced series pins shown first on Home, with consistent poster/title rails for pinned, in-progress, and recently updated series.
@@ -35,23 +35,17 @@ iCloud synchronization.
 - AniList implicit OAuth and MyAnimeList PKCE scaffolding, tracker search/link UI, configurable progress formulas, and queued updates only after the active content server acknowledges progress.
 - Split SwiftData storage: CloudKit-backed user metadata and device-local catalogs, downloads, and pending mutations.
 
-## Provider setup
-
-### Komga
-
-- Komga 1.25+ and the `PAGE_STREAMING` role are required.
-- Enter an existing API key, or use email/password once so Tsundoku can create a device-specific API key. The password is discarded.
-- Komga progress is normalized to one-based positions inside the app. Explicit rewinds use Mark Unread followed by a page write when needed.
-
-### Kavita
+## Kavita setup
 
 - Kavita 0.9.0.2+ is required.
-- Create an Auth Key in Kavita user settings and enter it with the server base URL.
-- A full Kavita OPDS URL may be pasted as a convenience; Tsundoku extracts the base URL and Auth Key, then uses Kavita's richer REST API rather than OPDS.
+- Enter your Kavita server URL, username, and password. Tsundoku uses the password once to create an Auth Key and saves only the Auth Key in Keychain.
+- You can also use an existing Auth Key or paste your full Kavita OPDS URL. Both options connect to the same Kavita REST API.
 - EPUB locator progress interoperates with Kavita through `bookScrollId`.
 - Whole-volume archives use Kavita's enclosing volume name, number, and order instead of its synthetic `-100000` chapter marker.
 
 Secrets are held in Keychain and are never stored in SwiftData, download manifests, cached HTML, or logs. Public servers must use trusted HTTPS. Local HTTP is accepted, but exposes credentials and reading activity to the LAN.
+
+When upgrading from a build that supported Komga, Tsundoku selects an existing Kavita server if one is configured. If no Kavita server is configured, Tsundoku opens Add Server.
 
 ## Local configuration
 
@@ -78,7 +72,7 @@ xcodebuild test -quiet \
 
 The credential-gated live Kavita test also accepts `KAVITA_LIVE_URL` and `KAVITA_LIVE_AUTH_KEY` as build settings. It restores the selected book's original read state even when an assertion fails.
 
-Coverage includes legacy-provider migration, Komga DTOs and progress behavior, Kavita version/auth/header/filter/pagination/error policies, archive/PDF request construction, list mapping, forward/backward/complete EPUB progress, sanitization and credential removal, offline manifest completeness, reader page/tap/preload math, navigation, and tracker formulas.
+Coverage includes retired profile compatibility, Kavita version/auth/header/filter/pagination/error policies, archive/PDF request construction, list mapping, forward/backward/complete EPUB progress, sanitization and credential removal, offline manifest completeness, reader page/tap/preload math, navigation, and tracker formulas.
 
 ## Known validation gaps
 

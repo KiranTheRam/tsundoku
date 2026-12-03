@@ -15,7 +15,7 @@ struct DeviceResetTests {
             userID: "reader",
             username: "reader@example.com",
             isActive: true,
-            kind: .komga
+            kind: .kavita
         )
         let series = Series(
             key: SeriesKey(serverID: serverID, remoteID: "series"),
@@ -68,6 +68,38 @@ struct DeviceResetTests {
         #expect(try container.mainContext.fetchCount(FetchDescriptor<ServerProfileRecord>()) == 0)
     }
 
+    @MainActor
+    @Test func aMixedSetupRestoresKavitaEvenWhenTheRetiredProfileWasActive() async throws {
+        let container = try AppModelContainer.make(inMemory: true)
+        let legacy = ServerProfile(
+            id: ServerID(), name: "Retired", baseURL: URL(string: "https://legacy.example.com")!,
+            userID: "11", username: "reader", isActive: true, kind: .retiredKomga
+        )
+        let kavita = ServerProfile(
+            id: ServerID(), name: "Kavita", baseURL: URL(string: "https://kavita.example.com")!,
+            userID: "42", username: "reader", isActive: false
+        )
+        let mixedSnapshot = ServerSetupSnapshot(profiles: [legacy, kavita], modifiedAt: .now)
+        let decoded = try JSONDecoder().decode(ServerSetupSnapshot.self, from: JSONEncoder().encode(mixedSnapshot))
+        try ServerSetupMirror.apply(decoded, to: container.mainContext)
+        try container.mainContext.save()
+
+        let suite = "DeviceResetTests.mixedSetup.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState(modelContainer: container, defaults: defaults)
+        #expect(state.profiles == [kavita])
+        #expect(state.activeProfile == kavita)
+        #expect(state.retiredServerIDs == [legacy.id.description])
+        #expect(await state.ensureActiveClient(for: legacy) == nil)
+        #expect(state.activeProfile == kavita)
+
+        let request = SystemNavigationRequest.series(serverID: legacy.id.description, seriesID: "1")
+        await #expect(throws: ServerClientError.unsupported("That series belongs to a server Tsundoku no longer supports.")) {
+            try await state.resolveSeriesLaunch(request)
+        }
+    }
+
     @Test func setupSnapshotRoundTripsWithoutDuplicatingProfiles() throws {
         let id = ServerID()
         let older = ServerProfile(
@@ -77,7 +109,7 @@ struct DeviceResetTests {
             userID: "1",
             username: "reader",
             isActive: false,
-            kind: .komga
+            kind: .kavita
         )
         var newer = older
         newer.name = "New name"

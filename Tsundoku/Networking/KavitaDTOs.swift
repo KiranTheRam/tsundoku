@@ -763,3 +763,12 @@ extension JSONEncoder {
         return encoder
     }
 }
+
+enum APIWireDateParser {
+    private static let precise = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let basic = Date.ISO8601FormatStyle()
+
+    static func iso8601(_ value: String) -> Date? {
+        (try? precise.parse(value)) ?? (try? basic.parse(value))
+    }
+}

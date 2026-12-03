@@ -57,6 +57,7 @@ final class AppState {
     @ObservationIgnored var systemSeriesSummaries: [SystemSeriesSummary] = []
     @ObservationIgnored var hasLoadedSystemSeriesSummaries = false
 
+    private(set) var retiredServerIDs: Set<String> = []
     private(set) var profiles: [ServerProfile] = []
     private(set) var activeProfile: ServerProfile?
     private(set) var activeClient: ServerClient?
@@ -121,7 +122,7 @@ final class AppState {
                 self?.clearCompletedReadingProgress(for: checkpoint.book)
             }
             // Tracker work is downstream and best-effort. It must never delay
-            // provider acknowledgement, reader exit, or a Kavita/Komga toast.
+            // provider acknowledgement, reader exit, or a sync toast.
             Task { await trackers?.serverDidAcknowledge(checkpoint) }
         }
         refreshPinnedSeries()
@@ -188,7 +189,13 @@ final class AppState {
     func loadProfiles(activateClient: Bool = true) {
         do {
             let records = try modelContainer.mainContext.fetch(FetchDescriptor<ServerProfileRecord>(sortBy: [SortDescriptor(\.modifiedAt, order: .reverse)]))
-            profiles = records.compactMap(\.value)
+            let retiredIDs = Set(records.filter { $0.providerRaw != ServerKind.kavita.rawValue }.map(\.id))
+            if retiredServerIDs != retiredIDs {
+                retiredServerIDs = retiredIDs
+                downloads.setRetiredServerIDs(retiredIDs)
+                scheduleSystemIntegrationSnapshot(reindexSeries: true)
+            }
+            profiles = records.compactMap(\.value).filter { $0.kind == .kavita }
             activeProfile = profiles.first(where: \.isActive) ?? profiles.first
             if let activeProfile {
                 if activateClient, activeClient?.profile != activeProfile {
@@ -216,14 +223,9 @@ final class AppState {
     private func downloadClient(serverID: String) async -> ServerClient? {
         guard let profile = profiles.first(where: { $0.id.description == serverID }) else { return nil }
         if let activeClient, activeClient.profile.id == profile.id { return activeClient }
-        guard let key = try? await credentials.value(kind: credentialKind(for: profile.kind), account: serverID) else { return nil }
-        switch profile.kind {
-        case .komga:
-            return ServerClient(komga: KomgaClient(profile: profile, apiKey: key), profile: profile)
-        case .kavita:
-            return ServerClient(kavita: KavitaClient(profile: profile, authKey: key,
-                deviceID: installationDeviceID, userAgent: userAgent), profile: profile)
-        }
+        guard let key = try? await credentials.value(kind: .kavitaAuthKey, account: serverID) else { return nil }
+        return ServerClient(kavita: KavitaClient(profile: profile, authKey: key,
+            deviceID: installationDeviceID, userAgent: userAgent), profile: profile)
     }
 
     private func reconcileServerSetupMirror() async {
@@ -298,85 +300,65 @@ final class AppState {
         try await credentials.save(value, kind: .serverSetup, account: "default")
     }
 
-    func addServer(
-        kind: ServerKind = .komga,
-        name: String,
-        urlInput: String,
-        apiKey: String?,
-        email: String?,
-        password: String?
-    ) async throws {
-        let resolvedKey: String
-        var profile: ServerProfile
-        switch kind {
-        case .komga:
-            let baseURL = try KomgaURLValidator.validate(urlInput)
-            let provisional = ServerProfile(
-                id: ServerID(),
-                name: name.isEmpty ? (baseURL.host ?? "Komga") : name,
-                baseURL: baseURL,
-                userID: "",
-                username: email ?? "",
-                isActive: true,
-                kind: .komga
+    enum ServerSignIn {
+        case password(username: String, password: String)
+        case authKey(String)
+    }
+
+    func addServer(name: String, urlInput: String, signIn: ServerSignIn) async throws {
+        let parsed = try KavitaURLParser.parse(urlInput)
+        let profile = ServerProfile(
+            id: ServerID(),
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? parsed.baseURL.host ?? "Kavita",
+            baseURL: parsed.baseURL,
+            userID: "",
+            username: "",
+            isActive: true
+        )
+
+        switch signIn {
+        case let .password(username, password):
+            let username = username.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !username.isEmpty, !password.isEmpty else { throw KavitaPasswordSignInError.loginRejected }
+            let provisioning = KavitaPasswordSignIn(baseURL: parsed.baseURL)
+            let issued = try await provisioning.createKey(
+                username: username, password: password, name: "Tsundoku \(profile.id.description.prefix(8))"
             )
-            let user: KomgaUserDTO
-            if let apiKey, !apiKey.isEmpty {
-                let client = KomgaClient(profile: provisional, apiKey: apiKey)
-                user = try await client.currentUser()
-                resolvedKey = apiKey
-            } else {
-                guard let email, let password, !email.isEmpty, !password.isEmpty else {
-                    throw KomgaClientError.unauthorized
-                }
-                (user, resolvedKey) = try await KomgaClient.createAPIKey(
-                    baseURL: baseURL,
-                    email: email,
-                    password: password,
-                    deviceName: UIDevice.current.name
-                )
+            do {
+                try await saveServer(profile, authKey: issued.value)
+            } catch {
+                // Only revoke the key issued for this setup, never a pasted key.
+                try? await provisioning.revoke(issued)
+                throw error
             }
-            profile = provisional
-            profile.userID = user.id
-            profile.username = user.email
-
-        case .kavita:
-            let parsed = try KavitaURLParser.parse(urlInput)
-            let key = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-                ?? parsed.pastedAuthKey
+        case .authKey(let input):
+            let key = input.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? parsed.pastedAuthKey
             guard let key else { throw KavitaClientError.unauthorized }
-            let provisional = ServerProfile(
-                id: ServerID(),
-                name: name.isEmpty ? (parsed.baseURL.host ?? "Kavita") : name,
-                baseURL: parsed.baseURL,
-                userID: "",
-                username: "",
-                isActive: true,
-                kind: .kavita
-            )
-            let client = KavitaClient(
-                profile: provisional,
-                authKey: key,
-                deviceID: installationDeviceID,
-                userAgent: userAgent
-            )
-            let connection = try await client.validateConnection()
-            profile = provisional
-            profile.userID = String(connection.user.id)
-            profile.username = connection.user.username ?? connection.user.email ?? "Kavita user"
-            resolvedKey = key
+            try await saveServer(profile, authKey: key)
         }
+    }
 
-        try await credentials.save(resolvedKey, kind: credentialKind(for: profile.kind), account: profile.id.description)
+    private func saveServer(_ provisional: ServerProfile, authKey key: String) async throws {
+        let client = KavitaClient(
+            profile: provisional,
+            authKey: key,
+            deviceID: installationDeviceID,
+            userAgent: userAgent
+        )
+        let connection = try await client.validateConnection()
+        var profile = provisional
+        profile.userID = String(connection.user.id)
+        profile.username = connection.user.username ?? connection.user.email ?? "Kavita user"
+        try await credentials.save(key, kind: .kavitaAuthKey, account: profile.id.description)
         let context = modelContainer.mainContext
         do {
             let existing = try context.fetch(FetchDescriptor<ServerProfileRecord>())
-            existing.forEach { $0.isActive = false }
+            existing.filter { $0.providerRaw == ServerKind.kavita.rawValue }.forEach { $0.isActive = false }
             context.insert(ServerProfileRecord(profile: profile))
             try context.save()
         } catch {
             context.rollback()
-            try? await credentials.delete(kind: credentialKind(for: profile.kind), account: profile.id.description)
+            try? await credentials.delete(kind: .kavitaAuthKey, account: profile.id.description)
             throw error
         }
         do {
@@ -384,11 +366,7 @@ final class AppState {
         } catch {
             startupError = "The server was added on this device, but its cross-device setup copy could not be saved yet. Tsundoku will retry automatically."
         }
-        // Refresh the observable profile list, then perform exactly one
-        // connection validation through the awaited activation below.
-        let records = try context.fetch(FetchDescriptor<ServerProfileRecord>(sortBy: [SortDescriptor(\.modifiedAt, order: .reverse)]))
-        profiles = records.compactMap(\.value)
-        activeProfile = profiles.first(where: { $0.id == profile.id }) ?? profile
+        loadProfiles(activateClient: false)
         await activate(profile)
     }
 
@@ -419,12 +397,13 @@ final class AppState {
     }
 
     private func activate(_ profile: ServerProfile, missingCredentialIsTransient: Bool) async -> ActivationResult {
+        guard profile.kind == .kavita else { return .failed("Only Kavita servers are supported.") }
         let requestID = UUID()
         activationRequestID = requestID
         activeClient = nil
         await trackers.activeServerDidChange(to: nil)
         do {
-            guard let key = try await credentials.value(kind: credentialKind(for: profile.kind), account: profile.id.description) else {
+            guard let key = try await credentials.value(kind: .kavitaAuthKey, account: profile.id.description) else {
                 if missingCredentialIsTransient {
                     setupSyncStatus = .waitingForCredentials
                     startupError = nil
@@ -433,22 +412,14 @@ final class AppState {
                 }
                 return .missingCredential
             }
-            let client: ServerClient
-            switch profile.kind {
-            case .komga:
-                let komga = KomgaClient(profile: profile, apiKey: key)
-                _ = try await komga.currentUser()
-                client = ServerClient(komga: komga, profile: profile)
-            case .kavita:
-                let kavita = KavitaClient(
-                    profile: profile,
-                    authKey: key,
-                    deviceID: installationDeviceID,
-                    userAgent: userAgent
-                )
-                _ = try await kavita.validateConnection()
-                client = ServerClient(kavita: kavita, profile: profile)
-            }
+            let kavita = KavitaClient(
+                profile: profile,
+                authKey: key,
+                deviceID: installationDeviceID,
+                userAgent: userAgent
+            )
+            _ = try await kavita.validateConnection()
+            let client = ServerClient(kavita: kavita, profile: profile)
             guard activationRequestID == requestID else { return .superseded }
             activeClient = client
             activeProfile = profile
@@ -456,7 +427,7 @@ final class AppState {
             downloads.register(client)
             let context = modelContainer.mainContext
             let records = try context.fetch(FetchDescriptor<ServerProfileRecord>())
-            records.forEach {
+            records.filter { $0.providerRaw == ServerKind.kavita.rawValue }.forEach {
                 let shouldBeActive = $0.id == profile.id.description
                 if $0.isActive != shouldBeActive {
                     $0.isActive = shouldBeActive
@@ -528,7 +499,6 @@ final class AppState {
             trackers.refreshConfiguration()
             await trackers.reconcileKeychainConfiguration()
             await trackers.reconcileKeychainLinks()
-            await trackers.reconcileKeychainPromptState()
             await trackers.refreshConnections(force: false)
             await trackers.retryPending()
 
@@ -582,7 +552,7 @@ final class AppState {
         try await saveServerSetupMirror(remainingProfiles, force: true)
         try context.fetch(descriptor).forEach(context.delete)
         try context.save()
-        try await credentials.delete(kind: credentialKind(for: profile.kind), account: id)
+        try await credentials.delete(kind: .kavitaAuthKey, account: id)
         defaults.removeObject(forKey: defaultLibraryKey(serverID: id))
         defaults.removeObject(forKey: defaultDownloadsLibraryKey(serverID: id))
         defaults.removeObject(forKey: cachedLibrariesKey(serverID: id))
@@ -657,7 +627,7 @@ final class AppState {
         try context.save()
 
         for profile in serverProfiles {
-            try? await credentials.delete(kind: credentialKind(for: profile.kind), account: profile.id.description)
+            try? await credentials.delete(kind: profile.kind == .kavita ? .kavitaAuthKey : .komgaAPIKey, account: profile.id.description)
         }
         for service in TrackerService.allCases { try? await trackers.disconnect(service) }
         try await resetThisDevice()
@@ -707,7 +677,6 @@ final class AppState {
         force: Bool = false
     ) async {
         guard let profile = activeProfile,
-              profile.kind == .kavita,
               activeClient?.profile.id == profile.id else { return }
         let mangaLibraryIDs = cachedLibraries(for: profile.id)
             .filter { !$0.unavailable && $0.contentType == .manga }
@@ -1411,10 +1380,6 @@ final class AppState {
         return "Tsundoku-iOS/\(version)"
     }
 
-    private func credentialKind(for serverKind: ServerKind) -> CredentialStore.Kind {
-        serverKind == .komga ? .komgaAPIKey : .kavitaAuthKey
-    }
-
     private func mirrorReaderPreferencesLocally(_ preferences: ReaderPreferences, modifiedAt: Date) {
         guard let data = try? JSONEncoder().encode(preferences) else { return }
         defaults.set(data, forKey: readerPreferencesDataKey)
@@ -1892,7 +1857,7 @@ struct HomeSyncSnapshot: Codable, Equatable, Sendable {
 }
 
 enum HomeSyncPolicy {
-    /// A freshly written checkpoint may briefly precede Kavita/Komga's series
+    /// A freshly written checkpoint may briefly precede Kavita's series
     /// aggregate refresh. Older zero-progress activity is safe to reconcile.
     static let providerProgressReconciliationGracePeriod: TimeInterval = 5 * 60
 

@@ -3,9 +3,9 @@ import SwiftUI
 
 struct HomeView: View {
     @Environment(AppState.self) private var appState
-    @Query(sort: \HistoryRecord.readAt, order: .reverse) private var history: [HistoryRecord]
+    @Query(sort: \HistoryRecord.readAt, order: .reverse) private var storedHistory: [HistoryRecord]
     @Query(filter: #Predicate<DownloadRecord> { $0.stateRaw == "complete" })
-    private var completedDownloads: [DownloadRecord]
+    private var storedDownloads: [DownloadRecord]
     @State private var pinnedSeries: [Series] = []
     @State private var recentlyUpdated: [Series] = []
     @State private var continueReading: [Series] = []
@@ -13,6 +13,14 @@ struct HomeView: View {
     @State private var wantToReadError: String?
     @State private var isLoadingUpdates = false
     @State private var updateError: String?
+
+    private var history: [HistoryRecord] {
+        storedHistory.filter { !appState.retiredServerIDs.contains($0.serverID) }
+    }
+
+    private var completedDownloads: [DownloadRecord] {
+        storedDownloads.filter { !appState.retiredServerIDs.contains($0.serverID) }
+    }
 
     var body: some View {
         let downloads = HomeDownloadIndex(records: completedDownloads)
@@ -217,7 +225,7 @@ struct HomeView: View {
     /// Kavita-only. The last fetched list renders from cache while the live
     /// list refreshes, and a failed refresh keeps the cached rail visible.
     private func loadWantToRead() async {
-        guard let profile = appState.activeProfile, profile.kind == .kavita else {
+        guard let profile = appState.activeProfile else {
             wantToRead = []
             return
         }
@@ -228,7 +236,7 @@ struct HomeView: View {
             uniquingKeysWith: { first, _ in first }
         )
         wantToRead = cachedIDs.compactMap { cachedByRemoteID[$0] }
-        guard let client = appState.client(for: serverID), client.capabilities.supportsWantToRead else { return }
+        guard let client = appState.client(for: serverID) else { return }
         do {
             let values = try await client.wantToReadSeries()
             guard !Task.isCancelled, appState.activeProfile?.id == serverID else { return }

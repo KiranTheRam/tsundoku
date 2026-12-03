@@ -181,7 +181,6 @@ extension AppState {
             scheduleSystemIntegrationSnapshot(reindexSeries: true)
         }
         if let activeProfile,
-           activeProfile.kind == .kavita,
            values.contains(where: {
                $0.key.serverID == activeProfile.id && $0.libraryContentType == .manga
            }) {
@@ -323,8 +322,8 @@ extension AppState {
             hasLoadedSystemSeriesSummaries = true
         }
         let snapshot = SystemSnapshotPolicy.makeSnapshot(
-            catalogSeries: systemSeriesSummaries,
-            recentActivities: recentBookActivities,
+            catalogSeries: systemSeriesSummaries.filter { !retiredServerIDs.contains($0.serverID) },
+            recentActivities: recentBookActivities.filter { !retiredServerIDs.contains($0.serverID) },
             statistics: readingStatistics()
         )
         TsundokuSharedStore.saveSnapshot(snapshot)
