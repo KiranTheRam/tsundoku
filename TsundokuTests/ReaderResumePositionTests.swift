@@ -4,7 +4,7 @@ import Testing
 
 struct ReaderResumePositionTests {
     @Test
-    func liveKomgaProgressBeatsCloudHistoryRegardlessOfPageNumber() {
+    func liveKavitaProgressBeatsCloudHistoryRegardlessOfPageNumber() {
         #expect(ReaderResumePosition.zeroBasedPage(
             remoteOneBasedPage: 4,
             remoteModifiedAt: Date(timeIntervalSince1970: 2_000),
@@ -16,7 +16,7 @@ struct ReaderResumePositionTests {
     }
 
     @Test
-    func newerPendingCheckpointWinsUntilKomgaAcknowledgesIt() {
+    func newerPendingCheckpointWinsUntilKavitaAcknowledgesIt() {
         #expect(ReaderResumePosition.zeroBasedPage(
             remoteOneBasedPage: 294,
             remoteModifiedAt: Date(timeIntervalSince1970: 1_000),
@@ -36,7 +36,7 @@ struct ReaderResumePositionTests {
     }
 
     @Test
-    func resumePositionUsesHistoryOnlyWithoutKomgaOrPendingProgressAndClamps() {
+    func resumePositionUsesHistoryOnlyWithoutKavitaOrPendingProgressAndClamps() {
         #expect(ReaderResumePosition.zeroBasedPage(
             remoteOneBasedPage: nil,
             remoteModifiedAt: nil,

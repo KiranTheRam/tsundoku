@@ -40,21 +40,19 @@ struct ConnectionSetupPresentation: Equatable {
 }
 
 struct ConnectionView: View {
-    enum Authentication: String, CaseIterable, Identifiable {
-        case apiKey = "API Key"
-        case password = "Email & Password"
-        var id: String { rawValue }
+    private enum SignInMethod: String, CaseIterable {
+        case password = "Username & Password"
+        case authKey = "Auth Key"
     }
 
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
-    @State private var provider: ServerKind = .komga
     @State private var name = ""
     @State private var url = ""
-    @State private var authentication: Authentication = .apiKey
-    @State private var apiKey = ""
-    @State private var email = ""
+    @State private var signInMethod = SignInMethod.password
+    @State private var username = ""
     @State private var password = ""
+    @State private var authKey = ""
     @State private var isConnecting = false
     @State private var errorMessage: String?
 
@@ -82,36 +80,50 @@ struct ConnectionView: View {
             }
 
             Section {
-                Picker("Provider", selection: $provider) {
-                    ForEach(ServerKind.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                TextField("Server name", text: $name)
-                TextField(provider == .komga ? "https://komga.example.com" : "https://kavita.example.com", text: $url)
+                TextField("Server name (optional)", text: $name)
+                TextField("https://kavita.example.com", text: $url)
                     .textContentType(.URL)
                     .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
                     .keyboardType(.URL)
-            } header: { Text("Content server") }
+                    .accessibilityIdentifier("connection.serverURL")
+                    .onChange(of: url) {
+                        if (try? KavitaURLParser.parse(url).pastedAuthKey) != nil { signInMethod = .authKey }
+                    }
+            } header: { Text("Kavita server") }
+                .disabled(isConnecting)
 
             Section {
-                if provider == .komga {
-                    Picker("Authentication", selection: $authentication) {
-                        ForEach(Authentication.allCases) { Text($0.rawValue).tag($0) }
+                Picker("Sign-in method", selection: $signInMethod) {
+                    ForEach(SignInMethod.allCases, id: \.self) { method in
+                        Text(method.rawValue).tag(method)
                     }
                 }
-                if provider == .kavita || authentication == .apiKey {
-                    SecureField(provider == .kavita ? "Auth Key" : "API key", text: $apiKey)
-                    if provider == .kavita {
-                        Text("Create an Auth Key in Kavita user settings. You can also paste a full Kavita OPDS URL above and Tsundoku will extract its Auth Key.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                } else {
-                    TextField("Email", text: $email).textContentType(.username).textInputAutocapitalization(.never)
-                    SecureField("Password", text: $password).textContentType(.password)
-                    Text("Your password is used once to create a device-specific API key, then discarded.")
+                .pickerStyle(.segmented)
+                .onChange(of: signInMethod) {
+                    if signInMethod == .authKey { password = "" }
+                }
+
+                switch signInMethod {
+                case .password:
+                    TextField("Username", text: $username)
+                        .textContentType(.username)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("connection.username")
+                    SecureField("Password", text: $password)
+                        .textContentType(.password)
+                        .accessibilityIdentifier("connection.password")
+                    Text("Tsundoku uses your password once to create an Auth Key in Kavita.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                case .authKey:
+                    SecureField("Auth Key", text: $authKey)
+                        .accessibilityIdentifier("connection.authKey")
+                    Text("Use an Auth Key from Kavita settings, or paste your full Kavita OPDS URL in the server URL field.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
+            .disabled(isConnecting)
 
             if url.lowercased().hasPrefix("http://") {
                 Section {
@@ -130,7 +142,8 @@ struct ConnectionView: View {
                         if isConnecting { ProgressView() }
                     }
                 }
-                .disabled(isConnecting || url.isEmpty || !hasAuthenticationInput)
+                .disabled(isConnecting || url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !hasAuthenticationInput)
+                .accessibilityIdentifier("connection.connect")
             }
         }
         .themedScrollContent()
@@ -141,17 +154,19 @@ struct ConnectionView: View {
     }
 
     private func connect() {
+        let signIn: AppState.ServerSignIn = switch signInMethod {
+        case .password: .password(username: username, password: password)
+        case .authKey: .authKey(authKey)
+        }
         isConnecting = true
         Task {
             do {
                 try await appState.addServer(
-                    kind: provider,
                     name: name,
                     urlInput: url,
-                    apiKey: provider == .kavita || authentication == .apiKey ? apiKey : nil,
-                    email: provider == .komga && authentication == .password ? email : nil,
-                    password: provider == .komga && authentication == .password ? password : nil
+                    signIn: signIn
                 )
+                password = ""
                 dismiss()
             } catch {
                 errorMessage = error.localizedDescription
@@ -161,10 +176,13 @@ struct ConnectionView: View {
     }
 
     private var hasAuthenticationInput: Bool {
-        if provider == .kavita {
-            return !apiKey.isEmpty || (try? KavitaURLParser.parse(url).pastedAuthKey) != nil
+        switch signInMethod {
+        case .password:
+            !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
+        case .authKey:
+            !authKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || (try? KavitaURLParser.parse(url).pastedAuthKey) != nil
         }
-        return authentication == .apiKey ? !apiKey.isEmpty : !email.isEmpty && !password.isEmpty
     }
 
     private var existingSetupPresentation: ConnectionSetupPresentation {

@@ -616,34 +616,6 @@ private extension Int {
     }
 }
 
-struct TrackerPromptDecision: Codable, Equatable, Hashable, Sendable {
-    let seriesID: String
-    let handledAt: Date
-}
-
-struct TrackerPromptState: Codable, Equatable, Sendable {
-    let decisions: [TrackerPromptDecision]
-    let resetAt: Date?
-
-    static let empty = TrackerPromptState(decisions: [], resetAt: nil)
-}
-
-enum TrackerPromptSyncPolicy {
-    static func merge(_ lhs: TrackerPromptState, _ rhs: TrackerPromptState) -> TrackerPromptState {
-        let resetAt = [lhs.resetAt, rhs.resetAt].compactMap { $0 }.max()
-        var newest: [String: TrackerPromptDecision] = [:]
-        for decision in lhs.decisions + rhs.decisions
-            where decision.handledAt > (resetAt ?? .distantPast)
-            && (newest[decision.seriesID]?.handledAt ?? .distantPast) < decision.handledAt {
-            newest[decision.seriesID] = decision
-        }
-        return TrackerPromptState(
-            decisions: newest.values.sorted { $0.seriesID < $1.seriesID },
-            resetAt: resetAt
-        )
-    }
-}
-
 enum TrackerProgressCalculator {
     private struct NumberProjection {
         let current: Int

@@ -49,7 +49,7 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Tsundoku connects directly to your Komga or Kavita server to browse and read your library.</string>
+	<string>Tsundoku connects directly to your Kavita server to browse and read your library.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

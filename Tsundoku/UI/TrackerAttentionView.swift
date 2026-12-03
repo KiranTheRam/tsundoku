@@ -28,7 +28,7 @@ struct TrackerAttentionView: View {
     }
 
     private var canScanLibrary: Bool {
-        guard let profile = appState.activeProfile, profile.kind == .kavita,
+        guard let profile = appState.activeProfile,
               !appState.trackers.connected.isEmpty,
               !appState.trackers.isResolvingAttention else { return false }
         let isScanning = appState.trackers.libraryScanActivities.values.contains {

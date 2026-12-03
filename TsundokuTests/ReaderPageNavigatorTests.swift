@@ -46,25 +46,6 @@ struct ReaderPageNavigatorTests {
         #expect(ReaderLiveTextTouchPolicy.interactionOwnsTouch(isActive: true, hasActiveSelection: true, hitsInteractiveItem: false))
     }
 
-    @Test("Komga page thumbnails use its one-based thumbnail route")
-    func komgaThumbnailRequestIsOneBased() async throws {
-        let profile = ServerProfile(
-            id: ServerID(),
-            name: "Komga",
-            baseURL: URL(string: "https://komga.example.com")!,
-            userID: "reader",
-            username: "reader",
-            isActive: true
-        )
-        let client = ServerClient(komga: KomgaClient(profile: profile, apiKey: "test"), profile: profile)
-
-        let request = try await client.pageThumbnailRequest(book: makeBook(serverID: profile.id), zeroBasedPage: 0)
-
-        #expect(request.url?.path == "/api/v1/books/book-1/pages/1/thumbnail")
-        #expect(client.capabilities.pageThumbnailsNeedWarmup == false)
-        #expect(client.capabilities.supportsWantToRead == false)
-    }
-
     @Test("Downloaded pages become thumbnails locally without a server")
     func downloadedPagesAreDownsampledLocally() async throws {
         let book = makeBook(serverID: ServerID())

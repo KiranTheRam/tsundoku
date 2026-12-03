@@ -282,8 +282,8 @@ struct ProgressCoordinatorTests {
             username: "user@example.com",
             isActive: true
         )
-        let komga = KomgaClient(profile: profile, apiKey: "test")
-        let client = ServerClient(komga: komga, profile: profile)
+        let kavita = KavitaClient(profile: profile, authKey: "test", deviceID: "test")
+        let client = ServerClient(kavita: kavita, profile: profile)
 
         coordinator.record(
             ReadingCheckpoint(book: book, zeroBasedPage: 293, pageCount: 353, observedAt: Date(timeIntervalSince1970: 1_000)),
@@ -441,23 +441,24 @@ struct ProgressCoordinatorTests {
         #expect(!incoming.completed)
     }
 
-    @Test("A partial Komga bulk failure retains untouched progress and records confirmed books")
+    @Test("A partial Kavita bulk failure retains untouched progress and records confirmed books")
     func partialBulkReadKeepsUnchangedBooksPending() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [BulkReadMockURLProtocol.self]
         let profile = ServerProfile(
-            id: ServerID(), name: "Komga", baseURL: URL(string: "https://komga.example.com")!,
+            id: ServerID(), name: "Kavita", baseURL: URL(string: "https://kavita.example.com")!,
             userID: "reader", username: "reader", isActive: true
         )
         let client = ServerClient(
-            komga: KomgaClient(profile: profile, apiKey: "test", session: URLSession(configuration: configuration)),
+            kavita: KavitaClient(profile: profile, authKey: "test", deviceID: "test", session: URLSession(configuration: configuration)),
             profile: profile
         )
-        let books = (1...3).map { number in
-            Book(
-                key: BookKey(serverID: profile.id, remoteID: "book-\(number)"),
-                seriesKey: SeriesKey(serverID: profile.id, remoteID: "series"),
-                title: "Volume \(number)", number: String(number), numberSort: Double(number),
+        let books = (1...3).map { number -> Book in
+            let id = String(number)
+            return Book(
+                key: BookKey(serverID: profile.id, remoteID: id),
+                seriesKey: SeriesKey(serverID: profile.id, remoteID: id),
+                title: "Volume \(number)", number: id, numberSort: Double(number),
                 sizeBytes: 0, fileHash: "hash-\(number)", mediaType: "application/zip",
                 pageCount: 20, readPage: 3, completed: false,
                 readProgressModifiedAt: nil, lastModified: nil
@@ -498,7 +499,21 @@ private final class BulkReadMockURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        let status = request.url?.path.contains("book-2") == true ? 403 : 204
+        let body = request.httpBodyStream.map { stream in
+            stream.open()
+            defer { stream.close() }
+            var data = Data()
+            var buffer = [UInt8](repeating: 0, count: 1024)
+            while stream.hasBytesAvailable {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                guard count > 0 else { break }
+                data.append(contentsOf: buffer.prefix(count))
+            }
+            return data
+        } ?? request.httpBody ?? Data()
+        let payload = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+        let status = request.url?.lastPathComponent == "mark-multiple-read" && payload?["seriesId"] as? Int == 2
+            ? 403 : 204
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data())

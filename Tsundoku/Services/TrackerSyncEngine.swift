@@ -2,11 +2,6 @@ import Foundation
 import Observation
 import SwiftData
 
-enum TrackerAutomaticSetupOutcome: Equatable {
-    case noAction
-    case needsManualConfiguration([TrackerService])
-}
-
 @MainActor @Observable
 final class TrackerSyncEngine {
     private struct ClientIDs: Codable, Equatable {
@@ -154,7 +149,6 @@ final class TrackerSyncEngine {
             Task {
                 await reconcileKeychainConfiguration()
                 await reconcileKeychainLinks()
-                await reconcileKeychainPromptState()
                 await refreshConnections()
                 await retryPending()
             }
@@ -367,9 +361,7 @@ final class TrackerSyncEngine {
     func eraseSyncedConfiguration() async throws {
         try await saveKeychainConfiguration(ClientIDs(), modifiedAt: now())
         try await saveKeychainLinks([], modifiedAt: now())
-        let resetPromptState = TrackerPromptState(decisions: [], resetAt: now())
-        persistPromptState(resetPromptState)
-        try await saveKeychainPromptState(resetPromptState)
+        try await credentials.deleteTrackerValue(kind: .trackerPromptState, account: "default")
         let recordID = clientIDsRecordID
         let descriptor = FetchDescriptor<PreferenceRecord>(predicate: #Predicate { $0.id == recordID })
         try container.mainContext.fetch(descriptor).forEach(container.mainContext.delete)
@@ -833,19 +825,20 @@ final class TrackerSyncEngine {
             guard let series = try? JSONDecoder().decode(Series.self, from: record.payload) else { return nil }
             return ("\(record.serverID):\(record.remoteID)", series)
         }, uniquingKeysWith: { first, _ in first })
-        let providerByServer = Dictionary(profiles.map {
-            ($0.id, ServerKind(rawValue: $0.providerRaw)?.title ?? "content server")
-        }, uniquingKeysWith: { first, _ in first })
+        let retiredServerIDs = Set(profiles.filter { $0.providerRaw != ServerKind.kavita.rawValue }.map(\.id))
+        let kavitaServerIDs = Set(profiles.filter { $0.providerRaw == ServerKind.kavita.rawValue }.map(\.id))
 
         return mutations.compactMap { mutation in
             guard let service = TrackerService(rawValue: mutation.service) else { return nil }
             let resolvedLinkID = normalizedLinkID(for: mutation)
             let link = linksByID[resolvedLinkID]
+            if let link, retiredServerIDs.contains(link.serverID) { return nil }
             let seriesKey = link.map { "\($0.serverID):\($0.seriesID)" }
             let series = seriesKey.flatMap { seriesByID[$0] }
             let title = series?.title ?? link?.mediaTitle ?? "Series unavailable"
             let failureKind = mutation.failureKindRaw.flatMap(TrackerFailureKind.init(rawValue:))
-            let providerName = link.flatMap { providerByServer[$0.serverID] } ?? "content-server"
+            let hasKavitaProfile = link.map { kavitaServerIDs.contains($0.serverID) } ?? false
+            let providerName = hasKavitaProfile ? ServerKind.kavita.title : "content-server"
             return TrackerPendingUpdateSummary(
                 id: mutation.id,
                 service: service,
@@ -948,61 +941,6 @@ final class TrackerSyncEngine {
         return TrackerLinkRecord.authoritative((try? container.mainContext.fetch(FetchDescriptor<TrackerLinkRecord>(predicate: #Predicate {
             $0.serverID == serverID && $0.seriesID == seriesID && $0.service == serviceRaw
         }))) ?? []).first?.mediaTitle
-    }
-
-    func prepareAutomaticTracking(
-        for series: Series,
-        liveBooks: [Book]? = nil
-    ) async -> TrackerAutomaticSetupOutcome {
-        if let liveBooks { rememberAuthoritativeSnapshot(for: series, books: liveBooks) }
-        guard trackingAllowed(
-            serverID: series.key.serverID.description,
-            seriesID: series.key.remoteID
-        ) else { return .noAction }
-        let unlinked = connected.subtracting(linkedServices(for: series))
-            .sorted { $0.rawValue < $1.rawValue }
-        guard !unlinked.isEmpty else { return .noAction }
-
-        var uncertain: [TrackerService] = []
-        for service in unlinked {
-            do {
-                let candidates = try await search(service, title: series.title)
-                guard let match = TrackerMatchPolicy.confidentMatch(for: series.title, in: candidates) else {
-                    uncertain.append(service)
-                    continue
-                }
-                let outcome = try await link(
-                    series: series,
-                    service: service,
-                    media: match,
-                    rule: .automatic(overrides: [:])
-                )
-                if case .reviewRequired = outcome { uncertain.append(service) }
-                if case .ruleReviewRequired = outcome { uncertain.append(service) }
-            } catch {
-                // A temporary tracker or network error is retried on a future
-                // series refresh and must not consume the one-time prompt.
-            }
-        }
-
-        guard !uncertain.isEmpty else { return .noAction }
-        let seriesID = series.key.id
-        let state = localPromptState()
-        guard !state.decisions.contains(where: { $0.seriesID == seriesID }) else { return .noAction }
-        return .needsManualConfiguration(uncertain)
-    }
-
-    func recordPromptDecision(for series: Series) {
-        let current = localPromptState()
-        let state = TrackerPromptSyncPolicy.merge(
-            current,
-            TrackerPromptState(
-                decisions: [TrackerPromptDecision(seriesID: series.key.id, handledAt: now())],
-                resetAt: nil
-            )
-        )
-        persistPromptState(state)
-        Task { try? await saveKeychainPromptState(state) }
     }
 
     /// Reconciles tracker progress only from a successful complete live series
@@ -1253,10 +1191,8 @@ final class TrackerSyncEngine {
         let profile = (try? container.mainContext.fetch(FetchDescriptor<ServerProfileRecord>(predicate: #Predicate {
             $0.id == serverID
         })).first)?.value
-        // An older Kavita cache is ineligible until a catalog refresh proves
-        // that the library is Manga. Komga has no library-type concept here and
-        // retains its existing tracker behavior.
-        return profile?.kind != .kavita
+        // A configured server needs a catalog refresh to establish that its library is Manga.
+        return profile == nil
     }
 
     private func reconcileInitialLink(
@@ -1499,6 +1435,13 @@ final class TrackerSyncEngine {
     }
 
     private func flushLink(_ linkID: String, userInitiated: Bool = false) async {
+        if let serverID = linkRecord(id: linkID)?.serverID {
+            let kavita = ServerKind.kavita.rawValue
+            let retired = FetchDescriptor<ServerProfileRecord>(predicate: #Predicate {
+                $0.id == serverID && $0.providerRaw != kavita
+            })
+            if ((try? container.mainContext.fetchCount(retired)) ?? 0) > 0 { return }
+        }
         guard suppressedLinkIDs[linkID] == nil, !resolutionHeldLinkIDs.contains(linkID),
               linkRecord(id: linkID)?.progressSyncPaused != true else { return }
         if let link = linkRecord(id: linkID), link.resolutionPolicyEnabled,
@@ -1922,24 +1865,6 @@ final class TrackerSyncEngine {
         return try await task.value
     }
 
-    func reconcileKeychainPromptState() async {
-        let local = localPromptState()
-        do {
-            guard let value = try await credentials.trackerValue(kind: .trackerPromptState, account: "default") else {
-                guard local != .empty else { return }
-                try await saveKeychainPromptState(local)
-                return
-            }
-            guard let data = value.data(using: .utf8),
-                  let remote = try? JSONDecoder().decode(TrackerPromptState.self, from: data) else { return }
-            let merged = TrackerPromptSyncPolicy.merge(local, remote)
-            if merged != local { persistPromptState(merged) }
-            if merged != remote { try await saveKeychainPromptState(merged) }
-        } catch {
-            // Prompt suppression remains device-local until Keychain is ready.
-        }
-    }
-
     private var clientIDsRecordID: String { "trackerClientIDs.global.v1" }
     private var clientIDsDataKey: String { "trackerClientIDs.global.data" }
     private var clientIDsModifiedAtKey: String { "trackerClientIDs.global.modifiedAt" }
@@ -1981,23 +1906,6 @@ final class TrackerSyncEngine {
         let data = try JSONEncoder().encode(snapshot)
         guard let value = String(data: data, encoding: .utf8) else { return }
         try await credentials.saveTrackerValue(value, kind: .trackerSetup, account: "default")
-    }
-
-    private func localPromptState() -> TrackerPromptState {
-        defaults.data(forKey: promptStateDataKey)
-            .flatMap { try? JSONDecoder().decode(TrackerPromptState.self, from: $0) }
-            ?? .empty
-    }
-
-    private func persistPromptState(_ state: TrackerPromptState) {
-        guard let data = try? JSONEncoder().encode(state) else { return }
-        defaults.set(data, forKey: promptStateDataKey)
-    }
-
-    private func saveKeychainPromptState(_ state: TrackerPromptState) async throws {
-        let data = try JSONEncoder().encode(state)
-        guard let value = String(data: data, encoding: .utf8) else { return }
-        try await credentials.saveTrackerValue(value, kind: .trackerPromptState, account: "default")
     }
 
     private func linkValues() -> [LinkValue] {

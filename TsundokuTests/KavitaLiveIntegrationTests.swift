@@ -98,21 +98,20 @@ final class KavitaLiveIntegrationTests: XCTestCase {
         } else {
             XCTFail("The live comics fixture was unavailable.")
         }
-        let standaloneSearch = try await client.series(search: "Angels' Blood")
-        if let standaloneSeries = standaloneSearch.content.first(where: {
-            $0.title.caseInsensitiveCompare("Angels' Blood") == .orderedSame
-        }) {
-            let standaloneBooks = try await client.books(seriesID: standaloneSeries.key.remoteID).content
-            let standaloneBook = try XCTUnwrap(standaloneBooks.first)
-            XCTAssertEqual(standaloneBook.displayTitle, "Angels' Blood")
-            XCTAssertEqual(standaloneBook.trackerProgressUnit, .chapter)
-            XCTAssertFalse(standaloneBook.displayTitle.contains("100000"))
-            let hydratedBook = try await client.book(id: standaloneBook.key.remoteID)
-            XCTAssertEqual(hydratedBook.displayTitle, "Angels' Blood")
-            XCTAssertFalse(hydratedBook.displayTitle.contains("100000"))
-        } else {
-            XCTFail("The live standalone-book naming fixture was unavailable.")
-        }
+        let guildHunter = try await client.series(search: "Guild Hunter")
+        let guildSeries = try XCTUnwrap(guildHunter.content.first {
+            $0.title.caseInsensitiveCompare("Guild Hunter") == .orderedSame
+        }, "The live Guild Hunter series was unavailable.")
+        let guildBooks = try await client.books(seriesID: guildSeries.key.remoteID).content
+        let novel = try XCTUnwrap(guildBooks.first {
+            $0.trackerFileName?.localizedCaseInsensitiveContains("Angels' Blood") == true
+        }, "The live Angels' Blood fixture was unavailable.")
+        XCTAssertEqual(novel.displayTitle, "Angels' Blood")
+        XCTAssertEqual(novel.trackerProgressUnit, .volume)
+        XCTAssertFalse(novel.displayTitle.contains("100000"))
+        let hydratedBook = try await client.book(id: novel.key.remoteID)
+        XCTAssertEqual(hydratedBook.displayTitle, novel.displayTitle)
+        XCTAssertFalse(hydratedBook.displayTitle.contains("100000"))
         _ = try await client.updatedSeries(pageSize: 5, libraryID: libraries.first?.id)
         let collections = try await client.collections()
         if let collection = collections.content.first {

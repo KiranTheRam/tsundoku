@@ -1,12 +1,11 @@
 import Foundation
 
-enum ServerKind: String, Codable, CaseIterable, Sendable, Identifiable {
-    case komga
+enum ServerKind: String, Codable, Sendable {
+    // Keep decoding older CloudKit and Keychain profiles without activating them.
+    case retiredKomga = "komga"
     case kavita
 
-    var id: String { rawValue }
     var title: String { rawValue.capitalized }
-    var minimumVersion: String { self == .komga ? "1.25" : "0.9.0.2" }
 }
 
 struct ServerProfile: Hashable, Codable, Sendable, Identifiable {
@@ -25,7 +24,7 @@ struct ServerProfile: Hashable, Codable, Sendable, Identifiable {
         userID: String,
         username: String,
         isActive: Bool,
-        kind: ServerKind = .komga
+        kind: ServerKind = .kavita
     ) {
         self.id = id
         self.name = name
@@ -48,7 +47,7 @@ struct ServerProfile: Hashable, Codable, Sendable, Identifiable {
         userID = try values.decode(String.self, forKey: .userID)
         username = try values.decode(String.self, forKey: .username)
         isActive = try values.decode(Bool.self, forKey: .isActive)
-        kind = try values.decodeIfPresent(ServerKind.self, forKey: .kind) ?? .komga
+        kind = try values.decodeIfPresent(ServerKind.self, forKey: .kind) ?? .retiredKomga
     }
 }
 

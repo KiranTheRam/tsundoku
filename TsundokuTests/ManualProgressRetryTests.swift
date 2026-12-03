@@ -23,7 +23,7 @@ struct ManualProgressRetryTests {
         fixture.coordinator.recordOffline(other)
         await fixture.coordinator.retryAllManually(client: fixture.client)
         #expect(await pause.count == 2)
-        #expect(fixture.probe.gets == ["b1", "b2", "b3"])
+        #expect(fixture.probe.gets == ["1", "2", "3"])
         #expect(fixture.coordinator.manualRetryActivity == nil)
         #expect(fixture.coordinator.manualRetryResult?.cleared == 2)
         #expect(fixture.coordinator.manualRetryResult?.remaining == 1)
@@ -59,12 +59,12 @@ struct ManualProgressRetryTests {
         await gate.waitUntilPaused()
         #expect(fixture.coordinator.manualRetryActivity?.processed == 1)
         await fixture.coordinator.retryAllManually(client: fixture.client)
-        #expect(fixture.probe.gets == ["b1"])
+        #expect(fixture.probe.gets == ["1"])
         fixture.coordinator.recordOffline(ReadingCheckpoint(book: fixture.books[1], zeroBasedPage: 6))
         await gate.resume()
         await batch.value
-        #expect(fixture.probe.gets == ["b1", "b2"])
-        #expect(fixture.probe.patchedPages.last == 7)
+        #expect(fixture.probe.gets == ["1", "2"])
+        #expect(fixture.probe.writtenPages.last == 6)
         #expect(fixture.coordinator.manualRetryResult?.cleared == 2)
     }
 
@@ -77,7 +77,7 @@ struct ManualProgressRetryTests {
         fixture.coordinator.recordOffline(ReadingCheckpoint(book: fixture.books[1], zeroBasedPage: 6))
         await gate.resume()
         await batch.value
-        #expect(fixture.probe.gets == ["b1"])
+        #expect(fixture.probe.gets == ["1"])
         #expect(fixture.coordinator.manualRetryActivity == nil)
         #expect(fixture.coordinator.manualRetryResult == nil)
         #expect(fixture.coordinator.pendingCheckpoint(for: fixture.books[1].key)?.page == 7)
@@ -102,7 +102,7 @@ struct ManualProgressRetryTests {
         await backgroundFlush.value
         await earlierFlush.value
 
-        #expect(fixture.probe.patchedPages == [3, 7])
+        #expect(fixture.probe.writtenPages == [2, 6])
         #expect(fixture.coordinator.pendingCheckpoint(for: book.key) == nil)
         #expect(fixture.coordinator.syncNotice == nil)
     }
@@ -125,7 +125,7 @@ struct ManualProgressRetryTests {
         await earlier.value
         await closing.value
 
-        #expect(fixture.probe.gets == ["b1", "b1"])
+        #expect(fixture.probe.gets == ["1", "1"])
         #expect(fixture.coordinator.pendingCheckpoint(for: book.key) == nil)
         #expect(fixture.coordinator.syncNotice?.state == .succeeded)
     }
@@ -142,8 +142,8 @@ struct ManualProgressRetryTests {
         await fixture.coordinator.flushAllImmediately(client: fixture.client)
         #expect(fixture.coordinator.syncNotice?.state == .savedOnDevice)
         #expect(fixture.coordinator.pendingCheckpoint(for: book.key)?.page == 3)
-        #expect(fixture.probe.gets == ["b1"])
-        #expect(fixture.probe.patchedPages.isEmpty)
+        #expect(fixture.probe.gets == ["1"])
+        #expect(fixture.probe.writtenPages.isEmpty)
     }
 
     @Test func kavitaPropagatesRateLimitWithoutAutomaticTransportRetries() async throws {
@@ -171,16 +171,17 @@ struct ManualProgressRetryTests {
         RetryHTTPProtocol.register(probe, host: host)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [RetryHTTPProtocol.self]
-        let profile = ServerProfile(id: ServerID(), name: "Komga", baseURL: URL(string: "https://\(host)")!,
+        let profile = ServerProfile(id: ServerID(), name: "Kavita", baseURL: URL(string: "https://\(host)")!,
                                     userID: "1", username: "fixture", isActive: true)
-        let client = ServerClient(komga: KomgaClient(profile: profile, apiKey: "fixture",
+        let client = ServerClient(kavita: KavitaClient(profile: profile, authKey: "fixture", deviceID: "fixture",
                                                   session: URLSession(configuration: configuration)), profile: profile)
         let books = (1...count).map { number in
-            Book(key: .init(serverID: profile.id, remoteID: "b\(number)"),
-                 seriesKey: .init(serverID: profile.id, remoteID: "series"), title: "Volume \(number)",
+            Book(key: .init(serverID: profile.id, remoteID: String(number)),
+                 seriesKey: .init(serverID: profile.id, remoteID: "1"), title: "Volume \(number)",
                  number: String(number), numberSort: Double(number), sizeBytes: 0, fileHash: "fixture",
                  mediaType: "image/jpeg", pageCount: 20, readPage: nil, completed: false,
-                 readProgressModifiedAt: nil, lastModified: nil)
+                 readProgressModifiedAt: nil, lastModified: nil,
+                 remoteContext: .init(seriesID: "1", volumeID: "1", libraryID: "1", chapterID: String(number)))
         }
         for book in books {
             container.mainContext.insert(CachedBookRecord(book: book))
@@ -226,12 +227,15 @@ private final class RetryHTTPProbe: @unchecked Sendable {
     private var captured: [URLRequest] = []
     init(mode: Mode) { self.mode = mode }
     var requests: Int { lock.withLock { captured.count } }
-    var gets: [String] { lock.withLock { captured.filter { $0.httpMethod == "GET" }.compactMap { $0.url?.lastPathComponent } } }
-    var patchedPages: [Int] {
+    var gets: [String] { lock.withLock { captured.compactMap { request in
+            guard request.url?.lastPathComponent == "get-progress", let url = request.url else { return nil }
+            return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "chapterId" }?.value
+        } } }
+    var writtenPages: [Int] {
         lock.withLock {
-            captured.filter { $0.httpMethod == "PATCH" }.compactMap {
+            captured.filter { $0.httpMethod == "POST" }.compactMap {
                 guard let data = $0.httpBody, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-                return json["page"] as? Int
+                return json["pageNum"] as? Int
             }
         }
     }
@@ -251,14 +255,14 @@ private final class RetryHTTPProbe: @unchecked Sendable {
         }
         lock.withLock { captured.append(capturedRequest) }
         if mode == .rateLimited { return (429, Data(), ["Retry-After": "30"]) }
-        let id = request.url!.lastPathComponent
-        if mode == .partialFailure && id == "b1" { return (403, Data(), [:]) }
-        if request.httpMethod == "GET" {
-            let book: [String: Any] = ["id": id, "seriesId": "series", "seriesTitle": "Series", "name": "Book",
-                "fileHash": "fixture", "sizeBytes": 0,
-                "metadata": ["title": "Book", "number": "1", "numberSort": 1],
-                "media": ["mediaType": "image/jpeg", "pagesCount": 20, "status": "READY"]]
-            return (200, try! JSONSerialization.data(withJSONObject: book), [:])
+        let url = request.url!
+        let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "chapterId" }?.value
+        if mode == .partialFailure && id == "1" { return (403, Data(), [:]) }
+        if url.lastPathComponent == "chapter-info" {
+            return (200, Data(#"{"volumeId":1,"seriesFormat":1,"seriesId":1,"libraryId":1,"libraryType":0,"pages":20}"#.utf8), [:])
+        }
+        if url.lastPathComponent == "get-progress" {
+            return (200, Data(#"{"volumeId":1,"chapterId":1,"seriesId":1,"libraryId":1,"pageNum":0}"#.utf8), [:])
         }
         return (204, Data(), [:])
     }

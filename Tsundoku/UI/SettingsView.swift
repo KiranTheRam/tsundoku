@@ -153,7 +153,10 @@ struct SettingsView: View {
                         .foregroundStyle(cloudStatusColor)
                 }
                 NavigationLink { SyncProblemsView() } label: {
-                    LabeledContent("Sync problems", value: "\(pending.filter { $0.lastError != nil }.count)")
+                    let problemCount = pending.count { record in
+                        record.lastError != nil && !appState.retiredServerIDs.contains(record.serverID)
+                    }
+                    LabeledContent("Sync problems", value: "\(problemCount)")
                 }
                 NavigationLink { TrackerSettingsView() } label: {
                     Label("AniList & MyAnimeList", systemImage: "arrow.triangle.2.circlepath")
@@ -237,7 +240,7 @@ struct SettingsView: View {
             .themedListRow()
 
             Section("About") {
-                LabeledContent("Requires", value: "iOS 26 · Komga 1.25+ · Kavita 0.9.0.2+")
+                LabeledContent("Requires", value: "iOS 26 · Kavita 0.9.0.2+")
                 Text("HTTP is allowed only for local addresses. Local HTTP exposes credentials and reading activity to the LAN; use HTTPS when possible.")
                     .font(.footnote).foregroundStyle(.secondary)
             }

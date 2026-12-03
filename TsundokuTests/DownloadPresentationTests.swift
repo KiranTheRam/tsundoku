@@ -219,7 +219,7 @@ final class DownloadPresentationTests: XCTestCase {
         let server = ServerID()
         let manga = record(server: server, series: "a", title: "Akira", volume: 1, library: "manga")
         let comics = record(server: server, series: "b", title: "Batman", volume: 2, library: "comics")
-        // Stored before books carried a library (older Komga downloads).
+        // Stored before books carried a library.
         let legacy = record(server: server, series: "c", title: "Claymore", volume: 3)
         let elsewhere = record(server: ServerID(), series: "d", title: "Dune", volume: 4, library: "manga")
         let all = [manga, comics, legacy, elsewhere]

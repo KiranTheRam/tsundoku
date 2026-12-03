@@ -16,7 +16,6 @@ struct SeriesDetailView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var loadErrorMessage: String?
-    @State private var trackerLinkReminder: String?
     @State private var didAttemptAutomaticResume = false
     @State private var isChangingSeriesReadStatus = false
     @State private var activeLoadID: UUID?
@@ -185,20 +184,6 @@ struct SeriesDetailView: View {
         .alert("Series error", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(errorMessage ?? "Unknown error") }
-        .alert("Tracker link required", isPresented: Binding(
-            get: { trackerLinkReminder != nil },
-            set: { if !$0 { trackerLinkReminder = nil } }
-        )) {
-            Button("Configure") {
-                appState.trackers.recordPromptDecision(for: series)
-                openTrackerLinks()
-            }
-            Button("Later", role: .cancel) {
-                appState.trackers.recordPromptDecision(for: series)
-            }
-        } message: {
-            Text(trackerLinkReminder ?? "")
-        }
     }
 
     /// Filled star/pin states take the theme accent so they read as "on".
@@ -207,7 +192,7 @@ struct SeriesDetailView: View {
     }
 
     @ViewBuilder private var seriesToolbarItems: some View {
-        if matchingClient?.capabilities.supportsWantToRead == true, let isInWantToRead {
+        if matchingClient != nil, let isInWantToRead {
             Button {
                 Task { await setWantToRead(!isInWantToRead) }
             } label: {
@@ -234,7 +219,7 @@ struct SeriesDetailView: View {
                     .accessibilityIdentifier("series.selectBooks")
                 Divider()
             }
-            if matchingClient?.capabilities.supportsSeriesReadStatus == true {
+            if matchingClient != nil {
                 Button("Mark series read", systemImage: "checkmark.circle") {
                     Task { await setSeriesReadStatus(read: true) }
                 }
@@ -461,7 +446,7 @@ struct SeriesDetailView: View {
     }
 
     private var showsBookKinds: Bool {
-        matchingClient?.profile.kind == .kavita && SeriesBookKind.isMixed(books)
+        matchingClient != nil && SeriesBookKind.isMixed(books)
     }
 
     private var visibleBooks: [Book] {
@@ -489,11 +474,10 @@ struct SeriesDetailView: View {
         }
         let seriesKey = series.key
         guard let client = matchingClient else { return }
-        let supportsWantToRead = client.capabilities.supportsWantToRead
-        if supportsWantToRead, isInWantToRead == nil {
+        if isInWantToRead == nil {
             isInWantToRead = appState.cachedWantToReadSeriesIDs(for: seriesKey.serverID).contains(seriesKey.remoteID)
         }
-        async let wantToReadState = supportsWantToRead ? try? await client.isInWantToRead(series) : nil
+        async let wantToReadState = try? await client.isInWantToRead(series)
         do {
             let (refreshedSeries, refreshedPage) = try await client.seriesDetails(id: seriesKey.remoteID)
             guard activeLoadID == loadID,
@@ -509,17 +493,6 @@ struct SeriesDetailView: View {
             cacheBooks()
             cacheSeries()
             resumeIfRequested()
-            if appState.activeProfile?.kind != .kavita,
-               books.contains(where: { $0.completed || $0.readPage != nil }) {
-                switch await appState.trackers.prepareAutomaticTracking(for: series, liveBooks: books) {
-                case .noAction:
-                    break
-                case .needsManualConfiguration(let services):
-                    guard activeLoadID == loadID else { return }
-                    let names = services.map(\.title).joined(separator: " and ")
-                    trackerLinkReminder = "Tsundoku couldn't confidently match \(series.title) on \(names). Configure the tracker match now, or choose Later and use Tracker Settings whenever you're ready."
-                }
-            }
             guard activeLoadID == loadID else { return }
             await appState.trackers.syncLinkedProgress(for: series, liveBooks: books)
             if activeLoadID == loadID { loadErrorMessage = nil }
@@ -591,8 +564,7 @@ struct SeriesDetailView: View {
         } else {
             selectedBookIDs.subtract(result.appliedBooks.map(\.id))
         }
-        // Reload after a failure too: Komga applies books one at a time, so
-        // an error can follow several books that were already updated.
+        // Kavita may confirm one batch before a later batch fails.
         await load()
     }
 
@@ -635,8 +607,7 @@ struct SeriesDetailView: View {
 
     private func setSeriesReadStatus(read: Bool) async {
         guard !isChangingSeriesReadStatus,
-              let client = matchingClient,
-              client.capabilities.supportsSeriesReadStatus else {
+              let client = matchingClient else {
             return
         }
         isChangingSeriesReadStatus = true

@@ -345,6 +345,7 @@ struct DownloadsView: View {
     /// Every download for All Libraries; otherwise those from the selected
     /// library on the active server.
     private var visibleRecords: [DownloadRecord] {
+        let records = records.filter { !appState.retiredServerIDs.contains($0.serverID) }
         guard let selectedLibrary, let serverID = appState.activeProfile?.id.description else { return records }
         let missing = DownloadLibraryFilter.seriesWithoutLibrary(records, serverID: serverID)
         return DownloadLibraryFilter.records(
@@ -437,7 +438,8 @@ struct DownloadedSeriesView: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        let group = DownloadedSeriesGroup.make(records).first { $0.id == route.id }
+        let available = records.filter { !appState.retiredServerIDs.contains($0.serverID) }
+        let group = DownloadedSeriesGroup.make(available).first { $0.id == route.id }
         let books = group?.records ?? []
         let selected = books.filter { selection.contains($0.id) }
         List(selection: $selection) {
@@ -826,8 +828,7 @@ private struct DownloadRow: View {
 
 /// Which downloads belong to a library on the active server.
 enum DownloadLibraryFilter {
-    /// A download's library: its book's, or for books stored without one
-    /// (older Komga downloads), its series' library from the catalog cache.
+    /// Use the book’s library when available, then fall back to its cached series.
     static func libraryID(of book: Book?, seriesLibraries: [String: String]) -> String? {
         guard let book else { return nil }
         if let id = book.remoteContext.libraryID, !id.isEmpty { return id }
