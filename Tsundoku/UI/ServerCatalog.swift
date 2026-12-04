@@ -5,6 +5,36 @@ struct CatalogLibraryID: Hashable, Sendable {
     let remoteID: String
 }
 
+enum CatalogLibraryFilter: Hashable, Sendable {
+    case all
+    case server(ServerID)
+    case library(CatalogLibraryID)
+
+    var serverID: ServerID? {
+        switch self {
+        case .all: nil
+        case .server(let id): id
+        case .library(let id): id.serverID
+        }
+    }
+
+    var libraryID: CatalogLibraryID? {
+        if case .library(let id) = self { return id }
+        return nil
+    }
+
+    func fallback(afterRefreshing refreshed: Set<ServerID>, libraries: [CatalogLibrary]) -> Self? {
+        guard let libraryID, refreshed.contains(libraryID.serverID),
+              !libraries.contains(where: { $0.id == libraryID }) else { return nil }
+        return .server(libraryID.serverID)
+    }
+}
+
+struct CatalogLibraryConfiguration: Equatable {
+    let serverIDs: Set<String>
+    let initialFilter: CatalogLibraryFilter
+}
+
 struct CatalogLibrary: Hashable, Identifiable, Sendable {
     let id: CatalogLibraryID
     let name: String
@@ -47,7 +77,23 @@ enum ServerCatalog {
 }
 
 extension AppState {
+    func catalogLibraryConfiguration(downloads: Bool = false) -> CatalogLibraryConfiguration {
+        let filter: CatalogLibraryFilter
+        if let server = defaultCatalogServerID {
+            let remoteID = downloads ? defaultDownloadsLibraryID(for: server) : defaultLibraryID(for: server)
+            if let remoteID {
+                filter = .library(CatalogLibraryID(serverID: server, remoteID: remoteID))
+            } else {
+                filter = catalogProfiles.count == 1 ? .all : .server(server)
+            }
+        } else {
+            filter = .all
+        }
+        return CatalogLibraryConfiguration(serverIDs: catalogServerIDs, initialFilter: filter)
+    }
+
     var catalogLibraries: [CatalogLibrary] {
+        _ = libraryCacheRevision
         let profiles = catalogProfiles
         return profiles.flatMap { profile in
             cachedLibraries(for: profile.id).filter { !$0.unavailable }.map {
@@ -56,11 +102,16 @@ extension AppState {
         }
     }
 
-    func refreshCatalogLibraries() async {
+    func refreshCatalogLibraries() async -> Set<ServerID> {
         let responses = await ServerCatalog.fetch(catalogClients) { try await $0.libraries() }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return [] }
+        var refreshed: Set<ServerID> = []
         for response in responses where catalogServerIDs.contains(response.serverID.description) {
-            if case .success(let libraries) = response.result { cacheLibraries(libraries, for: response.serverID) }
+            if case .success(let libraries) = response.result {
+                cacheLibraries(libraries, for: response.serverID)
+                refreshed.insert(response.serverID)
+            }
         }
+        return refreshed
     }
 }

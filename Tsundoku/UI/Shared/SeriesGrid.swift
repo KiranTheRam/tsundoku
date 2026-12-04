@@ -68,14 +68,17 @@ struct SeriesCard: View {
                     }
                 }
             .aspectRatio(SeriesCardMetrics.coverAspectRatio, contentMode: .fit)
-            Text(series.title)
-                .font(.headline)
-                .lineLimit(2, reservesSpace: true)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-            if appState.catalogProfiles.count > 1,
-               let server = appState.catalogProfiles.first(where: { $0.id == series.key.serverID }) {
-                Text(server.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                let server = appState.catalogProfiles.count > 1
+                    ? appState.catalogProfiles.first { $0.id == series.key.serverID } : nil
+                Text(series.title)
+                    .font(.headline)
+                    .lineLimit(2, reservesSpace: server == nil)
+                if let server {
+                    Text(server.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .accessibilityElement(children: .combine)

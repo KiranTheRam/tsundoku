@@ -11,8 +11,7 @@ struct LibraryView: View {
 
     @Environment(AppState.self) private var appState
     @Environment(\.colorScheme) private var colorScheme
-    @State private var libraries: [CatalogLibrary] = []
-    @State private var selectedLibrary: CatalogLibraryID?
+    @State private var filter: CatalogLibraryFilter = .all
     @State private var items: [Series] = []
     @State private var nextPages: [ServerID: Int] = [:]
     @State private var isLast = false
@@ -20,7 +19,7 @@ struct LibraryView: View {
     @State private var activeLoadID: UUID?
     @State private var errorMessage: String?
     @Binding private var scope: LibraryCatalogScope
-    @State private var configuredServerID: String?
+    @State private var configuredCatalog: CatalogLibraryConfiguration?
     @State private var isRefreshingFromServer = false
     @State private var catalogRefreshRevision = 0
     @State private var seriesIndex: [String: String] = [:]
@@ -87,7 +86,11 @@ struct LibraryView: View {
             }
         }
         .refreshable { await refreshFromServer() }
-        .task(id: libraryLoadTaskID) { await loadLibraries() }
+        .onChange(of: appState.catalogLibraryConfiguration(), initial: true) { _, configuration in
+            configuredCatalog = configuration
+            selectFilter(configuration.initialFilter)
+        }
+        .task(id: appState.catalogConnectionID) { await loadLibraries() }
         .task(id: catalogTaskID) { if scope == .series { await reload() } }
         .onPreferenceChange(LibraryCatalogIndexes.self) { catalogIndexes = $0 }
         .onChange(of: scope) {
@@ -123,8 +126,9 @@ struct LibraryView: View {
                 LibraryServerSelector(
                     profiles: appState.catalogProfiles,
                     libraries: libraries,
-                    selection: selectedLibrary,
-                    select: selectLibrary
+                    selection: filter,
+                    menuIdentifier: "library.serverMenu",
+                    select: { if $0 != filter { selectFilter($0) } }
                 ) { selectorActions }
             }
         }
@@ -177,46 +181,32 @@ struct LibraryView: View {
 
     private var selectedLibraryName: String {
         if isServerWideScope { return "All Libraries" }
-        guard let selectedLibrary else { return "All Libraries" }
+        guard let selectedLibrary = filter.libraryID else { return "All Libraries" }
         return libraries.first(where: { $0.id == selectedLibrary })?.name ?? "Selected Library"
     }
+
+    private var libraries: [CatalogLibrary] { appState.catalogLibraries }
 
     private var isServerWideScope: Bool {
         scope != .series && !appState.catalogClients.isEmpty
     }
 
     private var catalogTaskID: String {
-        "\(libraryLoadTaskID):\(configuredServerID ?? "unconfigured"):\(scope.rawValue):\(String(describing: selectedLibrary))"
+        "\(appState.catalogConnectionID):\(configuredCatalog != nil):\(scope.rawValue):\(String(describing: filter))"
     }
 
-    private var libraryLoadTaskID: String { appState.catalogConnectionID }
-
     private func loadLibraries() async {
-        let selection = appState.catalogSelectionID
-        if configuredServerID != selection {
-            invalidateLoad()
-            configuredServerID = selection
-            libraries = appState.catalogLibraries
-            selectedLibrary = nil
-            if let onlyServer = appState.catalogProfiles.first, appState.catalogProfiles.count == 1,
-               let libraryID = appState.defaultLibraryID(for: onlyServer.id) {
-                selectedLibrary = CatalogLibraryID(serverID: onlyServer.id, remoteID: libraryID)
-            }
-            setItems(cachedSeries(libraryID: selectedLibrary))
-        }
-        await appState.refreshCatalogLibraries()
-        guard !Task.isCancelled, appState.catalogSelectionID == selection else { return }
-        libraries = appState.catalogLibraries
-        if let selectedLibrary, !libraries.contains(where: { $0.id == selectedLibrary }) {
-            selectLibrary(nil)
+        let refreshed = await appState.refreshCatalogLibraries()
+        if let fallback = filter.fallback(afterRefreshing: refreshed, libraries: libraries) {
+            selectFilter(fallback)
         }
     }
 
     private func reload() async {
-        guard configuredServerID == appState.catalogSelectionID else { return }
+        guard configuredCatalog != nil else { return }
         pageTask?.cancel()
         isLast = false
-        let cached = cachedSeries(libraryID: selectedLibrary)
+        let cached = cachedSeries(for: filter)
         if !cached.isEmpty || items.isEmpty { setItems(cached) }
         let loaded = await loadPage(replacing: true)
         if !Task.isCancelled { resolveSeriesIndexJump(canLoadMore: loaded) }
@@ -242,10 +232,10 @@ struct LibraryView: View {
     }
 
     private func loadPage(replacing: Bool) async -> Bool {
-        guard replacing || !isLoading, configuredServerID == appState.catalogSelectionID else { return false }
-        let requestedLibrary = selectedLibrary
+        guard replacing || !isLoading, configuredCatalog == appState.catalogLibraryConfiguration() else { return false }
+        let requestedFilter = filter
         let clients = appState.catalogClients.filter {
-            (requestedLibrary == nil || requestedLibrary?.serverID == $0.profile.id)
+            (requestedFilter.serverID == nil || requestedFilter.serverID == $0.profile.id)
                 && (replacing || nextPages[$0.profile.id] != nil)
         }
         guard !clients.isEmpty else { return false }
@@ -264,11 +254,11 @@ struct LibraryView: View {
             try await client.series(
                 page: requestedPages[client.profile.id, default: 0],
                 pageSize: 100,
-                libraryID: requestedLibrary?.remoteID
+                libraryID: requestedFilter.libraryID?.remoteID
             )
         }
         guard !Task.isCancelled, activeLoadID == loadID, appState.catalogSelectionID == selectionID,
-              requestedLibrary == selectedLibrary else { return false }
+              requestedFilter == filter else { return false }
         if replacing { nextPages = [:] }
         var values = Dictionary(items.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         var succeeded = false
@@ -314,9 +304,9 @@ struct LibraryView: View {
         appState.cacheSeriesForSystemIntegration(values)
     }
 
-    private func cachedSeries(libraryID: CatalogLibraryID?) -> [Series] {
+    private func cachedSeries(for filter: CatalogLibraryFilter) -> [Series] {
         let records: [CachedSeriesRecord]
-        if let libraryID {
+        if let libraryID = filter.libraryID {
             let server = libraryID.serverID.description
             let remote = libraryID.remoteID
             let descriptor = FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate {
@@ -324,7 +314,7 @@ struct LibraryView: View {
             })
             records = (try? appState.modelContainer.mainContext.fetch(descriptor)) ?? []
         } else {
-            let ids = Array(appState.catalogServerIDs)
+            let ids = filter.serverID.map { [$0.description] } ?? Array(appState.catalogServerIDs)
             let descriptor = FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate { ids.contains($0.serverID) })
             records = (try? appState.modelContainer.mainContext.fetch(descriptor)) ?? []
         }
@@ -341,10 +331,10 @@ struct LibraryView: View {
         errorMessage = nil
     }
 
-    private func selectLibrary(_ libraryID: CatalogLibraryID?) {
+    private func selectFilter(_ filter: CatalogLibraryFilter) {
         invalidateLoad()
-        selectedLibrary = libraryID
-        setItems(cachedSeries(libraryID: libraryID))
+        self.filter = filter
+        setItems(cachedSeries(for: filter))
     }
 
 }
@@ -389,37 +379,43 @@ enum LibraryAlphabet {
     }
 }
 
-/// The visible scroll target is independent of the active catalog filter.
-private struct LibraryServerSelector<Trailing: View>: View {
+/// The visible page is independent of the active catalog filter.
+struct LibraryServerSelector<Trailing: View>: View {
     let profiles: [ServerProfile]
     let libraries: [CatalogLibrary]
-    let selection: CatalogLibraryID?
-    let select: (CatalogLibraryID?) -> Void
+    let selection: CatalogLibraryFilter
+    let menuIdentifier: String
+    let select: (CatalogLibraryFilter) -> Void
     @ViewBuilder let trailing: () -> Trailing
 
-    @State private var leadingTarget: Target?
-    @State private var viewportWidth: CGFloat = 0
-    @State private var lastGroupWidth: CGFloat = 0
+    @State private var visiblePage: Page?
 
-    private enum Target: Hashable {
+    private enum Page: Hashable {
         case all, server(ServerID)
     }
 
     var body: some View {
         let librariesByServer = Dictionary(grouping: libraries, by: \.id.serverID)
-        let groups = profiles.filter { librariesByServer[$0.id] != nil }
+        let groups = profiles
         if groups.count > 1 {
             Group {
-                let visibleServer = groups.first { leadingTarget == .server($0.id) } ?? groups[0]
+                let visibleServer = groups.first { visiblePage == .server($0.id) }
                 HStack {
                     Menu {
+                        Button {
+                            withAnimation(.snappy) { visiblePage = .all }
+                        } label: {
+                            if visibleServer == nil {
+                                Label("All Servers", systemImage: "checkmark")
+                            } else {
+                                Text("All Servers")
+                            }
+                        }
                         ForEach(groups) { server in
                             Button {
-                                withAnimation(.snappy) {
-                                    leadingTarget = .server(server.id)
-                                }
+                                withAnimation(.snappy) { visiblePage = .server(server.id) }
                             } label: {
-                                if server.id == visibleServer.id {
+                                if server.id == visibleServer?.id {
                                     Label(server.name, systemImage: "checkmark")
                                 } else {
                                     Text(server.name)
@@ -427,55 +423,48 @@ private struct LibraryServerSelector<Trailing: View>: View {
                             }
                         }
                     } label: {
-                        serverHeading(visibleServer.name, showsChevron: true)
+                        serverHeading(visibleServer?.name ?? "All Servers", showsChevron: true)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(visibleServer.name)
+                    .accessibilityLabel(visibleServer?.name ?? "All Servers")
                     .accessibilityHint("Jumps to a server’s libraries")
-                    .accessibilityIdentifier("library.serverMenu")
+                    .accessibilityIdentifier(menuIdentifier)
                     trailing()
                 }
                 .padding(.horizontal)
 
+                // One page per server, after a page for every server. The
+                // row takes the tallest page's height, so the catalog below
+                // stays put while swiping.
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        LibraryFilterChip(title: "All Libraries", isSelected: selection == nil) { select(nil) }
-                            .id(Target.all)
+                    HStack(alignment: .top, spacing: 0) {
+                        LibraryChipGrid {
+                            LibraryFilterChip(title: "All Libraries", isSelected: selection == .all) { select(.all) }
+                        }
+                        .containerRelativeFrame(.horizontal)
+                        .id(Page.all)
                         ForEach(groups) { server in
-                            HStack(spacing: 8) {
+                            LibraryChipGrid {
+                                LibraryFilterChip(
+                                    title: "All on \(server.name)", isSelected: selection == .server(server.id)
+                                ) { select(.server(server.id)) }
                                 ForEach(librariesByServer[server.id, default: []]) { library in
                                     LibraryFilterChip(
-                                        title: library.title, isSelected: selection == library.id
-                                    ) { select(library.id) }
+                                        title: library.title, isSelected: selection == .library(library.id)
+                                    ) { select(.library(library.id)) }
                                     .accessibilityLabel("Show \(library.name)")
                                 }
                             }
-                            .padding(.leading, 12)
-                            .overlay(alignment: .leading) {
-                                Divider().frame(height: 20).accessibilityHidden(true)
-                            }
-                            .onGeometryChange(for: CGFloat?.self) { geometry in
-                                server.id == groups.last?.id ? geometry.size.width : nil
-                            } action: { width in
-                                if let width { lastGroupWidth = width }
-                            }
-                            .id(Target.server(server.id))
+                            .containerRelativeFrame(.horizontal)
+                            .id(Page.server(server.id))
                         }
                     }
                     .scrollTargetLayout()
-                    .padding(.bottom, 12)
-                    // Leave enough scroll range to align even a short final group.
-                    .padding(.trailing, max(0, viewportWidth - lastGroupWidth - 32))
                 }
-                .contentMargins(.horizontal, 16, for: .scrollContent)
-                .scrollPosition(id: $leadingTarget, anchor: .leading)
-                .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.width } action: { _, width in
-                    viewportWidth = width
-                }
-                .onAppear {
-                    if let selection {
-                        leadingTarget = .server(selection.serverID)
-                    }
+                .scrollTargetBehavior(.paging)
+                .scrollPosition(id: $visiblePage)
+                .onChange(of: selection.serverID, initial: true) { _, serverID in
+                    visiblePage = serverID.map(Page.server) ?? .all
                 }
             }
         } else {
@@ -484,7 +473,14 @@ private struct LibraryServerSelector<Trailing: View>: View {
                 trailing()
             }
             .padding(.horizontal)
-            LibraryChipRow(libraries: libraries, selection: selection, select: select)
+            LibraryChipGrid {
+                LibraryFilterChip(title: "All Libraries", isSelected: selection.libraryID == nil) { select(.all) }
+                ForEach(libraries) { library in
+                    LibraryFilterChip(title: library.name, isSelected: selection.libraryID == library.id) {
+                        select(.library(library.id))
+                    }
+                }
+            }
         }
     }
 
@@ -503,40 +499,78 @@ private struct LibraryServerSelector<Trailing: View>: View {
     }
 }
 
-/// The row of library choices under the Library and Downloads headers.
-struct LibraryChipRow: View {
-    let libraries: [CatalogLibrary]
-    let selection: CatalogLibraryID?
-    let select: (CatalogLibraryID?) -> Void
-
-    private enum ScrollTarget: Hashable { case all, library(CatalogLibraryID) }
+/// Library bubbles in centered rows, so bubbles of different widths sit
+/// between the ones above rather than in columns.
+private struct LibraryChipGrid<Content: View>: View {
+    @ViewBuilder let content: () -> Content
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    LibraryFilterChip(title: "All Libraries", isSelected: selection == nil) { select(nil) }
-                        .id(ScrollTarget.all)
-                    ForEach(libraries) { library in
-                        LibraryFilterChip(title: library.name, isSelected: selection == library.id) { select(library.id) }
-                            .id(ScrollTarget.library(library.id))
-                    }
-                }
-                .padding(.horizontal)
-                .padding(.bottom, 12)
-            }
-            // A default library can sit past the screen edge; keep the
-            // selected chip in view.
-            .onAppear { proxy.scrollTo(selection.map(ScrollTarget.library) ?? .all, anchor: .center) }
-            .onChange(of: selection) { _, selection in
-                withAnimation(.snappy) { proxy.scrollTo(selection.map(ScrollTarget.library) ?? .all, anchor: .center) }
-            }
-            .onChange(of: libraries) { _, _ in
-                proxy.scrollTo(selection.map(ScrollTarget.library) ?? .all, anchor: .center)
-            }
-        }
+        StaggeredChipLayout(spacing: 8, rowSpacing: 8) { content() }
+            .padding(.horizontal)
+            .padding(.bottom, 12)
+            .frame(maxWidth: .infinity)
+    }
+}
+
+/// Wraps subviews into rows that fill the proposed width, centering each
+/// row. Every subview keeps its ideal width, so no title is truncated
+/// unless it is wider than the whole row.
+struct StaggeredChipLayout: Layout {
+    var spacing: CGFloat
+    var rowSpacing: CGFloat
+
+    struct Row: Equatable {
+        var indices: [Int]
+        var width: CGFloat
+        var height: CGFloat
     }
 
+    /// Greedy rows for items of the given sizes within `maxWidth`.
+    static func rows(for sizes: [CGSize], maxWidth: CGFloat, spacing: CGFloat) -> [Row] {
+        var rows: [Row] = []
+        for (index, size) in sizes.enumerated() {
+            let width = min(size.width, maxWidth)
+            if var row = rows.last, row.width + spacing + width <= maxWidth {
+                row.indices.append(index)
+                row.width += spacing + width
+                row.height = max(row.height, size.height)
+                rows[rows.count - 1] = row
+            } else {
+                rows.append(Row(indices: [index], width: width, height: size.height))
+            }
+        }
+        return rows
+    }
+
+    private func sizes(_ subviews: Subviews) -> [CGSize] {
+        subviews.map { $0.sizeThatFits(.unspecified) }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = sizes(subviews)
+        let maxWidth = proposal.width ?? .infinity
+        let rows = Self.rows(for: sizes, maxWidth: maxWidth, spacing: spacing)
+        let height = rows.map(\.height).reduce(0, +) + rowSpacing * CGFloat(max(0, rows.count - 1))
+        let width = proposal.width ?? rows.map(\.width).max() ?? 0
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let sizes = sizes(subviews)
+        var y = bounds.minY
+        for row in Self.rows(for: sizes, maxWidth: bounds.width, spacing: spacing) {
+            var x = bounds.minX + (bounds.width - row.width) / 2
+            for index in row.indices {
+                let size = CGSize(width: min(sizes[index].width, bounds.width), height: sizes[index].height)
+                subviews[index].place(
+                    at: CGPoint(x: x, y: y + (row.height - size.height) / 2),
+                    proposal: ProposedViewSize(size)
+                )
+                x += size.width + spacing
+            }
+            y += row.height + rowSpacing
+        }
+    }
 }
 
 private struct LibraryFilterChip: View {
@@ -549,11 +583,12 @@ private struct LibraryFilterChip: View {
     var body: some View {
         let design = appState.appAppearanceSettings.theme.design(for: colorScheme)
         Button(action: select) {
-            HStack(spacing: 6) {
-                if isSelected { Image(systemName: "checkmark") }
-                Text(title).lineLimit(1)
+            // Every chip reserves its selected width, so selecting one never
+            // rewraps the rows around it.
+            ZStack {
+                label(selected: true).hidden()
+                label(selected: isSelected)
             }
-            .font(.subheadline.weight(isSelected ? .semibold : .regular))
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .foregroundStyle(isSelected ? design.accentInk : design.ink)
@@ -563,6 +598,14 @@ private struct LibraryFilterChip: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Show \(title)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func label(selected: Bool) -> some View {
+        HStack(spacing: 6) {
+            if selected { Image(systemName: "checkmark") }
+            Text(title).lineLimit(1)
+        }
+        .font(.subheadline.weight(selected ? .semibold : .regular))
     }
 }
 

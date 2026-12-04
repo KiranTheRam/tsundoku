@@ -16,9 +16,7 @@ struct DownloadsView: View {
     @State private var selection: Set<DownloadSelectionID> = []
     @State private var isConfirmingDelete = false
     @State private var headerHeight: CGFloat = 0
-    @State private var libraries: [CatalogLibrary] = []
-    @State private var selectedLibrary: CatalogLibraryID?
-    @State private var configuredServerID: String?
+    @State private var filter: CatalogLibraryFilter = .all
 
     var body: some View {
         let visible = visibleRecords
@@ -35,7 +33,7 @@ struct DownloadsView: View {
                     header
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
                     Group {
-                        if visible.isEmpty && selectedLibrary == nil {
+                        if visible.isEmpty && filter == .all {
                             ContentUnavailableView(
                                 "No downloads",
                                 systemImage: "arrow.down.circle",
@@ -112,11 +110,14 @@ struct DownloadsView: View {
             selection = DownloadSelectionPolicy.pruned(selection, queue: queue, groups: groups)
             if records.isEmpty { endSelection() }
         }
-        .onChange(of: selectedLibrary) { _, _ in
+        .onChange(of: filter) { _, _ in
             // Only what the chosen library shows can stay selected.
             selection = DownloadSelectionPolicy.pruned(selection, queue: queue, groups: groups)
         }
-        .task(id: libraryTaskID) { await loadLibraries() }
+        .onChange(of: appState.catalogLibraryConfiguration(downloads: true), initial: true) { _, configuration in
+            filter = configuration.initialFilter
+        }
+        .task(id: appState.catalogConnectionID) { await loadLibraries() }
         .confirmationDialog(
             DownloadSelectionPolicy.deleteTitle(bookCount: selected.count),
             isPresented: $isConfirmingDelete,
@@ -154,13 +155,18 @@ struct DownloadsView: View {
                     .accessibilityIdentifier("downloads.storage")
             }
             .padding(.horizontal)
-            // The Library's selector, shared across the selected servers.
-            if !libraries.isEmpty {
-                LibraryChipRow(libraries: libraries, selection: selectedLibrary) { selectedLibrary = $0 }
+            if showsLibrarySelector {
+                LibraryServerSelector(
+                    profiles: appState.catalogProfiles,
+                    libraries: libraries,
+                    selection: filter,
+                    menuIdentifier: "downloads.serverMenu",
+                    select: { filter = $0 }
+                ) {}
             }
         }
         .padding(.top, 10)
-        .padding(.bottom, libraries.isEmpty ? 12 : 0)
+        .padding(.bottom, showsLibrarySelector ? 0 : 12)
         .background(design.surface)
     }
 
@@ -335,14 +341,21 @@ struct DownloadsView: View {
     }
 
     private var selectedLibraryName: String {
-        libraries.first { $0.id == selectedLibrary }?.name ?? "This Library"
+        if let id = filter.libraryID {
+            return libraries.first { $0.id == id }?.name ?? "This Library"
+        }
+        return appState.catalogProfiles.first { $0.id == filter.serverID }?.name ?? "This Server"
     }
+
+    private var libraries: [CatalogLibrary] { appState.catalogLibraries }
+
+    private var showsLibrarySelector: Bool { appState.catalogProfiles.count > 1 || !libraries.isEmpty }
 
     /// Downloaded and queued content from the selected servers and library.
     private var visibleRecords: [DownloadRecord] {
-        let ids = appState.catalogServerIDs
+        let ids = filter.serverID.map { Set([$0.description]) } ?? appState.catalogServerIDs
         let records = records.filter { ids.contains($0.serverID) }
-        guard let selectedLibrary else { return records }
+        guard let selectedLibrary = filter.libraryID else { return records }
         let serverID = selectedLibrary.serverID.description
         let missing = DownloadLibraryFilter.seriesWithoutLibrary(records, serverID: serverID)
         return DownloadLibraryFilter.records(
@@ -361,24 +374,10 @@ struct DownloadsView: View {
         return Dictionary(cached.map { ($0.id, $0.libraryID) }, uniquingKeysWith: { first, _ in first })
     }
 
-    private var libraryTaskID: String { appState.catalogConnectionID }
-
     private func loadLibraries() async {
-        let selection = appState.catalogSelectionID
-        if configuredServerID != selection {
-            configuredServerID = selection
-            libraries = appState.catalogLibraries
-            selectedLibrary = nil
-            if let profile = appState.catalogProfiles.first, appState.catalogProfiles.count == 1,
-               let id = appState.defaultDownloadsLibraryID(for: profile.id) {
-                selectedLibrary = CatalogLibraryID(serverID: profile.id, remoteID: id)
-            }
-        }
-        await appState.refreshCatalogLibraries()
-        guard !Task.isCancelled, appState.catalogSelectionID == selection else { return }
-        libraries = appState.catalogLibraries
-        if let selectedLibrary, !libraries.contains(where: { $0.id == selectedLibrary }) {
-            self.selectedLibrary = nil
+        let refreshed = await appState.refreshCatalogLibraries()
+        if let fallback = filter.fallback(afterRefreshing: refreshed, libraries: libraries) {
+            filter = fallback
         }
     }
 

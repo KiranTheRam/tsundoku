@@ -44,13 +44,21 @@ Important UX preferences established through testing:
   covers sit 4 points from the 30-point index column. Downloads uses the
   same index and spacing below its On This Device bar, and sorts downloaded
   series like the Library (ignoring a leading "The", "A" or "An").
-- Downloads has the Library's library selector (`LibraryChipRow`, shared).
-  A library shows only that library's downloads on the active server; All
-  Libraries shows downloads across Kavita servers. It opens with the
-  server's Settings "Downloads library" default
-  (`defaultDownloadsLibraryID`), separate from the Library default. A
-  download's library is its book's `remoteContext.libraryID`, or its series'
-  cached library for older downloads stored without one.
+- Library and Downloads share `LibraryServerSelector`. With several
+  servers it pages horizontally: an All Libraries page, then one page per
+  server (All on <server> and its libraries). The header names the visible
+  page ("All Servers" on the first) and its menu jumps to a page. Bubbles
+  sit in centered, wrapping rows (`StaggeredChipLayout`), so they stagger
+  rather than line up in columns; the selector keeps the tallest page's
+  height so the catalog does not move while swiping. A bubble is never
+  truncated and always reserves its selected width (checkmark and bold),
+  so selecting one does not rewrap the rows. A single server shows one
+  such grid. A chip filters to all enabled servers,
+  one server, or one library on its owning server. Both screens use the
+  Settings default server, with separate "Default library" and "Downloads
+  library" settings. A download's library is its book's
+  `remoteContext.libraryID`, or its series' cached library for older
+  downloads stored without one.
 - Home: section headers sit `HomeLayout.headerSpacing` (16) above their rows;
   sections are 28 apart. Downloads is a Home row. Continue Reading marks
   downloaded content with a badge below the unread count (`HomeDownloadIndex`).
@@ -60,6 +68,23 @@ Important UX preferences established through testing:
   main device.
 
 ## Current snapshot
+
+- On 2026-12-04, version 1.4/build 158 on `codex/multiple-kavita-servers`
+  adds a rename button to Settings server rows and limits catalog inclusion
+  to the trailing checkbox. Library and Downloads share the server selector
+  and honor the saved opening server and their separate library defaults.
+  On upgrade, a single existing per-server Library default identifies the
+  opening server until an explicit choice is saved. The chip row drops the
+  divider and series cards put the server name directly under the title.
+  The iPhone 17 Pro full suite passed 524 tests with two gated skips and
+  the known offscreen EPUB spread timing failure, which passed in isolation.
+  All 27 focused catalog, defaults, and download tests passed on iPhone 17
+  Pro and iPad mini.
+  The first archive attempts failed because Xcode had no signed-in account;
+  after sign-in the archive succeeded at 10:29 EST from the unchanged tree.
+  The signed export passed app and widget verification (`Build/verify.py`
+  now expects version 1.4). App Store Connect reported Upload succeeded at
+  10:38:01 EST and began processing. Tester availability is unverified.
 
 - On 2026-12-03, version 1.3/build 155 adds username and password sign-in
   to Kavita setup. The app uses the temporary login token to create a

@@ -42,8 +42,10 @@ struct SettingsView: View {
     @Query private var pending: [PendingProgressRecord]
     @State private var showsConnection = false
     @State private var removeCandidate: ServerProfile?
+    @State private var renameCandidate: ServerProfile?
+    @State private var serverName = ""
+    @State private var renameError: String?
     @State private var libraries: [Library] = []
-    @State private var librarySettingsServerID: ServerID?
     @State private var libraryLoadError: String?
     @State private var isRefreshingArtwork = false
     @State private var resetCandidate: ResetScope?
@@ -93,22 +95,7 @@ struct SettingsView: View {
 
             Section {
                 ForEach(appState.profiles) { profile in
-                    let selected = appState.catalogServerIDs.contains(profile.id.description)
-                    Button { appState.setCatalogServer(profile.id, included: !selected) } label: {
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(profile.name)
-                                Text("\(profile.kind.title) · \(profile.baseURL.absoluteString)").font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Image(systemName: selected ? "checkmark.circle.fill" : "circle").foregroundStyle(selected ? Color.accentColor : Color.secondary)
-                        }
-                    }
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                    .accessibilityIdentifier("settings.contentServer.\(profile.name)")
-                    .swipeActions {
-                        Button("Remove", systemImage: "trash", role: .destructive) { removeCandidate = profile }
-                    }
+                    serverRow(profile)
                 }
                 Button("Add server", systemImage: "plus") { showsConnection = true }
             } header: {
@@ -120,14 +107,16 @@ struct SettingsView: View {
 
             Section("Library") {
                 if appState.catalogProfiles.count > 1 {
-                    Picker("Server", selection: Binding(
-                        get: { librarySettingsProfile?.id },
-                        set: { librarySettingsServerID = $0 }
+                    Picker("Default server", selection: Binding(
+                        get: { appState.defaultCatalogServerID },
+                        set: { appState.setDefaultCatalogServer($0) }
                     )) {
+                        Text("All Servers").tag(nil as ServerID?)
                         ForEach(appState.catalogProfiles) { profile in
                             Text(profile.name).tag(Optional(profile.id))
                         }
                     }
+                    .accessibilityIdentifier("settings.defaultServer")
                 }
                 Picker("Default library", selection: libraryPreference(downloads: false)) {
                     Text("All Libraries").tag(Self.allLibraries)
@@ -147,9 +136,7 @@ struct SettingsView: View {
                 .disabled(librarySettingsProfile == nil)
                 .accessibilityIdentifier("settings.defaultDownloadsLibrary")
 
-                Text(appState.catalogProfiles.count > 1
-                     ? "Home uses each server’s default library for recent updates. Library and Downloads open with All Libraries when several servers are selected."
-                     : "Home and Library open with the default library, and Downloads with its own. You can still switch libraries on either screen.")
+                Text("Library and Downloads open on the default server, and each uses its own library setting. Home uses each server’s default library for recent updates.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
 
@@ -272,6 +259,25 @@ struct SettingsView: View {
             _ = await (librariesTask, cloudTask)
         }
         .sheet(isPresented: $showsConnection) { NavigationStack { ConnectionView() } }
+        .alert("Rename Server", isPresented: Binding(get: { renameCandidate != nil }, set: { if !$0 { renameCandidate = nil } })) {
+            TextField("Server name", text: $serverName)
+                .textInputAutocapitalization(.words)
+            Button("Save") {
+                guard let id = renameCandidate?.id else { return }
+                let name = serverName
+                Task {
+                    do { try await appState.renameServer(id, to: name) }
+                    catch { renameError = error.localizedDescription }
+                }
+            }
+            .disabled(serverName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("Couldn’t Rename Server", isPresented: Binding(get: { renameError != nil }, set: { if !$0 { renameError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(renameError ?? "")
+        }
         .confirmationDialog("Remove this server?", isPresented: Binding(get: { removeCandidate != nil }, set: { if !$0 { removeCandidate = nil } }), titleVisibility: .visible) {
             Button("Remove", role: .destructive) {
                 guard let profile = removeCandidate else { return }
@@ -305,6 +311,48 @@ struct SettingsView: View {
         }
     }
 
+    private func serverRow(_ profile: ServerProfile) -> some View {
+        let selected = appState.catalogServerIDs.contains(profile.id.description)
+        let canToggle = !selected || appState.catalogServerIDs.count > 1
+        return HStack {
+            VStack(alignment: .leading) {
+                Text(profile.name)
+                Text(profile.baseURL.absoluteString).font(.caption).foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer()
+            Button {
+                serverName = profile.name
+                renameCandidate = profile
+            } label: {
+                Image(systemName: "pencil")
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.accentColor)
+            .accessibilityLabel("Rename \(profile.name)")
+            .accessibilityIdentifier("settings.renameServer.\(profile.name)")
+
+            Button {
+                appState.setCatalogServer(profile.id, included: !selected)
+            } label: {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .disabled(!canToggle)
+            .accessibilityLabel(selected ? "Disable \(profile.name)" : "Enable \(profile.name)")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("settings.contentServer.\(profile.name)")
+        }
+        .swipeActions {
+            Button("Remove", systemImage: "trash", role: .destructive) { removeCandidate = profile }
+        }
+    }
+
     private var themeBinding: Binding<AppThemeID> {
         Binding(
             get: { appState.appAppearanceSettings.theme },
@@ -320,8 +368,7 @@ struct SettingsView: View {
     }
 
     private var librarySettingsProfile: ServerProfile? {
-        let profiles = appState.catalogProfiles
-        return profiles.first { $0.id == librarySettingsServerID } ?? profiles.first
+        appState.catalogProfiles.first { $0.id == appState.defaultCatalogServerID }
     }
 
     private var libraryTaskID: String {

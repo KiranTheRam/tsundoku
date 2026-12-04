@@ -65,6 +65,7 @@ final class AppState {
     private var catalogClientsByID: [ServerID: ServerClient] = [:]
     @ObservationIgnored private var catalogConnectionTask: Task<Void, Never>?
     private static let catalogSelectionKey = "catalog.selectedServers.v1"
+    private static let defaultCatalogServerKey = "catalog.defaultServer"
 
     var catalogProfiles: [ServerProfile] {
         let selected = profiles.filter { catalogSelection?.contains($0.id) == true }
@@ -137,6 +138,7 @@ final class AppState {
     private(set) var readerDismissalRevision = 0
     private(set) var wantToReadRevision = 0
     private var libraryPreferenceRevision = 0
+    private(set) var libraryCacheRevision = 0
     var readingStatisticsBuckets: [ReadingStatisticsBucket] = []
     var startupError: String?
     var isPresentingConnection = false
@@ -449,6 +451,40 @@ final class AppState {
         }
     }
 
+    func renameServer(_ serverID: ServerID, to name: String) async throws {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        let context = modelContainer.mainContext
+        let id = serverID.description
+        let descriptor = FetchDescriptor<ServerProfileRecord>(predicate: #Predicate { $0.id == id })
+        let records = try context.fetch(descriptor).filter { $0.providerRaw == ServerKind.kavita.rawValue }
+        guard records.contains(where: { $0.name != name }) else { return }
+        do {
+            let modifiedAt = Date.now
+            for record in records {
+                record.name = name
+                record.modifiedAt = modifiedAt
+            }
+            try context.save()
+        } catch {
+            context.rollback()
+            throw error
+        }
+
+        loadProfiles(activateClient: false)
+        if let client = activeClient, client.profile.id == serverID {
+            activeClient = client.renamed(to: name)
+        }
+        if let client = catalogClientsByID[serverID] {
+            catalogClientsByID[serverID] = client.renamed(to: name)
+        }
+        do {
+            try await saveServerSetupMirror()
+        } catch {
+            startupError = "The server was renamed on this device, but its cross-device setup copy could not be saved yet. Tsundoku will retry automatically."
+        }
+    }
+
     /// Returns a client connected to `profile`, activating it when launch-time
     /// profile restoration has completed before credential validation. A
     /// concurrent setup reconciliation may supersede the first activation, so
@@ -492,8 +528,10 @@ final class AppState {
                 userAgent: userAgent
             )
             _ = try await kavita.validateConnection()
-            let client = ServerClient(kavita: kavita, profile: profile)
             guard activationRequestID == requestID else { return .superseded }
+            var profile = profile
+            profile.name = profiles.first(where: { $0.id == profile.id })?.name ?? profile.name
+            let client = ServerClient(kavita: kavita, profile: profile)
             activeClient = client
             activeProfile = profile
             await trackers.activeServerDidChange(to: profile.id.description)
@@ -632,6 +670,9 @@ final class AppState {
         if catalogSelection?.remove(profile.id) != nil {
             defaults.set(catalogSelection?.map(\.description).sorted(), forKey: Self.catalogSelectionKey)
         }
+        if defaults.string(forKey: Self.defaultCatalogServerKey) == id {
+            setDefaultCatalogServer(nil)
+        }
         defaults.removeObject(forKey: defaultLibraryKey(serverID: id))
         defaults.removeObject(forKey: defaultDownloadsLibraryKey(serverID: id))
         defaults.removeObject(forKey: cachedLibrariesKey(serverID: id))
@@ -715,6 +756,25 @@ final class AppState {
         try await resetThisDevice()
     }
 
+    var defaultCatalogServerID: ServerID? {
+        _ = libraryPreferenceRevision
+        let enabled = catalogProfiles.map(\.id)
+        if enabled.count == 1 { return enabled.first }
+        if let saved = defaults.string(forKey: Self.defaultCatalogServerKey) {
+            return enabled.first { $0.description == saved }
+        }
+        // Older builds stored the library but never saved the Settings server.
+        let candidates = enabled.filter { defaultLibraryID(for: $0) != nil }
+        return candidates.count == 1 ? candidates.first : nil
+    }
+
+    func setDefaultCatalogServer(_ id: ServerID?) {
+        let value = id?.description ?? ""
+        guard defaults.string(forKey: Self.defaultCatalogServerKey) != value else { return }
+        defaults.set(value, forKey: Self.defaultCatalogServerKey)
+        libraryPreferenceRevision &+= 1
+    }
+
     func defaultLibraryID(for serverID: ServerID) -> String? {
         _ = libraryPreferenceRevision
         let value = defaults.string(forKey: defaultLibraryKey(serverID: serverID.description))
@@ -756,8 +816,10 @@ final class AppState {
     }
 
     func cacheLibraries(_ libraries: [Library], for serverID: ServerID) {
-        guard let data = try? JSONEncoder().encode(libraries) else { return }
+        guard libraries != cachedLibraries(for: serverID),
+              let data = try? JSONEncoder().encode(libraries) else { return }
         defaults.set(data, forKey: cachedLibrariesKey(serverID: serverID.description))
+        libraryCacheRevision &+= 1
     }
 
     func scanTrackerLibrary(

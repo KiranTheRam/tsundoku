@@ -64,8 +64,75 @@ struct MultiServerCatalogTests {
         #expect(result.compactMap { try? $0.result.get() } == ["Travel"])
     }
 
+    @MainActor
+    @Test func openingFiltersUseTheSavedServerAndSeparateLibraryDefaults() throws {
+        let container = try AppModelContainer.make(inMemory: true)
+        let home = profile(named: "Home", active: true)
+        let travel = profile(named: "Travel")
+        for profile in [home, travel] { container.mainContext.insert(ServerProfileRecord(profile: profile)) }
+        try container.mainContext.save()
+
+        let suite = "MultiServerCatalogTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let app = AppState(modelContainer: container, defaults: defaults)
+        app.setCatalogServer(travel.id, included: true)
+        app.setDefaultLibraryID("1", for: travel.id)
+
+        let manga = CatalogLibraryFilter.library(CatalogLibraryID(serverID: travel.id, remoteID: "1"))
+        #expect(app.catalogLibraryConfiguration().initialFilter == manga)
+        #expect(app.catalogLibraryConfiguration(downloads: true).initialFilter == .server(travel.id))
+
+        app.setDefaultLibraryID("1", for: home.id)
+        app.setDefaultDownloadsLibraryID("2", for: travel.id)
+        app.setDefaultCatalogServer(travel.id)
+
+        let restored = AppState(modelContainer: container, defaults: defaults)
+        #expect(restored.defaultCatalogServerID == travel.id)
+        #expect(restored.catalogLibraryConfiguration().initialFilter == manga)
+        #expect(restored.catalogLibraryConfiguration(downloads: true).initialFilter ==
+                .library(CatalogLibraryID(serverID: travel.id, remoteID: "2")))
+
+        restored.setCatalogServer(travel.id, included: false)
+        #expect(restored.catalogLibraryConfiguration().initialFilter ==
+                .library(CatalogLibraryID(serverID: home.id, remoteID: "1")))
+        restored.setCatalogServer(travel.id, included: true)
+        restored.setDefaultCatalogServer(nil)
+        #expect(restored.catalogLibraryConfiguration().initialFilter == .all)
+        #expect(restored.catalogLibraryConfiguration(downloads: true).initialFilter == .all)
+    }
+
+    @Test func openingLibraryStaysSelectedUntilItsServerConfirmsItIsMissing() {
+        let home = profile(named: "Home", active: true)
+        let travel = profile(named: "Travel")
+        let manga = Library(id: "1", name: "Manga", unavailable: false)
+        let homeManga = CatalogLibrary(library: manga, profile: home, showServerNames: true)
+        let travelManga = CatalogLibrary(library: manga, profile: travel, showServerNames: true)
+        let filter = CatalogLibraryFilter.library(travelManga.id)
+
+        #expect(filter.fallback(afterRefreshing: [home.id], libraries: [homeManga]) == nil)
+        #expect(filter.fallback(afterRefreshing: [travel.id], libraries: [homeManga, travelManga]) == nil)
+        #expect(filter.fallback(afterRefreshing: [travel.id], libraries: [homeManga]) == .server(travel.id))
+    }
+
     private func profile(named name: String, active: Bool = false) -> ServerProfile {
         ServerProfile(id: ServerID(), name: name, baseURL: URL(string: "https://example.com")!,
                       userID: "1", username: "reader", isActive: active)
+    }
+}
+
+struct StaggeredChipLayoutTests {
+    @Test func chipsWrapIntoRowsWithinTheWidthAtTheirFullSize() {
+        let sizes = [80, 60, 100, 50, 120].map { CGSize(width: $0, height: 30) }
+        let rows = StaggeredChipLayout.rows(for: sizes, maxWidth: 200, spacing: 8)
+        #expect(rows.map(\.indices) == [[0, 1], [2, 3], [4]])
+        #expect(rows.map(\.width) == [148, 158, 120])
+    }
+
+    @Test func aChipWiderThanTheRowTakesItsOwnRow() {
+        let sizes = [CGSize(width: 50, height: 30), CGSize(width: 400, height: 30), CGSize(width: 40, height: 30)]
+        let rows = StaggeredChipLayout.rows(for: sizes, maxWidth: 200, spacing: 8)
+        #expect(rows.map(\.indices) == [[0], [1], [2]])
+        #expect(rows[1].width == 200)
     }
 }
