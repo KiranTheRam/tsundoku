@@ -69,6 +69,23 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
+- On 2026-12-04, version 1.4/build 159 (same branch) makes the
+  Continue Reading widgets, Control Center control and Continue Reading
+  intent follow Home's rail (they had listed only this device's recent
+  unfinished books, so reading on Kavita's web reader or another device
+  never reached them). It also pages the Library and Downloads library
+  selector by server, with bubbles in centered, staggered rows that never
+  truncate the selected name. The iPhone 17 Pro full suite passed 534
+  tests with zero failures and two gated skips. Two-server fixture UI
+  tests passed on iPhone and a single-server screenshot was checked on
+  the iPad mini. A signed simulator build against the live Kavita server
+  published a widget snapshot matching Home's six series in order, where
+  the old logic had nothing (empty local history); no progress changed.
+  The widget was not viewed on a home screen. The signed app and widget
+  passed export verification. App Store Connect reported Upload
+  succeeded at 12:47:54 EST and began processing. Tester availability is
+  unverified.
+
 - On 2026-12-04, version 1.4/build 158 on `codex/multiple-kavita-servers`
   adds a rename button to Settings server rows and limits catalog inclusion
   to the trailing checkbox. Library and Downloads share the server selector
