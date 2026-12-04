@@ -102,32 +102,15 @@ struct LibraryView: View {
 
     private var librarySelector: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label("\(appState.activeProfile?.kind.title ?? "Server") Library", systemImage: "books.vertical.fill")
-                    .font(.headline)
-                Spacer()
-                Text(selectedLibraryName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Button {
-                    Task { await refreshFromServer() }
-                } label: {
-                    if isRefreshingFromServer {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                }
-                .buttonStyle(.borderless)
-                .disabled(isRefreshingFromServer || appState.catalogClients.isEmpty)
-                .accessibilityLabel("Refresh from server")
-                .accessibilityHint("Reloads the catalog and fetches current cover artwork")
-                .accessibilityIdentifier("library.refreshFromServer")
-            }
-            .padding(.horizontal)
-
             if isServerWideScope {
+                HStack {
+                    Label(appState.catalogProfiles.count == 1 ? appState.catalogProfiles[0].name : "All Servers",
+                          systemImage: "books.vertical.fill")
+                        .font(.headline)
+                        .lineLimit(1)
+                    selectorActions
+                }
+                .padding(.horizontal)
                 Label(
                     "Kavita collections and reading lists span all libraries.",
                     systemImage: "info.circle"
@@ -137,11 +120,38 @@ struct LibraryView: View {
                 .padding(.horizontal)
                 .padding(.bottom, 12)
             } else {
-                LibraryChipRow(libraries: libraries, selection: selectedLibrary) { selectLibrary($0) }
+                LibraryServerSelector(
+                    profiles: appState.catalogProfiles,
+                    libraries: libraries,
+                    selection: selectedLibrary,
+                    select: selectLibrary
+                ) { selectorActions }
             }
         }
         .padding(.top, 10)
         .background(appState.appAppearanceSettings.theme.design(for: colorScheme).surface)
+    }
+
+    @ViewBuilder private var selectorActions: some View {
+        Spacer()
+        Text(selectedLibraryName)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+        Button {
+            Task { await refreshFromServer() }
+        } label: {
+            if isRefreshingFromServer {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: "arrow.clockwise")
+            }
+        }
+        .buttonStyle(.borderless)
+        .disabled(isRefreshingFromServer || appState.catalogClients.isEmpty)
+        .accessibilityLabel("Refresh from server")
+        .accessibilityHint("Reloads the catalog and fetches current cover artwork")
+        .accessibilityIdentifier("library.refreshFromServer")
     }
 
     @ViewBuilder private var libraryContent: some View {
@@ -379,10 +389,122 @@ enum LibraryAlphabet {
     }
 }
 
+/// The visible scroll target is independent of the active catalog filter.
+private struct LibraryServerSelector<Trailing: View>: View {
+    let profiles: [ServerProfile]
+    let libraries: [CatalogLibrary]
+    let selection: CatalogLibraryID?
+    let select: (CatalogLibraryID?) -> Void
+    @ViewBuilder let trailing: () -> Trailing
+
+    @State private var leadingTarget: Target?
+    @State private var viewportWidth: CGFloat = 0
+    @State private var lastGroupWidth: CGFloat = 0
+
+    private enum Target: Hashable {
+        case all, server(ServerID)
+    }
+
+    var body: some View {
+        let librariesByServer = Dictionary(grouping: libraries, by: \.id.serverID)
+        let groups = profiles.filter { librariesByServer[$0.id] != nil }
+        if groups.count > 1 {
+            Group {
+                let visibleServer = groups.first { leadingTarget == .server($0.id) } ?? groups[0]
+                HStack {
+                    Menu {
+                        ForEach(groups) { server in
+                            Button {
+                                withAnimation(.snappy) {
+                                    leadingTarget = .server(server.id)
+                                }
+                            } label: {
+                                if server.id == visibleServer.id {
+                                    Label(server.name, systemImage: "checkmark")
+                                } else {
+                                    Text(server.name)
+                                }
+                            }
+                        }
+                    } label: {
+                        serverHeading(visibleServer.name, showsChevron: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(visibleServer.name)
+                    .accessibilityHint("Jumps to a server’s libraries")
+                    .accessibilityIdentifier("library.serverMenu")
+                    trailing()
+                }
+                .padding(.horizontal)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        LibraryFilterChip(title: "All Libraries", isSelected: selection == nil) { select(nil) }
+                            .id(Target.all)
+                        ForEach(groups) { server in
+                            HStack(spacing: 8) {
+                                ForEach(librariesByServer[server.id, default: []]) { library in
+                                    LibraryFilterChip(
+                                        title: library.title, isSelected: selection == library.id
+                                    ) { select(library.id) }
+                                    .accessibilityLabel("Show \(library.name)")
+                                }
+                            }
+                            .padding(.leading, 12)
+                            .overlay(alignment: .leading) {
+                                Divider().frame(height: 20).accessibilityHidden(true)
+                            }
+                            .onGeometryChange(for: CGFloat?.self) { geometry in
+                                server.id == groups.last?.id ? geometry.size.width : nil
+                            } action: { width in
+                                if let width { lastGroupWidth = width }
+                            }
+                            .id(Target.server(server.id))
+                        }
+                    }
+                    .scrollTargetLayout()
+                    .padding(.bottom, 12)
+                    // Leave enough scroll range to align even a short final group.
+                    .padding(.trailing, max(0, viewportWidth - lastGroupWidth - 32))
+                }
+                .contentMargins(.horizontal, 16, for: .scrollContent)
+                .scrollPosition(id: $leadingTarget, anchor: .leading)
+                .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.width } action: { _, width in
+                    viewportWidth = width
+                }
+                .onAppear {
+                    if let selection {
+                        leadingTarget = .server(selection.serverID)
+                    }
+                }
+            }
+        } else {
+            HStack {
+                serverHeading(groups.first?.name ?? profiles.first?.name ?? "Library")
+                trailing()
+            }
+            .padding(.horizontal)
+            LibraryChipRow(libraries: libraries, selection: selection, select: select)
+        }
+    }
+
+    private func serverHeading(_ name: String, showsChevron: Bool = false) -> some View {
+        HStack(spacing: 6) {
+            Label(name, systemImage: "books.vertical.fill")
+                .lineLimit(1)
+            if showsChevron {
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+        }
+        .font(.headline)
+        .layoutPriority(1)
+    }
+}
+
 /// The row of library choices under the Library and Downloads headers.
 struct LibraryChipRow: View {
-    @Environment(AppState.self) private var appState
-    @Environment(\.colorScheme) private var colorScheme
     let libraries: [CatalogLibrary]
     let selection: CatalogLibraryID?
     let select: (CatalogLibraryID?) -> Void
@@ -393,10 +515,10 @@ struct LibraryChipRow: View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    chip(title: "All Libraries", id: nil)
+                    LibraryFilterChip(title: "All Libraries", isSelected: selection == nil) { select(nil) }
                         .id(ScrollTarget.all)
                     ForEach(libraries) { library in
-                        chip(title: library.name, id: library.id)
+                        LibraryFilterChip(title: library.name, isSelected: selection == library.id) { select(library.id) }
                             .id(ScrollTarget.library(library.id))
                     }
                 }
@@ -415,26 +537,32 @@ struct LibraryChipRow: View {
         }
     }
 
-    private func chip(title: String, id: CatalogLibraryID?) -> some View {
-        let selected = selection == id
+}
+
+private struct LibraryFilterChip: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.colorScheme) private var colorScheme
+    let title: String
+    let isSelected: Bool
+    let select: () -> Void
+
+    var body: some View {
         let design = appState.appAppearanceSettings.theme.design(for: colorScheme)
-        return Button {
-            select(id)
-        } label: {
+        Button(action: select) {
             HStack(spacing: 6) {
-                if selected { Image(systemName: "checkmark") }
+                if isSelected { Image(systemName: "checkmark") }
                 Text(title).lineLimit(1)
             }
-            .font(.subheadline.weight(selected ? .semibold : .regular))
+            .font(.subheadline.weight(isSelected ? .semibold : .regular))
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .foregroundStyle(selected ? design.accentInk : design.ink)
-            .background(selected ? Color.accentColor : Color.secondary.opacity(0.12), in: Capsule())
+            .foregroundStyle(isSelected ? design.accentInk : design.ink)
+            .background(isSelected ? Color.accentColor : Color.secondary.opacity(0.12), in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Show \(title)")
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

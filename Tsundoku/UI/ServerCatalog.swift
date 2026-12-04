@@ -8,9 +8,11 @@ struct CatalogLibraryID: Hashable, Sendable {
 struct CatalogLibrary: Hashable, Identifiable, Sendable {
     let id: CatalogLibraryID
     let name: String
+    let title: String
 
     init(library: Library, profile: ServerProfile, showServerNames: Bool) {
         id = CatalogLibraryID(serverID: profile.id, remoteID: library.id)
+        title = library.name
         name = showServerNames ? "\(library.name) · \(profile.name)" : library.name
     }
 }
