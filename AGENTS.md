@@ -2360,7 +2360,16 @@ Reader layout invariants:
   Siri, and Spotlight. Read/Open Series resumes the preferred incomplete book or
   opens the series page when no reading has started.
 - Continue Reading widgets show shared cover artwork and exact resume links in
-  small, medium, and large sizes. Reading Statistics widgets and Settings show
+  small, medium, and large sizes. They list Home's Continue Reading rail in
+  its order: after each load Home calls `publishWidgetContinueReading`,
+  which fetches the first eight series' books and picks the book the play
+  button opens (preferred local book, else `SeriesBookOrdering
+  .inProgressBook`) at its newest page (`WidgetContinueReadingPolicy`).
+  Reading on the device is laid over the stored rail at once. A resolved
+  rail is reused for five minutes while its series are unchanged. Before
+  Home has published a rail the widgets fall back to local reading
+  history. An item without a known book has an empty `bookID`, shows "In
+  progress" and opens the series page. Reading Statistics widgets and Settings show
   pages read today and this week across devices.
 - Cloud-synced pinned series at the top of Home; Pinned, Continue Reading, and
   Recently Updated use the same poster/title rail presentation.

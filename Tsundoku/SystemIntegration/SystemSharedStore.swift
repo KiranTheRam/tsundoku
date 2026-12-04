@@ -109,7 +109,9 @@ struct SystemResumeItem: Codable, Hashable, Sendable, Identifiable {
     let pageCount: Int
     let readAt: Date
 
-    var id: String { "\(serverID):book:\(bookID)" }
+    /// An empty `bookID` marks a series whose resume book is not known yet;
+    /// opening it lets the series page choose the book to resume.
+    var id: String { bookID.isEmpty ? seriesEntityID : "\(serverID):book:\(bookID)" }
     var seriesEntityID: String { "\(serverID):series:\(seriesID)" }
     var coverURL: URL { TsundokuSharedStore.coverURL(for: seriesEntityID) }
     var progress: Double {
@@ -117,8 +119,30 @@ struct SystemResumeItem: Codable, Hashable, Sendable, Identifiable {
         return min(1, max(0, Double(page) / Double(pageCount)))
     }
 
+    var resumeBookID: String? { bookID.isEmpty ? nil : bookID }
+
+    /// "Page 37 of 192", or "In progress" without a known page.
+    var progressLabel: String {
+        if pageCount > 0 { return "Page \(page) of \(pageCount)" }
+        return page > 0 ? "Page \(page)" : "In progress"
+    }
+
+    var compactProgressLabel: String {
+        if pageCount > 0 { return "p. \(page)/\(pageCount)" }
+        return page > 0 ? "p. \(page)" : "In progress"
+    }
+
+    /// The book and its progress, for rows with room for both.
+    var detailLabel: String {
+        bookTitle.isEmpty ? progressLabel : "\(bookTitle) · \(progressLabel)"
+    }
+
+    var compactDetailLabel: String {
+        bookTitle.isEmpty ? compactProgressLabel : "\(bookTitle) · \(compactProgressLabel)"
+    }
+
     var hasValidNavigationIdentity: Bool {
-        UUID(uuidString: serverID) != nil && !seriesID.isEmpty && !bookID.isEmpty
+        UUID(uuidString: serverID) != nil && !seriesID.isEmpty
     }
 
     var resumeURL: URL {
@@ -128,9 +152,8 @@ struct SystemResumeItem: Codable, Hashable, Sendable, Identifiable {
         components.host = "read"
         components.queryItems = [
             URLQueryItem(name: "server", value: serverID),
-            URLQueryItem(name: "series", value: seriesID),
-            URLQueryItem(name: "book", value: bookID)
-        ]
+            URLQueryItem(name: "series", value: seriesID)
+        ] + (bookID.isEmpty ? [] : [URLQueryItem(name: "book", value: bookID)])
         return components.url ?? URL(string: "tsundoku://home")!
     }
 }

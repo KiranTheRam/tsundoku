@@ -56,6 +56,11 @@ final class AppState {
     @ObservationIgnored var systemSnapshotNeedsReindex = false
     @ObservationIgnored var systemSeriesSummaries: [SystemSeriesSummary] = []
     @ObservationIgnored var hasLoadedSystemSeriesSummaries = false
+    /// Home's Continue Reading rail as the widgets show it; nil until Home
+    /// first publishes it (loaded lazily from the app group).
+    @ObservationIgnored var widgetContinueReading: WidgetContinueReadingRail?
+    @ObservationIgnored var hasLoadedWidgetContinueReading = false
+    @ObservationIgnored var widgetContinueReadingTask: Task<Void, Never>?
 
     private(set) var retiredServerIDs: Set<String> = []
     private(set) var profiles: [ServerProfile] = []
@@ -727,6 +732,7 @@ final class AppState {
         pinnedSeriesKeys = []
         continueReadingActivities = []
         recentBookActivities = []
+        clearWidgetContinueReading()
         refreshAppAppearanceSettings()
         refreshReadingStatisticsBuckets()
         refreshSystemIntegrationSnapshot(reindexSeries: true)

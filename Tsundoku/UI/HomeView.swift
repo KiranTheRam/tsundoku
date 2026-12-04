@@ -362,6 +362,7 @@ struct HomeView: View {
             cache(fetchedLocal + (remote ?? []))
         }
         continueReading = HomeSyncPolicy.stableRefresh(previous: continueReading, refreshed: mixedRail())
+        appState.publishWidgetContinueReading(continueReading, preferredBookIDs: preferredResumeBookIDs)
     }
 
     private func cache(_ seriesValues: [Series]) {

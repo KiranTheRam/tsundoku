@@ -77,6 +77,7 @@ enum SystemSnapshotPolicy {
     static func makeSnapshot(
         catalogSeries: [SystemSeriesSummary],
         recentActivities: [HomeBookActivity],
+        continueReading: [SystemResumeItem]? = nil,
         statistics: ReadingStatistics,
         generatedAt: Date = .now
     ) -> TsundokuSystemSnapshot {
@@ -112,7 +113,16 @@ enum SystemSnapshotPolicy {
             )
             seriesByID[summary.id] = summary
         }
-        let recentItems = mergedActivities
+        // Home's rail, once Home has published it; before that, this
+        // device's own unfinished books.
+        if let continueReading {
+            for item in continueReading where seriesByID[item.seriesEntityID] == nil {
+                seriesByID[item.seriesEntityID] = SystemSeriesSummary(
+                    serverID: item.serverID, seriesID: item.seriesID, title: item.seriesTitle
+                )
+            }
+        }
+        let recentItems = continueReading ?? mergedActivities
             .filter { $0.pageCount <= 0 || $0.page < $0.pageCount }
             .prefix(8)
             .map {
@@ -324,6 +334,7 @@ extension AppState {
         let snapshot = SystemSnapshotPolicy.makeSnapshot(
             catalogSeries: systemSeriesSummaries.filter { !retiredServerIDs.contains($0.serverID) },
             recentActivities: recentBookActivities.filter { !retiredServerIDs.contains($0.serverID) },
+            continueReading: widgetContinueReadingItems(),
             statistics: readingStatistics()
         )
         TsundokuSharedStore.saveSnapshot(snapshot)

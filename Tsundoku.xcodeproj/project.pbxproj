@@ -16,6 +16,7 @@
 		0CCD2B8E64B0AC89379FAF8E /* EPUBTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B96E7DF90944F8E802BB8AC /* EPUBTests.swift */; };
 		0D7DAC04418CE25D0B51AFB8 /* TrackerResolutionProgressView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2152B41C1D64E8E798CC684 /* TrackerResolutionProgressView.swift */; };
 		0EEDE4B84604A6486675B72F /* ImageProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 075D4820EB60A14A9140C1BD /* ImageProcessor.swift */; };
+		1143F5B95C9D0A40193AA21B /* WidgetContinueReadingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 094332D4A581EA1772DD89D1 /* WidgetContinueReadingTests.swift */; };
 		14B6F39464C5388EA4C062AD /* DownloadPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED88297DADDEB59BDBBBB049 /* DownloadPresentationTests.swift */; };
 		1C57884866B49B0081C1E5B3 /* SeriesSelectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 249C9DEF13BB8B8ADD2363EB /* SeriesSelectionTests.swift */; };
 		1E7F983C647E0BCF1B17A6E5 /* ReaderPagePlannerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C57B730514D1B727EF9633DB /* ReaderPagePlannerTests.swift */; };
@@ -92,6 +93,7 @@
 		AEA6196C00AC6E24F01C6E8E /* DownloadTransferSpeeds.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E32FC005947F527604CD2FD /* DownloadTransferSpeeds.swift */; };
 		B00DD3CB33E2AC9F159B3137 /* DownloadManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B84AB368927C1DEAA9DF1588 /* DownloadManagerTests.swift */; };
 		B051B886FEE5A72C3320ECC1 /* ReaderPagePlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0C036E5FDB9ACA28BDD9DE5 /* ReaderPagePlanner.swift */; };
+		B09D866D395D719730609058 /* WidgetContinueReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = 321D8189D3D84911282ADB83 /* WidgetContinueReading.swift */; };
 		B2C62E9454C9FBFCB9F102CE /* TrackerAttentionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FBB101DA274F67B8718705C /* TrackerAttentionView.swift */; };
 		B2CEA99E0105D0B3077284F6 /* LoadingStates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 844B8634AC03568225ED2173 /* LoadingStates.swift */; };
 		B5B2D98B0EF22BAF0B1AEF0F /* TrackerLinkMirror.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84DEF5601BF09849E4A84EE3 /* TrackerLinkMirror.swift */; };
@@ -173,6 +175,7 @@
 		072D22FBF03707DD2EEAA388 /* DownloadsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadsView.swift; sourceTree = "<group>"; };
 		075D4820EB60A14A9140C1BD /* ImageProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageProcessor.swift; sourceTree = "<group>"; };
 		08D4A3445349166EEC52E67B /* ProgressSyncToast.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressSyncToast.swift; sourceTree = "<group>"; };
+		094332D4A581EA1772DD89D1 /* WidgetContinueReadingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetContinueReadingTests.swift; sourceTree = "<group>"; };
 		09530561A1D835F0BDA6FA14 /* ServerURLValidatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerURLValidatorTests.swift; sourceTree = "<group>"; };
 		0EA4174FBB26036DA61E179C /* Tsundoku.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Tsundoku.entitlements; sourceTree = "<group>"; };
 		1012BB31315BF7E249A84741 /* ReadingStatisticsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingStatisticsService.swift; sourceTree = "<group>"; };
@@ -195,6 +198,7 @@
 		2D2CF9E154A83082DE648AB7 /* DownloadQueueTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadQueueTests.swift; sourceTree = "<group>"; };
 		2F11C69FD50599D17A3B4382 /* SearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchView.swift; sourceTree = "<group>"; };
 		3150239D3BE7B68F97649A4F /* PersistentModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersistentModels.swift; sourceTree = "<group>"; };
+		321D8189D3D84911282ADB83 /* WidgetContinueReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetContinueReading.swift; sourceTree = "<group>"; };
 		3448CB40FA9338B04E39668A /* KavitaDTOs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KavitaDTOs.swift; sourceTree = "<group>"; };
 		375A7DCC32C54F4C11132F02 /* ReaderBoundaryNavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderBoundaryNavigationTests.swift; sourceTree = "<group>"; };
 		3C56D671A523D47D9882112F /* EPUBDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EPUBDocument.swift; sourceTree = "<group>"; };
@@ -370,6 +374,7 @@
 				1B5AD92CCEC0FB08D5D852F5 /* SystemNavigation.swift */,
 				84F6CBEF3DCD5CF51859F6A6 /* SystemSharedStore.swift */,
 				B7E648D27FAB2FA744234E8C /* TsundokuAppIntents.swift */,
+				321D8189D3D84911282ADB83 /* WidgetContinueReading.swift */,
 			);
 			path = SystemIntegration;
 			sourceTree = "<group>";
@@ -455,6 +460,7 @@
 				1D9A0C0AE74C44126455B224 /* TrackerProgressRuleTests.swift */,
 				D1799330CB4BCFC63A2C7992 /* TrackerResolutionTests.swift */,
 				48F5B7426F797A8C10F90C6B /* TrackerStatusRecoveryTests.swift */,
+				094332D4A581EA1772DD89D1 /* WidgetContinueReadingTests.swift */,
 			);
 			path = TsundokuTests;
 			sourceTree = "<group>";
@@ -780,6 +786,7 @@
 				F1EDD9524608482DB0A3257B /* TrackerProgressRuleTests.swift in Sources */,
 				6B43E0D4D18A617AD41A2E7F /* TrackerResolutionTests.swift in Sources */,
 				F733A56A8A8E7C855473A442 /* TrackerStatusRecoveryTests.swift in Sources */,
+				1143F5B95C9D0A40193AA21B /* WidgetContinueReadingTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -860,6 +867,7 @@
 				6E4036602413F9711892B291 /* TrackerSyncEngine.swift in Sources */,
 				CE64718FC153557220C81DA8 /* TsundokuApp.swift in Sources */,
 				BA9D75CEEB8AE1D135B9BA95 /* TsundokuAppIntents.swift in Sources */,
+				B09D866D395D719730609058 /* WidgetContinueReading.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

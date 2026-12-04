@@ -173,7 +173,7 @@ private struct ResumeRow: View {
                 Text(item.seriesTitle)
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
-                Text("\(item.bookTitle) · \(progressLabel(item))")
+                Text(item.detailLabel)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -263,7 +263,7 @@ private struct ContinueReadingAccessoryView: View {
                 Text(item.seriesTitle)
                     .font(.headline)
                     .lineLimit(1)
-                Text("\(item.bookTitle) · \(compactProgressLabel(item))")
+                Text(item.compactDetailLabel)
                     .font(.caption)
                     .lineLimit(1)
                 Gauge(value: item.progress) { EmptyView() }
@@ -271,7 +271,7 @@ private struct ContinueReadingAccessoryView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Resume \(item.seriesTitle), \(item.bookTitle), \(progressLabel(item))")
+            .accessibilityLabel("Resume \(item.seriesTitle), \(item.detailLabel)")
         }
     }
 
@@ -482,13 +482,9 @@ private struct WeeklyBarGraph: View {
     }
 }
 
-private func progressLabel(_ item: SystemResumeItem) -> String {
-    item.pageCount > 0 ? "Page \(item.page) of \(item.pageCount)" : "Page \(item.page)"
-}
+private func progressLabel(_ item: SystemResumeItem) -> String { item.progressLabel }
 
-private func compactProgressLabel(_ item: SystemResumeItem) -> String {
-    item.pageCount > 0 ? "p. \(item.page)/\(item.pageCount)" : "p. \(item.page)"
-}
+private func compactProgressLabel(_ item: SystemResumeItem) -> String { item.compactProgressLabel }
 
 private extension TsundokuSystemSnapshot {
     static let preview: Self = {
