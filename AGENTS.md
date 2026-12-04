@@ -72,6 +72,22 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
+- On 2026-12-04, version 1.4/build 160 (same branch) draws the
+  Continue Reading and Reading Statistics Home Screen widgets in the app's
+  theme and Light/Dark choice, and packs the library selector's bubbles
+  into as few rows as fit (filling earlier rows first, out of strict
+  alphabetical order). The iPhone 17 Pro full suite passed 538 tests
+  with zero failures and two gated skips. On the live-server simulator
+  (no iCloud account, so nothing synced) the medium Continue Reading
+  widget was screenshotted on the home screen in all four themes, light
+  and dark; Reading Statistics was seen in the widget gallery in
+  Screentone only (the gallery kept that cached preview afterwards). The
+  simulator was restored to Default/System. Library and Downloads
+  selector screenshots were checked on the iPhone. The signed app and
+  widget passed export verification. App Store Connect reported Upload
+  succeeded at 14:43:30 EST and began processing. Tester availability is
+  unverified.
+
 - On 2026-12-04, version 1.4/build 159 (same branch) makes the
   Continue Reading widgets, Control Center control and Continue Reading
   intent follow Home's rail (they had listed only this device's recent
