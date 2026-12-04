@@ -11,10 +11,10 @@ struct LibraryView: View {
 
     @Environment(AppState.self) private var appState
     @Environment(\.colorScheme) private var colorScheme
-    @State private var libraries: [Library] = []
-    @State private var selectedLibrary: String?
+    @State private var libraries: [CatalogLibrary] = []
+    @State private var selectedLibrary: CatalogLibraryID?
     @State private var items: [Series] = []
-    @State private var page = 0
+    @State private var nextPages: [ServerID: Int] = [:]
     @State private var isLast = false
     @State private var isLoading = false
     @State private var activeLoadID: UUID?
@@ -120,7 +120,7 @@ struct LibraryView: View {
                     }
                 }
                 .buttonStyle(.borderless)
-                .disabled(isRefreshingFromServer || appState.activeClient == nil)
+                .disabled(isRefreshingFromServer || appState.catalogClients.isEmpty)
                 .accessibilityLabel("Refresh from server")
                 .accessibilityHint("Reloads the catalog and fetches current cover artwork")
                 .accessibilityIdentifier("library.refreshFromServer")
@@ -137,7 +137,7 @@ struct LibraryView: View {
                 .padding(.horizontal)
                 .padding(.bottom, 12)
             } else {
-                LibraryChipRow(libraries: availableLibraries, selection: selectedLibrary) { selectLibrary($0) }
+                LibraryChipRow(libraries: libraries, selection: selectedLibrary) { selectLibrary($0) }
             }
         }
         .padding(.top, 10)
@@ -171,59 +171,44 @@ struct LibraryView: View {
         return libraries.first(where: { $0.id == selectedLibrary })?.name ?? "Selected Library"
     }
 
-    private var availableLibraries: [Library] {
-        libraries.filter { !$0.unavailable }
-    }
-
     private var isServerWideScope: Bool {
-        scope != .series && appState.activeClient != nil
+        scope != .series && !appState.catalogClients.isEmpty
     }
 
     private var catalogTaskID: String {
-        "\(appState.activeProfile?.id.description ?? "none"):\(configuredServerID ?? "unconfigured"):\(appState.activeClient == nil ? "pending" : "ready"):\(scope.rawValue):\(selectedLibrary ?? "all")"
+        "\(libraryLoadTaskID):\(configuredServerID ?? "unconfigured"):\(scope.rawValue):\(String(describing: selectedLibrary))"
     }
 
-    private var libraryLoadTaskID: String {
-        "\(appState.activeProfile?.id.description ?? "none"):\(appState.activeClient == nil ? "pending" : "ready")"
-    }
+    private var libraryLoadTaskID: String { appState.catalogConnectionID }
 
     private func loadLibraries() async {
-        guard let profile = appState.activeProfile else { return }
-        let serverID = profile.id.description
-        if configuredServerID != serverID {
-            configuredServerID = serverID
-            libraries = appState.cachedLibraries(for: profile.id)
-            selectedLibrary = appState.defaultLibraryID(for: profile.id)
-            setItems(cachedSeries(libraryID: selectedLibrary))
-            page = 0
-            isLast = false
-        }
-
-        guard let client = appState.client(for: profile.id) else { return }
-        do {
-            let refreshed = try await client.libraries()
-            guard configuredServerID == serverID, appState.activeProfile?.id == profile.id else { return }
-            libraries = refreshed
-            appState.cacheLibraries(refreshed, for: profile.id)
-            if let selectedLibrary,
-               !refreshed.contains(where: { $0.id == selectedLibrary && !$0.unavailable }) {
-                selectLibrary(nil)
+        let selection = appState.catalogSelectionID
+        if configuredServerID != selection {
+            invalidateLoad()
+            configuredServerID = selection
+            libraries = appState.catalogLibraries
+            selectedLibrary = nil
+            if let onlyServer = appState.catalogProfiles.first, appState.catalogProfiles.count == 1,
+               let libraryID = appState.defaultLibraryID(for: onlyServer.id) {
+                selectedLibrary = CatalogLibraryID(serverID: onlyServer.id, remoteID: libraryID)
             }
-        } catch is CancellationError {
-            return
-        } catch {
-            guard appState.activeProfile?.id == profile.id else { return }
-            if libraries.isEmpty { errorMessage = error.localizedDescription }
+            setItems(cachedSeries(libraryID: selectedLibrary))
+        }
+        await appState.refreshCatalogLibraries()
+        guard !Task.isCancelled, appState.catalogSelectionID == selection else { return }
+        libraries = appState.catalogLibraries
+        if let selectedLibrary, !libraries.contains(where: { $0.id == selectedLibrary }) {
+            selectLibrary(nil)
         }
     }
 
     private func reload() async {
-        guard configuredServerID == appState.activeProfile?.id.description else { return }
-        page = 0
+        guard configuredServerID == appState.catalogSelectionID else { return }
+        pageTask?.cancel()
         isLast = false
         let cached = cachedSeries(libraryID: selectedLibrary)
         if !cached.isEmpty || items.isEmpty { setItems(cached) }
-        let loaded = await loadPage(0, replacing: true)
+        let loaded = await loadPage(replacing: true)
         if !Task.isCancelled { resolveSeriesIndexJump(canLoadMore: loaded) }
     }
 
@@ -240,20 +225,22 @@ struct LibraryView: View {
     private func loadMore() {
         guard !isLoading, !isLast, scope == .series, pageTask == nil else { return }
         pageTask = Task {
-            let loaded = await loadPage(page + 1, replacing: false)
+            let loaded = await loadPage(replacing: false)
             pageTask = nil
             if !Task.isCancelled { resolveSeriesIndexJump(canLoadMore: loaded) }
         }
     }
 
-    private func loadPage(_ target: Int, replacing: Bool) async -> Bool {
-        guard replacing || !isLoading,
-              let serverID = appState.activeProfile?.id,
-              configuredServerID == serverID.description,
-              let client = appState.client(for: serverID) else {
-            return false
-        }
+    private func loadPage(replacing: Bool) async -> Bool {
+        guard replacing || !isLoading, configuredServerID == appState.catalogSelectionID else { return false }
         let requestedLibrary = selectedLibrary
+        let clients = appState.catalogClients.filter {
+            (requestedLibrary == nil || requestedLibrary?.serverID == $0.profile.id)
+                && (replacing || nextPages[$0.profile.id] != nil)
+        }
+        guard !clients.isEmpty else { return false }
+        let selectionID = appState.catalogSelectionID
+        let requestedPages = replacing ? [:] : nextPages
         let loadID = UUID()
         activeLoadID = loadID
         isLoading = true
@@ -263,39 +250,36 @@ struct LibraryView: View {
                 activeLoadID = nil
             }
         }
-        do {
-            let result = try await client.series(page: target, pageSize: 100, libraryID: requestedLibrary)
-            try Task.checkCancellation()
-            guard activeLoadID == loadID,
-                  appState.activeProfile?.id == serverID,
-                  configuredServerID == serverID.description,
-                  requestedLibrary == selectedLibrary else {
-                return false
-            }
-            if replacing {
-                setItems(SeriesCatalogOrdering.sorted(result.content))
-            } else {
-                let existingIDs = Set(items.map(\.id))
-                setItems(SeriesCatalogOrdering.sorted(items + result.content.filter { !existingIDs.contains($0.id) }))
-            }
-            page = result.page
-            isLast = result.isLast || (!replacing && result.page < target)
-            cache(result.content)
-            errorMessage = nil
-            return true
-        } catch is CancellationError {
-            return false
-        } catch {
-            guard activeLoadID == loadID,
-                  appState.activeProfile?.id == serverID,
-                  configuredServerID == serverID.description,
-                  requestedLibrary == selectedLibrary else {
-                return false
-            }
-            if items.isEmpty { setItems(cachedSeries(libraryID: requestedLibrary)) }
-            if items.isEmpty { errorMessage = error.localizedDescription }
-            return false
+        let responses = await ServerCatalog.fetch(clients) { client in
+            try await client.series(
+                page: requestedPages[client.profile.id, default: 0],
+                pageSize: 100,
+                libraryID: requestedLibrary?.remoteID
+            )
         }
+        guard !Task.isCancelled, activeLoadID == loadID, appState.catalogSelectionID == selectionID,
+              requestedLibrary == selectedLibrary else { return false }
+        if replacing { nextPages = [:] }
+        var values = Dictionary(items.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        var succeeded = false
+        for response in responses {
+            switch response.result {
+            case .success(let result):
+                succeeded = true
+                if replacing { values = values.filter { $0.key.serverID != response.serverID } }
+                for series in result.content { values[series.key] = series }
+                nextPages[response.serverID] = result.isLast || result.page < requestedPages[response.serverID, default: 0]
+                    ? nil : result.page + 1
+                cache(result.content)
+            case .failure(let error):
+                if items.isEmpty { errorMessage = error.localizedDescription }
+                if !replacing { nextPages[response.serverID] = nil }
+            }
+        }
+        if succeeded { errorMessage = nil }
+        isLast = nextPages.isEmpty
+        setItems(SeriesCatalogOrdering.sorted(Array(values.values)))
+        return succeeded
     }
 
     private func setItems(_ values: [Series]) {
@@ -307,7 +291,7 @@ struct LibraryView: View {
         guard scope == .series, !isLoading, let letter = pendingIndexLetter else { return }
         if let id = seriesIndex[letter] {
             indexJump = LibraryIndexJump(id: id)
-        } else if canLoadMore, !isLast, appState.activeClient != nil {
+        } else if canLoadMore, !isLast, !appState.catalogClients.isEmpty {
             loadMore()
             return
         } else if let id = LibraryAlphabet.target(for: letter, in: seriesIndex) {
@@ -320,38 +304,39 @@ struct LibraryView: View {
         appState.cacheSeriesForSystemIntegration(values)
     }
 
-    private func cachedSeries(libraryID: String?) -> [Series] {
-        guard let serverID = appState.activeProfile?.id.description else { return [] }
+    private func cachedSeries(libraryID: CatalogLibraryID?) -> [Series] {
         let records: [CachedSeriesRecord]
         if let libraryID {
-            let descriptor = FetchDescriptor<CachedSeriesRecord>(
-                predicate: #Predicate { $0.serverID == serverID && $0.libraryID == libraryID },
-                sortBy: [SortDescriptor(\.title)]
-            )
+            let server = libraryID.serverID.description
+            let remote = libraryID.remoteID
+            let descriptor = FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate {
+                $0.serverID == server && $0.libraryID == remote
+            })
             records = (try? appState.modelContainer.mainContext.fetch(descriptor)) ?? []
         } else {
-            let descriptor = FetchDescriptor<CachedSeriesRecord>(
-                predicate: #Predicate { $0.serverID == serverID },
-                sortBy: [SortDescriptor(\.title)]
-            )
+            let ids = Array(appState.catalogServerIDs)
+            let descriptor = FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate { ids.contains($0.serverID) })
             records = (try? appState.modelContainer.mainContext.fetch(descriptor)) ?? []
         }
-        return SeriesCatalogOrdering.sorted(
-            records.compactMap { try? JSONDecoder().decode(Series.self, from: $0.payload) }
-        )
+        return SeriesCatalogOrdering.sorted(records.compactMap { try? JSONDecoder().decode(Series.self, from: $0.payload) })
     }
 
-    private func selectLibrary(_ libraryID: String?) {
+    private func invalidateLoad() {
         pendingIndexLetter = nil
         pageTask?.cancel()
         activeLoadID = nil
         isLoading = false
-        selectedLibrary = libraryID
-        setItems(cachedSeries(libraryID: libraryID))
-        page = 0
+        nextPages = [:]
         isLast = false
         errorMessage = nil
     }
+
+    private func selectLibrary(_ libraryID: CatalogLibraryID?) {
+        invalidateLoad()
+        selectedLibrary = libraryID
+        setItems(cachedSeries(libraryID: libraryID))
+    }
+
 }
 
 private struct LibraryIndexJump: Equatable {
@@ -398,21 +383,21 @@ enum LibraryAlphabet {
 struct LibraryChipRow: View {
     @Environment(AppState.self) private var appState
     @Environment(\.colorScheme) private var colorScheme
-    let libraries: [Library]
-    let selection: String?
-    let select: (String?) -> Void
+    let libraries: [CatalogLibrary]
+    let selection: CatalogLibraryID?
+    let select: (CatalogLibraryID?) -> Void
 
-    private static let allLibrariesID = "__all_libraries__"
+    private enum ScrollTarget: Hashable { case all, library(CatalogLibraryID) }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     chip(title: "All Libraries", id: nil)
-                        .id(Self.allLibrariesID)
+                        .id(ScrollTarget.all)
                     ForEach(libraries) { library in
                         chip(title: library.name, id: library.id)
-                            .id(library.id)
+                            .id(ScrollTarget.library(library.id))
                     }
                 }
                 .padding(.horizontal)
@@ -420,17 +405,17 @@ struct LibraryChipRow: View {
             }
             // A default library can sit past the screen edge; keep the
             // selected chip in view.
-            .onAppear { proxy.scrollTo(selection ?? Self.allLibrariesID, anchor: .center) }
+            .onAppear { proxy.scrollTo(selection.map(ScrollTarget.library) ?? .all, anchor: .center) }
             .onChange(of: selection) { _, selection in
-                withAnimation(.snappy) { proxy.scrollTo(selection ?? Self.allLibrariesID, anchor: .center) }
+                withAnimation(.snappy) { proxy.scrollTo(selection.map(ScrollTarget.library) ?? .all, anchor: .center) }
             }
             .onChange(of: libraries) { _, _ in
-                proxy.scrollTo(selection ?? Self.allLibrariesID, anchor: .center)
+                proxy.scrollTo(selection.map(ScrollTarget.library) ?? .all, anchor: .center)
             }
         }
     }
 
-    private func chip(title: String, id: String?) -> some View {
+    private func chip(title: String, id: CatalogLibraryID?) -> some View {
         let selected = selection == id
         let design = appState.appAppearanceSettings.theme.design(for: colorScheme)
         return Button {

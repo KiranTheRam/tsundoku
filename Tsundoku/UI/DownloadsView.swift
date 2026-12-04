@@ -16,8 +16,8 @@ struct DownloadsView: View {
     @State private var selection: Set<DownloadSelectionID> = []
     @State private var isConfirmingDelete = false
     @State private var headerHeight: CGFloat = 0
-    @State private var libraries: [Library] = []
-    @State private var selectedLibrary: String?
+    @State private var libraries: [CatalogLibrary] = []
+    @State private var selectedLibrary: CatalogLibraryID?
     @State private var configuredServerID: String?
 
     var body: some View {
@@ -35,7 +35,7 @@ struct DownloadsView: View {
                     header
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
                     Group {
-                        if records.isEmpty {
+                        if visible.isEmpty && selectedLibrary == nil {
                             ContentUnavailableView(
                                 "No downloads",
                                 systemImage: "arrow.down.circle",
@@ -154,13 +154,13 @@ struct DownloadsView: View {
                     .accessibilityIdentifier("downloads.storage")
             }
             .padding(.horizontal)
-            // The Library's selector, for the active server's libraries.
-            if !availableLibraries.isEmpty {
-                LibraryChipRow(libraries: availableLibraries, selection: selectedLibrary) { selectedLibrary = $0 }
+            // The Library's selector, shared across the selected servers.
+            if !libraries.isEmpty {
+                LibraryChipRow(libraries: libraries, selection: selectedLibrary) { selectedLibrary = $0 }
             }
         }
         .padding(.top, 10)
-        .padding(.bottom, availableLibraries.isEmpty ? 12 : 0)
+        .padding(.bottom, libraries.isEmpty ? 12 : 0)
         .background(design.surface)
     }
 
@@ -334,22 +334,19 @@ struct DownloadsView: View {
         .padding(.bottom, 8)
     }
 
-    private var availableLibraries: [Library] {
-        libraries.filter { !$0.unavailable }
-    }
-
     private var selectedLibraryName: String {
         libraries.first { $0.id == selectedLibrary }?.name ?? "This Library"
     }
 
-    /// Every download for All Libraries; otherwise those from the selected
-    /// library on the active server.
+    /// Downloaded and queued content from the selected servers and library.
     private var visibleRecords: [DownloadRecord] {
-        let records = records.filter { !appState.retiredServerIDs.contains($0.serverID) }
-        guard let selectedLibrary, let serverID = appState.activeProfile?.id.description else { return records }
+        let ids = appState.catalogServerIDs
+        let records = records.filter { ids.contains($0.serverID) }
+        guard let selectedLibrary else { return records }
+        let serverID = selectedLibrary.serverID.description
         let missing = DownloadLibraryFilter.seriesWithoutLibrary(records, serverID: serverID)
         return DownloadLibraryFilter.records(
-            records, serverID: serverID, libraryID: selectedLibrary,
+            records, serverID: serverID, libraryID: selectedLibrary.remoteID,
             seriesLibraries: cachedSeriesLibraries(missing)
         )
     }
@@ -364,37 +361,30 @@ struct DownloadsView: View {
         return Dictionary(cached.map { ($0.id, $0.libraryID) }, uniquingKeysWith: { first, _ in first })
     }
 
-    private var libraryTaskID: String {
-        "\(appState.activeProfile?.id.description ?? "none"):\(appState.activeClient == nil ? "pending" : "ready")"
-    }
+    private var libraryTaskID: String { appState.catalogConnectionID }
 
-    /// Opens with the server's Downloads default, like the Library opens with
-    /// its own, then refreshes the libraries when connected.
     private func loadLibraries() async {
-        guard let profile = appState.activeProfile else {
-            libraries = []
+        let selection = appState.catalogSelectionID
+        if configuredServerID != selection {
+            configuredServerID = selection
+            libraries = appState.catalogLibraries
             selectedLibrary = nil
-            configuredServerID = nil
-            return
+            if let profile = appState.catalogProfiles.first, appState.catalogProfiles.count == 1,
+               let id = appState.defaultDownloadsLibraryID(for: profile.id) {
+                selectedLibrary = CatalogLibraryID(serverID: profile.id, remoteID: id)
+            }
         }
-        if configuredServerID != profile.id.description {
-            configuredServerID = profile.id.description
-            libraries = appState.cachedLibraries(for: profile.id)
-            selectedLibrary = appState.defaultDownloadsLibraryID(for: profile.id)
-        }
-        if let client = appState.client(for: profile.id),
-           let refreshed = try? await client.libraries(),
-           appState.activeProfile?.id == profile.id {
-            libraries = refreshed
-            appState.cacheLibraries(refreshed, for: profile.id)
-        }
-        if let selectedLibrary, !availableLibraries.contains(where: { $0.id == selectedLibrary }) {
+        await appState.refreshCatalogLibraries()
+        guard !Task.isCancelled, appState.catalogSelectionID == selection else { return }
+        libraries = appState.catalogLibraries
+        if let selectedLibrary, !libraries.contains(where: { $0.id == selectedLibrary }) {
             self.selectedLibrary = nil
         }
     }
 
     private var storageText: String {
-        let bytes = records.reduce(0) { $0 + $1.sizeBytes }
+        let ids = appState.catalogServerIDs
+        let bytes = records.filter { ids.contains($0.serverID) }.reduce(0) { $0 + $1.sizeBytes }
         return bytes > 0 ? "\(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)) stored" : "Nothing stored"
     }
 
@@ -736,6 +726,10 @@ struct DownloadedSeriesCard: View {
                 Text(group.title)
                     .font(.headline)
                     .lineLimit(2, reservesSpace: true)
+                if appState.catalogProfiles.count > 1,
+                   let name = appState.catalogProfiles.first(where: { $0.id.description == group.records.first?.serverID })?.name {
+                    Text(name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
                 Text(DownloadedSeriesGroup.summary(bookCount: group.records.count, sizeBytes: group.sizeBytes))
                     .font(.caption)
                     .foregroundStyle(.secondary)

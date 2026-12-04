@@ -15,11 +15,13 @@ struct HomeView: View {
     @State private var updateError: String?
 
     private var history: [HistoryRecord] {
-        storedHistory.filter { !appState.retiredServerIDs.contains($0.serverID) }
+        let ids = appState.catalogServerIDs
+        return storedHistory.filter { ids.contains($0.serverID) }
     }
 
     private var completedDownloads: [DownloadRecord] {
-        storedDownloads.filter { !appState.retiredServerIDs.contains($0.serverID) }
+        let ids = appState.catalogServerIDs
+        return storedDownloads.filter { ids.contains($0.serverID) }
     }
 
     var body: some View {
@@ -44,7 +46,7 @@ struct HomeView: View {
                         symbol: "play.circle.fill",
                         series: continueReading,
                         resumeBookIDs: resumeBookIDs,
-                        isDownloaded: { downloads.isDownloaded($0, resumeBookID: resumeBookIDs[$0.key.remoteID]) }
+                        isDownloaded: { downloads.isDownloaded($0, resumeBookID: resumeBookIDs[$0.key]) }
                     )
                 }
 
@@ -138,8 +140,7 @@ struct HomeView: View {
         Label(title, systemImage: symbol).displayHeader().padding(.horizontal)
     }
 
-    private var preferredResumeBookIDs: [String: String] {
-        guard let serverID = appState.activeProfile?.id.description else { return [:] }
+    private var preferredResumeBookIDs: [SeriesKey: String] {
         let localHistory = history.map {
             HomeBookActivity(
                 serverID: $0.serverID,
@@ -152,100 +153,97 @@ struct HomeView: View {
                 readAt: $0.readAt
             )
         }
-        return HomeSyncPolicy.preferredResumeBookIDs(
-            serverID: serverID,
-            from: appState.recentBookActivities + localHistory
-        )
+        let activity = appState.recentBookActivities + localHistory
+        return appState.catalogProfiles.reduce(into: [:]) { ids, profile in
+            for (seriesID, bookID) in HomeSyncPolicy.preferredResumeBookIDs(serverID: profile.id.description, from: activity) {
+                ids[SeriesKey(serverID: profile.id, remoteID: seriesID)] = bookID
+            }
+        }
     }
 
     private var continueReadingTaskID: String {
-        let profile = appState.activeProfile?.id.description ?? "none"
-        let connection = appState.activeClient == nil ? "pending" : "ready"
-        let seriesIDs = history.prefix(30).map(\.seriesID).joined(separator: ",")
-        let syncedIDs = appState.continueReadingActivities.map { "\($0.id):\($0.readAt.timeIntervalSince1970)" }.joined(separator: ",")
-        return "\(profile):\(connection):\(seriesIDs):\(syncedIDs)"
+        let updates = history.prefix(30).map { "\($0.id):\($0.readAt.timeIntervalSince1970)" }
+            + appState.continueReadingActivities.map { "\($0.id):\($0.readAt.timeIntervalSince1970)" }
+        return appState.catalogConnectionID + ":" + updates.joined(separator: ",")
     }
 
     private var wantToReadTaskID: String {
-        let profile = appState.activeProfile?.id.description ?? "none"
-        let connection = appState.activeClient == nil ? "pending" : "ready"
-        return "\(profile):\(connection):\(appState.wantToReadRevision)"
+        "\(appState.catalogConnectionID):\(appState.wantToReadRevision)"
     }
 
     private var pinnedSeriesTaskID: String {
-        let profile = appState.activeProfile?.id.description ?? "none"
-        let connection = appState.activeClient == nil ? "pending" : "ready"
-        let pins = appState.pinnedSeriesKeys.map(\.id).joined(separator: ",")
-        return "\(profile):\(connection):\(pins)"
+        appState.catalogConnectionID + ":" + appState.pinnedSeriesKeys.map(\.id).joined(separator: ",")
     }
 
     private var homeLoadTaskID: String {
-        let profile = appState.activeProfile
-        let defaultLibrary = profile.flatMap { appState.defaultLibraryID(for: $0.id) } ?? "all"
-        return "\(profile?.id.description ?? "none"):\(appState.activeClient == nil ? "pending" : "ready"):\(defaultLibrary)"
+        appState.catalogConnectionID + ":" + appState.catalogProfiles.map {
+            appState.defaultLibraryID(for: $0.id) ?? "all"
+        }.joined(separator: ",")
     }
 
     private func loadRecentlyUpdated() async {
-        guard let serverID = appState.activeProfile?.id else {
-            recentlyUpdated = []
-            isLoadingUpdates = false
-            updateError = nil
-            return
+        let connection = appState.catalogConnectionID
+        let defaults = Dictionary(uniqueKeysWithValues: appState.catalogProfiles.compactMap { profile in
+            appState.defaultLibraryID(for: profile.id).map { (profile.id, $0) }
+        })
+        var byServer = Dictionary(uniqueKeysWithValues: appState.catalogProfiles.map { profile in
+            (profile.id, cachedSeries(serverID: profile.id, libraryID: defaults[profile.id]))
+        })
+        func sortedUpdates() -> [Series] {
+            Array(byServer.values.flatMap { $0 }.sorted {
+                let left = $0.lastModified ?? .distantPast
+                let right = $1.lastModified ?? .distantPast
+                return left == right ? $0.id < $1.id : left > right
+            }.prefix(24))
         }
-        let libraryID = appState.defaultLibraryID(for: serverID)
-        let cached = cachedSeries(libraryID: libraryID).sorted {
-            ($0.lastModified ?? .distantPast) > ($1.lastModified ?? .distantPast)
-        }.prefix(24).map { $0 }
-        recentlyUpdated = cached
-        isLoadingUpdates = cached.isEmpty
+        recentlyUpdated = sortedUpdates()
+        isLoadingUpdates = recentlyUpdated.isEmpty && !appState.catalogClients.isEmpty
         updateError = nil
-        guard let client = appState.client(for: serverID) else { return }
-        do {
-            let values = try await client.updatedSeries(pageSize: 24, libraryID: libraryID).content
-            guard !Task.isCancelled, appState.activeProfile?.id == serverID else { return }
-            recentlyUpdated = values
-            cache(values)
-        } catch is CancellationError {
-            return
-        } catch {
-            guard appState.activeProfile?.id == serverID else { return }
-            if recentlyUpdated.isEmpty { updateError = error.localizedDescription }
+        let responses = await ServerCatalog.fetch(appState.catalogClients) {
+            try await $0.updatedSeries(pageSize: 24, libraryID: defaults[$0.profile.id]).content
         }
-        if appState.activeProfile?.id == serverID { isLoadingUpdates = false }
+        guard !Task.isCancelled, appState.catalogConnectionID == connection else { return }
+        for response in responses {
+            switch response.result {
+            case .success(let values):
+                byServer[response.serverID] = values
+                cache(values)
+            case .failure(let error):
+                updateError = error.localizedDescription
+            }
+        }
+        recentlyUpdated = sortedUpdates()
+        if !recentlyUpdated.isEmpty { updateError = nil }
+        isLoadingUpdates = false
     }
 
     private func refreshFromServer() async {
         await appState.refreshPosterArtwork()
-        await loadPinnedSeries()
-        await loadRecentlyUpdated()
-        await loadContinueReading()
-        await loadWantToRead()
+        async let pins: Void = loadPinnedSeries()
+        async let updates: Void = loadRecentlyUpdated()
+        async let resume: Void = loadContinueReading()
+        async let wants: Void = loadWantToRead()
+        _ = await (pins, updates, resume, wants)
     }
 
-    /// Kavita-only. The last fetched list renders from cache while the live
-    /// list refreshes, and a failed refresh keeps the cached rail visible.
     private func loadWantToRead() async {
-        guard let profile = appState.activeProfile else {
-            wantToRead = []
-            return
-        }
-        let serverID = profile.id
-        let cachedIDs = appState.cachedWantToReadSeriesIDs(for: serverID)
-        let cachedByRemoteID = Dictionary(
-            cachedSeries(remoteIDs: cachedIDs).map { ($0.key.remoteID, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        wantToRead = cachedIDs.compactMap { cachedByRemoteID[$0] }
-        guard let client = appState.client(for: serverID) else { return }
-        do {
-            let values = try await client.wantToReadSeries()
-            guard !Task.isCancelled, appState.activeProfile?.id == serverID else { return }
-            wantToRead = values
-            appState.cacheWantToReadSeriesIDs(values.map(\.key.remoteID), for: serverID)
+        let connection = appState.catalogConnectionID
+        let ids = appState.catalogProfiles.map(\.id)
+        var byServer = Dictionary(uniqueKeysWithValues: ids.map { serverID in
+            let remoteIDs = appState.cachedWantToReadSeriesIDs(for: serverID)
+            let cached = cachedSeries(serverID: serverID, remoteIDs: remoteIDs)
+            return (serverID, HomeSyncPolicy.resolveSeries(ids: remoteIDs, from: cached))
+        })
+        wantToRead = ids.flatMap { byServer[$0, default: []] }
+        let responses = await ServerCatalog.fetch(appState.catalogClients) { try await $0.wantToReadSeries() }
+        guard !Task.isCancelled, appState.catalogConnectionID == connection else { return }
+        for response in responses {
+            guard case .success(let values) = response.result else { continue }
+            byServer[response.serverID] = values
+            appState.cacheWantToReadSeriesIDs(values.map(\.key.remoteID), for: response.serverID)
             cache(values)
-        } catch {
-            // Keep the cached rail; Want to Read is secondary to reading.
         }
+        wantToRead = ids.flatMap { byServer[$0, default: []] }
     }
 
     private func removeFromWantToRead(_ series: Series) async {
@@ -260,116 +258,118 @@ struct HomeView: View {
 
     private func loadPinnedSeries() async {
         appState.refreshPinnedSeries()
-        guard let activeServer = appState.activeProfile?.id else {
-            pinnedSeries = []
-            return
+        let connection = appState.catalogConnectionID
+        let keys = appState.pinnedSeriesKeys.filter { appState.catalogServerIDs.contains($0.serverID.description) }
+        let groups = Dictionary(grouping: keys, by: \.serverID).mapValues { $0.map(\.remoteID) }
+        var resolved: [SeriesKey: Series] = [:]
+        for (serverID, ids) in groups {
+            for series in cachedSeries(serverID: serverID, remoteIDs: ids) { resolved[series.key] = series }
         }
-        let keys = appState.pinnedSeriesKeys.filter { $0.serverID == activeServer }
-        guard !keys.isEmpty else {
-            pinnedSeries = []
-            return
+        pinnedSeries = keys.compactMap { resolved[$0] }
+        let clients = appState.catalogClients.filter { groups[$0.profile.id] != nil }
+        let responses = await ServerCatalog.fetch(clients) { await $0.series(ids: groups[$0.profile.id, default: []]) }
+        guard !Task.isCancelled, appState.catalogConnectionID == connection else { return }
+        for response in responses {
+            for item in (try? response.result.get()) ?? [] {
+                let series = HomeSyncPolicy.preserveDetails(in: item, from: resolved[item.key])
+                resolved[item.key] = series
+                cache([series])
+            }
         }
+        pinnedSeries = keys.compactMap { resolved[$0] }
+    }
 
-        var resolved = Dictionary(
-            cachedSeries(remoteIDs: keys.map(\.remoteID)).map { ($0.key, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        pinnedSeries = keys.compactMap { resolved[$0] }
-        guard let client = appState.client(for: activeServer) else { return }
-        let fetched = await client.series(ids: keys.map(\.remoteID)).map {
-            HomeSyncPolicy.preserveDetails(in: $0, from: resolved[$0.key])
-        }
-        guard !Task.isCancelled, appState.activeProfile?.id == activeServer else { return }
-        for series in fetched { resolved[series.key] = series }
-        pinnedSeries = keys.compactMap { resolved[$0] }
-        cache(fetched)
+    private struct ResumeResponse: Sendable {
+        let local: [Series]
+        let remote: [Series]?
     }
 
     private func loadContinueReading() async {
-        guard let activeServerID = appState.activeProfile?.id else {
-            continueReading = []
-            return
-        }
-        let activeServer = activeServerID.description
+        let connection = appState.catalogConnectionID
         appState.refreshContinueReadingActivities()
-        let localActivities = history
-            .filter { $0.serverID == activeServer }
-            .map {
-                HomeSeriesActivity(
-                    serverID: $0.serverID,
-                    seriesID: $0.seriesID,
-                    seriesTitle: $0.seriesTitle,
-                    readAt: $0.readAt
-                )
-            }
-        let ids = HomeSyncPolicy.mergeActivities(
-            appState.continueReadingActivities.filter { $0.serverID == activeServer },
-            localActivities,
+        let catalogIDs = appState.catalogProfiles.map(\.id)
+        let local = history.map {
+            HomeSeriesActivity(serverID: $0.serverID, seriesID: $0.seriesID, seriesTitle: $0.seriesTitle, readAt: $0.readAt)
+        }
+        let activities = HomeSyncPolicy.mergeActivities(
+            appState.continueReadingActivities.filter { appState.catalogServerIDs.contains($0.serverID) },
+            local,
             limit: 20
-        ).map(\.seriesID)
-
-        let cachedByRemoteID = Dictionary(
-            cachedSeries(libraryID: nil).map { ($0.key.remoteID, $0) },
-            uniquingKeysWith: { first, _ in first }
         )
-        // A locally recorded or cross-device activity is the immediate source
-        // for this rail. Provider aggregate counters can lag a just-accepted
-        // checkpoint, so they must not hide the series the user just opened.
-        // Downloaded series stand in when the catalog cache lacks them, so
-        // reading a download offline still appears here. Cached values win.
-        let cachedLocal = HomeSyncPolicy.resolveSeries(
-            ids: ids,
-            from: Array(cachedByRemoteID.values)
-                + HomeDownloadIndex(records: completedDownloads).standInSeries(serverID: activeServerID)
-        )
-        let cachedProviderValues = cachedByRemoteID.values.filter { $0.booksInProgressCount > 0 }
-        let cachedProviderIDs = appState.cachedInProgressSeriesIDs(for: activeServerID)
-        let cachedProvider = HomeSyncPolicy.resolveSeries(
-            ids: cachedProviderIDs,
-            from: Array(cachedProviderValues)
-        ) + SeriesCatalogOrdering.sorted(cachedProviderValues.filter {
-            !cachedProviderIDs.contains($0.key.remoteID)
-        })
-        let cachedRail = HomeSyncPolicy.mergeSeries(
-            locallyActive: cachedLocal,
-            providerActive: cachedProvider
-        )
-        continueReading = HomeSyncPolicy.stableRefresh(previous: continueReading, refreshed: cachedRail)
-
-        guard let client = appState.client(for: activeServerID) else { return }
-        async let providerPage = try? client.inProgressSeries(pageSize: 20)
-        async let localSeries = client.series(ids: ids)
-        let fetchedLocal = await localSeries.map {
-            HomeSyncPolicy.preserveDetails(in: $0, from: cachedByRemoteID[$0.key.remoteID])
+        let activityIDs = Dictionary(grouping: activities, by: \.serverID).mapValues { $0.map(\.seriesID) }
+        let downloads = HomeDownloadIndex(records: completedDownloads)
+        var cached: [SeriesKey: Series] = [:]
+        var byServer: [ServerID: [Series]] = [:]
+        for id in catalogIDs {
+            let items = cachedSeries(serverID: id, libraryID: nil)
+            for item in items { cached[item.key] = item }
+            let localValues = HomeSyncPolicy.resolveSeries(
+                ids: activityIDs[id.description, default: []],
+                from: items + downloads.standInSeries(serverID: id)
+            )
+            let inProgress = items.filter { $0.booksInProgressCount > 0 }
+            let orderedIDs = appState.cachedInProgressSeriesIDs(for: id)
+            let ordered = HomeSyncPolicy.resolveSeries(ids: orderedIDs, from: inProgress)
+                + SeriesCatalogOrdering.sorted(inProgress.filter { !orderedIDs.contains($0.key.remoteID) })
+            byServer[id] = HomeSyncPolicy.mergeSeries(locallyActive: localValues, providerActive: ordered)
         }
-        let fetchedProvider = await providerPage?.content
-            .filter { $0.booksInProgressCount > 0 }
-            .map { HomeSyncPolicy.preserveDetails(in: $0, from: cachedByRemoteID[$0.key.remoteID]) }
-            ?? []
-        guard !Task.isCancelled, appState.activeProfile?.id == activeServerID else { return }
-        let removedLocalSeries = appState.reconcileFinishedResumeActivities(
-            with: fetchedLocal,
-            preservingRecentActivityFor: HomeSyncPolicy.providerProgressReconciliationGracePeriod
-        )
-        let resolvedLocal = HomeSyncPolicy.resolveSeries(ids: ids, from: fetchedLocal)
-            .filter { !removedLocalSeries.contains($0.key.id) }
-        let resolved = HomeSyncPolicy.mergeSeries(
-            locallyActive: resolvedLocal,
-            providerActive: fetchedProvider
-        )
-        if !resolved.isEmpty || continueReading.isEmpty {
-            continueReading = HomeSyncPolicy.stableRefresh(previous: continueReading, refreshed: resolved)
+
+        func mixedRail() -> [Series] {
+            let queues = catalogIDs.map { byServer[$0, default: []] }
+            let length = queues.map(\.count).max() ?? 0
+            let values = (0..<length).flatMap { offset in
+                queues.compactMap { $0.indices.contains(offset) ? $0[offset] : nil }
+            }
+            let indexed = Dictionary(uniqueKeysWithValues: values.map { ($0.key, $0) })
+            let activitySeries = activities.compactMap { entry -> Series? in
+                guard let id = ServerID(string: entry.serverID) else { return nil }
+                return indexed[SeriesKey(serverID: id, remoteID: entry.seriesID)]
+            }
+            return HomeSyncPolicy.mergeSeries(locallyActive: activitySeries, providerActive: values)
         }
-        appState.cacheInProgressSeriesIDs(fetchedProvider.map(\.key.remoteID), for: activeServerID)
-        cache(fetchedLocal + fetchedProvider)
+
+        // Preserve the visible order while refreshing catalog metadata.
+        let selectedIDs = Set(catalogIDs)
+        continueReading = HomeSyncPolicy.stableRefresh(
+            previous: continueReading.filter { selectedIDs.contains($0.key.serverID) }, refreshed: mixedRail()
+        )
+        let responses = await ServerCatalog.fetch(appState.catalogClients) { client in
+            async let localValues = client.series(ids: activityIDs[client.profile.id.description, default: []])
+            async let serverValues = try? client.inProgressSeries(pageSize: 20).content
+            return await ResumeResponse(local: localValues, remote: serverValues)
+        }
+        guard !Task.isCancelled, appState.catalogConnectionID == connection else { return }
+        for response in responses {
+            guard let values = try? response.result.get() else { continue }
+            let fetchedLocal = values.local.map { HomeSyncPolicy.preserveDetails(in: $0, from: cached[$0.key]) }
+            let remote = values.remote?.filter { $0.booksInProgressCount > 0 }
+                .map { HomeSyncPolicy.preserveDetails(in: $0, from: cached[$0.key]) }
+            let removed = appState.reconcileFinishedResumeActivities(
+                with: fetchedLocal, preservingRecentActivityFor: HomeSyncPolicy.providerProgressReconciliationGracePeriod
+            )
+            let local = HomeSyncPolicy.resolveSeries(
+                ids: activityIDs[response.serverID.description, default: []], from: fetchedLocal
+            ).filter { !removed.contains($0.id) }
+            if let remote {
+                appState.cacheInProgressSeriesIDs(remote.map(\.key.remoteID), for: response.serverID)
+            }
+            let resolved = HomeSyncPolicy.mergeSeries(
+                locallyActive: local, providerActive: remote ?? byServer[response.serverID, default: []]
+            )
+            if !resolved.isEmpty || !removed.isEmpty {
+                byServer[response.serverID] = resolved.filter { !removed.contains($0.id) }
+            }
+            cache(fetchedLocal + (remote ?? []))
+        }
+        continueReading = HomeSyncPolicy.stableRefresh(previous: continueReading, refreshed: mixedRail())
     }
 
     private func cache(_ seriesValues: [Series]) {
         appState.cacheSeriesForSystemIntegration(seriesValues)
     }
 
-    private func cachedSeries(libraryID: String?) -> [Series] {
-        guard let serverID = appState.activeProfile?.id.description else { return [] }
+    private func cachedSeries(serverID: ServerID, libraryID: String?) -> [Series] {
+        let serverID = serverID.description
         let records: [CachedSeriesRecord]
         if let libraryID {
             let descriptor = FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate {
@@ -386,8 +386,9 @@ struct HomeView: View {
             .compactMap { try? JSONDecoder().decode(Series.self, from: $0.payload) }
     }
 
-    private func cachedSeries(remoteIDs: [String]) -> [Series] {
-        guard let serverID = appState.activeProfile?.id.description, !remoteIDs.isEmpty else { return [] }
+    private func cachedSeries(serverID: ServerID, remoteIDs: [String]) -> [Series] {
+        guard !remoteIDs.isEmpty else { return [] }
+        let serverID = serverID.description
         let descriptor = FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate {
             $0.serverID == serverID && remoteIDs.contains($0.remoteID)
         })
@@ -449,7 +450,7 @@ private struct HomeSeriesRail: View {
     let symbol: String
     let series: [Series]
     let removal: HomeRailRemoval?
-    let resumeBookIDs: [String: String]?
+    let resumeBookIDs: [SeriesKey: String]?
     let isDownloaded: ((Series) -> Bool)?
 
     init(
@@ -457,7 +458,7 @@ private struct HomeSeriesRail: View {
         symbol: String,
         series: [Series],
         removal: HomeRailRemoval? = nil,
-        resumeBookIDs: [String: String]? = nil,
+        resumeBookIDs: [SeriesKey: String]? = nil,
         isDownloaded: ((Series) -> Bool)? = nil
     ) {
         self.title = title
@@ -493,7 +494,7 @@ private struct HomeSeriesRail: View {
                                         Spacer(minLength: 0)
                                         NavigationLink(value: HomeResumeDestination(
                                             series: item,
-                                            preferredBookID: resumeBookIDs[item.key.remoteID]
+                                            preferredBookID: resumeBookIDs[item.key]
                                         )) {
                                             Image(systemName: "play.fill")
                                                 .font(.body.weight(.bold))

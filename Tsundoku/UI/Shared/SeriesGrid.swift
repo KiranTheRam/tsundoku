@@ -72,6 +72,10 @@ struct SeriesCard: View {
                 .font(.headline)
                 .lineLimit(2, reservesSpace: true)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
+            if appState.catalogProfiles.count > 1,
+               let server = appState.catalogProfiles.first(where: { $0.id == series.key.serverID }) {
+                Text(server.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .accessibilityElement(children: .combine)

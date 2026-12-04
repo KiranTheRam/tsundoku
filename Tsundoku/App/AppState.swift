@@ -61,6 +61,70 @@ final class AppState {
     private(set) var profiles: [ServerProfile] = []
     private(set) var activeProfile: ServerProfile?
     private(set) var activeClient: ServerClient?
+    private var catalogSelection: Set<ServerID>?
+    private var catalogClientsByID: [ServerID: ServerClient] = [:]
+    @ObservationIgnored private var catalogConnectionTask: Task<Void, Never>?
+    private static let catalogSelectionKey = "catalog.selectedServers.v1"
+
+    var catalogProfiles: [ServerProfile] {
+        let selected = profiles.filter { catalogSelection?.contains($0.id) == true }
+        if !selected.isEmpty {
+            return selected.sorted {
+                let comparison = $0.name.localizedStandardCompare($1.name)
+                return comparison == .orderedSame ? $0.id.description < $1.id.description : comparison == .orderedAscending
+            }
+        }
+        return activeProfile.map { [$0] } ?? []
+    }
+
+    var catalogServerIDs: Set<String> {
+        Set(catalogProfiles.map { $0.id.description })
+    }
+
+    var catalogClients: [ServerClient] {
+        catalogProfiles.compactMap { client(for: $0.id) }
+    }
+
+    var catalogSelectionID: String {
+        catalogProfiles.map { $0.id.description }.joined(separator: ",")
+    }
+
+    var catalogConnectionID: String {
+        catalogSelectionID + ":" + catalogClients.map { $0.profile.id.description }.joined(separator: ",")
+    }
+
+    func setCatalogServer(_ id: ServerID, included: Bool) {
+        guard profiles.contains(where: { $0.id == id }) else { return }
+        var selected = Set(catalogProfiles.map(\.id))
+        if included { selected.insert(id) }
+        else { selected.remove(id) }
+        guard !selected.isEmpty, selected != Set(catalogProfiles.map(\.id)) else { return }
+        catalogSelection = selected
+        defaults.set(selected.map(\.description).sorted(), forKey: Self.catalogSelectionKey)
+        scheduleCatalogConnections()
+    }
+
+    private func scheduleCatalogConnections() {
+        catalogConnectionTask?.cancel()
+        let profiles = catalogProfiles
+        let ids = Set(profiles.map(\.id))
+        catalogClientsByID = catalogClientsByID.filter { id, client in
+            profiles.contains { $0.id == id && $0.baseURL == client.profile.baseURL && $0.userID == client.profile.userID }
+        }
+        let missing = ids.subtracting(catalogClientsByID.keys).subtracting(activeClient.map { [$0.profile.id] } ?? [])
+        guard !missing.isEmpty else { return }
+        catalogConnectionTask = Task { [weak self] in
+            guard let self else { return }
+            for id in missing {
+                guard !Task.isCancelled else { return }
+                guard let client = await self.downloadClient(serverID: id.description),
+                      !Task.isCancelled, self.catalogServerIDs.contains(id.description) else { continue }
+                self.catalogClientsByID[id] = client
+                self.downloads.register(client)
+                self.progress.resumeAfterBackground(client: client)
+            }
+        }
+    }
     private(set) var posterCacheRevision = 0
     private(set) var cloudSyncStatus: CloudSyncStatus = .checking
     private(set) var setupSyncStatus: SetupSyncStatus = .checking
@@ -72,6 +136,7 @@ final class AppState {
     private(set) var presentedReader: ReaderPresentation?
     private(set) var readerDismissalRevision = 0
     private(set) var wantToReadRevision = 0
+    private var libraryPreferenceRevision = 0
     var readingStatisticsBuckets: [ReadingStatisticsBucket] = []
     var startupError: String?
     var isPresentingConnection = false
@@ -85,6 +150,8 @@ final class AppState {
         self.modelContainer = modelContainer
         self.credentials = credentials
         self.defaults = defaults
+        catalogSelection = defaults.stringArray(forKey: Self.catalogSelectionKey)
+            .map { Set($0.compactMap(ServerID.init(string:))) }
         posters = PosterCache()
         let resolvedTrackerCredentials: any TrackerCredentialStoring
         if let trackerCredentials {
@@ -197,6 +264,7 @@ final class AppState {
             }
             profiles = records.compactMap(\.value).filter { $0.kind == .kavita }
             activeProfile = profiles.first(where: \.isActive) ?? profiles.first
+            if catalogSelection != nil { scheduleCatalogConnections() }
             if let activeProfile {
                 if activateClient, activeClient?.profile != activeProfile {
                     Task { await activate(activeProfile) }
@@ -210,19 +278,18 @@ final class AppState {
         }
     }
 
-    /// Returns the active client only when it owns the requested domain item.
-    /// Navigation stacks can outlive a server switch, so callers must not use a
-    /// newly active provider with identifiers retained from the prior one.
+    /// Resolves the connection that owns a series or book. Remote Kavita IDs
+    /// can repeat across servers, including while a navigation stack is open.
     func client(for serverID: ServerID) -> ServerClient? {
-        guard activeClient?.profile.id == serverID else { return nil }
-        return activeClient
+        if activeClient?.profile.id == serverID { return activeClient }
+        return catalogClientsByID[serverID]
     }
 
     /// Background queues can span saved servers without changing the selected
     /// account or starting catalog/tracker work during URLSession restoration.
     private func downloadClient(serverID: String) async -> ServerClient? {
         guard let profile = profiles.first(where: { $0.id.description == serverID }) else { return nil }
-        if let activeClient, activeClient.profile.id == profile.id { return activeClient }
+        if let client = client(for: profile.id) { return client }
         guard let key = try? await credentials.value(kind: .kavitaAuthKey, account: serverID) else { return nil }
         return ServerClient(kavita: KavitaClient(profile: profile, authKey: key,
             deviceID: installationDeviceID, userAgent: userAgent), profile: profile)
@@ -366,7 +433,13 @@ final class AppState {
         } catch {
             startupError = "The server was added on this device, but its cross-device setup copy could not be saved yet. Tsundoku will retry automatically."
         }
+        let previouslySelected = Set(catalogProfiles.map(\.id))
         loadProfiles(activateClient: false)
+        if !previouslySelected.isEmpty {
+            catalogSelection = previouslySelected.union([profile.id])
+            defaults.set(catalogSelection?.map(\.description).sorted(), forKey: Self.catalogSelectionKey)
+            scheduleCatalogConnections()
+        }
         await activate(profile)
     }
 
@@ -520,14 +593,16 @@ final class AppState {
                 case .missingCredential:
                     missingCredentialAttempts += 1
                     connectionFailureAttempts = 0
-                    if missingCredentialAttempts >= delays.count {
+                    if !catalogClients.isEmpty {
+                        setupSyncStatus = .ready
+                    } else if missingCredentialAttempts >= delays.count {
                         startupError = "Your server setup arrived from iCloud, but its credential has not arrived from iCloud Keychain yet. Keep Tsundoku open and try again shortly."
                     }
                 case .superseded:
                     connectionFailureAttempts = 0
                 case .failed(let message):
                     connectionFailureAttempts += 1
-                    if let sustainedError = StartupConnectionErrorPolicy.message(
+                    if catalogClients.isEmpty, let sustainedError = StartupConnectionErrorPolicy.message(
                         failureCount: connectionFailureAttempts,
                         latestError: message
                     ) {
@@ -553,6 +628,10 @@ final class AppState {
         try context.fetch(descriptor).forEach(context.delete)
         try context.save()
         try await credentials.delete(kind: .kavitaAuthKey, account: id)
+        catalogClientsByID.removeValue(forKey: profile.id)
+        if catalogSelection?.remove(profile.id) != nil {
+            defaults.set(catalogSelection?.map(\.description).sorted(), forKey: Self.catalogSelectionKey)
+        }
         defaults.removeObject(forKey: defaultLibraryKey(serverID: id))
         defaults.removeObject(forKey: defaultDownloadsLibraryKey(serverID: id))
         defaults.removeObject(forKey: cachedLibrariesKey(serverID: id))
@@ -577,6 +656,9 @@ final class AppState {
         pauseSetupReconciliation()
         activationRequestID = UUID()
         activeClient = nil
+        catalogConnectionTask?.cancel()
+        catalogClientsByID = [:]
+        catalogSelection = nil
         await trackers.activeServerDidChange(to: nil)
         dismissReader()
         progress.prepareForDeviceReset()
@@ -634,11 +716,14 @@ final class AppState {
     }
 
     func defaultLibraryID(for serverID: ServerID) -> String? {
+        _ = libraryPreferenceRevision
         let value = defaults.string(forKey: defaultLibraryKey(serverID: serverID.description))
         return value?.isEmpty == false ? value : nil
     }
 
     func setDefaultLibraryID(_ libraryID: String?, for serverID: ServerID) {
+        guard defaultLibraryID(for: serverID) != libraryID else { return }
+        libraryPreferenceRevision &+= 1
         let key = defaultLibraryKey(serverID: serverID.description)
         if let libraryID, !libraryID.isEmpty {
             defaults.set(libraryID, forKey: key)
@@ -649,11 +734,14 @@ final class AppState {
 
     /// The library Downloads opens with; nil shows every download.
     func defaultDownloadsLibraryID(for serverID: ServerID) -> String? {
+        _ = libraryPreferenceRevision
         let value = defaults.string(forKey: defaultDownloadsLibraryKey(serverID: serverID.description))
         return value?.isEmpty == false ? value : nil
     }
 
     func setDefaultDownloadsLibraryID(_ libraryID: String?, for serverID: ServerID) {
+        guard defaultDownloadsLibraryID(for: serverID) != libraryID else { return }
+        libraryPreferenceRevision &+= 1
         let key = defaultDownloadsLibraryKey(serverID: serverID.description)
         if let libraryID, !libraryID.isEmpty {
             defaults.set(libraryID, forKey: key)

@@ -43,8 +43,7 @@ struct SettingsView: View {
     @State private var showsConnection = false
     @State private var removeCandidate: ServerProfile?
     @State private var libraries: [Library] = []
-    @State private var defaultLibrarySelection = Self.allLibraries
-    @State private var downloadsLibrarySelection = Self.allLibraries
+    @State private var librarySettingsServerID: ServerID?
     @State private var libraryLoadError: String?
     @State private var isRefreshingArtwork = false
     @State private var resetCandidate: ResetScope?
@@ -92,46 +91,65 @@ struct SettingsView: View {
             }
             .themedListRow()
 
-            Section("Content servers") {
+            Section {
                 ForEach(appState.profiles) { profile in
-                    Button { Task { await appState.activate(profile) } } label: {
+                    let selected = appState.catalogServerIDs.contains(profile.id.description)
+                    Button { appState.setCatalogServer(profile.id, included: !selected) } label: {
                         HStack {
                             VStack(alignment: .leading) {
                                 Text(profile.name)
                                 Text("\(profile.kind.title) · \(profile.baseURL.absoluteString)").font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            if profile.id == appState.activeProfile?.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint) }
+                            Image(systemName: selected ? "checkmark.circle.fill" : "circle").foregroundStyle(selected ? Color.accentColor : Color.secondary)
                         }
                     }
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("settings.contentServer.\(profile.name)")
                     .swipeActions {
                         Button("Remove", systemImage: "trash", role: .destructive) { removeCandidate = profile }
                     }
                 }
                 Button("Add server", systemImage: "plus") { showsConnection = true }
+            } header: {
+                Text("Content Servers")
+            } footer: {
+                Text("Select the servers to include in Home, Library, Search, and Downloads.")
             }
             .themedListRow()
 
             Section("Library") {
-                Picker("Default library", selection: $defaultLibrarySelection) {
+                if appState.catalogProfiles.count > 1 {
+                    Picker("Server", selection: Binding(
+                        get: { librarySettingsProfile?.id },
+                        set: { librarySettingsServerID = $0 }
+                    )) {
+                        ForEach(appState.catalogProfiles) { profile in
+                            Text(profile.name).tag(Optional(profile.id))
+                        }
+                    }
+                }
+                Picker("Default library", selection: libraryPreference(downloads: false)) {
                     Text("All Libraries").tag(Self.allLibraries)
                     ForEach(libraries.filter { !$0.unavailable }) { library in
                         Text(library.name).tag(library.id)
                     }
                 }
-                .disabled(appState.activeProfile == nil)
+                .disabled(librarySettingsProfile == nil)
                 .accessibilityIdentifier("settings.defaultLibrary")
 
-                Picker("Downloads library", selection: $downloadsLibrarySelection) {
+                Picker("Downloads library", selection: libraryPreference(downloads: true)) {
                     Text("All Libraries").tag(Self.allLibraries)
                     ForEach(libraries.filter { !$0.unavailable }) { library in
                         Text(library.name).tag(library.id)
                     }
                 }
-                .disabled(appState.activeProfile == nil)
+                .disabled(librarySettingsProfile == nil)
                 .accessibilityIdentifier("settings.defaultDownloadsLibrary")
 
-                Text("Home and Library open with the default library, and Downloads with its own. You can still switch libraries on either screen.")
+                Text(appState.catalogProfiles.count > 1
+                     ? "Home uses each server’s default library for recent updates. Library and Downloads open with All Libraries when several servers are selected."
+                     : "Home and Library open with the default library, and Downloads with its own. You can still switch libraries on either screen.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
 
@@ -253,14 +271,6 @@ struct SettingsView: View {
             async let cloudTask: Void = appState.refreshCloudSyncStatus()
             _ = await (librariesTask, cloudTask)
         }
-        .onChange(of: defaultLibrarySelection) { _, selection in
-            guard let serverID = appState.activeProfile?.id else { return }
-            appState.setDefaultLibraryID(selection == Self.allLibraries ? nil : selection, for: serverID)
-        }
-        .onChange(of: downloadsLibrarySelection) { _, selection in
-            guard let serverID = appState.activeProfile?.id else { return }
-            appState.setDefaultDownloadsLibraryID(selection == Self.allLibraries ? nil : selection, for: serverID)
-        }
         .sheet(isPresented: $showsConnection) { NavigationStack { ConnectionView() } }
         .confirmationDialog("Remove this server?", isPresented: Binding(get: { removeCandidate != nil }, set: { if !$0 { removeCandidate = nil } }), titleVisibility: .visible) {
             Button("Remove", role: .destructive) {
@@ -309,8 +319,26 @@ struct SettingsView: View {
         )
     }
 
+    private var librarySettingsProfile: ServerProfile? {
+        let profiles = appState.catalogProfiles
+        return profiles.first { $0.id == librarySettingsServerID } ?? profiles.first
+    }
+
     private var libraryTaskID: String {
-        "\(appState.activeProfile?.id.description ?? "none"):\(appState.activeClient == nil ? "pending" : "ready")"
+        "\(appState.catalogConnectionID):\(librarySettingsProfile?.id.description ?? "none")"
+    }
+
+    private func libraryPreference(downloads: Bool) -> Binding<String> {
+        Binding {
+            guard let id = librarySettingsProfile?.id else { return Self.allLibraries }
+            return (downloads ? appState.defaultDownloadsLibraryID(for: id) : appState.defaultLibraryID(for: id))
+                ?? Self.allLibraries
+        } set: { selection in
+            guard let id = librarySettingsProfile?.id else { return }
+            let libraryID = selection == Self.allLibraries ? nil : selection
+            if downloads { appState.setDefaultDownloadsLibraryID(libraryID, for: id) }
+            else { appState.setDefaultLibraryID(libraryID, for: id) }
+        }
     }
 
     private var cloudStatusTitle: String {
@@ -371,37 +399,31 @@ struct SettingsView: View {
     }
 
     private func loadLibraries() async {
-        guard let profile = appState.activeProfile else {
+        guard let profile = librarySettingsProfile else {
             libraries = []
-            defaultLibrarySelection = Self.allLibraries
-            downloadsLibrarySelection = Self.allLibraries
             return
         }
-
         libraries = appState.cachedLibraries(for: profile.id)
-        defaultLibrarySelection = appState.defaultLibraryID(for: profile.id) ?? Self.allLibraries
-        downloadsLibrarySelection = appState.defaultDownloadsLibraryID(for: profile.id) ?? Self.allLibraries
         libraryLoadError = nil
-
-        guard let client = appState.activeClient else { return }
+        guard let client = appState.client(for: profile.id) else { return }
         do {
             let refreshed = try await client.libraries()
+            guard !Task.isCancelled, librarySettingsProfile?.id == profile.id else { return }
             libraries = refreshed
             appState.cacheLibraries(refreshed, for: profile.id)
-            if defaultLibrarySelection != Self.allLibraries,
-               !refreshed.contains(where: { $0.id == defaultLibrarySelection && !$0.unavailable }) {
-                defaultLibrarySelection = Self.allLibraries
+            let ids = Set(refreshed.filter { !$0.unavailable }.map(\.id))
+            if let saved = appState.defaultLibraryID(for: profile.id), !ids.contains(saved) {
+                appState.setDefaultLibraryID(nil, for: profile.id)
             }
-            if downloadsLibrarySelection != Self.allLibraries,
-               !refreshed.contains(where: { $0.id == downloadsLibrarySelection && !$0.unavailable }) {
-                downloadsLibrarySelection = Self.allLibraries
+            if let saved = appState.defaultDownloadsLibraryID(for: profile.id), !ids.contains(saved) {
+                appState.setDefaultDownloadsLibraryID(nil, for: profile.id)
             }
-        } catch is CancellationError {
-            return
         } catch {
+            guard !Task.isCancelled, librarySettingsProfile?.id == profile.id else { return }
             libraryLoadError = error.localizedDescription
         }
     }
+
 }
 
 private struct ImageReaderDefaultsView: View {
@@ -563,8 +585,19 @@ struct SyncProblemsView: View {
     @Environment(AppState.self) private var appState
     @Query(sort: \PendingProgressRecord.nextAttemptAt) private var pending: [PendingProgressRecord]
 
-    private var activePending: [PendingProgressRecord] {
-        pending.filter { $0.serverID == appState.activeProfile?.id.description }
+    @State private var isRetrying = false
+
+    private var selectedPending: [PendingProgressRecord] {
+        let selected = appState.catalogServerIDs
+        return pending.filter { selected.contains($0.serverID) }
+    }
+
+    private func retryableClients(at date: Date) -> [ServerClient] {
+        let grouped = Dictionary(grouping: selectedPending, by: \.serverID)
+        return appState.catalogClients.filter { client in
+            guard let items = grouped[client.profile.id.description] else { return false }
+            return !items.contains { ($0.rateLimitedUntil ?? .distantPast) > date }
+        }
     }
 
     var body: some View {
@@ -583,24 +616,29 @@ struct SyncProblemsView: View {
                     .accessibilityIdentifier("sync.retryActivity")
                 }
             } else if let result = appState.progress.manualRetryResult,
-                      result.serverID == appState.activeProfile?.id {
+                      let profile = appState.catalogProfiles.first(where: { $0.id == result.serverID }) {
+                let queued = selectedPending.filter { $0.serverID == result.serverID.description }.count
                 Section {
-                    Label("\(result.cleared) \(result.cleared == 1 ? "update synced" : "updates synced") · \(activePending.count) still queued",
-                          systemImage: activePending.isEmpty ? "checkmark.circle" : "clock")
+                    Label("\(profile.name) · \(result.cleared) synced · \(queued) queued",
+                          systemImage: queued == 0 ? "checkmark.circle" : "clock")
                         .accessibilityIdentifier("sync.retryResult")
                 }
             }
-            if !activePending.isEmpty, appState.activeClient == nil {
+            if !selectedPending.isEmpty, appState.catalogClients.isEmpty {
                 Label("Connect to your content server to retry these updates.", systemImage: "wifi.exclamationmark")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
-            if pending.isEmpty {
+            if selectedPending.isEmpty {
                 ContentUnavailableView("Everything is synced", systemImage: "checkmark.icloud")
             } else {
                 Section {
-                    ForEach(pending) { item in
+                    ForEach(selectedPending) { item in
                         VStack(alignment: .leading, spacing: 5) {
                             Text("Book \(item.bookID)").font(.headline)
+                            if appState.catalogProfiles.count > 1,
+                               let profile = appState.catalogProfiles.first(where: { $0.id.description == item.serverID }) {
+                                Text(profile.name).font(.caption).foregroundStyle(.secondary)
+                            }
                             Text(item.lastError ?? "Waiting to sync")
                                 .foregroundStyle(item.lastError == nil ? Color.secondary : Color.red)
                             Text("Attempt \(item.attempts + 1) · next \(item.nextAttemptAt.formatted(.relative(presentation: .named)))")
@@ -608,7 +646,7 @@ struct SyncProblemsView: View {
                         }
                     }
                 } footer: {
-                    Text("Retry All applies to the active content server. Updates for other servers wait for their connection.")
+                    Text("Retry All sends pending progress to its original server when connected.")
                 }
             }
         }
@@ -617,18 +655,23 @@ struct SyncProblemsView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 TimelineView(.periodic(from: .now, by: 1)) { timeline in
-                    let until = activePending.compactMap(\.rateLimitedUntil).filter { $0 > timeline.date }.max()
+                    let clients = retryableClients(at: timeline.date)
+                    let paused = selectedPending.contains { ($0.rateLimitedUntil ?? .distantPast) > timeline.date }
                     Button {
-                        guard let client = appState.activeClient else { return }
-                        Task { await appState.progress.retryAllManually(client: client) }
+                        isRetrying = true
+                        Task {
+                            defer { isRetrying = false }
+                            for client in clients {
+                                await appState.progress.retryAllManually(client: client)
+                            }
+                        }
                     } label: {
-                        if appState.progress.manualRetryActivity != nil {
+                        if isRetrying || appState.progress.manualRetryActivity != nil {
                             HStack { ProgressView(); Text("Retrying…") }
-                        } else if until != nil { Text("Paused") }
+                        } else if clients.isEmpty && paused { Text("Paused") }
                         else { Text("Retry All") }
                     }
-                    .disabled(activePending.isEmpty || appState.activeClient == nil ||
-                              appState.progress.manualRetryActivity != nil || until != nil)
+                    .disabled(clients.isEmpty || isRetrying || appState.progress.manualRetryActivity != nil)
                     .accessibilityIdentifier("sync.retryAll")
                 }
             }

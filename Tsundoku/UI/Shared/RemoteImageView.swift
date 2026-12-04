@@ -16,7 +16,7 @@ struct RemotePosterView: View {
             }
         }
         .clipped()
-        .task(id: "\(series.id):\(appState.activeClient?.profile.id.description ?? "pending"):\(appState.posterCacheRevision)") {
+        .task(id: "\(series.id):\(appState.client(for: series.key.serverID)?.profile.id.description ?? "pending"):\(appState.posterCacheRevision)") {
             image = nil
             let decoded = try? await appState.posters.image(
                 for: series, client: appState.client(for: series.key.serverID)

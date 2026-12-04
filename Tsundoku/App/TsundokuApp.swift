@@ -44,13 +44,13 @@ struct TsundokuApp: App {
                         appState.refreshEPUBReaderSettings()
                         SystemNavigationRouter.shared.consumeStoredRequest()
                         appState.beginSetupReconciliation()
-                        if let client = appState.activeClient {
+                        for client in appState.catalogClients {
                             appState.progress.resumeAfterBackground(client: client)
                         }
                         Task { await appState.trackers.verifyHealthOnForeground() }
                     case .background:
                         appState.pauseSetupReconciliation()
-                        if let client = appState.activeClient {
+                        for client in appState.catalogClients {
                             appState.progress.beginBackgroundFlush(client: client)
                         }
                         // Flush coalesced reader, widget, and cross-device
