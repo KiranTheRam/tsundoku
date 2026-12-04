@@ -499,8 +499,8 @@ struct LibraryServerSelector<Trailing: View>: View {
     }
 }
 
-/// Library bubbles in centered rows, so bubbles of different widths sit
-/// between the ones above rather than in columns.
+/// Library bubbles packed into as few centered rows as fit, so bubbles of
+/// different widths sit between the ones above rather than in columns.
 private struct LibraryChipGrid<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
@@ -512,9 +512,11 @@ private struct LibraryChipGrid<Content: View>: View {
     }
 }
 
-/// Wraps subviews into rows that fill the proposed width, centering each
-/// row. Every subview keeps its ideal width, so no title is truncated
-/// unless it is wider than the whole row.
+/// Packs subviews into as few centered rows as fit the proposed width,
+/// filling earlier rows first. Bubbles may move between rows to fill
+/// them: the first stays at the front of the first row, and each row
+/// keeps its bubbles in their original order. Every subview keeps its
+/// ideal width, so no title is truncated unless it is wider than the row.
 struct StaggeredChipLayout: Layout {
     var spacing: CGFloat
     var rowSpacing: CGFloat
@@ -525,40 +527,117 @@ struct StaggeredChipLayout: Layout {
         var height: CGFloat
     }
 
-    /// Greedy rows for items of the given sizes within `maxWidth`.
+    /// Search steps tried for each row count before allowing another row.
+    private static let searchBudget = 20_000
+
     static func rows(for sizes: [CGSize], maxWidth: CGFloat, spacing: CGFloat) -> [Row] {
-        var rows: [Row] = []
-        for (index, size) in sizes.enumerated() {
-            let width = min(size.width, maxWidth)
-            if var row = rows.last, row.width + spacing + width <= maxWidth {
-                row.indices.append(index)
-                row.width += spacing + width
-                row.height = max(row.height, size.height)
-                rows[rows.count - 1] = row
-            } else {
-                rows.append(Row(indices: [index], width: width, height: size.height))
-            }
+        guard !sizes.isEmpty else { return [] }
+        guard maxWidth > 0 else {
+            // A zero-width probe: one bubble per row.
+            return sizes.indices.map { Row(indices: [$0], width: 0, height: sizes[$0].height) }
         }
-        return rows
+        let widths = sizes.map { min($0.width, maxWidth) }
+        let total = widths.reduce(0, +) + spacing * CGFloat(widths.count - 1)
+        guard maxWidth.isFinite, total > maxWidth else {
+            return [Row(indices: Array(sizes.indices), width: total, height: sizes.map(\.height).max() ?? 0)]
+        }
+        // Widest first, so the leftovers fill the gaps.
+        let order = sizes.indices.dropFirst().sorted {
+            widths[$0] != widths[$1] ? widths[$0] > widths[$1] : $0 < $1
+        }
+        let estimate = ((total + spacing) / (maxWidth + spacing)).rounded(.up)
+        let lowerBound = estimate.isFinite ? min(widths.count, max(1, Int(estimate))) : 1
+        for rowCount in lowerBound...widths.count {
+            guard let assignment = assign(order, widths: widths, rowCount: rowCount, maxWidth: maxWidth, spacing: spacing)
+            else { continue }
+            var rows = (0..<rowCount).map { row -> Row in
+                let indices = sizes.indices.filter { assignment[$0] == row }
+                return Row(
+                    indices: indices,
+                    width: indices.map { widths[$0] }.reduce(0, +) + spacing * CGFloat(max(0, indices.count - 1)),
+                    height: indices.map { sizes[$0].height }.max() ?? 0
+                )
+            }
+            .filter { !$0.indices.isEmpty }
+            // The first row holds the first bubble; the fuller rows follow it.
+            let first = rows.removeFirst()
+            rows.sort { $0.width != $1.width ? $0.width > $1.width : $0.indices[0] < $1.indices[0] }
+            return [first] + rows
+        }
+        return []
     }
 
-    private func sizes(_ subviews: Subviews) -> [CGSize] {
-        subviews.map { $0.sizeThatFits(.unspecified) }
+    /// A row for each item, trying earlier rows first, or nil when the items
+    /// do not fit in `rowCount` rows within the search budget. The first
+    /// try is first-fit, which always succeeds once there are enough rows.
+    private static func assign(
+        _ order: [Int], widths: [CGFloat], rowCount: Int, maxWidth: CGFloat, spacing: CGFloat
+    ) -> [Int]? {
+        let limit = maxWidth + 0.001
+        var loads = Array(repeating: CGFloat(0), count: rowCount)
+        var counts = Array(repeating: 0, count: rowCount)
+        var assignment = Array(repeating: 0, count: widths.count)
+        loads[0] = widths[0]
+        counts[0] = 1
+        var steps = 0
+
+        func place(_ position: Int) -> Bool {
+            guard position < order.count else { return true }
+            let item = order[position]
+            var triedEmptyRow = false
+            for row in 0..<rowCount {
+                steps += 1
+                if steps > searchBudget { return false }
+                if counts[row] == 0 {
+                    // Empty rows are interchangeable.
+                    if triedEmptyRow { continue }
+                    triedEmptyRow = true
+                }
+                let added = counts[row] == 0 ? widths[item] : spacing + widths[item]
+                guard loads[row] + added <= limit else { continue }
+                loads[row] += added
+                counts[row] += 1
+                assignment[item] = row
+                if place(position + 1) { return true }
+                loads[row] -= added
+                counts[row] -= 1
+            }
+            return false
+        }
+
+        return place(0) ? assignment : nil
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let sizes = sizes(subviews)
-        let maxWidth = proposal.width ?? .infinity
-        let rows = Self.rows(for: sizes, maxWidth: maxWidth, spacing: spacing)
+    struct Cache {
+        var sizes: [CGSize] = []
+        var maxWidth: CGFloat = -1
+        var rows: [Row] = []
+    }
+
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) { cache = Cache() }
+
+    /// The rows for the subviews at this width, packed once per change.
+    private func rows(_ subviews: Subviews, maxWidth: CGFloat, cache: inout Cache) -> ([CGSize], [Row]) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        if sizes != cache.sizes || maxWidth != cache.maxWidth {
+            cache = Cache(sizes: sizes, maxWidth: maxWidth, rows: Self.rows(for: sizes, maxWidth: maxWidth, spacing: spacing))
+        }
+        return (sizes, cache.rows)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        let (_, rows) = rows(subviews, maxWidth: proposal.width ?? .infinity, cache: &cache)
         let height = rows.map(\.height).reduce(0, +) + rowSpacing * CGFloat(max(0, rows.count - 1))
         let width = proposal.width ?? rows.map(\.width).max() ?? 0
         return CGSize(width: width, height: height)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let sizes = sizes(subviews)
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        let (sizes, rows) = rows(subviews, maxWidth: bounds.width, cache: &cache)
         var y = bounds.minY
-        for row in Self.rows(for: sizes, maxWidth: bounds.width, spacing: spacing) {
+        for row in rows {
             var x = bounds.minX + (bounds.width - row.width) / 2
             for index in row.indices {
                 let size = CGSize(width: min(sizes[index].width, bounds.width), height: sizes[index].height)

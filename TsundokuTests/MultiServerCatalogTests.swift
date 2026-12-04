@@ -122,17 +122,55 @@ struct MultiServerCatalogTests {
 }
 
 struct StaggeredChipLayoutTests {
-    @Test func chipsWrapIntoRowsWithinTheWidthAtTheirFullSize() {
+    @Test func chipsPackIntoRowsWithinTheWidthAtTheirFullSize() {
         let sizes = [80, 60, 100, 50, 120].map { CGSize(width: $0, height: 30) }
         let rows = StaggeredChipLayout.rows(for: sizes, maxWidth: 200, spacing: 8)
-        #expect(rows.map(\.indices) == [[0, 1], [2, 3], [4]])
-        #expect(rows.map(\.width) == [148, 158, 120])
+        #expect(rows.map(\.indices) == [[0, 2], [1, 4], [3]])
+        #expect(rows.map(\.width) == [188, 188, 50])
     }
 
     @Test func aChipWiderThanTheRowTakesItsOwnRow() {
         let sizes = [CGSize(width: 50, height: 30), CGSize(width: 400, height: 30), CGSize(width: 40, height: 30)]
         let rows = StaggeredChipLayout.rows(for: sizes, maxWidth: 200, spacing: 8)
-        #expect(rows.map(\.indices) == [[0], [1], [2]])
-        #expect(rows[1].width == 200)
+        #expect(rows.map(\.indices) == [[0, 2], [1]])
+        #expect(rows.map(\.width) == [98, 200])
+    }
+
+    @Test func chipsThatFitStayInOneRowInOrder() {
+        let sizes = [40, 50, 60].map { CGSize(width: $0, height: 30) }
+        let rows = StaggeredChipLayout.rows(for: sizes, maxWidth: 200, spacing: 8)
+        #expect(rows.map(\.indices) == [[0, 1, 2]])
+        #expect(rows.map(\.width) == [166])
+    }
+
+    /// Ram's libraries on an iPhone 17 Pro: in order they need four rows,
+    /// packed they fit in three.
+    @Test func chipsMoveBetweenRowsToUseFewerRows() {
+        let widths: [CGFloat] = [111, 84, 115, 123, 87, 138, 131, 149, 157]
+        let sizes = widths.map { CGSize(width: $0, height: 31) }
+        let rows = StaggeredChipLayout.rows(for: sizes, maxWidth: 408, spacing: 8)
+        #expect(rows.count == 3)
+        #expect(rows[0].indices.first == 0)
+        #expect(rows.flatMap(\.indices).sorted() == Array(widths.indices))
+        #expect(rows.allSatisfy { $0.width <= 408 })
+        #expect(rows.allSatisfy { $0.indices == $0.indices.sorted() })
+        #expect(zip(rows.dropFirst(), rows.dropFirst(2)).allSatisfy { $0.width >= $1.width })
+    }
+
+    @Test func degenerateWidthsDoNotCrash() {
+        let sizes = [80, 60, 100].map { CGSize(width: $0, height: 30) }
+        for width: CGFloat in [0, -8, -20, 1, .infinity] {
+            let rows = StaggeredChipLayout.rows(for: sizes, maxWidth: width, spacing: 8)
+            #expect(rows.flatMap(\.indices).sorted() == [0, 1, 2])
+        }
+    }
+
+    @Test func manyChipsStillPackWithinTheWidth() {
+        let widths = (0..<40).map { CGFloat(60 + ($0 * 37) % 110) }
+        let rows = StaggeredChipLayout.rows(for: widths.map { CGSize(width: $0, height: 30) }, maxWidth: 360, spacing: 8)
+        #expect(rows.flatMap(\.indices).sorted() == Array(widths.indices))
+        #expect(rows.allSatisfy { $0.width <= 360 })
+        let lowerBound = Int(((widths.reduce(0, +) + 8 * 40) / 368).rounded(.up))
+        #expect(rows.count <= lowerBound + 1)
     }
 }

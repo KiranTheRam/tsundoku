@@ -48,8 +48,11 @@ Important UX preferences established through testing:
   servers it pages horizontally: an All Libraries page, then one page per
   server (All on <server> and its libraries). The header names the visible
   page ("All Servers" on the first) and its menu jumps to a page. Bubbles
-  sit in centered, wrapping rows (`StaggeredChipLayout`), so they stagger
-  rather than line up in columns; the selector keeps the tallest page's
+  are packed into as few centered rows as fit (`StaggeredChipLayout`),
+  filling earlier rows first: bubbles may move out of alphabetical order
+  to fill a row, but the All bubble leads the first row and each row keeps
+  its bubbles in order. They stagger rather than line up in columns (Ram
+  preferred fewer rows to strict order); the selector keeps the tallest page's
   height so the catalog does not move while swiping. A bubble is never
   truncated and always reserves its selected width (checkmark and bold),
   so selecting one does not rewrap the rows. A single server shows one
