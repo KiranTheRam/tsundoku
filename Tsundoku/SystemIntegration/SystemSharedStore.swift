@@ -23,6 +23,7 @@ enum TsundokuSharedStore {
     static let appGroupIdentifier = "group.com.kramji12.KomgaReader"
     static let snapshotKey = "tsundoku.system.snapshot.v1"
     static let pendingRouteKey = "tsundoku.system.pending-route.v1"
+    static let appearanceKey = "tsundoku.system.appearance.v1"
     static let widgetRefreshURL = URL(string: "tsundoku://widget-refresh")!
 
     static var defaults: UserDefaults {
@@ -63,6 +64,18 @@ enum TsundokuSharedStore {
     static func saveSnapshot(_ snapshot: TsundokuSystemSnapshot) {
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         defaults.set(data, forKey: snapshotKey)
+    }
+
+    /// The app's theme and Light/Dark choice, which the widgets draw in.
+    static func loadAppearance() -> AppAppearanceSettings {
+        defaults.data(forKey: appearanceKey)
+            .flatMap { try? JSONDecoder().decode(AppAppearanceSettings.self, from: $0) }
+            ?? AppAppearanceSettings()
+    }
+
+    static func saveAppearance(_ settings: AppAppearanceSettings) {
+        guard let data = try? JSONEncoder().encode(settings) else { return }
+        defaults.set(data, forKey: appearanceKey)
     }
 
     static func savePendingRoute(_ request: SystemNavigationRequest) {

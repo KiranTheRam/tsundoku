@@ -2390,7 +2390,18 @@ Reader layout invariants:
   Home has published a rail the widgets fall back to local reading
   history. An item without a known book has an empty `bookID`, shows "In
   progress" and opens the series page. Reading Statistics widgets and Settings show
-  pages read today and this week across devices.
+  pages read today and this week across devices. The Home Screen widgets
+  draw in the app's theme and Light/Dark choice (`ThemedWidget`): the app
+  writes `AppAppearanceSettings` to the app group
+  (`TsundokuSharedStore.saveAppearance`, from `AppState
+  .publishWidgetAppearance` whenever the settings change) and reloads the
+  timelines. The palettes and textures live in
+  `Tsundoku/UI/Shared/ThemePalette.swift` and the theme types in
+  `Tsundoku/Domain/AppAppearance.swift`, both compiled into the widget
+  extension, so they must not use `AppState` or the app's asset catalog
+  (`Color.tsundokuAccent` spells out the AccentColor asset; keep them in
+  step). Lock Screen widgets, the control and the download Live Activity
+  keep the system styles.
 - Cloud-synced pinned series at the top of Home; Pinned, Continue Reading, and
   Recently Updated use the same poster/title rail presentation.
 - Library selection including All Libraries and a per-server default library.

@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import SwiftData
 import UIKit
+import WidgetKit
 
 enum StartupConnectionErrorPolicy {
     static let requiredConsecutiveFailures = 3
@@ -135,7 +136,12 @@ final class AppState {
     private(set) var cloudSyncStatus: CloudSyncStatus = .checking
     private(set) var setupSyncStatus: SetupSyncStatus = .checking
     private(set) var pinnedSeriesKeys: [SeriesKey] = []
-    private(set) var appAppearanceSettings = AppAppearanceSettings()
+    private(set) var appAppearanceSettings = AppAppearanceSettings() {
+        didSet {
+            guard appAppearanceSettings != oldValue else { return }
+            publishWidgetAppearance()
+        }
+    }
     private(set) var epubReaderSettings = EPUBReaderSettings()
     private(set) var continueReadingActivities: [HomeSeriesActivity] = []
     private(set) var recentBookActivities: [HomeBookActivity] = []
@@ -1091,6 +1097,7 @@ final class AppState {
     /// The selected theme therefore survives reinstalls and follows the user
     /// between devices without delaying launch on CloudKit availability.
     func refreshAppAppearanceSettings() {
+        defer { publishWidgetAppearance() }
         let localSettings = defaults.data(forKey: appAppearanceSettingsDataKey)
             .flatMap { try? JSONDecoder().decode(AppAppearanceSettings.self, from: $0) }
         let localModifiedAt = defaults.object(forKey: appAppearanceSettingsModifiedAtKey) as? Date ?? .distantPast
@@ -1540,6 +1547,16 @@ final class AppState {
         guard let data = try? JSONEncoder().encode(preferences) else { return }
         defaults.set(data, forKey: readerPreferencesDataKey)
         defaults.set(modifiedAt, forKey: readerPreferencesModifiedAtKey)
+    }
+
+    /// Gives the widgets the app's theme. Called whenever the settings
+    /// change and once at launch, so a theme chosen in an earlier build
+    /// reaches widgets placed before they were themed.
+    func publishWidgetAppearance() {
+        guard !Self.isRunningUnitTests else { return }
+        guard TsundokuSharedStore.loadAppearance() != appAppearanceSettings else { return }
+        TsundokuSharedStore.saveAppearance(appAppearanceSettings)
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
     private func saveAppAppearanceSettings(_ settings: AppAppearanceSettings) {

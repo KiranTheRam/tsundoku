@@ -8,6 +8,7 @@ struct TsundokuWidgetEntry: TimelineEntry {
     let date: Date
     let snapshot: TsundokuSystemSnapshot
     let isPlaceholder: Bool
+    var appearance = TsundokuSharedStore.loadAppearance()
 }
 
 struct TsundokuWidgetProvider: TimelineProvider {
@@ -37,10 +38,9 @@ struct ContinueReadingWidget: Widget {
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: TsundokuWidgetProvider()) { entry in
-            ContinueReadingWidgetView(entry: entry)
-                .containerBackground(for: .widget) {
-                    Color(uiColor: .secondarySystemBackground)
-                }
+            ThemedWidget(appearance: entry.appearance) {
+                ContinueReadingWidgetView(entry: entry)
+            }
         }
         .configurationDisplayName("Continue Reading")
         .description("Resume your most recently read books at the exact saved position.")
@@ -79,18 +79,21 @@ private struct ContinueReadingWidgetView: View {
 }
 
 private struct WidgetEmptyState: View {
+    @Environment(\.widgetDesign) private var design
+
     var body: some View {
         VStack(spacing: 8) {
             Image(systemName: "book.closed.fill")
                 .font(.title)
-                .foregroundStyle(.tint)
+                .foregroundStyle(design.accent)
                 .widgetAccentable()
             Text("Nothing to resume")
-                .font(.headline)
+                .font(.headline.weight(design.displayWeight))
+                .fontDesign(design.displayDesign)
                 .multilineTextAlignment(.center)
             Text("Open Tsundoku and start reading")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(design.secondaryInk)
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -100,14 +103,14 @@ private struct WidgetEmptyState: View {
 }
 
 private struct SmallResumeView: View {
+    @Environment(\.widgetDesign) private var design
     let item: SystemResumeItem
 
     var body: some View {
         HStack(spacing: 10) {
-            WidgetCover(item: item)
+            WidgetCover(item: item, cornerRadius: design.cardCornerRadius * 2 / 3)
                 .frame(width: 62)
                 .frame(maxHeight: .infinity)
-                .clipShape(.rect(cornerRadius: 8))
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(item.seriesTitle)
@@ -116,17 +119,11 @@ private struct SmallResumeView: View {
                     .truncationMode(.tail)
                 Text(progressLabel(item))
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(design.secondaryInk)
                     .lineLimit(1)
-                ProgressView(value: item.progress)
-                    .tint(.accentColor)
+                WidgetProgressBar(value: item.progress)
                 Spacer(minLength: 0)
-                Image(systemName: "play.circle.fill")
-                    .resizable()
-                    .widgetAccentedRenderingMode(.fullColor)
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, Color.accentColor)
-                    .frame(width: 44, height: 44)
+                WidgetPlayButton(size: 44)
                     .accessibilityHidden(true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -143,8 +140,7 @@ private struct ResumeListView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("Continue Reading", systemImage: "book.fill")
-                .font(.headline)
+            WidgetHeader(title: "Continue Reading", systemImage: "book.fill")
             ForEach(items) { item in
                 if linksEnabled {
                     Link(destination: item.resumeURL) {
@@ -162,40 +158,50 @@ private struct ResumeListView: View {
 }
 
 private struct ResumeRow: View {
+    @Environment(\.widgetDesign) private var design
     let item: SystemResumeItem
 
     var body: some View {
         HStack(spacing: 8) {
-            WidgetCover(item: item)
+            WidgetCover(item: item, cornerRadius: design.cardCornerRadius / 2, shadowScale: 0.5)
                 .frame(width: 32, height: 48)
-                .clipShape(.rect(cornerRadius: 6))
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.seriesTitle)
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
                 Text(item.detailLabel)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(design.secondaryInk)
                     .lineLimit(1)
-                ProgressView(value: item.progress)
-                    .tint(.accentColor)
+                WidgetProgressBar(value: item.progress)
             }
             Spacer(minLength: 4)
-            Image(systemName: "play.circle.fill")
-                .resizable()
-                .widgetAccentedRenderingMode(.fullColor)
-                .symbolRenderingMode(.palette)
-                .foregroundStyle(.white, Color.accentColor)
-                .frame(width: 40, height: 40)
+            WidgetPlayButton(size: 40)
         }
         .contentShape(.rect)
     }
 }
 
 private struct WidgetCover: View {
+    @Environment(\.widgetDesign) private var design
     let item: SystemResumeItem
+    let cornerRadius: CGFloat
+    var shadowScale: CGFloat = 1
 
     var body: some View {
+        let shadow = design.cardShadow
+        Color.clear
+            .overlay { artwork }
+            .clipShape(.rect(cornerRadius: cornerRadius))
+            .shadow(
+                color: shadow.color.opacity(shadow.opacity),
+                radius: shadow.radius * shadowScale,
+                x: shadow.x * shadowScale,
+                y: shadow.y * shadowScale
+            )
+    }
+
+    @ViewBuilder private var artwork: some View {
         if let data = try? Data(contentsOf: item.coverURL), let image = UIImage(data: data) {
             Image(uiImage: image)
                 .resizable()
@@ -203,10 +209,11 @@ private struct WidgetCover: View {
                 .scaledToFill()
         } else {
             ZStack {
-                Color.accentColor.opacity(0.16)
+                design.surface
+                design.accent.opacity(0.16)
                 Image(systemName: "book.closed.fill")
                     .font(.title2)
-                    .foregroundStyle(.tint)
+                    .foregroundStyle(design.accent)
             }
         }
     }
@@ -320,10 +327,9 @@ struct ReadingStatisticsWidget: Widget {
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: TsundokuWidgetProvider()) { entry in
-            ReadingStatisticsWidgetView(statistics: entry.snapshot.statistics)
-                .containerBackground(for: .widget) {
-                    Color(uiColor: .secondarySystemBackground)
-                }
+            ThemedWidget(appearance: entry.appearance) {
+                ReadingStatisticsWidgetView(statistics: entry.snapshot.statistics)
+            }
         }
         .configurationDisplayName("Reading Statistics")
         .description("See pages read today and this week across your devices.")
@@ -406,22 +412,29 @@ struct DownloadLiveActivity: Widget {
 
 private struct ReadingStatisticsWidgetView: View {
     @Environment(\.widgetFamily) private var family
+    @Environment(\.widgetDesign) private var design
     let statistics: ReadingStatistics
 
     var body: some View {
         VStack(alignment: .leading, spacing: family == .systemSmall ? 6 : 10) {
             HStack(alignment: .top, spacing: 8) {
-                Label(family == .systemSmall ? "This Week" : "Reading This Week", systemImage: "chart.bar.fill")
-                    .font(family == .systemSmall ? .caption.weight(.semibold) : .headline)
-                    .lineLimit(1)
+                WidgetHeader(
+                    title: family == .systemSmall ? "This Week" : "Reading This Week",
+                    systemImage: "chart.bar.fill",
+                    compact: family == .systemSmall
+                )
                 Spacer(minLength: 0)
                 VStack(alignment: .trailing, spacing: 0) {
                     Text(statistics.pagesThisWeek.formatted())
-                        .font(.system(family == .systemSmall ? .headline : .title2, design: .rounded, weight: .bold))
-                        .foregroundStyle(.tint)
+                        .font(.system(
+                            family == .systemSmall ? .headline : .title2,
+                            design: design.displayDesign,
+                            weight: design.displayWeight
+                        ))
+                        .foregroundStyle(design.accent)
                     Text("pages")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(design.secondaryInk)
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(statistics.pagesThisWeek) pages this week")
@@ -449,6 +462,8 @@ private struct ReadingStatisticsWidgetView: View {
 }
 
 private struct WeeklyBarGraph: View {
+    @Environment(\.widgetTheme) private var theme
+    @Environment(\.widgetDesign) private var design
     let days: [DailyReadingStatistics]
     let compact: Bool
 
@@ -461,15 +476,14 @@ private struct WeeklyBarGraph: View {
                     VStack(spacing: compact ? 2 : 4) {
                         Text(day.pages.formatted())
                             .font(.system(size: compact ? 8 : 11, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(design.secondaryInk)
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
-                        RoundedRectangle(cornerRadius: compact ? 3 : 5, style: .continuous)
-                            .fill(Color.accentColor.gradient)
+                        bar
                             .frame(height: max(4, availableBarHeight * CGFloat(day.pages) / CGFloat(maximum)))
                         Text(day.date.formatted(.dateTime.weekday(compact ? .narrow : .abbreviated)))
                             .font(.system(size: compact ? 8 : 11, weight: .medium))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(design.secondaryInk)
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -479,6 +493,120 @@ private struct WeeklyBarGraph: View {
                 }
             }
         }
+    }
+
+    /// Screentone prints its bars as ink hatching, like its progress bars.
+    @ViewBuilder private var bar: some View {
+        let shape = RoundedRectangle(cornerRadius: compact ? 3 : 5, style: .continuous)
+        if theme.progressFillStyle == .striped {
+            StripedFill(color: design.ink)
+                .clipShape(shape)
+                .overlay { shape.stroke(design.ink, lineWidth: 1) }
+        } else {
+            shape.fill(design.accent.gradient)
+        }
+    }
+}
+
+// MARK: - Theme
+
+extension EnvironmentValues {
+    /// The app theme a widget is drawn in, and its palette for the widget's
+    /// colour scheme (the app's Light or Dark choice, else the system's).
+    @Entry var widgetTheme: AppThemeID = .defaultTheme
+    @Entry var widgetDesign: AppThemeDesign = AppThemeID.defaultTheme.design(for: .light)
+}
+
+/// Draws a widget in the theme chosen in the app: its background and print
+/// texture, ink, accent and display type. Tinted and Clear Home Screens
+/// replace the background and colours as they do for every widget.
+private struct ThemedWidget<Content: View>: View {
+    @Environment(\.colorScheme) private var systemColorScheme
+    let appearance: AppAppearanceSettings
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        let colorScheme = appearance.appearance.preferredColorScheme ?? systemColorScheme
+        let design = appearance.theme.design(for: colorScheme)
+        content()
+            .foregroundStyle(design.ink)
+            .tint(design.accent)
+            .environment(\.widgetTheme, appearance.theme)
+            .environment(\.widgetDesign, design)
+            .environment(\.colorScheme, colorScheme)
+            .containerBackground(for: .widget) {
+                ZStack {
+                    // Default's widgets keep their grouped card colour.
+                    design.surfaceStyle == .material ? design.surface : design.background
+                    ThemeTextureLayer(design: design)
+                }
+                .environment(\.colorScheme, colorScheme)
+            }
+    }
+}
+
+/// A section title in the theme's display type, its symbol in the accent,
+/// as the app's section headers are drawn.
+private struct WidgetHeader: View {
+    @Environment(\.widgetDesign) private var design
+    let title: String
+    let systemImage: String
+    var compact = false
+
+    var body: some View {
+        HStack(spacing: compact ? 4 : 6) {
+            Image(systemName: systemImage)
+                .foregroundStyle(design.accent)
+                .widgetAccentable()
+            Text(title)
+                .tracking(compact ? 0 : design.displayTracking)
+        }
+        .font(compact ? .caption.weight(.semibold) : .headline.weight(design.displayWeight))
+        .fontDesign(design.displayDesign)
+        .lineLimit(1)
+    }
+}
+
+/// The app's progress bar: the theme's track, filled with the accent, or
+/// with ink hatching in Screentone.
+private struct WidgetProgressBar: View {
+    @Environment(\.widgetTheme) private var theme
+    @Environment(\.widgetDesign) private var design
+    let value: Double
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(design.progressTrack)
+                Group {
+                    if theme.progressFillStyle == .striped {
+                        StripedFill(color: design.ink)
+                    } else {
+                        design.accent
+                    }
+                }
+                .frame(width: proxy.size.width * min(1, max(0, value)))
+                .clipShape(Capsule())
+                .widgetAccentable()
+            }
+        }
+        .frame(height: 5)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct WidgetPlayButton: View {
+    @Environment(\.widgetDesign) private var design
+    let size: CGFloat
+
+    var body: some View {
+        Image(systemName: "play.circle.fill")
+            .resizable()
+            .widgetAccentedRenderingMode(.fullColor)
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(design.accentInk, design.accent)
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 }
 
