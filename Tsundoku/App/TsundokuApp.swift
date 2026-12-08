@@ -27,6 +27,11 @@ struct TsundokuApp: App {
                 .environment(appState.downloads)
                 .environment(SystemNavigationRouter.shared)
                 .modelContainer(container)
+                .onReceive(NotificationCenter.default
+                    .publisher(for: NSUbiquitousKeyValueStore.didChangeExternallyNotification)
+                    .receive(on: RunLoop.main)) { notification in
+                        appState.readerSettingsCloudDidChange(notification)
+                    }
                 .onOpenURL { url in
                     if url == TsundokuSharedStore.widgetRefreshURL {
                         appState.refreshSystemIntegrationSnapshot()
@@ -41,7 +46,7 @@ struct TsundokuApp: App {
                     case .active:
                         appState.refreshSystemIntegrationSnapshot()
                         appState.refreshAppAppearanceSettings()
-                        appState.refreshEPUBReaderSettings()
+                        appState.resumeReaderSettingsSync()
                         SystemNavigationRouter.shared.consumeStoredRequest()
                         appState.beginSetupReconciliation()
                         for client in appState.catalogClients {
@@ -56,7 +61,7 @@ struct TsundokuApp: App {
                         // Flush coalesced reader, widget, and cross-device
                         // state while the progress flush holds background time.
                         appState.refreshSystemIntegrationSnapshot()
-                        appState.flushEPUBReaderSettingsMirror()
+                        appState.refreshReaderSettings()
                         appState.flushHomeStateMirror()
                         appState.flushReadingStatisticsMirror()
                     case .inactive:

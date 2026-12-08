@@ -301,6 +301,7 @@ struct ReaderScreen: View {
 
                 Menu {
                     Button("Reader settings", systemImage: "gearshape") {
+                        reloadSavedPreferences()
                         settingsBaseline = preferences
                         showsSettings = true
                     }
@@ -593,15 +594,20 @@ struct ReaderScreen: View {
 
     private func restorePreferences() {
         guard !didRestorePreferences else { return }
+        reloadSavedPreferences()
+        didRestorePreferences = true
+    }
+
+    private func reloadSavedPreferences() {
+        appState.refreshReaderSettings()
         let defaults: ReaderPreferences
         if let saved = appState.readerPreferences() {
             defaults = saved
         } else {
             defaults = ReaderPreferences(mode: defaultMode(for: book))
-            appState.setReaderPreferences(defaults)
+            appState.setReaderPreferences(defaults, inferred: true)
         }
         preferences = appState.readerPreferences(for: book.seriesKey, defaults: defaults)
-        didRestorePreferences = true
     }
 
     private func saveSettings(_ scope: ReaderPreferenceScope) throws {

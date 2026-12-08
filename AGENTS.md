@@ -22,6 +22,11 @@ also distributes builds to an external TestFlight group, so do not export with
 Important UX preferences established through testing:
 
 - Preserve reader settings across app updates and launches.
+- Settings has three per-device iCloud sync switches. Reader Settings starts
+  off and covers Manga & Comics and EPUB defaults, per-series overrides,
+  and EPUB presets. The reader uses iCloud key-value storage and keeps the
+  existing CloudKit records for compatibility. Appearance and Enabled
+  Servers start on. Reading statistics combine daily totals from all devices.
 - A normal cold launch opens Home. Returning to the running app keeps the
   reader open. Reading progress persists independently of the presentation.
 - Reader page content stays neutral; reader chrome must remain dark and legible
@@ -71,6 +76,51 @@ Important UX preferences established through testing:
   main device.
 
 ## Current snapshot
+
+- On 2026-12-08, version 1.4/build 163 uses iCloud key-value storage to
+  deliver reader defaults, per-series settings, and EPUB presets when
+  Reader Settings sync is enabled. It keeps the existing CloudKit records
+  and uses saved choices ahead of a Manga mode inferred from opening a
+  book. Opening Manga Reader Settings rechecks the saved preferences.
+  A regression with separate stores confirmed delayed delivery changes an
+  inferred right-to-left mode to the phone's saved vertical scroll mode.
+  The 35 focused tests passed. The final iPhone 17 Pro full run passed
+  540 tests and skipped two gated tests. The remaining EPUB landscape
+  spread timing failure passed in isolation. The app launched on the
+  iPhone simulator with signing enabled. The signed app and widget
+  export passed build, entitlements, dSYM, and IPA checks, including the
+  new key-value entitlement. Xcode's App Store Connect app-record lookup
+  returned HTTP 500 on build 163 and on the previously uploaded build
+  162. Apple Transporter delivered the signed build 163 IPA at
+  10:12 a.m. EST and reported that the app was processing. TestFlight
+  availability is unverified.
+
+- On 2026-12-08, version 1.4/build 162 adds a synchronizable iCloud
+  Keychain copy of the selected theme and Light/Dark mode. Devices with
+  Appearance sync enabled reconcile the copy at launch, in the foreground,
+  and after edits. A fresh install waits for a saved appearance before
+  publishing. Separate SwiftData stores in the regression test verified
+  restore through the mirror and device-local behavior with sync off.
+  The iPhone 17 Pro suite passed 539 tests and skipped two gated tests.
+  One EPUB folding test failed in the full run and passed in the 18-test
+  focused rerun. The signed app and widget export passed build number,
+  entitlements, dSYM, and IPA integrity checks. Xcode reported App upload
+  complete for TestFlight. Tester availability and live two-device iCloud
+  delivery are unverified.
+
+- On 2026-12-07, version 1.4/build 161 adds per-device iCloud sync options
+  for Reader Settings, Appearance, and Enabled Servers. Reader sync starts
+  off and covers Manga & Comics and EPUB defaults, series overrides, and
+  EPUB presets. It keeps edits on the device while off and migrates existing
+  reader settings on upgrade. The server checklist and app appearance sync
+  by default. Reading statistics still merge daily buckets across devices,
+  and a fresh device waits for actual data before publishing a Keychain
+  snapshot. The iPhone 17 Pro suite passed 538 tests, skipped two gated
+  tests, and hit the known EPUB landscape spread timing failure, which
+  passed in isolation. The signed app and widget were exported and both
+  build numbers, entitlements, and dSYM UUIDs were checked. Xcode reported
+  the upload complete. Tester availability and live two-device iCloud
+  delivery are unverified.
 
 - On 2026-12-04, version 1.4/build 160 (same branch) draws the
   Continue Reading and Reading Statistics Home Screen widgets in the app's
@@ -2141,10 +2191,10 @@ There are two SwiftData configurations:
 
 Do not reintroduce the removed local-only fallback for the CloudKit store. The
 app now exposes iCloud availability in Settings instead of silently disabling
-CloudKit. The archive must retain the iCloud container and remote-notification
-entitlements.
+CloudKit. The archive must retain the iCloud container, iCloud key-value store,
+and remote-notification entitlements.
 
-Server profiles, home pins/activity, per-series tracker links,
+Server profiles, app appearance when enabled, home pins/activity, per-series tracker links,
 user-entered tracker Client IDs, and daily reading-statistics
 buckets also have small, versioned, synchronizable Keychain mirrors.
 These mirrors bridge cases where CloudKit and Keychain import on different
@@ -2284,10 +2334,11 @@ Reader layout invariants:
 - Both reader content surfaces extend through every system safe area while
   reader chrome remains inset and legible. UIKit/WebKit content inset adjustment
   stays disabled so full-screen content is not shortened a second time.
-- EPUB presets capture the complete `EPUBReaderPreferences` value and live in a
-  versioned CloudKit-backed global settings snapshot. Preserve migration from the
-  build-75 preferences-only UserDefaults key and keep preset saves/deletes
-  immediately durable and synchronized.
+- EPUB presets capture the complete `EPUBReaderPreferences` value and are
+  saved with the EPUB defaults. Keep saves and deletes durable on the device
+  and publish them to iCloud when Reader Settings sync is enabled. Preserve
+  migration from the build-75 preferences-only UserDefaults key and from
+  the legacy CloudKit-backed series overrides.
 - EPUB's optional Libron font uses four bundled WOFF2 files and its SIL OFL
   notice in `Tsundoku/Resources/Fonts`. Serve only the allowlisted font URLs
   through `tsundoku-font`, retain the system fallback chain, and wait for WebKit
@@ -2443,11 +2494,12 @@ Reader layout invariants:
   tracking, confidence-gated automatic matching, manual link overrides,
   independently optional chapter/volume mappings,
   mapping review, and queued outbound tracker updates.
-- Configure-once setup: CloudKit synchronizes server profiles, EPUB settings and
-  presets, tracker Client IDs, tracker links, pins, history, and reading-statistics
+- Configure-once setup: CloudKit synchronizes server profiles, enabled-server
+  selection and app appearance by default, reader settings when enabled,
+  tracker Client IDs, tracker links, pins, history, and reading-statistics
   buckets while iCloud
   Keychain synchronizes server credentials, OAuth tokens, and versioned mirrors
-  of setup, home, tracker-link, and statistics state.
+  of setup, appearance, home, tracker-link, and statistics state.
   Foreground reconciliation tolerates either store arriving first, and MAL
   refresh tokens renew expired access tokens. Settings can reset only
   device-local data or explicitly erase synchronized setup everywhere.

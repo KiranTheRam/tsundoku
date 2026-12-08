@@ -282,7 +282,7 @@ extension AppState {
             )
             applyReadingStatisticsBuckets(merged)
             let snapshot = ReadingStatisticsSyncSnapshot(buckets: merged, modifiedAt: .now)
-            if snapshot.buckets != remote?.buckets {
+            if !merged.isEmpty, merged != remote?.buckets {
                 try await saveReadingStatisticsSnapshot(snapshot)
             }
         } catch {
@@ -391,7 +391,7 @@ extension AppState {
                 readingStatisticsBuckets
             )
             let snapshot = ReadingStatisticsSyncSnapshot(buckets: merged, modifiedAt: .now)
-            if snapshot.buckets != remote?.buckets {
+            if !merged.isEmpty, merged != remote?.buckets {
                 try await saveReadingStatisticsSnapshot(snapshot)
             }
         } catch {

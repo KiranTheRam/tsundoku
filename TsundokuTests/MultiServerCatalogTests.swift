@@ -29,6 +29,53 @@ struct MultiServerCatalogTests {
     }
 
     @MainActor
+    @Test func serverSelectionMigratesAndSyncsAfterProfilesRestore() throws {
+        let container = try AppModelContainer.make(inMemory: true)
+        let home = profile(named: "Home", active: true)
+        let travel = profile(named: "Travel")
+        container.mainContext.insert(ServerProfileRecord(profile: home))
+        try container.mainContext.save()
+
+        let firstSuite = "CatalogSelectionFirstDevice.\(UUID())"
+        let secondSuite = "CatalogSelectionSecondDevice.\(UUID())"
+        let firstDefaults = try #require(UserDefaults(suiteName: firstSuite))
+        let secondDefaults = try #require(UserDefaults(suiteName: secondSuite))
+        defer {
+            firstDefaults.removePersistentDomain(forName: firstSuite)
+            secondDefaults.removePersistentDomain(forName: secondSuite)
+        }
+        firstDefaults.set([travel.id.description], forKey: "catalog.selectedServers.v1")
+        let first = AppState(modelContainer: container, defaults: firstDefaults)
+        let second = AppState(modelContainer: container, defaults: secondDefaults)
+        #expect(second.catalogProfiles.map(\.id) == [home.id])
+
+        container.mainContext.insert(ServerProfileRecord(profile: travel))
+        try container.mainContext.save()
+        first.loadProfiles(activateClient: false)
+        second.loadProfiles(activateClient: false)
+        #expect(first.catalogProfiles.map(\.id) == [travel.id])
+        #expect(second.catalogProfiles.map(\.id) == [travel.id])
+
+        second.setCatalogServer(home.id, included: true)
+        first.refreshCatalogSelection()
+        #expect(first.catalogProfiles.map(\.id) == [home.id, travel.id])
+        first.setCatalogServer(travel.id, included: false)
+        second.refreshCatalogSelection()
+        #expect(second.catalogProfiles.map(\.id) == [home.id])
+
+        second.setCatalogSelectionSync(false)
+        second.setCatalogServer(travel.id, included: true)
+        first.refreshCatalogSelection()
+        #expect(first.catalogProfiles.map(\.id) == [home.id])
+        let relaunched = AppState(modelContainer: container, defaults: secondDefaults)
+        #expect(!relaunched.syncsCatalogSelection)
+        #expect(relaunched.catalogProfiles.map(\.id) == [home.id, travel.id])
+        relaunched.setCatalogSelectionSync(true)
+        first.refreshCatalogSelection()
+        #expect(first.catalogProfiles.map(\.id) == [home.id, travel.id])
+    }
+
+    @MainActor
     @Test func libraryChipsScopeDuplicateRemoteIDsToTheOwningServer() throws {
         let container = try AppModelContainer.make(inMemory: true)
         let home = profile(named: "Home", active: true)

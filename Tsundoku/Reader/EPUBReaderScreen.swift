@@ -382,7 +382,7 @@ struct EPUBReaderScreen: View {
         spineTransitionCleanupTask?.cancel()
         cancelSpinePrefetches()
         spineLoadSequence &+= 1
-        appState.flushEPUBReaderSettingsMirror()
+        appState.refreshReaderSettings()
         // Presentation lifecycle changes during resizing are not reader exits.
     }
 
@@ -631,7 +631,7 @@ struct EPUBReaderScreen: View {
 
     private func restorePreferences() {
         guard !didRestorePreferences else { return }
-        appState.refreshEPUBReaderSettings()
+        appState.refreshReaderSettings()
         preferences = appState.epubReaderPreferences(for: book.seriesKey)
         didRestorePreferences = true
     }
@@ -1227,7 +1227,7 @@ struct EPUBReaderScreen: View {
             }
             resetSpinePresentations()
             if adjacent.seriesKey != book.seriesKey {
-                appState.refreshEPUBReaderSettings()
+                appState.refreshReaderSettings()
                 preferences = appState.epubReaderPreferences(for: adjacent.seriesKey)
             }
             book = adjacent

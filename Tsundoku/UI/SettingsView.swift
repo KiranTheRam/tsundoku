@@ -77,7 +77,7 @@ struct SettingsView: View {
 
             Section {
                 NavigationLink {
-                    ImageReaderDefaultsView(preferences: appState.readerPreferences())
+                    ImageReaderDefaultsView()
                 } label: {
                     Label("Manga & Comics", systemImage: "book.pages")
                 }
@@ -89,7 +89,7 @@ struct SettingsView: View {
             } header: {
                 Text("Reader Defaults")
             } footer: {
-                Text("Each reader has its own defaults. While reading, you can save changes for a series or update the defaults.")
+                Text("While reading, you can save changes for a series or update the defaults.")
             }
             .themedListRow()
 
@@ -148,6 +148,29 @@ struct SettingsView: View {
             }
             .themedListRow()
 
+            Section {
+                Toggle("Reader Settings", isOn: Binding(
+                    get: { appState.syncsReaderSettings },
+                    set: { appState.setReaderSettingsSync($0) }
+                ))
+                .accessibilityIdentifier("settings.syncReaderSettings")
+                Toggle("Appearance", isOn: Binding(
+                    get: { appState.syncsAppAppearance },
+                    set: { appState.setAppAppearanceSync($0) }
+                ))
+                .accessibilityIdentifier("settings.syncAppearance")
+                Toggle("Enabled Servers", isOn: Binding(
+                    get: { appState.syncsCatalogSelection },
+                    set: { appState.setCatalogSelectionSync($0) }
+                ))
+                .accessibilityIdentifier("settings.syncEnabledServers")
+            } header: {
+                Text("iCloud Settings Sync")
+            } footer: {
+                Text("Turn on each option on the devices you want to sync. Reader Settings includes Manga & Comics and EPUB defaults, presets, and per-series settings.")
+            }
+            .themedListRow()
+
             Section("Synchronization") {
                 LabeledContent("Setup") {
                     Text(setupSyncTitle)
@@ -168,6 +191,9 @@ struct SettingsView: View {
                 }
                 DisclosureGroup("About Sync") {
                     Text("Your active content server is the source of truth for reading progress.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Text("Reading statistics combine activity from your devices through iCloud.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -475,19 +501,18 @@ struct SettingsView: View {
 
 private struct ImageReaderDefaultsView: View {
     @Environment(AppState.self) private var appState
-    @State var preferences: ReaderPreferences?
 
     var body: some View {
         Form {
             ImageReaderSettingsSections(preferences: Binding(
-                get: { preferences ?? ReaderPreferences() },
-                set: { save($0) }
+                get: { appState.readerPreferences() ?? ReaderPreferences() },
+                set: { appState.setReaderPreferences($0) }
             ))
             .themedListRow()
 
-            if preferences == nil {
+            if appState.readerPreferences() == nil {
                 Section {
-                    Button("Use These Defaults") { save(ReaderPreferences()) }
+                    Button("Use These Defaults") { appState.setReaderPreferences(ReaderPreferences()) }
                 } footer: {
                     Text("Until you save defaults here, the first title you open sets the reading mode from its series.")
                 }
@@ -497,11 +522,7 @@ private struct ImageReaderDefaultsView: View {
         .themedScrollContent()
         .navigationTitle("Manga & Comics")
         .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private func save(_ updated: ReaderPreferences) {
-        appState.setReaderPreferences(updated)
-        preferences = updated
+        .task { appState.refreshReaderSettings() }
     }
 }
 
@@ -517,7 +538,7 @@ private struct EPUBReaderDefaultsView: View {
         )
         .navigationTitle("EPUB Books")
         .navigationBarTitleDisplayMode(.inline)
-        .task { appState.refreshEPUBReaderSettings() }
+        .task { appState.refreshReaderSettings() }
     }
 }
 
