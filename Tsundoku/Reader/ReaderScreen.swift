@@ -227,7 +227,7 @@ struct ReaderScreen: View {
         }
     }
 
-    var body: some View {
+    private var readerWithLifecycle: some View {
         readerSurface
         .onChange(of: preferences) { _, _ in
             guard didRestorePreferences else { return }
@@ -253,6 +253,14 @@ struct ReaderScreen: View {
         .sensoryFeedback(.impact(weight: .light), trigger: bookmarkFeedbackTrigger) { old, new in new > old }
         .sensoryFeedback(.impact(weight: .medium), trigger: adjacentBookFeedbackTrigger) { old, new in new > old }
         .sensoryFeedback(.impact(weight: .light), trigger: liveTextFeedbackTrigger) { old, new in new > old }
+    }
+
+    private var showsErrorAlert: Binding<Bool> {
+        Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
+    }
+
+    var body: some View {
+        readerWithLifecycle
         .sheet(isPresented: $showsSettings, onDismiss: discardSettingsChanges) {
             ReaderSettingsView(
                 preferences: $preferences,
@@ -261,7 +269,7 @@ struct ReaderScreen: View {
                 onSave: saveSettings
             )
         }
-        .alert("Reader error", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) { Button("OK", role: .cancel) {} } message: { Text(errorMessage ?? "") }
+        .alert("Reader error", isPresented: showsErrorAlert) { Button("OK", role: .cancel) {} } message: { Text(errorMessage ?? "") }
     }
 
     /// Laid out in a container that ignores the top and bottom safe areas
