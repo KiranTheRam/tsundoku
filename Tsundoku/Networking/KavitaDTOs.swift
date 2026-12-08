@@ -76,7 +76,9 @@ struct KavitaSeriesDTO: Decodable, Sendable {
             alternateTitles: alternateTitles,
             publicationYear: metadata?.releaseYear.flatMap { $0 > 0 ? $0 : nil },
             creators: metadata?.writers?.compactMap(\.name) ?? [],
-            isHidden: isHidden ?? false
+            isHidden: isHidden ?? false,
+            pageCount: pages,
+            pagesRead: pagesRead
         )
     }
 }

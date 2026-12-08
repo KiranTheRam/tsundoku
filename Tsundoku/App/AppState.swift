@@ -1959,7 +1959,9 @@ enum HomeSyncPolicy {
             booksReadCount: hasDetailedBookCounts ? cached.booksReadCount : fresh.booksReadCount,
             booksInProgressCount: fresh.booksInProgressCount,
             lastModified: fresh.lastModified ?? cached.lastModified,
-            libraryContentType: fresh.libraryContentType ?? cached.libraryContentType
+            libraryContentType: fresh.libraryContentType ?? cached.libraryContentType,
+            pageCount: fresh.pageCount ?? cached.pageCount,
+            pagesRead: fresh.pageCount == nil ? cached.pagesRead : fresh.pagesRead
         )
     }
 }

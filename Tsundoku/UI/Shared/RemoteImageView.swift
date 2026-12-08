@@ -27,3 +27,32 @@ struct RemotePosterView: View {
         .accessibilityLabel("Cover for \(series.title)")
     }
 }
+
+/// A book's own cover, falling back to its series cover while loading or
+/// when the server has none for the book.
+struct RemoteBookPosterView: View {
+    @Environment(AppState.self) private var appState
+    let book: Book
+    let series: Series
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Rectangle().fill(.quaternary)
+                Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
+            } else {
+                RemotePosterView(series: series)
+            }
+        }
+        .clipped()
+        .task(id: "\(book.id):\(appState.activeClient?.profile.id.description ?? "pending"):\(appState.posterCacheRevision)") {
+            let decoded = try? await appState.posters.image(
+                for: book, client: appState.client(for: book.key.serverID)
+            )
+            guard !Task.isCancelled else { return }
+            image = decoded
+        }
+        .accessibilityLabel("Cover for \(book.displayTitle)")
+    }
+}

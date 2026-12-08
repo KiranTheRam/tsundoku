@@ -55,6 +55,20 @@ Important UX preferences established through testing:
 - Home: section headers sit `HomeLayout.headerSpacing` (16) above their rows;
   sections are 28 apart. Downloads is a Home row. Continue Reading marks
   downloaded content with a badge below the unread count (`HomeDownloadIndex`).
+- Continue Reading cards name the book being read (its own cover via
+  Kavita's `chapter-cover`, its title over the series), not just the series.
+  Numbered labels ("Volume 3") stay under the series name (`CardTitles`).
+  The book is this device's last-read book, else Kavita's `continue-point`
+  (`ContinueReadingBookPolicy`); a card never names a book other than the
+  one its play button opens.
+- Covers show a progress bar with a percentage along the bottom
+  (`CoverProgressBar`): book progress on Continue Reading, whole-series
+  progress elsewhere, from Kavita's series `pages`/`pagesRead`
+  (`ReadingProgressPolicy`). Only a completed book or series reads 100%.
+- A series holding exactly one book (Kavita files standalone novels as a
+  series of one) shows that book: its progress in the header and one
+  Read/Continue Reading/Read Again button instead of the book list
+  (`SingleBookPresentation`). Mixed volume/chapter series keep their tabs.
 - Test primarily on the newest iPhone simulator (iPhone 18 once its iOS 27.2
   runtime is installed; iPhone 17 Pro until then) and an iPad mini. The iPhone
   Duo serves only a small share of users, so it is a secondary check, never the
