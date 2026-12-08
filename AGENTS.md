@@ -7,10 +7,9 @@ before changing the project.
 ## Product and user expectations
 
 Tsundoku is a personal, native Swift 6/SwiftUI books, manga, and comics reader
-for iPhone and iPad. It targets iOS/iPadOS 26+, Komga 1.25+, and Kavita 0.9.0.2+.
-Komga and Kavita are first-class content sources and each active provider is the
-source of truth for its own reading progress. The intended experience is
-comparable to Tachimanga's core reader, without third-party source extensions.
+for iPhone and iPad. It targets iOS/iPadOS 26+ and Kavita 0.9.0.2+.
+The active Kavita server is the source of truth for reading progress. The intended
+experience is comparable to Tachimanga's core reader, without third-party source extensions.
 
 The user is actively testing through TestFlight and normally expects a requested
 fix to be implemented, verified, assigned a new build number, signed, and
@@ -47,7 +46,7 @@ Important UX preferences established through testing:
   series like the Library (ignoring a leading "The", "A" or "An").
 - Downloads has the Library's library selector (`LibraryChipRow`, shared).
   A library shows only that library's downloads on the active server; All
-  Libraries shows every download from every server. It opens with the
+  Libraries shows downloads across Kavita servers. It opens with the
   server's Settings "Downloads library" default
   (`defaultDownloadsLibraryID`), separate from the Library default. A
   download's library is its book's `remoteContext.libraryID`, or its series'
@@ -62,8 +61,56 @@ Important UX preferences established through testing:
 
 ## Current snapshot
 
+- On 2026-12-03, version 1.3/build 155 adds username and password sign-in
+  to Kavita setup. The app uses the temporary login token to create a
+  dedicated Auth Key and stores the key in Keychain. The password and
+  login token are discarded after setup. Auth Key and OPDS URL still
+  work. The signed app and widget passed verification. An iPhone 17 Pro
+  UI test against a disposable Kavita 0.9.0.2 instance verified rejection
+  of a wrong password, successful setup and restoring the connection on
+  relaunch. Kavita recorded exactly one new 32-character Tsundoku key.
+  The focused Kavita and setup suites passed 47 tests. App Store Connect
+  accepted the TestFlight upload at 14:58:24 EST and began processing.
+  Tester availability is unverified. The App Store screenshot studio
+  under `Build/Shots/remake` re-exported slides 01–03 for each screen
+  size without Komga. Settings was recaptured from the original studio
+  layout using a Kavita-only fixture. The iPhone Duo Settings capture
+  uses its outer display in landscape. The other 15 PNGs are unchanged.
+  The verified 24-image package is under `Build/Shots/AppStore/Remade`.
+
+- On 2026-12-03, `codex/kavita-only` was cut from local `main` after
+  fetching Forgejo. Version 1.3/build 154 removes the Komga client and
+  setup options. Saved Komga profiles are ignored at launch and their
+  queued downloads are retired. Kavita profiles keep their server IDs and
+  Auth Keys. Legacy bundle, app group, CloudKit, Keychain, background
+  session and tracker callback identifiers continue to support upgrades.
+  The iPhone 17 Pro and iPad mini suites both hit the known offscreen
+  EPUB spread timing failure, which passed in isolation on both.
+  The live iPad suite's named fixture had moved into Guild Hunter.
+  The updated live catalog, reader content, and EPUB progress round trip
+  passed. The test restored the original reading position and verified it
+  on Kavita. The iPhone Add Server form showed Kavita-only setup and
+  the iPad opened Home with its existing Kavita profile. The signed app
+  and widget export passed verification. App Store Connect reported
+  Upload succeeded at 11:23:53 EST and began processing. Tester
+  availability is unverified.
+
+- On 2026-12-01, Ram asked for a TestFlight of the latest `main`:
+  version 1.3/build 153 is build 152 plus the review fixes and tidy-up
+  below (no other changes). The iPhone 17 Pro suite passed 524 of 526 with
+  zero failures and two gated skips. The fixes' screenshots were checked
+  before the merge (iPhone bars identical to build 152, iPad bottom gap
+  15 points). The signed export passed app and widget verification. App
+  Store Connect reported Upload succeeded at 23:09:22 EST and began
+  processing. Tester availability is unverified. The build number change
+  is committed on local `main`. At Ram's request every other branch, each
+  already merged into `main`, was deleted locally and on Forgejo
+  (`claude/concentric-reader-chrome`, `claude/lower-reader-controls`,
+  `codex/ipad-landscape-spreads`, `codex/kavita-volume-chapter-tabs`,
+  `codex/stable-parallel-downloads`); only `main` remains.
+
 - On 2026-12-01, after build 152, the branch was cleaned up and reviewed
-  for Forgejo PR #14 (not uploaded as a new build). Code left by the
+  for Forgejo PR #14 (shipped later in build 153). Code left by the
   reverted island and glass experiments (`ReaderTopBar`, a fill helper)
   was removed; the manga reader matched build 152 pixel for pixel. A code
   review then led to fixes: the EPUB slider could stick on a scrubbed
@@ -1953,13 +2000,12 @@ Important UX preferences established through testing:
 
 ## Security and live services
 
-- The user's real Komga endpoint is `https://komga.kirantheram.com`.
 - The user's real Kavita endpoint is `https://kavita.kirantheram.com`.
 - Credentials and API keys are deliberately not documented here or committed.
   The user supplied credentials in an earlier private conversation, and some
   existing simulator installations already have a device API key in Keychain.
   Ask the user if fresh authentication is necessary.
-- Never print, commit, or add Komga passwords/API keys, Kavita Auth Keys,
+- Never print, commit, or add Kavita Auth Keys,
   tracker secrets, Apple tokens, or Keychain contents to onboarding files or logs.
 - `kavita_creds.txt` is local-only, ignored by Git, and must never be modified,
   printed, or committed. Read individual values without echoing them when a live
@@ -1967,9 +2013,8 @@ Important UX preferences established through testing:
 - `Config/Personal.xcconfig` is gitignored and contains personal signing and
   tracker values. Do not expose its values. Use
   `Config/Personal.xcconfig.example` when documenting setup.
-- Live Komga testing is authorized, but avoid bulk/destructive changes. If a
-  test changes read state, restore it and report what was changed.
-- Live Kavita testing is authorized under the same constraints. The server now
+- Live Kavita testing is authorized. Avoid bulk or destructive changes. Restore
+  and report any reading-state changes. The server
   has EPUB, image/archive Manga, and Comics for live coverage; it still has no
   representative PDF content, so PDF retains deterministic unit coverage.
 - AniList and MyAnimeList OAuth, automatic matching, progress-conflict no-write
@@ -1988,22 +2033,19 @@ Start with these files:
 - `Tsundoku/App/AppState.swift`: active server/profile, shared services,
   preferences, CloudKit account status, cache refresh helpers.
 - `Tsundoku/UI/RootView.swift`: iPhone/iPad shells and custom navigation bar.
-- `Tsundoku/Networking/KomgaClient.swift`: REST transport and Komga endpoints.
-- `Tsundoku/Networking/KomgaDTOs.swift`: DTO-to-domain mapping, including
-  Komga read-progress modification timestamps.
 - `Tsundoku/Networking/KavitaClient.swift`: Kavita REST transport, catalog,
   prepared EPUB, covers, lists, adjacency, and progress endpoints.
 - `Tsundoku/Networking/KavitaDTOs.swift`: Kavita wire models, domain mapping,
   date parsing, format mapping, and zero/one-based progress policy.
-- `Tsundoku/Networking/ServerClient.swift`: provider-neutral client facade and
-  capability flags used outside networking.
+- `Tsundoku/Networking/ServerClient.swift`: Kavita facade and
+  server ownership checks used outside networking.
 - `Tsundoku/Services/TrackerSyncEngine.swift`: authoritative tracker snapshot
   evaluation, reconciliation, durable mutation ordering, and acknowledgement.
 - `Tsundoku/Trackers/TrackerClients.swift`: AniList/MAL search, entry, typed
   statuses, and independently optional progress fields.
 - `Tsundoku/UI/TrackerLinkView.swift` and `TrackerSettingsView.swift`: explicit
   chapter/volume rules, previews, and mapping/progress review surfaces.
-- `Tsundoku/Reader/ReaderScreen.swift`: reader SwiftUI state, live Komga
+- `Tsundoku/Reader/ReaderScreen.swift`: reader SwiftUI state, live Kavita
   resume fetch, reader preferences, exit checkpoint.
 - `Tsundoku/Reader/ReaderCollectionController.swift`: UIKit collection reader,
   layout, paging/scrolling, taps, realtime visible-page reporting, preloading.
@@ -2041,8 +2083,8 @@ app now exposes iCloud availability in Settings instead of silently disabling
 CloudKit. The archive must retain the iCloud container and remote-notification
 entitlements.
 
-Server profiles, home pins/activity, per-series tracker links, one-time tracker
-prompt decisions, user-entered tracker Client IDs, and daily reading-statistics
+Server profiles, home pins/activity, per-series tracker links,
+user-entered tracker Client IDs, and daily reading-statistics
 buckets also have small, versioned, synchronizable Keychain mirrors.
 These mirrors bridge cases where CloudKit and Keychain import on different
 schedules after reinstall/reset. A device with no
@@ -2058,8 +2100,8 @@ Content-server progress rules:
    appears only when an undated live in-progress page differs from retained
    local progress and there is no queued checkpoint to resolve the order.
    Offline resume uses the local position before cached catalog metadata.
-2. Internal normalized positions are one-based. Komga consumes one-based pages;
-   Kavita uses a raw zero-based page index and `pageNum == pageCount` for completion.
+2. Internal normalized positions are one-based. Kavita uses a raw zero-based
+   page index and `pageNum == pageCount` for completion.
    Keep meaningful Kavita timestamps for raw-zero unread/reset responses.
 3. The initial reader restore updates visible UI but is **not** a settled reading
    event and must not write progress or show a toast.
@@ -2080,9 +2122,7 @@ Content-server progress rules:
    foreground resumes the active provider's queued retries. A background flush
    can replace a debounce timer and waits for a provider write already in
    progress for the same book.
-7. Explicit progress regressions are supported. Komga uses Mark Unread followed
-   by a page write when the target is beyond page 1; Kavita accepts a direct raw
-   page regression.
+7. Kavita accepts a direct raw page regression.
 8. A newer server checkpoint beats an older local checkpoint; a newer local
    checkpoint can move forwards or backwards. Do not restore the old “furthest
    page wins” behavior. If a write completes after a new checkpoint is queued
@@ -2287,8 +2327,8 @@ Reader layout invariants:
 
 ## Current implemented feature set
 
-- Mixed Komga and Kavita profiles with provider-specific synchronizable Keychain
-  credentials and backward migration of existing profiles to Komga.
+- Multiple Kavita profiles with synchronizable Auth Keys. Old Komga profiles
+  remain readable in saved setup for compatibility and are ignored by the app.
 - Trusted HTTPS, with narrowly restricted LAN-only HTTP support.
 - Home with Continue Reading, recently updated, history, and downloads.
 - App Intents expose library search and indexed series entities to Shortcuts,
@@ -2313,14 +2353,14 @@ Reader layout invariants:
 - Provider-neutral progress write-back, cross-device resume, durable queue,
   manual read/unread acknowledgement, exit/background flush, and sync-problem UI.
 - Background image/PDF page and prepared EPUB spine/resource packages with
-  storage controls and resumable task descriptors. Komga and Kavita transfers
-  share the system background URLSession and request relaunch events. Active
+  storage controls and resumable task descriptors. Transfers use the system
+  background URLSession and request relaunch events. Active
   downloads expose progress through Lock Screen/Dynamic Island Live Activities.
 - Verified AniList implicit OAuth and MAL PKCE connection flows with bundled
   public-ID resolution, advanced manual overrides, persisted account/expiry
   state, reconnect handling, and link-preserving disconnect; Manga-only Kavita
-  tracking, confidence-gated automatic matching, manual link overrides, one-time
-  ambiguous match prompting, independently optional chapter/volume mappings,
+  tracking, confidence-gated automatic matching, manual link overrides,
+  independently optional chapter/volume mappings,
   mapping review, and queued outbound tracker updates.
 - Configure-once setup: CloudKit synchronizes server profiles, EPUB settings and
   presets, tracker Client IDs, tracker links, pins, history, and reading-statistics
