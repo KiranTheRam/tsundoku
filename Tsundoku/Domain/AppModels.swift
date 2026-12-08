@@ -149,6 +149,11 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
     let publicationYear: Int?
     let creators: [String]
     let isHidden: Bool
+    /// Pages across every book, as the provider counts them (EPUB sections
+    /// for books). Nil for series cached before Tsundoku stored them.
+    let pageCount: Int?
+    /// Pages read across every book, on the same scale as `pageCount`.
+    let pagesRead: Int?
 
     var id: String { key.id }
     var unreadCount: Int { max(0, booksCount - booksReadCount) }
@@ -157,6 +162,9 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
     /// unread badge; otherwise every unread series would show "1".
     var showsUnreadBadge: Bool { booksCount > 1 && unreadCount > 0 }
     var progress: Double { booksCount == 0 ? 0 : Double(booksReadCount) / Double(booksCount) }
+    /// How far through the whole series the reader is. Page totals include
+    /// partly read books; book counts are the fallback for older caches.
+    var readingProgress: Double { ReadingProgressPolicy.series(self) }
 
     init(
         key: SeriesKey,
@@ -176,7 +184,9 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
         alternateTitles: [String] = [],
         publicationYear: Int? = nil,
         creators: [String] = [],
-        isHidden: Bool = false
+        isHidden: Bool = false,
+        pageCount: Int? = nil,
+        pagesRead: Int? = nil
     ) {
         self.key = key
         self.libraryID = libraryID
@@ -196,12 +206,14 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
         self.publicationYear = publicationYear
         self.creators = creators
         self.isHidden = isHidden
+        self.pageCount = pageCount
+        self.pagesRead = pagesRead
     }
 
     private enum CodingKeys: String, CodingKey {
         case key, libraryID, title, catalogSortTitle, summary, status, readingDirection, genres, tags
         case booksCount, booksReadCount, booksInProgressCount, lastModified, libraryContentType
-        case alternateTitles, publicationYear, creators, isHidden
+        case alternateTitles, publicationYear, creators, isHidden, pageCount, pagesRead
     }
 
     init(from decoder: Decoder) throws {
@@ -224,6 +236,45 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
         publicationYear = try values.decodeIfPresent(Int.self, forKey: .publicationYear)
         creators = try values.decodeIfPresent([String].self, forKey: .creators) ?? []
         isHidden = try values.decodeIfPresent(Bool.self, forKey: .isHidden) ?? false
+        pageCount = try values.decodeIfPresent(Int.self, forKey: .pageCount)
+        pagesRead = try values.decodeIfPresent(Int.self, forKey: .pagesRead)
+    }
+}
+
+/// Fractions shown by cover progress bars and detail headers.
+enum ReadingProgressPolicy {
+    static func series(_ series: Series) -> Double {
+        if let pageCount = series.pageCount, pageCount > 0, let pagesRead = series.pagesRead {
+            let fraction = clamp(Double(pagesRead) / Double(pageCount))
+            // Unfinished books must not round the series up to complete.
+            return series.booksReadCount < series.booksCount ? min(fraction, 0.99) : fraction
+        }
+        return clamp(series.progress)
+    }
+
+    /// Only a completed book reads as 100%. An open book on its last page
+    /// (or a one-section EPUB) stays just below.
+    static func book(_ book: Book) -> Double {
+        if book.completed { return 1 }
+        guard let page = book.readPage else { return 0 }
+        return min(0.99, clamp(Double(page) / Double(max(1, book.pageCount))))
+    }
+
+    /// Whole percent for a cover label: never 0% once reading has started,
+    /// never 100% before it is complete.
+    static func percentLabel(_ fraction: Double) -> String {
+        let value = clamp(fraction)
+        let percent: Int
+        if value >= 1 {
+            percent = 100
+        } else {
+            percent = min(99, max(1, Int((value * 100).rounded())))
+        }
+        return "\(percent)%"
+    }
+
+    private static func clamp(_ value: Double) -> Double {
+        value.isFinite ? min(1, max(0, value)) : 0
     }
 }
 
@@ -281,6 +332,7 @@ struct Book: Hashable, Codable, Sendable, Identifiable {
 
     var id: String { key.id }
     var displayTitle: String { title.isEmpty ? "Book \(number)" : title }
+    var readingProgress: Double { ReadingProgressPolicy.book(self) }
 
     init(
         key: BookKey,

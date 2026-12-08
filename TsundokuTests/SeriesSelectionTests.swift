@@ -167,3 +167,149 @@ struct SeriesSelectionTests {
         )
     }
 }
+
+struct ReadingProgressPresentationTests {
+    private let serverID = ServerID()
+
+    private func series(
+        title: String = "The Hunger Games",
+        books: Int = 1,
+        read: Int = 0,
+        pages: Int? = nil,
+        pagesRead: Int? = nil
+    ) -> Series {
+        Series(key: SeriesKey(serverID: serverID, remoteID: "s"), libraryID: "1", title: title, summary: "",
+               status: "", readingDirection: "", genres: [], tags: [], booksCount: books,
+               booksReadCount: read, booksInProgressCount: 0, lastModified: nil,
+               pageCount: pages, pagesRead: pagesRead)
+    }
+
+    private func book(
+        _ id: String = "b",
+        title: String,
+        number: String = "1",
+        pageCount: Int = 100,
+        page: Int? = nil,
+        completed: Bool = false,
+        kind: BookContentKind = .images
+    ) -> Book {
+        Book(key: BookKey(serverID: serverID, remoteID: id), seriesKey: SeriesKey(serverID: serverID, remoteID: "s"),
+             title: title, number: number, numberSort: 1, sizeBytes: 0, fileHash: id, mediaType: "",
+             pageCount: pageCount, readPage: page, completed: completed, readProgressModifiedAt: nil,
+             lastModified: nil, contentKind: kind)
+    }
+
+    @Test("Series progress counts pages in partly read books")
+    func seriesProgressUsesPages() {
+        #expect(series(books: 4, read: 1, pages: 400, pagesRead: 150).readingProgress == 0.375)
+        // Book counts are the fallback for series cached before pages were stored.
+        #expect(series(books: 4, read: 1).readingProgress == 0.25)
+        // An unfinished series never rounds up to complete.
+        #expect(series(books: 2, read: 1, pages: 1000, pagesRead: 1000).readingProgress == 0.99)
+        #expect(series(books: 2, read: 2, pages: 1000, pagesRead: 1000).readingProgress == 1)
+        #expect(series(books: 1, read: 0, pages: 0, pagesRead: 0).readingProgress == 0)
+    }
+
+    @Test("Book progress is complete only once the book is read")
+    func bookProgress() {
+        #expect(book(title: "A", page: nil).readingProgress == 0)
+        #expect(book(title: "A", page: 25).readingProgress == 0.25)
+        #expect(book(title: "A", pageCount: 1, page: 1).readingProgress == 0.99)
+        #expect(book(title: "A", page: 100, completed: true).readingProgress == 1)
+    }
+
+    @Test("Cover percentages never read 0% or 100% while reading")
+    func percentLabels() {
+        #expect(ReadingProgressPolicy.percentLabel(0.001) == "1%")
+        #expect(ReadingProgressPolicy.percentLabel(0.424) == "42%")
+        #expect(ReadingProgressPolicy.percentLabel(0.999) == "99%")
+        #expect(ReadingProgressPolicy.percentLabel(1) == "100%")
+    }
+
+    @Test("Older cached series decode without page totals")
+    func olderSeriesDecode() throws {
+        var payload = try JSONSerialization.jsonObject(
+            with: JSONEncoder().encode(series(books: 3, read: 1, pages: 30, pagesRead: 10))
+        ) as! [String: Any]
+        payload.removeValue(forKey: "pageCount")
+        payload.removeValue(forKey: "pagesRead")
+        let decoded = try JSONDecoder().decode(Series.self, from: JSONSerialization.data(withJSONObject: payload))
+        #expect(decoded.pageCount == nil)
+        #expect(decoded.readingProgress == 1.0 / 3.0)
+    }
+
+    @Test("A refreshed series keeps cached page totals only when the refresh has none")
+    func preserveDetailsKeepsPages() {
+        let cached = series(books: 3, read: 1, pages: 30, pagesRead: 10)
+        #expect(HomeSyncPolicy.preserveDetails(in: series(books: 1), from: cached).pagesRead == 10)
+        let fresh = series(books: 1, pages: 30, pagesRead: 20)
+        #expect(HomeSyncPolicy.preserveDetails(in: fresh, from: cached).pagesRead == 20)
+    }
+
+    @Test("Continue Reading names a novel, but keeps manga under the series")
+    func cardTitles() {
+        let hungerGames = series()
+        let novel = CardTitles.make(series: hungerGames, resumeBook: book(title: "Sunrise on the Reaping", number: "5"))
+        #expect(novel == CardTitles(primary: "Sunrise on the Reaping", secondary: "The Hunger Games"))
+
+        let manga = series(title: "One Piece")
+        #expect(CardTitles.make(series: manga, resumeBook: book(title: "Volume 3", number: "3"))
+            == CardTitles(primary: "One Piece", secondary: "Volume 3"))
+        #expect(CardTitles.make(series: manga, resumeBook: book(title: "Ch. 12.5", number: "12.5"))
+            == CardTitles(primary: "One Piece", secondary: "Ch. 12.5"))
+        #expect(CardTitles.make(series: manga, resumeBook: book(title: "1050", number: "1050"))
+            == CardTitles(primary: "One Piece", secondary: "1050"))
+
+        let standalone = series(title: "Pet Sematary")
+        #expect(CardTitles.make(series: standalone, resumeBook: book(title: "pet sematary"))
+            == CardTitles(primary: "Pet Sematary", secondary: nil))
+        #expect(CardTitles.make(series: standalone, resumeBook: nil) == CardTitles(primary: "Pet Sematary", secondary: nil))
+    }
+
+    @Test("A Continue Reading card never names a different book than its play button opens")
+    func displayedResumeBooks() {
+        let resolved = ["a": book("1", title: "One"), "b": book("2", title: "Two")]
+        let shown = ContinueReadingBookPolicy.displayedBooks(preferredIDs: ["a": "1", "b": "9"], resolved: resolved)
+        #expect(shown["a"]?.key.remoteID == "1")
+        #expect(shown["b"] == nil)
+        #expect(ContinueReadingBookPolicy.displayedBooks(preferredIDs: [:], resolved: resolved).count == 2)
+    }
+
+    @Test("Cached resume books prefer this device's last book, else the latest unfinished one")
+    func cachedResumeBooks() {
+        let cached = [
+            book("1", title: "One", completed: true),
+            book("2", title: "Two", page: 40),
+            book("3", title: "Three")
+        ]
+        let series = SeriesKey(serverID: serverID, remoteID: "s")
+        #expect(ContinueReadingBookPolicy.cachedBooks(for: [series], preferredIDs: [series: "3"], from: cached)[series]?.key.remoteID == "3")
+        #expect(ContinueReadingBookPolicy.cachedBooks(for: [series], preferredIDs: [:], from: cached)[series]?.key.remoteID == "2")
+        // A preferred book that is not cached waits for the server.
+        #expect(ContinueReadingBookPolicy.cachedBooks(for: [series], preferredIDs: [series: "9"], from: cached)[series] == nil)
+        // The same series ID on another server is a different series.
+        let other = SeriesKey(serverID: ServerID(), remoteID: "s")
+        #expect(ContinueReadingBookPolicy.cachedBooks(for: [other], preferredIDs: [:], from: cached)[other] == nil)
+    }
+
+    @Test("A series of one book is shown as that book")
+    func singleBookPresentation() {
+        let only = book(title: "Pet Sematary", pageCount: 77, page: 30, kind: .epub)
+        #expect(SingleBookPresentation.book(in: [only], isMixed: false) == only)
+        #expect(SingleBookPresentation.book(in: [only], isMixed: true) == nil)
+        #expect(SingleBookPresentation.book(in: [only, book("2", title: "Two")], isMixed: false) == nil)
+        #expect(SingleBookPresentation.book(in: [], isMixed: false) == nil)
+
+        #expect(SingleBookPresentation.progressText(for: only) == "Section 30 of 77 · 39%")
+        #expect(SingleBookPresentation.progressText(for: book(title: "A", pageCount: 1)) == "Unread · 1 page")
+        #expect(SingleBookPresentation.progressText(for: book(title: "A", completed: true)) == "Read")
+        #expect(SingleBookPresentation.readActionTitle(for: only) == "Continue Reading")
+        #expect(SingleBookPresentation.readActionTitle(for: book(title: "A")) == "Start Reading")
+        #expect(SingleBookPresentation.readActionTitle(for: book(title: "A", completed: true)) == "Read Again")
+
+        // A list's placeholder count of one is not shown as "1 of 1 books read".
+        #expect(!SingleBookPresentation.showsBookCount(series: series(books: 1), loadedBooks: []))
+        #expect(SingleBookPresentation.showsBookCount(series: series(books: 5), loadedBooks: []))
+        #expect(SingleBookPresentation.showsBookCount(series: series(books: 1), loadedBooks: [only, book("2", title: "Two")]))
+    }
+}

@@ -432,6 +432,42 @@ actor KavitaClient {
         ).data
     }
 
+    /// The cover of one chapter or volume file, which for a novel series is
+    /// that book's own cover rather than the series' first one.
+    func bookPosterData(chapterID: String) async throws -> Data {
+        try await request(
+            path: "api/Image/chapter-cover",
+            // Like the series cover, the image controller binds the key from
+            // the query. The URL is used only for this request.
+            queryItems: [
+                .init(name: "chapterId", value: chapterID),
+                .init(name: "apiKey", value: authKey)
+            ],
+            accept: "image/*",
+            cachePolicy: .reloadIgnoringLocalCacheData
+        ).data
+    }
+
+    /// The book Kavita would resume for a series: the in-progress one, else
+    /// the first unread one.
+    func continuePoint(series: Series) async throws -> Book {
+        let response = try await request(
+            path: "api/Reader/continue-point",
+            queryItems: [.init(name: "seriesId", value: series.key.remoteID)]
+        )
+        let chapter = try decoder.decode(KavitaChapterDTO.self, from: response.data)
+        try await ensureLibraryTypes()
+        guard let seriesID = Int(series.key.remoteID), let libraryID = Int(series.libraryID) else {
+            throw ServerClientError.unsupported("This series has no Kavita identity.")
+        }
+        return chapter.domain(
+            serverID: profile.id,
+            seriesID: seriesID,
+            libraryID: libraryID,
+            libraryType: libraryTypes[libraryID]
+        )
+    }
+
     func pageRequest(book: Book, zeroBasedPage: Int) throws -> URLRequest {
         try authenticatedRequest(
             path: "api/Reader/image",

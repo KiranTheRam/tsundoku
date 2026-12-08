@@ -9,6 +9,8 @@ struct HomeView: View {
     @State private var pinnedSeries: [Series] = []
     @State private var recentlyUpdated: [Series] = []
     @State private var continueReading: [Series] = []
+    /// The book each Continue Reading series resumes.
+    @State private var resumeBooks: [SeriesKey: Book] = [:]
     @State private var wantToRead: [Series] = []
     @State private var wantToReadError: String?
     @State private var isLoadingUpdates = false
@@ -26,7 +28,9 @@ struct HomeView: View {
 
     var body: some View {
         let downloads = HomeDownloadIndex(records: completedDownloads)
-        let resumeBookIDs = preferredResumeBookIDs
+        let preferredIDs = preferredResumeBookIDs
+        let railBooks = ContinueReadingBookPolicy.displayedBooks(preferredIDs: preferredIDs, resolved: resumeBooks)
+        let resumeBookIDs = preferredIDs.merging(railBooks.mapValues(\.key.remoteID)) { preferred, _ in preferred }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: HomeLayout.sectionSpacing) {
                 if !pinnedSeries.isEmpty {
@@ -46,6 +50,7 @@ struct HomeView: View {
                         symbol: "play.circle.fill",
                         series: continueReading,
                         resumeBookIDs: resumeBookIDs,
+                        resumeBooks: railBooks,
                         isDownloaded: { downloads.isDownloaded($0, resumeBookID: resumeBookIDs[$0.key]) }
                     )
                 }
@@ -125,6 +130,7 @@ struct HomeView: View {
         .task(id: pinnedSeriesTaskID) { await loadPinnedSeries() }
         .task(id: homeLoadTaskID) { await loadRecentlyUpdated() }
         .task(id: continueReadingTaskID) { await loadContinueReading() }
+        .task(id: resumeBooksTaskID) { await loadResumeBooks() }
         .task(id: wantToReadTaskID) { await loadWantToRead() }
         .alert("Want to Read", isPresented: Binding(
             get: { wantToReadError != nil },
@@ -165,6 +171,12 @@ struct HomeView: View {
         let updates = history.prefix(30).map { "\($0.id):\($0.readAt.timeIntervalSince1970)" }
             + appState.continueReadingActivities.map { "\($0.id):\($0.readAt.timeIntervalSince1970)" }
         return appState.catalogConnectionID + ":" + updates.joined(separator: ",")
+    }
+
+    private var resumeBooksTaskID: String {
+        let preferred = preferredResumeBookIDs
+        let entries = continueReading.map { "\($0.key.id)=\(preferred[$0.key] ?? "")" }
+        return "\(appState.catalogConnectionID):\(appState.readerDismissalRevision):\(entries.joined(separator: ","))"
     }
 
     private var wantToReadTaskID: String {
@@ -365,6 +377,58 @@ struct HomeView: View {
         appState.publishWidgetContinueReading(continueReading, preferredBookIDs: preferredResumeBookIDs)
     }
 
+    /// Shows cached books at once, then asks the server for each series'
+    /// current book: the one this device last read, else Kavita's continue
+    /// point. A failed lookup keeps whatever was already shown.
+    private func loadResumeBooks() async {
+        let rail = continueReading
+        let preferred = preferredResumeBookIDs
+        let cached = ContinueReadingBookPolicy.cachedBooks(
+            for: rail.map(\.key),
+            preferredIDs: preferred,
+            from: cachedBooks(for: rail.map(\.key))
+        )
+        resumeBooks = cached.merging(resumeBooks.filter { entry in
+            rail.contains { $0.key == entry.key }
+        }) { cachedBook, _ in cachedBook }
+        let connection = appState.catalogConnectionID
+        var fetched: [SeriesKey: Book] = [:]
+        // A few at a time: the rail holds up to 20 series per server.
+        for chunk in stride(from: 0, to: rail.count, by: 4).map({ Array(rail[$0..<min($0 + 4, rail.count)]) }) {
+            await withTaskGroup(of: (SeriesKey, Book?).self) { group in
+                for series in chunk {
+                    guard let client = appState.client(for: series.key.serverID) else { continue }
+                    let preferredID = preferred[series.key]
+                    group.addTask {
+                        let book: Book? = if let preferredID {
+                            try? await client.book(id: preferredID)
+                        } else {
+                            try? await client.continuePoint(for: series)
+                        }
+                        return (series.key, book)
+                    }
+                }
+                for await (key, book) in group {
+                    if let book { fetched[key] = book }
+                }
+            }
+            guard !Task.isCancelled, appState.catalogConnectionID == connection else { return }
+        }
+        resumeBooks.merge(fetched) { _, live in live }
+    }
+
+    private func cachedBooks(for keys: [SeriesKey]) -> [Book] {
+        Dictionary(grouping: keys, by: \.serverID).flatMap { serverID, keys -> [Book] in
+            let serverID = serverID.description
+            let seriesIDs = keys.map(\.remoteID)
+            let descriptor = FetchDescriptor<CachedBookRecord>(predicate: #Predicate {
+                $0.serverID == serverID && seriesIDs.contains($0.seriesID)
+            })
+            return ((try? appState.modelContainer.mainContext.fetch(descriptor)) ?? [])
+                .compactMap { try? JSONDecoder().decode(Book.self, from: $0.payload) }
+        }
+    }
+
     private func cache(_ seriesValues: [Series]) {
         appState.cacheSeriesForSystemIntegration(seriesValues)
     }
@@ -395,6 +459,35 @@ struct HomeView: View {
         })
         return ((try? appState.modelContainer.mainContext.fetch(descriptor)) ?? [])
             .compactMap { try? JSONDecoder().decode(Series.self, from: $0.payload) }
+    }
+}
+
+/// Which book each Continue Reading card shows.
+enum ContinueReadingBookPolicy {
+    /// A resolved book is shown only while it is the book this device last
+    /// read in the series (or when this device has read none there), so a
+    /// card never names one book while its play button opens another.
+    static func displayedBooks<Key: Hashable>(preferredIDs: [Key: String], resolved: [Key: Book]) -> [Key: Book] {
+        resolved.filter { series, book in
+            guard let preferred = preferredIDs[series] else { return true }
+            return book.key.remoteID == preferred
+        }
+    }
+
+    /// Books already on this device: the preferred book when cached, else
+    /// the series' most recently read unfinished book.
+    static func cachedBooks(for series: [SeriesKey], preferredIDs: [SeriesKey: String], from books: [Book]) -> [SeriesKey: Book] {
+        let bySeries = Dictionary(grouping: books, by: \.seriesKey)
+        var result: [SeriesKey: Book] = [:]
+        for key in series {
+            let candidates = bySeries[key] ?? []
+            if let preferred = preferredIDs[key] {
+                if let book = candidates.first(where: { $0.key.remoteID == preferred }) { result[key] = book }
+            } else if let book = SeriesBookOrdering.inProgressBook(in: candidates) {
+                result[key] = book
+            }
+        }
+        return result
     }
 }
 
@@ -452,6 +545,7 @@ private struct HomeSeriesRail: View {
     let series: [Series]
     let removal: HomeRailRemoval?
     let resumeBookIDs: [SeriesKey: String]?
+    let resumeBooks: [SeriesKey: Book]
     let isDownloaded: ((Series) -> Bool)?
 
     init(
@@ -460,6 +554,7 @@ private struct HomeSeriesRail: View {
         series: [Series],
         removal: HomeRailRemoval? = nil,
         resumeBookIDs: [SeriesKey: String]? = nil,
+        resumeBooks: [SeriesKey: Book] = [:],
         isDownloaded: ((Series) -> Bool)? = nil
     ) {
         self.title = title
@@ -467,6 +562,7 @@ private struct HomeSeriesRail: View {
         self.series = series
         self.removal = removal
         self.resumeBookIDs = resumeBookIDs
+        self.resumeBooks = resumeBooks
         self.isDownloaded = isDownloaded
     }
 
@@ -478,8 +574,12 @@ private struct HomeSeriesRail: View {
                     ForEach(series) { item in
                         ZStack(alignment: .topTrailing) {
                             NavigationLink(value: item) {
-                                SeriesCard(series: item, showsDownloadBadge: isDownloaded?(item) ?? false)
-                                    .frame(width: 142)
+                                SeriesCard(
+                                    series: item,
+                                    showsDownloadBadge: isDownloaded?(item) ?? false,
+                                    resumeBook: resumeBooks[item.key]
+                                )
+                                .frame(width: 142)
                             }
                             .buttonStyle(PressableCardButtonStyle())
                             .contextMenu {
@@ -510,12 +610,14 @@ private struct HomeSeriesRail: View {
                                                 .contentShape(Circle())
                                         }
                                         .buttonStyle(.plain)
-                                        .accessibilityLabel("Resume \(item.title)")
+                                        .accessibilityLabel("Resume \(resumeBooks[item.key]?.displayTitle ?? item.title)")
                                         .accessibilityHint("Opens the reader at your saved position")
                                         .accessibilityIdentifier("home.continue-reading.resume.\(item.key.remoteID)")
                                     }
                                 }
                                 .padding(6)
+                                // Clear of the cover's progress bar.
+                                .padding(.bottom, hasProgressBar(item) ? CoverProgressBar.height - 6 : 0)
                                 .frame(
                                     width: 142,
                                     height: 142 / SeriesCardMetrics.coverAspectRatio
@@ -529,6 +631,10 @@ private struct HomeSeriesRail: View {
             .scrollIndicators(.hidden)
             .accessibilityIdentifier("home.\(title.lowercased().replacingOccurrences(of: " ", with: "-"))")
         }
+    }
+
+    private func hasProgressBar(_ item: Series) -> Bool {
+        (resumeBooks[item.key]?.readingProgress ?? item.readingProgress) > 0
     }
 }
 
