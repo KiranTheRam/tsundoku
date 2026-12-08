@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Run gitleaks over the whole history
+        run: |
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz | tar -xz gitleaks
+          ./gitleaks git --redact --no-banner --exit-code 1 .
+
+  test:
+    name: Build and unit tests
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: Scripts/ci/select-xcode.sh
+
+      - name: Check the project matches project.yml
+        run: |
+          Scripts/ci/install-xcodegen.sh
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate --quiet
+          if ! git diff --quiet -- Tsundoku.xcodeproj; then
+            echo "::error::Tsundoku.xcodeproj is out of date. Run 'xcodegen generate' (XcodeGen 2.45.3) and commit the result."
+            git diff --stat -- Tsundoku.xcodeproj
+            exit 1
+          fi
+
+      - name: Write Personal.xcconfig
+        env:
+          TEAM: ${{ vars.DEVELOPMENT_TEAM }}
+          BUNDLE: ${{ vars.APP_BUNDLE_IDENTIFIER }}
+          ANILIST: ${{ vars.ANILIST_CLIENT_ID }}
+          MAL: ${{ vars.MAL_CLIENT_ID }}
+        run: Scripts/ci/write-personal-xcconfig.sh
+
+      - name: Run unit tests
+        run: |
+          DEST=$(Scripts/ci/pick-simulator.py)
+          echo "Testing on $DEST"
+          set -o pipefail
+          xcodebuild test \
+            -project Tsundoku.xcodeproj \
+            -scheme Tsundoku \
+            -destination "$DEST" \
+            -only-testing:TsundokuTests \
+            -resultBundlePath "$RUNNER_TEMP/Tests.xcresult" \
+            -retry-tests-on-failure -test-iterations 2 \
+            CODE_SIGNING_ALLOWED=NO \
+            | tail -n 200
+
+      - name: Summarize test results
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/Tests.xcresult" ]; then
+            {
+              echo '### Unit tests'
+              echo '```'
+              xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/Tests.xcresult" --compact
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload test results on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: ${{ runner.temp }}/Tests.xcresult
+          retention-days: 7

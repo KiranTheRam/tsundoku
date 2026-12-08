@@ -32,6 +32,7 @@ generated_images/
 *.provisionprofile
 .env
 .env.*
+Config/AppStoreConnect.env
 
 # Build logs and symbols
 *.log
