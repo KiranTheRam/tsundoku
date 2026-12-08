@@ -1,0 +1,138 @@
+# Builds the app and runs the unit tests on a GitHub-hosted Mac, so changes
+# made without a Mac are compiled and tested before review.
+#
+# No signing, secrets or Personal.xcconfig are needed: Debug builds skip the
+# tracker OAuth check, and the live Kavita/tracker tests skip themselves when
+# their environment variables are empty. Release archives and TestFlight
+# uploads stay on the project owner's Mac.
+name: Build and test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      xcode:
+        description: "Xcode version (blank for the newest installed release)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Unit tests (iOS Simulator)
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      RESULT_BUNDLE: ${{ github.workspace }}/TestResults.xcresult
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        env:
+          REQUESTED_XCODE: ${{ inputs.xcode }}
+        run: |
+          set -euo pipefail
+          if [ -n "${REQUESTED_XCODE:-}" ]; then
+            app="/Applications/Xcode_${REQUESTED_XCODE}.app"
+          else
+            # The newest release on the image; betas and release candidates
+            # are skipped so a failure is about this project, not the toolchain.
+            app=$(ls -d /Applications/Xcode_*.app \
+              | grep -viE 'beta|release_candidate|_rc' \
+              | sort -V | tail -1)
+          fi
+          if [ ! -d "$app" ]; then
+            echo "::error::$app is not installed. Installed: $(ls -d /Applications/Xcode*.app | tr '\n' ' ')"
+            exit 1
+          fi
+          sudo xcode-select -s "$app/Contents/Developer"
+          xcodebuild -version
+
+      - name: Pick an iPhone simulator
+        id: simulator
+        run: |
+          set -euo pipefail
+          udid=$(xcrun simctl list devices available --json | python3 -c '
+          import json, re, sys
+          devices = json.load(sys.stdin)["devices"]
+          def version(runtime):
+              match = re.search(r"iOS-(\d+)-(\d+)", runtime)
+              return tuple(map(int, match.groups())) if match else None
+          # The app targets iOS 26 and later.
+          runtimes = sorted(
+              (v, r) for r in devices if (v := version(r)) and v >= (26, 0)
+          )
+          if not runtimes:
+              sys.exit("No iOS 26 or later simulator runtime is installed")
+          phones = [d for d in devices[runtimes[-1][1]] if d["name"].startswith("iPhone")]
+          if not phones:
+              sys.exit("No iPhone simulator for the newest iOS runtime")
+          # The project tests on the newest Pro iPhone first.
+          phones.sort(key=lambda d: ("Pro" not in d["name"], d["name"]))
+          print(phones[0]["udid"])
+          print("Using {} on {}".format(phones[0]["name"], runtimes[-1][1]), file=sys.stderr)
+          ')
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+
+      - name: Build and run unit tests
+        run: |
+          # Not -e/pipefail: the exit status is xcodebuild's, read below.
+          set -u
+          # Retrying once absorbs the known offscreen EPUB WebKit timing
+          # test; a test that fails twice still fails the job.
+          xcodebuild test \
+            -project Tsundoku.xcodeproj \
+            -scheme Tsundoku \
+            -destination "platform=iOS Simulator,id=${{ steps.simulator.outputs.udid }}" \
+            -only-testing:TsundokuTests \
+            -resultBundlePath "$RESULT_BUNDLE" \
+            -retry-tests-on-failure \
+            -test-iterations 2 \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 \
+            | tee "$RUNNER_TEMP/xcodebuild.log" \
+            | grep -E '(error:|Test Suite .* (passed|failed)|Test Case .* failed|✘|\*\* (TEST|BUILD) )'
+          # The full log is uploaded on failure; the job's status is xcodebuild's.
+          exit "${PIPESTATUS[0]}"
+
+      - name: Summarise results
+        if: always()
+        run: |
+          if [ -d "$RESULT_BUNDLE" ]; then
+            {
+              echo '### Test results'
+              echo '```'
+              xcrun xcresulttool get test-results summary --path "$RESULT_BUNDLE" --compact 2>&1 \
+                | python3 -c 'import json,sys
+          try:
+              s = json.load(sys.stdin)
+          except Exception:
+              sys.exit(0)
+          print("Result: {}".format(s.get("result")))
+          for key in ("totalTestCount", "passedTests", "failedTests", "skippedTests", "expectedFailures"):
+              print("{}: {}".format(key, s.get(key)))
+          for failure in s.get("testFailures", []):
+              print("FAILED {}: {}".format(failure.get("testName"), failure.get("failureText")))'
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'No test results: the build failed before tests ran. See the build log artifact.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload logs and results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: |
+            ${{ env.RESULT_BUNDLE }}
+            ${{ runner.temp }}/xcodebuild.log
+          retention-days: 7
