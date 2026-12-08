@@ -75,7 +75,7 @@ jobs:
             CODE_SIGN_IDENTITY="Apple Distribution" \
             CI_APP_PROFILE_SPECIFIER="Tsundoku CI App Store" \
             CI_WIDGET_PROFILE_SPECIFIER="Tsundoku CI Widgets App Store" \
-            | tail -n 100
+            2>&1 | tee "$RUNNER_TEMP/archive.log" | Scripts/ci/filter-xcodebuild.sh
 
       - name: Export and verify
         run: |
@@ -109,6 +109,15 @@ jobs:
           if [ -n "$PR" ]; then
             gh pr comment "$PR" --body "TestFlight build **$BUILD** from \`${GITHUB_SHA::7}\` is in the \"$GROUP\" group."
           fi
+
+      - name: Upload the archive log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: archive-log
+          path: ${{ runner.temp }}/archive.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Remove signing material
         if: always()

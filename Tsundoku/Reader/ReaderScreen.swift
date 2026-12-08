@@ -67,7 +67,9 @@ struct ReaderScreen: View {
         self.onClose = onClose
     }
 
-    var body: some View {
+    // Split from `body` so Xcode 26's type checker (used on GitHub's
+    // runners) can handle the modifier chain in reasonable time.
+    private var readerSurface: some View {
         GeometryReader { rootGeometry in
             let hostedBookID = book.id
             ZStack {
@@ -223,6 +225,10 @@ struct ReaderScreen: View {
             guard !Task.isCancelled, completedTransitionNotice == notice else { return }
             withAnimation(.easeOut(duration: 0.2)) { completedTransitionNotice = nil }
         }
+    }
+
+    var body: some View {
+        readerSurface
         .onChange(of: preferences) { _, _ in
             guard didRestorePreferences else { return }
             rebuildDisplayUnits()
