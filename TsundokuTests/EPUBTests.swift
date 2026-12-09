@@ -5,6 +5,10 @@ import XCTest
 @testable import Tsundoku
 
 final class EPUBTests: XCTestCase {
+    /// WebKit's first load can take tens of seconds on a busy CI runner. A
+    /// passing test stops waiting as soon as the page loads.
+    static let webViewLoadTimeout: TimeInterval = 30
+
     func testEPUBAppDefaultsResetEveryReaderOption() {
         let defaults = EPUBReaderPreferences.appDefault
 
@@ -101,7 +105,7 @@ final class EPUBTests: XCTestCase {
         let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
         webView.navigationDelegate = delegate
         webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
-        await fulfillment(of: [loaded], timeout: 5)
+        await fulfillment(of: [loaded], timeout: Self.webViewLoadTimeout)
         let result = try await webView.callAsyncJavaScript(
             """
             await document.fonts.ready;
@@ -154,7 +158,7 @@ final class EPUBTests: XCTestCase {
         let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
         webView.navigationDelegate = delegate
         webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
-        await fulfillment(of: [loaded], timeout: 3)
+        await fulfillment(of: [loaded], timeout: Self.webViewLoadTimeout)
         let result = try await webView.evaluateJavaScript("""
             (() => { const p = getComputedStyle(document.querySelector('p'));
             return [p.fontFamily, p.fontSize, p.lineHeight, p.letterSpacing,
@@ -257,7 +261,7 @@ final class EPUBTests: XCTestCase {
         let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
         webView.navigationDelegate = delegate
         webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
-        await fulfillment(of: [loaded], timeout: 3)
+        await fulfillment(of: [loaded], timeout: Self.webViewLoadTimeout)
 
         let result = try await webView.evaluateJavaScript(
             """
@@ -414,7 +418,7 @@ final class EPUBTests: XCTestCase {
             "<html style='height:4000px'><body style='min-height:4000px'>Test section</body></html>",
             baseURL: nil
         )
-        await fulfillment(of: [loaded], timeout: 3)
+        await fulfillment(of: [loaded], timeout: Self.webViewLoadTimeout)
         let script = EPUBRenderReadiness.script(
             restoration: "document.scrollingElement.scrollTop = 900;"
         )
@@ -566,7 +570,7 @@ final class EPUBTests: XCTestCase {
         let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
         webView.navigationDelegate = delegate
         webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
-        await fulfillment(of: [loaded], timeout: 3)
+        await fulfillment(of: [loaded], timeout: Self.webViewLoadTimeout)
 
         try await webView.evaluateJavaScript(
             EPUBReaderScriptTesting.observationScript(initialRenderedPage: 1)
@@ -606,7 +610,7 @@ final class EPUBTests: XCTestCase {
         let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
         webView.navigationDelegate = delegate
         webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
-        await fulfillment(of: [loaded], timeout: 3)
+        await fulfillment(of: [loaded], timeout: Self.webViewLoadTimeout)
 
         try await webView.evaluateJavaScript(
             EPUBReaderScriptTesting.observationScript(initialRenderedPage: 2)
@@ -649,7 +653,7 @@ final class EPUBTests: XCTestCase {
         let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
         webView.navigationDelegate = delegate
         webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
-        await fulfillment(of: [loaded], timeout: 5)
+        await fulfillment(of: [loaded], timeout: Self.webViewLoadTimeout)
         try await webView.evaluateJavaScript(EPUBReaderScriptTesting.observationScript())
         try await Task.sleep(for: .milliseconds(200))
         let initialValue = try await webView.evaluateJavaScript("""
@@ -715,7 +719,7 @@ final class EPUBTests: XCTestCase {
             let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
             webView.navigationDelegate = delegate
             webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
-            await fulfillment(of: [loaded], timeout: 5)
+            await fulfillment(of: [loaded], timeout: Self.webViewLoadTimeout)
             let columns = try await webView.evaluateJavaScript("getComputedStyle(document.querySelector('.book-content')).columnCount")
             XCTAssertNotEqual(columns as? String, "2")
         }
@@ -739,7 +743,7 @@ final class EPUBTests: XCTestCase {
         let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
         webView.navigationDelegate = delegate
         webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
-        await fulfillment(of: [loaded], timeout: 3)
+        await fulfillment(of: [loaded], timeout: Self.webViewLoadTimeout)
 
         try await webView.evaluateJavaScript(
             EPUBReaderScriptTesting.observationScript(isPaged: false)
@@ -777,7 +781,7 @@ final class EPUBTests: XCTestCase {
             let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
             webView.navigationDelegate = delegate
             webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
-            await fulfillment(of: [loaded], timeout: 5)
+            await fulfillment(of: [loaded], timeout: Self.webViewLoadTimeout)
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
                 webView.callAsyncJavaScript(
                     EPUBRenderReadiness.script(restoration: EPUBReaderScriptTesting.observationScript(
@@ -842,7 +846,7 @@ final class EPUBTests: XCTestCase {
         let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
         webView.navigationDelegate = delegate
         webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
-        await fulfillment(of: [loaded], timeout: 3)
+        await fulfillment(of: [loaded], timeout: Self.webViewLoadTimeout)
 
         let result = try await webView.evaluateJavaScript(
             """
@@ -1184,7 +1188,7 @@ final class EPUBTests: XCTestCase {
         let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
         webView.navigationDelegate = delegate
         webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
-        await fulfillment(of: [loaded], timeout: 3)
+        await fulfillment(of: [loaded], timeout: Self.webViewLoadTimeout)
         try await waitForViewport(webView, width: 390)
         for locator in ["\"p41\"", "\"//body/main[1]/p[57]\""] {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
@@ -1252,7 +1256,7 @@ final class EPUBTests: XCTestCase {
             EPUBContentInsets(top: 62, bottom: 34).applied(to: prepared.html),
             baseURL: URL(string: "about:blank")
         )
-        await fulfillment(of: [loaded], timeout: 3)
+        await fulfillment(of: [loaded], timeout: Self.webViewLoadTimeout)
         let result = try await webView.evaluateJavaScript("""
         (() => { const tx = getComputedStyle(document.getElementById('t3'));
           const ct = getComputedStyle(document.querySelector('.ct'));
@@ -1335,7 +1339,7 @@ final class EPUBTests: XCTestCase {
         let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
         webView.navigationDelegate = delegate
         webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
-        await fulfillment(of: [loaded], timeout: 3)
+        await fulfillment(of: [loaded], timeout: Self.webViewLoadTimeout)
 
         func center(of selector: String) async throws -> CGPoint {
             let value = try await webView.evaluateJavaScript("""
@@ -1378,7 +1382,7 @@ final class EPUBTests: XCTestCase {
         let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
         webView.navigationDelegate = delegate
         webView.loadHTMLString(prepared.html, baseURL: URL(string: "about:blank"))
-        await fulfillment(of: [loaded], timeout: 3)
+        await fulfillment(of: [loaded], timeout: Self.webViewLoadTimeout)
         try await waitForViewport(webView, width: 390)
 
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
