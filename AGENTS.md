@@ -39,11 +39,13 @@ Important UX preferences established through testing:
 - Library/catalog data should remain visible from cache during refreshes.
 - Covers use a consistent manga-cover aspect ratio and crop to fill.
 - iPad uses the native bottom tab bar, never the system's top tab bar or
-  leading sidebar. It is always expanded and centered, with Search as the
-  last tab inside the bar (`AppTabLayout.searchRole` drops the `.search`
-  role on iPad; with the role, UIKit left-aligns the tabs and floats Search
-  at the far right). iPad has no Keep Tab Bar Expanded setting. On iPhone,
-  Search keeps the system's separate search button.
+  leading sidebar. Appearance > Keep Tab Bar Expanded (device-local, on by
+  default on iPad, off on iPhone) chooses its layout. On iPad, on means one
+  centered bar that never shrinks, with Search as its last tab
+  (`AppTabLayout.searchRole` drops the `.search` role); off means the
+  system layout: tabs on the left, Search floating at the far right, and
+  the bar shrinking on scroll. On iPhone the setting only stops shrinking,
+  and Search keeps the system's separate search button.
 - The tab bar's glass selector swells and rises briefly after a long jump
   (for example Home to Settings). That is the system's iOS 26 animation:
   recordings for build 168 showed the same lift into Downloads and an idle

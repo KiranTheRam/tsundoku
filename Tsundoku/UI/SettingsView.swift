@@ -46,7 +46,7 @@ struct SettingsView: View {
     @State private var resetNotice: ResetNotice?
     @State private var isResetting = false
     @AppStorage("downloadsWiFiOnly") private var downloadsWiFiOnly = false
-    @AppStorage(AppTabLayout.keepsTabBarExpandedKey) private var keepsTabBarExpanded = false
+    @AppStorage(AppTabLayout.keepsTabBarExpandedKey) private var keepsTabBarExpanded = AppTabLayout.keepsExpandedByDefault
 
     // Split into sections and modifier groups so Xcode 26's type checker
     // (used on GitHub's runners) can handle the view in reasonable time.
@@ -154,11 +154,18 @@ struct SettingsView: View {
             .pickerStyle(.segmented)
             .accessibilityIdentifier("settings.appearance")
 
-            if !AppTabLayout.usesPadTabLayout(userInterfaceIdiom: UIDevice.current.userInterfaceIdiom) {
-                Toggle("Keep Tab Bar Expanded", isOn: $keepsTabBarExpanded)
-                    .accessibilityHint("Stops the tab bar from shrinking while you scroll")
-                    .accessibilityIdentifier("settings.keepTabBarExpanded")
+            Toggle(isOn: $keepsTabBarExpanded) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Keep Tab Bar Expanded")
+                    if AppTabLayout.usesPadTabLayout(userInterfaceIdiom: UIDevice.current.userInterfaceIdiom) {
+                        Text("Centers the tab bar with Search inside it")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
+            .accessibilityHint("Stops the tab bar from shrinking while you scroll")
+            .accessibilityIdentifier("settings.keepTabBarExpanded")
         }
         .themedListRow()
     }
