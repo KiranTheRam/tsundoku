@@ -413,6 +413,50 @@ struct ReaderPreferencesTests {
     }
 
     @MainActor
+    @Test func thisDevicesSettingsReplaceANewerLegacyGuessEverywhere() throws {
+        let phoneSuite = "ReaderSettingsPublishPhone.\(UUID())"
+        let tabletSuite = "ReaderSettingsPublishTablet.\(UUID())"
+        let phoneDefaults = try #require(UserDefaults(suiteName: phoneSuite))
+        let tabletDefaults = try #require(UserDefaults(suiteName: tabletSuite))
+        defer {
+            phoneDefaults.removePersistentDomain(forName: phoneSuite)
+            tabletDefaults.removePersistentDomain(forName: tabletSuite)
+        }
+        let cloud = TestReaderSettingsCloud()
+        let phone = AppState(modelContainer: try AppModelContainer.make(inMemory: true),
+                             defaults: phoneDefaults, readerSettingsCloud: cloud)
+        let tablet = AppState(modelContainer: try AppModelContainer.make(inMemory: true),
+                              defaults: tabletDefaults, readerSettingsCloud: cloud)
+        let vertical = ReaderPreferences(mode: .verticalContinuous)
+        let delivery = Notification(name: NSUbiquitousKeyValueStore.didChangeExternallyNotification)
+
+        // The phone's deliberate choice is older than the tablet's mode,
+        // which builds 162 and earlier saved with a real date when guessing.
+        phone.setReaderPreferences(vertical)
+        Thread.sleep(forTimeInterval: 0.01)
+        tablet.setReaderPreferences(ReaderPreferences(mode: .pagedRightToLeft))
+        phone.setReaderSettingsSync(true)
+        tablet.setReaderSettingsSync(true)
+        phone.readerSettingsCloudDidChange(delivery)
+        #expect(phone.readerPreferences()?.mode == .pagedRightToLeft)
+        #expect(phone.readerSettingsSyncStatus().keyValueStore?.mode == .pagedRightToLeft)
+
+        // Restore the phone's choice, then make it the newest everywhere.
+        phone.setReaderPreferences(vertical)
+        phone.publishReaderSettingsFromThisDevice()
+        #expect(phone.readerSettingsLastSentAt != nil)
+        let revision = tablet.readerSettingsRevision
+        tablet.readerSettingsCloudDidChange(delivery)
+        #expect(tablet.readerPreferences() == vertical)
+        #expect(tablet.readerSettingsRevision == revision + 1)
+        #expect(tablet.readerSettingsLastReceivedAt != nil)
+        let status = tablet.readerSettingsSyncStatus()
+        #expect(status.thisDevice?.mode == .verticalContinuous)
+        #expect(status.keyValueStore?.mode == .verticalContinuous)
+        #expect(status.thisDevice?.savedAt != nil)
+    }
+
+    @MainActor
     @Test func legacyReaderSettingsStayOnTheDeviceUntilOptIn() throws {
         let suiteName = "EPUBPreferencesMigrationTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))

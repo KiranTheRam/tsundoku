@@ -38,35 +38,62 @@ Important UX preferences established through testing:
 - Manual Mark Read/Mark Unread actions always show completion or error toasts.
 - Library/catalog data should remain visible from cache during refreshes.
 - Covers use a consistent manga-cover aspect ratio and crop to fill.
-- iPad uses the same native tab-bar design as iPhone, fixed at the bottom and
-  never adapted into the system's top tab bar or leading sidebar. Search remains
-  a separate tab.
-- On iPad, Library's Series, Collections, and Readlists use the same segmented
-  control as iPhone, centered in the Library navigation bar at the top.
-- Library's selector banner spans the full width. Only the catalog below it
-  reserves the A–Z index column, and the index starts below the banner. The
+- iPad uses the native bottom tab bar, never the system's top tab bar or
+  leading sidebar. Appearance > Keep Tab Bar Expanded (device-local, on by
+  default on iPad, off on iPhone) chooses its layout. On iPad, on means one
+  centered bar that never shrinks, with Search as its last tab
+  (`AppTabLayout.searchRole` drops the `.search` role); off means the
+  system layout: tabs on the left, Search floating at the far right, and
+  the bar shrinking on scroll. On iPhone the setting only stops shrinking,
+  and Search keeps the system's separate search button.
+- The tab bar's glass selector swells and rises briefly after a long jump
+  (for example Home to Settings). That is the system's iOS 26 animation:
+  recordings for build 168 showed the same lift into Downloads and an idle
+  main thread, so it is not caused by the destination screen.
+- Tab root screens (Home, Library, Downloads, Settings, and Search when its
+  field is in the tab bar) hide the navigation bar and draw their own large
+  title row (`TabRootHeader`, applied with `tabRootNavigation(_:)`), so no
+  empty bar row sits above the title. Controls sit at the trailing end,
+  level with the title: Downloads' Select/Done. `StatusBarScrim` fades content under the status
+  bar in place of the bar's scroll edge. Once the large title scrolls away,
+  `tabRootCompactTitle(_:)` shows a small centred title at the top, as the
+  system bar did. SwiftUI's `refreshable` spinner
+  lives in the hidden bar, so these screens use `pullToRefresh(_:)`
+  (`PullToRefreshPolicy`) on their scroll view. Search keeps the system bar
+  on an expanded iPad tab bar, where its field needs it. Pushed screens
+  keep the system navigation bar.
+- Below the title, Library has one row: the library menu on the leading
+  side and the Series/Collections/Readlists menu on the trailing side,
+  both `CatalogMenuLabel` capsules. Downloads' row has the library menu
+  and, trailing, a subtle caption of the storage used. Neither row has a
+  band of colour behind it (Ram removed it); the rows sit on the page
+  background. The row spans the full width. Only the catalog below it
+  reserves the A–Z index column, and the index starts below the row. The
   catalog reserves 18 points (`LibraryAlphabetIndex.reservedWidth`), so
   covers sit 4 points from the 30-point index column. Downloads uses the
-  same index and spacing below its On This Device bar, and sorts downloaded
-  series like the Library (ignoring a leading "The", "A" or "An").
-- Library and Downloads share `LibraryServerSelector`. With several
-  servers it pages horizontally: an All Libraries page, then one page per
-  server (All on <server> and its libraries). The header names the visible
-  page ("All Servers" on the first) and its menu jumps to a page. Bubbles
-  are packed into as few centered rows as fit (`StaggeredChipLayout`),
-  filling earlier rows first: bubbles may move out of alphabetical order
-  to fill a row, but the All bubble leads the first row and each row keeps
-  its bubbles in order. They stagger rather than line up in columns (Ram
-  preferred fewer rows to strict order); the selector keeps the tallest page's
-  height so the catalog does not move while swiping. A bubble is never
-  truncated and always reserves its selected width (checkmark and bold),
-  so selecting one does not rewrap the rows. A single server shows one
-  such grid. A chip filters to all enabled servers,
-  one server, or one library on its owning server. Both screens use the
-  Settings default server, with separate "Default library" and "Downloads
-  library" settings. A download's library is its book's
-  `remoteContext.libraryID`, or its series' cached library for older
-  downloads stored without one.
+  same index and spacing, and sorts downloaded series like the Library
+  (ignoring a leading "The", "A" or "An").
+- Library and Downloads choose what they show with one menu,
+  `LibraryFilterMenu` (`library.libraryMenu`, `downloads.libraryMenu`):
+  All Libraries, then each server's libraries in a section named after
+  the server (no section names with one server). Its label is All
+  Libraries, the library (with " · server" when there are several), or
+  "All on <server>" when a Settings default or a vanished library selects
+  a whole server. It replaced the bubble selector of builds 158–171 and
+  the two menus of build 172. Library and Downloads keep the filter
+  chosen this session in `AppState.sessionCatalogFilters` (not persisted;
+  `CatalogSessionFilterPolicy`), so returning from a pushed screen or
+  another tab keeps it; a launch or a changed default opens on the
+  Settings default. There is no refresh button: pull down on the page
+  instead. Both screens use the Settings default server, with separate
+  "Default library" and "Downloads library" settings. A download's
+  library is its book's `remoteContext.libraryID`, or its series' cached
+  library for older downloads stored without one.
+- Settings > Appearance > Covers per Row (`SeriesGridColumns`,
+  `catalog.gridColumns`, device-local) sets the column count of every
+  `SeriesGrid` (Library, Downloads, Search, collections, readlists and
+  the loading skeleton): 1–3 on iPhone (default 2) and 1–6 on any iPad
+  (default 4). A stored count above the device's limit is clamped.
 - Home: section headers sit `HomeLayout.headerSpacing` (16) above their rows;
   sections are 28 apart. Downloads is a Home row. Continue Reading marks
   downloaded content with a badge below the unread count (`HomeDownloadIndex`).
@@ -77,10 +104,12 @@ Important UX preferences established through testing:
 
 ## Current state
 
-- Version 1.4. The latest TestFlight build is 163 (2026-12-08): iCloud
-  key-value sync for reader settings, on top of builds 158–162 (multiple
-  Kavita servers, themed widgets, per-device iCloud sync switches). That
-  work is on `ram/multiple-kavita-servers` (GitHub PR #3).
+- Version 1.4. The latest TestFlight build is 174 (2026-12-09), on
+  `ram/library-dropdowns`: builds 164–174 (iCloud key-value reader
+  settings, the iPad tab bar option, tab root headers with pull to
+  refresh, the library menu and Covers per Row). Builds 158–163 (multiple
+  Kavita servers, themed widgets, per-device iCloud sync switches) were
+  merged in PR #3.
 - Build notes: the history through build 163 is in
   `docs/builds/history-to-163.md`. For each new build, add
   `docs/builds/<BUILD>.md` (what changed, how it was verified, whether it
@@ -667,7 +696,13 @@ For a TestFlight release from this Mac:
    `Scripts/verify_export.py` (signature, entitlements, versions, dSYMs,
    raster icons, private files), uploads with
    `Config/ExportOptions-Local-upload.plist`, waits for Apple's processing,
-   then sets What to Test and adds the build to the group.
+   then sets What to Test and adds the build to the group. Apple's
+   processing has two stages: App Store Connect marks the build VALID a
+   few minutes after upload, then TestFlight keeps processing it
+   (`buildBetaDetail.internalBuildState` PROCESSING, often 10 to 40
+   minutes); until that ends, adding it to a group returns HTTP 404. The
+   script waits for both, up to 90 minutes; `swift Scripts/asc.swift
+   testflight-state --build N` shows the second state.
 4. Write `docs/builds/<BUILD>.md` and push the branch.
 
 App icons must be valid raster assets; an earlier SVG icon caused

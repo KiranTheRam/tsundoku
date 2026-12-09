@@ -5,12 +5,18 @@ enum LibraryCatalogScope: String, CaseIterable, Identifiable {
     case series, collections, readLists
     var id: String { rawValue }
     var title: String { self == .readLists ? "Readlists" : rawValue.capitalized }
+    var systemImage: String {
+        switch self {
+        case .series: "square.grid.2x2"
+        case .collections: "rectangle.stack"
+        case .readLists: "list.bullet"
+        }
+    }
 }
 
 struct LibraryView: View {
 
     @Environment(AppState.self) private var appState
-    @Environment(\.colorScheme) private var colorScheme
     @State private var filter: CatalogLibraryFilter = .all
     @State private var items: [Series] = []
     @State private var nextPages: [ServerID: Int] = [:]
@@ -41,12 +47,17 @@ struct LibraryView: View {
                 VStack(spacing: 0) {
                     // The selector spans the full width; only the catalog
                     // below it makes room for the alphabet index.
-                    librarySelector
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { selectorHeight = $0 }
+                    VStack(spacing: 0) {
+                        TabRootHeader("Library")
+                        librarySelector
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { selectorHeight = $0 }
                     libraryContent
                         .padding(.trailing, showsIndex ? LibraryAlphabetIndex.reservedWidth : 0)
                 }
             }
+            .pullToRefresh { await refreshFromServer() }
+            .tabRootCompactTitle("Library")
             .overlay(alignment: .trailing) {
                 if showsIndex {
                     LibraryAlphabetIndex(
@@ -74,21 +85,15 @@ struct LibraryView: View {
             }
         }
         .appThemeBackground()
-        .navigationTitle("Library")
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("Catalog", selection: $scope) {
-                    ForEach(LibraryCatalogScope.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 360)
-                .accessibilityIdentifier("library.scopePicker")
-            }
-        }
-        .refreshable { await refreshFromServer() }
-        .onChange(of: appState.catalogLibraryConfiguration(), initial: true) { _, configuration in
+        .tabRootNavigation("Library")
+        .onChange(of: appState.catalogLibraryConfiguration(), initial: true) { previous, configuration in
+            let isFirst = configuredCatalog == nil
             configuredCatalog = configuration
-            selectFilter(configuration.initialFilter)
+            selectFilter(CatalogSessionFilterPolicy.filter(
+                remembered: appState.sessionCatalogFilters[.library],
+                previous: isFirst ? nil : previous,
+                configuration: configuration
+            ))
         }
         .task(id: appState.catalogConnectionID) { await loadLibraries() }
         .task(id: catalogTaskID) { if scope == .series { await reload() } }
@@ -103,59 +108,57 @@ struct LibraryView: View {
         }
     }
 
+    /// Series, Collections or Readlists, at the trailing end of the
+    /// library menu's row.
+    private var scopeMenu: some View {
+        Menu {
+            Picker("Catalog", selection: $scope) {
+                ForEach(LibraryCatalogScope.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            CatalogMenuLabel(systemImage: scope.systemImage, title: scope.title)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Catalog")
+        .accessibilityValue(scope.title)
+        .accessibilityIdentifier("library.scopePicker")
+    }
+
+    /// The library menu, or the servers that collections and readlists
+    /// span, with the catalog menu on the trailing side.
     private var librarySelector: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if isServerWideScope {
-                HStack {
+            HStack(spacing: 8) {
+                if isServerWideScope {
                     Label(appState.catalogProfiles.count == 1 ? appState.catalogProfiles[0].name : "All Servers",
-                          systemImage: "books.vertical.fill")
-                        .font(.headline)
+                          systemImage: "books.vertical")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
-                    selectorActions
+                } else {
+                    LibraryFilterMenu(
+                        profiles: appState.catalogProfiles,
+                        libraries: libraries,
+                        selection: filter,
+                        identifier: "library.libraryMenu",
+                        select: { if $0 != filter { selectFilter($0) } }
+                    )
                 }
-                .padding(.horizontal)
+                Spacer(minLength: 8)
+                scopeMenu
+            }
+            if isServerWideScope {
                 Label(
                     "Kavita collections and reading lists span all libraries.",
                     systemImage: "info.circle"
                 )
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-                .padding(.horizontal)
-                .padding(.bottom, 12)
-            } else {
-                LibraryServerSelector(
-                    profiles: appState.catalogProfiles,
-                    libraries: libraries,
-                    selection: filter,
-                    menuIdentifier: "library.serverMenu",
-                    select: { if $0 != filter { selectFilter($0) } }
-                ) { selectorActions }
             }
         }
-        .padding(.top, 10)
-        .background(appState.appAppearanceSettings.theme.design(for: colorScheme).surface)
-    }
-
-    @ViewBuilder private var selectorActions: some View {
-        Spacer()
-        Text(selectedLibraryName)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-        Button {
-            Task { await refreshFromServer() }
-        } label: {
-            if isRefreshingFromServer {
-                ProgressView().controlSize(.small)
-            } else {
-                Image(systemName: "arrow.clockwise")
-            }
-        }
-        .buttonStyle(.borderless)
-        .disabled(isRefreshingFromServer || appState.catalogClients.isEmpty)
-        .accessibilityLabel("Refresh from server")
-        .accessibilityHint("Reloads the catalog and fetches current cover artwork")
-        .accessibilityIdentifier("library.refreshFromServer")
+        .padding(.horizontal)
+        .padding(.bottom, 12)
     }
 
     @ViewBuilder private var libraryContent: some View {
@@ -179,11 +182,6 @@ struct LibraryView: View {
         }
     }
 
-    private var selectedLibraryName: String {
-        if isServerWideScope { return "All Libraries" }
-        guard let selectedLibrary = filter.libraryID else { return "All Libraries" }
-        return libraries.first(where: { $0.id == selectedLibrary })?.name ?? "Selected Library"
-    }
 
     private var libraries: [CatalogLibrary] { appState.catalogLibraries }
 
@@ -334,6 +332,7 @@ struct LibraryView: View {
     private func selectFilter(_ filter: CatalogLibraryFilter) {
         invalidateLoad()
         self.filter = filter
+        appState.sessionCatalogFilters[.library] = filter
         setItems(cachedSeries(for: filter))
     }
 
@@ -379,312 +378,118 @@ enum LibraryAlphabet {
     }
 }
 
-/// The visible page is independent of the active catalog filter.
-struct LibraryServerSelector<Trailing: View>: View {
+/// One menu that chooses what Library and Downloads show: All Libraries,
+/// then each server's libraries in a section named after the server (with
+/// one server, just its libraries).
+struct LibraryFilterMenu: View {
     let profiles: [ServerProfile]
     let libraries: [CatalogLibrary]
     let selection: CatalogLibraryFilter
-    let menuIdentifier: String
+    /// The menu's accessibility identifier.
+    let identifier: String
     let select: (CatalogLibraryFilter) -> Void
-    @ViewBuilder let trailing: () -> Trailing
-
-    @State private var visiblePage: Page?
-
-    private enum Page: Hashable {
-        case all, server(ServerID)
-    }
 
     var body: some View {
-        let librariesByServer = Dictionary(grouping: libraries, by: \.id.serverID)
-        let groups = profiles
-        if groups.count > 1 {
-            Group {
-                let visibleServer = groups.first { visiblePage == .server($0.id) }
-                HStack {
-                    Menu {
-                        Button {
-                            withAnimation(.snappy) { visiblePage = .all }
-                        } label: {
-                            if visibleServer == nil {
-                                Label("All Servers", systemImage: "checkmark")
-                            } else {
-                                Text("All Servers")
-                            }
+        let options = LibraryFilterMenuOptions(profiles: profiles, libraries: libraries, selection: selection)
+        Menu {
+            option("All Libraries", isSelected: options.isAllLibrariesSelected) { select(.all) }
+            ForEach(options.sections) { section in
+                Section(options.showsServerNames ? section.title : "") {
+                    ForEach(section.libraries) { library in
+                        option(library.title, isSelected: selection.libraryID == library.id) {
+                            select(.library(library.id))
                         }
-                        ForEach(groups) { server in
-                            Button {
-                                withAnimation(.snappy) { visiblePage = .server(server.id) }
-                            } label: {
-                                if server.id == visibleServer?.id {
-                                    Label(server.name, systemImage: "checkmark")
-                                } else {
-                                    Text(server.name)
-                                }
-                            }
-                        }
-                    } label: {
-                        serverHeading(visibleServer?.name ?? "All Servers", showsChevron: true)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(visibleServer?.name ?? "All Servers")
-                    .accessibilityHint("Jumps to a server’s libraries")
-                    .accessibilityIdentifier(menuIdentifier)
-                    trailing()
-                }
-                .padding(.horizontal)
-
-                // One page per server, after a page for every server. The
-                // row takes the tallest page's height, so the catalog below
-                // stays put while swiping.
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 0) {
-                        LibraryChipGrid {
-                            LibraryFilterChip(title: "All Libraries", isSelected: selection == .all) { select(.all) }
-                        }
-                        .containerRelativeFrame(.horizontal)
-                        .id(Page.all)
-                        ForEach(groups) { server in
-                            LibraryChipGrid {
-                                LibraryFilterChip(
-                                    title: "All on \(server.name)", isSelected: selection == .server(server.id)
-                                ) { select(.server(server.id)) }
-                                ForEach(librariesByServer[server.id, default: []]) { library in
-                                    LibraryFilterChip(
-                                        title: library.title, isSelected: selection == .library(library.id)
-                                    ) { select(.library(library.id)) }
-                                    .accessibilityLabel("Show \(library.name)")
-                                }
-                            }
-                            .containerRelativeFrame(.horizontal)
-                            .id(Page.server(server.id))
-                        }
-                    }
-                    .scrollTargetLayout()
-                }
-                .scrollTargetBehavior(.paging)
-                .scrollPosition(id: $visiblePage)
-                .onChange(of: selection.serverID, initial: true) { _, serverID in
-                    visiblePage = serverID.map(Page.server) ?? .all
-                }
-            }
-        } else {
-            HStack {
-                serverHeading(groups.first?.name ?? profiles.first?.name ?? "Library")
-                trailing()
-            }
-            .padding(.horizontal)
-            LibraryChipGrid {
-                LibraryFilterChip(title: "All Libraries", isSelected: selection.libraryID == nil) { select(.all) }
-                ForEach(libraries) { library in
-                    LibraryFilterChip(title: library.name, isSelected: selection.libraryID == library.id) {
-                        select(.library(library.id))
                     }
                 }
             }
-        }
-    }
-
-    private func serverHeading(_ name: String, showsChevron: Bool = false) -> some View {
-        HStack(spacing: 6) {
-            Label(name, systemImage: "books.vertical.fill")
-                .lineLimit(1)
-            if showsChevron {
-                Image(systemName: "chevron.down")
-                    .font(.caption2.weight(.semibold))
-                    .accessibilityHidden(true)
-            }
-        }
-        .font(.headline)
-        .layoutPriority(1)
-    }
-}
-
-/// Library bubbles packed into as few centered rows as fit, so bubbles of
-/// different widths sit between the ones above rather than in columns.
-private struct LibraryChipGrid<Content: View>: View {
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        StaggeredChipLayout(spacing: 8, rowSpacing: 8) { content() }
-            .padding(.horizontal)
-            .padding(.bottom, 12)
-            .frame(maxWidth: .infinity)
-    }
-}
-
-/// Packs subviews into as few centered rows as fit the proposed width,
-/// filling earlier rows first. Bubbles may move between rows to fill
-/// them: the first stays at the front of the first row, and each row
-/// keeps its bubbles in their original order. Every subview keeps its
-/// ideal width, so no title is truncated unless it is wider than the row.
-struct StaggeredChipLayout: Layout {
-    var spacing: CGFloat
-    var rowSpacing: CGFloat
-
-    struct Row: Equatable {
-        var indices: [Int]
-        var width: CGFloat
-        var height: CGFloat
-    }
-
-    /// Search steps tried for each row count before allowing another row.
-    private static let searchBudget = 20_000
-
-    static func rows(for sizes: [CGSize], maxWidth: CGFloat, spacing: CGFloat) -> [Row] {
-        guard !sizes.isEmpty else { return [] }
-        guard maxWidth > 0 else {
-            // A zero-width probe: one bubble per row.
-            return sizes.indices.map { Row(indices: [$0], width: 0, height: sizes[$0].height) }
-        }
-        let widths = sizes.map { min($0.width, maxWidth) }
-        let total = widths.reduce(0, +) + spacing * CGFloat(widths.count - 1)
-        guard maxWidth.isFinite, total > maxWidth else {
-            return [Row(indices: Array(sizes.indices), width: total, height: sizes.map(\.height).max() ?? 0)]
-        }
-        // Widest first, so the leftovers fill the gaps.
-        let order = sizes.indices.dropFirst().sorted {
-            widths[$0] != widths[$1] ? widths[$0] > widths[$1] : $0 < $1
-        }
-        let estimate = ((total + spacing) / (maxWidth + spacing)).rounded(.up)
-        let lowerBound = estimate.isFinite ? min(widths.count, max(1, Int(estimate))) : 1
-        for rowCount in lowerBound...widths.count {
-            guard let assignment = assign(order, widths: widths, rowCount: rowCount, maxWidth: maxWidth, spacing: spacing)
-            else { continue }
-            var rows = (0..<rowCount).map { row -> Row in
-                let indices = sizes.indices.filter { assignment[$0] == row }
-                return Row(
-                    indices: indices,
-                    width: indices.map { widths[$0] }.reduce(0, +) + spacing * CGFloat(max(0, indices.count - 1)),
-                    height: indices.map { sizes[$0].height }.max() ?? 0
-                )
-            }
-            .filter { !$0.indices.isEmpty }
-            // The first row holds the first bubble; the fuller rows follow it.
-            let first = rows.removeFirst()
-            rows.sort { $0.width != $1.width ? $0.width > $1.width : $0.indices[0] < $1.indices[0] }
-            return [first] + rows
-        }
-        return []
-    }
-
-    /// A row for each item, trying earlier rows first, or nil when the items
-    /// do not fit in `rowCount` rows within the search budget. The first
-    /// try is first-fit, which always succeeds once there are enough rows.
-    private static func assign(
-        _ order: [Int], widths: [CGFloat], rowCount: Int, maxWidth: CGFloat, spacing: CGFloat
-    ) -> [Int]? {
-        let limit = maxWidth + 0.001
-        var loads = Array(repeating: CGFloat(0), count: rowCount)
-        var counts = Array(repeating: 0, count: rowCount)
-        var assignment = Array(repeating: 0, count: widths.count)
-        loads[0] = widths[0]
-        counts[0] = 1
-        var steps = 0
-
-        func place(_ position: Int) -> Bool {
-            guard position < order.count else { return true }
-            let item = order[position]
-            var triedEmptyRow = false
-            for row in 0..<rowCount {
-                steps += 1
-                if steps > searchBudget { return false }
-                if counts[row] == 0 {
-                    // Empty rows are interchangeable.
-                    if triedEmptyRow { continue }
-                    triedEmptyRow = true
-                }
-                let added = counts[row] == 0 ? widths[item] : spacing + widths[item]
-                guard loads[row] + added <= limit else { continue }
-                loads[row] += added
-                counts[row] += 1
-                assignment[item] = row
-                if place(position + 1) { return true }
-                loads[row] -= added
-                counts[row] -= 1
-            }
-            return false
-        }
-
-        return place(0) ? assignment : nil
-    }
-
-    struct Cache {
-        var sizes: [CGSize] = []
-        var maxWidth: CGFloat = -1
-        var rows: [Row] = []
-    }
-
-    func makeCache(subviews: Subviews) -> Cache { Cache() }
-
-    func updateCache(_ cache: inout Cache, subviews: Subviews) { cache = Cache() }
-
-    /// The rows for the subviews at this width, packed once per change.
-    private func rows(_ subviews: Subviews, maxWidth: CGFloat, cache: inout Cache) -> ([CGSize], [Row]) {
-        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
-        if sizes != cache.sizes || maxWidth != cache.maxWidth {
-            cache = Cache(sizes: sizes, maxWidth: maxWidth, rows: Self.rows(for: sizes, maxWidth: maxWidth, spacing: spacing))
-        }
-        return (sizes, cache.rows)
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
-        let (_, rows) = rows(subviews, maxWidth: proposal.width ?? .infinity, cache: &cache)
-        let height = rows.map(\.height).reduce(0, +) + rowSpacing * CGFloat(max(0, rows.count - 1))
-        let width = proposal.width ?? rows.map(\.width).max() ?? 0
-        return CGSize(width: width, height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
-        let (sizes, rows) = rows(subviews, maxWidth: bounds.width, cache: &cache)
-        var y = bounds.minY
-        for row in rows {
-            var x = bounds.minX + (bounds.width - row.width) / 2
-            for index in row.indices {
-                let size = CGSize(width: min(sizes[index].width, bounds.width), height: sizes[index].height)
-                subviews[index].place(
-                    at: CGPoint(x: x, y: y + (row.height - size.height) / 2),
-                    proposal: ProposedViewSize(size)
-                )
-                x += size.width + spacing
-            }
-            y += row.height + rowSpacing
-        }
-    }
-}
-
-private struct LibraryFilterChip: View {
-    @Environment(AppState.self) private var appState
-    @Environment(\.colorScheme) private var colorScheme
-    let title: String
-    let isSelected: Bool
-    let select: () -> Void
-
-    var body: some View {
-        let design = appState.appAppearanceSettings.theme.design(for: colorScheme)
-        Button(action: select) {
-            // Every chip reserves its selected width, so selecting one never
-            // rewraps the rows around it.
-            ZStack {
-                label(selected: true).hidden()
-                label(selected: isSelected)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .foregroundStyle(isSelected ? design.accentInk : design.ink)
-            .background(isSelected ? Color.accentColor : Color.secondary.opacity(0.12), in: Capsule())
-            .contentShape(Capsule())
+        } label: {
+            CatalogMenuLabel(systemImage: "books.vertical", title: options.title)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Show \(title)")
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .layoutPriority(1)
+        .accessibilityLabel("Library")
+        .accessibilityValue(options.title)
+        .accessibilityIdentifier(identifier)
     }
 
-    private func label(selected: Bool) -> some View {
-        HStack(spacing: 6) {
-            if selected { Image(systemName: "checkmark") }
-            Text(title).lineLimit(1)
+    @ViewBuilder
+    private func option(_ title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            if isSelected {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
+            }
         }
-        .font(.subheadline.weight(selected ? .semibold : .regular))
+    }
+}
+
+/// The capsule label shared by the Library's and Downloads' menus.
+struct CatalogMenuLabel: View {
+    let systemImage: String
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: systemImage)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            Image(systemName: "chevron.down")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 36)
+        .background(Color.secondary.opacity(0.12), in: Capsule())
+        .contentShape(Capsule())
+    }
+}
+
+/// What the library menu lists and shows for a selection.
+struct LibraryFilterMenuOptions {
+    struct ServerSection: Identifiable {
+        let id: ServerID
+        let title: String
+        let libraries: [CatalogLibrary]
+    }
+
+    let profiles: [ServerProfile]
+    let libraries: [CatalogLibrary]
+    let selection: CatalogLibraryFilter
+
+    var showsServerNames: Bool { profiles.count > 1 }
+
+    /// With one server, the whole server is All Libraries.
+    var isAllLibrariesSelected: Bool {
+        showsServerNames ? selection == .all : selection.libraryID == nil
+    }
+
+    /// The menu's label: All Libraries, the library (with its server when
+    /// there are several), or a whole server chosen as the default in
+    /// Settings.
+    var title: String {
+        switch selection {
+        case .all:
+            return "All Libraries"
+        case .server(let server):
+            let name = profiles.first { $0.id == server }?.name ?? "Server"
+            return showsServerNames ? "All on \(name)" : "All Libraries"
+        case .library(let id):
+            guard let library = libraries.first(where: { $0.id == id }) else { return "Library" }
+            return showsServerNames ? library.name : library.title
+        }
+    }
+
+    /// Each server's libraries, in server order; servers without libraries
+    /// are left out.
+    var sections: [ServerSection] {
+        profiles.compactMap { server in
+            let owned = libraries.filter { $0.id.serverID == server.id }
+            return owned.isEmpty ? nil : ServerSection(id: server.id, title: server.name, libraries: owned)
+        }
     }
 }
 

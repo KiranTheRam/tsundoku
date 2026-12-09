@@ -246,6 +246,12 @@ struct ReaderScreen: View {
             .onChange(of: scenePhase) { (_: ScenePhase, phase: ScenePhase) in
                 saveInterruptedProgress(phase)
             }
+            .onChange(of: appState.readerSettingsRevision) { (_: Int, _: Int) in
+                // Settings arriving from another device apply to an open
+                // reader, except while its settings are being edited.
+                guard didRestorePreferences, !showsSettings else { return }
+                reloadSavedPreferences()
+            }
     }
 
     private var readerWithSyncToast: some View {

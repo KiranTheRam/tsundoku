@@ -8,7 +8,6 @@ struct DownloadsView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.colorScheme) private var colorScheme
     @Query private var records: [DownloadRecord]
     @State private var errorMessage: String?
     @State private var queueExpanded = true
@@ -17,6 +16,8 @@ struct DownloadsView: View {
     @State private var isConfirmingDelete = false
     @State private var headerHeight: CGFloat = 0
     @State private var filter: CatalogLibraryFilter = .all
+    @State private var hasConfiguration = false
+    @AppStorage(SeriesGridColumns.storageKey) private var gridColumns = SeriesGridColumns.defaultCount
 
     var body: some View {
         let visible = visibleRecords
@@ -30,8 +31,15 @@ struct DownloadsView: View {
                 VStack(spacing: 0) {
                     // Like the Library, the header spans the full width and
                     // only the content below it makes room for the index.
-                    header
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
+                    VStack(spacing: 0) {
+                        TabRootHeader(
+                            isSelecting ? DownloadSelectionPolicy.title(selectedCount: selection.count) : "Downloads"
+                        ) {
+                            selectButton(isEmpty: visible.isEmpty)
+                        }
+                        header
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
                     Group {
                         if visible.isEmpty && filter == .all {
                             ContentUnavailableView(
@@ -59,6 +67,9 @@ struct DownloadsView: View {
                     .padding(.trailing, showsIndex ? LibraryAlphabetIndex.reservedWidth : 0)
                 }
             }
+            .tabRootCompactTitle(
+                isSelecting ? DownloadSelectionPolicy.title(selectedCount: selection.count) : "Downloads"
+            )
             .overlay(alignment: .trailing) {
                 if showsIndex {
                     LibraryAlphabetIndex(
@@ -77,24 +88,9 @@ struct DownloadsView: View {
             }
         }
         .appThemeBackground()
-        .navigationTitle(isSelecting ? DownloadSelectionPolicy.title(selectedCount: selection.count) : "Downloads")
-        .navigationBarTitleDisplayMode(isSelecting ? .inline : .automatic)
+        .tabRootNavigation("Downloads")
         .navigationDestination(for: DownloadedSeriesRoute.self) { route in
             DownloadedSeriesView(route: route)
-        }
-        .toolbar {
-            if isSelecting {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { endSelection() }
-                        .fontWeight(.semibold)
-                        .accessibilityIdentifier("downloads.selectDone")
-                }
-            } else if !visible.isEmpty {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Select") { isSelecting = true }
-                        .accessibilityIdentifier("downloads.select")
-                }
-            }
         }
         .safeAreaInset(edge: .bottom) {
             if isSelecting {
@@ -110,12 +106,18 @@ struct DownloadsView: View {
             selection = DownloadSelectionPolicy.pruned(selection, queue: queue, groups: groups)
             if records.isEmpty { endSelection() }
         }
-        .onChange(of: filter) { _, _ in
+        .onChange(of: filter) { _, filter in
+            appState.sessionCatalogFilters[.downloads] = filter
             // Only what the chosen library shows can stay selected.
             selection = DownloadSelectionPolicy.pruned(selection, queue: queue, groups: groups)
         }
-        .onChange(of: appState.catalogLibraryConfiguration(downloads: true), initial: true) { _, configuration in
-            filter = configuration.initialFilter
+        .onChange(of: appState.catalogLibraryConfiguration(downloads: true), initial: true) { previous, configuration in
+            filter = CatalogSessionFilterPolicy.filter(
+                remembered: appState.sessionCatalogFilters[.downloads],
+                previous: hasConfiguration ? previous : nil,
+                configuration: configuration
+            )
+            hasConfiguration = true
         }
         .task(id: appState.catalogConnectionID) { await loadLibraries() }
         .confirmationDialog(
@@ -139,35 +141,44 @@ struct DownloadsView: View {
         }
     }
 
-    private var design: AppThemeDesign {
-        appState.appAppearanceSettings.theme.design(for: colorScheme)
+    /// Select or Done, level with the title.
+    @ViewBuilder private func selectButton(isEmpty: Bool) -> some View {
+        if isSelecting {
+            Button("Done") { endSelection() }
+                .font(.body.weight(.semibold))
+                .buttonStyle(.glassProminent)
+                .accessibilityIdentifier("downloads.selectDone")
+        } else if !isEmpty {
+            Button("Select") { isSelecting = true }
+                .font(.body.weight(.semibold))
+                .buttonStyle(.glass)
+                .accessibilityIdentifier("downloads.select")
+        }
     }
 
+    /// The library menu, with how much this device stores on the trailing
+    /// side.
     private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label("On This Device", systemImage: "arrow.down.circle.fill")
-                    .font(.headline)
-                Spacer()
-                Text(storageText)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("downloads.storage")
-            }
-            .padding(.horizontal)
+        HStack(spacing: 8) {
             if showsLibrarySelector {
-                LibraryServerSelector(
+                LibraryFilterMenu(
                     profiles: appState.catalogProfiles,
                     libraries: libraries,
                     selection: filter,
-                    menuIdentifier: "downloads.serverMenu",
+                    identifier: "downloads.libraryMenu",
                     select: { filter = $0 }
-                ) {}
+                )
             }
+            Spacer(minLength: 8)
+            Label(storageText, systemImage: "internaldrive")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .accessibilityIdentifier("downloads.storage")
         }
-        .padding(.top, 10)
-        .padding(.bottom, showsLibrarySelector ? 0 : 12)
-        .background(design.surface)
+        .frame(minHeight: 36)
+        .padding(.horizontal)
+        .padding(.bottom, 12)
     }
 
     private func activeSection(_ queue: [DownloadRecord]) -> some View {
@@ -272,7 +283,7 @@ struct DownloadsView: View {
             Text("Downloaded")
                 .font(.headline)
                 .padding(.top, 8)
-            LazyVGrid(columns: SeriesGridMetrics.columns, alignment: .leading, spacing: 22) {
+            LazyVGrid(columns: SeriesGridColumns.items(stored: gridColumns), alignment: .leading, spacing: 22) {
                 ForEach(groups) { group in
                     let id = DownloadSelectionID.series(group.id)
                     if isSelecting {

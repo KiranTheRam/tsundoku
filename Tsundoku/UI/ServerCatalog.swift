@@ -115,3 +115,27 @@ extension AppState {
         return refreshed
     }
 }
+
+enum CatalogFilterScreen: Hashable, Sendable {
+    case library, downloads
+}
+
+enum CatalogSessionFilterPolicy {
+    /// The filter a screen shows when it appears or its configuration
+    /// changes: the filter chosen earlier this session while its server is
+    /// still shown, else the default. A changed default replaces it.
+    static func filter(
+        remembered: CatalogLibraryFilter?,
+        previous: CatalogLibraryConfiguration?,
+        configuration: CatalogLibraryConfiguration
+    ) -> CatalogLibraryFilter {
+        if let previous, previous.initialFilter != configuration.initialFilter {
+            return configuration.initialFilter
+        }
+        guard let remembered else { return configuration.initialFilter }
+        if let server = remembered.serverID, !configuration.serverIDs.contains(server.description) {
+            return configuration.initialFilter
+        }
+        return remembered
+    }
+}

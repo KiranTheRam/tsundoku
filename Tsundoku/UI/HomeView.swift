@@ -28,6 +28,7 @@ struct HomeView: View {
         let downloads = HomeDownloadIndex(records: completedDownloads)
         let resumeBookIDs = preferredResumeBookIDs
         ScrollView {
+            TabRootHeader("Home")
             LazyVStack(alignment: .leading, spacing: HomeLayout.sectionSpacing) {
                 if !pinnedSeries.isEmpty {
                     HomeSeriesRail(
@@ -108,10 +109,12 @@ struct HomeView: View {
                     ContentUnavailableView("Your reading home", systemImage: "books.vertical", description: Text("Connect a content server and start reading to fill this page."))
                         .frame(maxWidth: .infinity, minHeight: 400)
                 }
-            }.padding(.vertical)
+            }.padding(.bottom)
         }
+        .pullToRefresh { await refreshFromServer() }
+        .tabRootCompactTitle("Home")
         .appThemeBackground()
-        .navigationTitle("Home")
+        .tabRootNavigation("Home")
         .navigationDestination(for: Series.self) { SeriesDetailView(series: $0) }
         .navigationDestination(for: DownloadedSeriesRoute.self) { DownloadedSeriesView(route: $0) }
         .navigationDestination(for: HomeResumeDestination.self) { destination in
@@ -121,7 +124,6 @@ struct HomeView: View {
                 resumesReading: true
             )
         }
-        .refreshable { await refreshFromServer() }
         .task(id: pinnedSeriesTaskID) { await loadPinnedSeries() }
         .task(id: homeLoadTaskID) { await loadRecentlyUpdated() }
         .task(id: continueReadingTaskID) { await loadContinueReading() }
