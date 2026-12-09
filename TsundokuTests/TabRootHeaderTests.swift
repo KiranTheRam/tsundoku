@@ -86,3 +86,29 @@ struct LibrarySelectorPageTests {
         #expect(LibrarySelectorPage.page(for: .server(server), servers: []) == nil)
     }
 }
+
+struct TabRootCompactTitlePolicyTests {
+    @Test func smallTitleAppearsOnceTheLargeTitleScrollsAway() {
+        let threshold = TabRootHeaderMetrics.compactTitleThreshold
+        #expect(!TabRootCompactTitlePolicy.showsCompactTitle(contentOffsetY: -62, topInset: 62))
+        #expect(!TabRootCompactTitlePolicy.showsCompactTitle(contentOffsetY: threshold - 62, topInset: 62))
+        #expect(TabRootCompactTitlePolicy.showsCompactTitle(contentOffsetY: threshold - 61, topInset: 62))
+    }
+}
+
+struct LibrarySelectorOpeningTests {
+    @Test func reopensWhereItWasLeftThisSession() {
+        let first = ServerID(), second = ServerID()
+        let pages: [LibrarySelectorPage] = [.server(first), .server(second)]
+        #expect(LibrarySelectorPage.opening(remembered: second, selection: .server(first), pages: pages) == .server(second))
+        #expect(LibrarySelectorPage.opening(remembered: nil, selection: .server(second), pages: pages) == .server(second))
+        #expect(LibrarySelectorPage.opening(remembered: ServerID(), selection: nil, pages: pages) == .server(first))
+    }
+
+    @Test func bubblesBelongToTheirServer() {
+        let server = ServerID()
+        #expect(LibrarySelectorChipID.server(server).serverID == server)
+        #expect(LibrarySelectorChipID.library(CatalogLibraryID(serverID: server, remoteID: "2")).serverID == server)
+        #expect(LibrarySelectorChipID.all.serverID == nil)
+    }
+}

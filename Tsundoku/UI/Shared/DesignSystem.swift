@@ -437,6 +437,10 @@ struct TabRootHeader<Trailing: View>: View {
 enum TabRootHeaderMetrics {
     static let titleSize: CGFloat = 40
     static let topPadding: CGFloat = 12
+    /// How far the content scrolls before the large title has gone and the
+    /// small centred title replaces it.
+    static let compactTitleThreshold: CGFloat = 56
+    static let compactBarHeight: CGFloat = 38
     static let bottomPadding: CGFloat = 10
 }
 
@@ -588,5 +592,85 @@ enum PullToRefreshPolicy {
 extension View {
     func pullToRefresh(_ action: @escaping () async -> Void) -> some View {
         modifier(PullToRefreshModifier(action: action))
+    }
+}
+
+/// Shows a small centred title at the top once the screen's large
+/// `TabRootHeader` title scrolls away, as the system navigation bar did.
+/// Apply to the screen's scroll view (a ScrollView, List or Form).
+struct TabRootCompactTitleModifier: ViewModifier {
+    let title: String
+    var isEnabled = true
+    @State private var showsCompactTitle = false
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                TabRootCompactTitlePolicy.showsCompactTitle(
+                    contentOffsetY: geometry.contentOffset.y,
+                    topInset: geometry.contentInsets.top
+                )
+            } action: { _, shows in
+                withAnimation(.easeInOut(duration: 0.2)) { showsCompactTitle = shows }
+            }
+            .overlay(alignment: .top) {
+                if isEnabled && showsCompactTitle {
+                    TabRootCompactTitle(title: title)
+                        .transition(.opacity.combined(with: .offset(y: 4)))
+                }
+            }
+    }
+}
+
+enum TabRootCompactTitlePolicy {
+    static func showsCompactTitle(contentOffsetY: CGFloat, topInset: CGFloat) -> Bool {
+        contentOffsetY + topInset > TabRootHeaderMetrics.compactTitleThreshold
+    }
+}
+
+private struct TabRootCompactTitle: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.colorScheme) private var colorScheme
+    let title: String
+
+    var body: some View {
+        let theme = appState.appAppearanceSettings.theme
+        let design = theme.design(for: colorScheme)
+        let fade = StatusBarScrimMetrics.fadeHeight
+        let height = TabRootHeaderMetrics.compactBarHeight
+        Text(title)
+            .font(.headline.weight(.semibold))
+            .fontDesign(theme == .defaultTheme ? .default : design.displayDesign)
+            .foregroundStyle(theme == .defaultTheme ? Color.primary : design.ink)
+            .lineLimit(1)
+            .padding(.horizontal, 60)
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .padding(.bottom, fade)
+            .background {
+                // Solid behind the title, fading out below it, in the screen's
+                // own background colour like the status bar scrim above.
+                LinearGradient(
+                    stops: [
+                        .init(color: design.background, location: 0),
+                        .init(color: design.background, location: height / (height + fade)),
+                        .init(color: design.background.opacity(0), location: 1),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+enum StatusBarScrimMetrics {
+    static let fadeHeight: CGFloat = 14
+}
+
+extension View {
+    func tabRootCompactTitle(_ title: String, isEnabled: Bool = true) -> some View {
+        modifier(TabRootCompactTitleModifier(title: title, isEnabled: isEnabled))
     }
 }

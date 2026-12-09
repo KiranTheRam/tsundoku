@@ -56,7 +56,9 @@ Important UX preferences established through testing:
   empty bar row sits above the title. Controls sit at the trailing end,
   level with the title: Library's Series/Collections/Readlists menu and
   Downloads' Select/Done. `StatusBarScrim` fades content under the status
-  bar in place of the bar's scroll edge. SwiftUI's `refreshable` spinner
+  bar in place of the bar's scroll edge. Once the large title scrolls away,
+  `tabRootCompactTitle(_:)` shows a small centred title at the top, as the
+  system bar did. SwiftUI's `refreshable` spinner
   lives in the hidden bar, so these screens use `pullToRefresh(_:)`
   (`PullToRefreshPolicy`) on their scroll view. Search keeps the system bar
   on an expanded iPad tab bar, where its field needs it. Pushed screens
@@ -70,8 +72,7 @@ Important UX preferences established through testing:
 - Library and Downloads share `LibraryServerSelector`. With several
   servers it pages horizontally, one page per server (All on <server> and
   its libraries); there is no lone All Libraries page. The header names
-  the visible page, or "All Servers" while every server is selected; its
-  menu selects All Servers or a whole server (and swipes to its page).
+  the visible page; its menu selects All Servers or a whole server (and swipes to its page).
   The page position is set after the first layout, since an earlier
   `scrollPosition` is ignored. Library and Downloads keep the filter
   chosen this session in `AppState.sessionCatalogFilters` (not persisted;
@@ -92,7 +93,12 @@ Important UX preferences established through testing:
   the selector's header collapses it into one sideways-scrolling row of
   every bubble (`librarySelector.collapsed`, device-local, shared by
   Library and Downloads); the server menu then scrolls the row to that
-  server. There is no refresh button: pull down on the page instead.
+  server. Bubbles glide between the two layouts (`matchedGeometryEffect`);
+  the toggle animates a `@State` copy because `@AppStorage` changes lose
+  their animation. In both layouts the header names the server whose
+  bubbles are in view and the trailing caption names the selection. Each
+  selector reopens where it was scrolled this session
+  (`AppState.sessionSelectorServers`/`sessionSelectorChips`). There is no refresh button: pull down on the page instead.
   A chip filters to all enabled servers,
   one server, or one library on its owning server. Both screens use the
   Settings default server, with separate "Default library" and "Downloads

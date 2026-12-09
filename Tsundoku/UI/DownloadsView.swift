@@ -67,6 +67,9 @@ struct DownloadsView: View {
                     .padding(.trailing, showsIndex ? LibraryAlphabetIndex.reservedWidth : 0)
                 }
             }
+            .tabRootCompactTitle(
+                isSelecting ? DownloadSelectionPolicy.title(selectedCount: selection.count) : "Downloads"
+            )
             .overlay(alignment: .trailing) {
                 if showsIndex {
                     LibraryAlphabetIndex(
@@ -177,7 +180,12 @@ struct DownloadsView: View {
                     selection: filter,
                     menuIdentifier: "downloads.serverMenu",
                     select: { filter = $0 }
-                ) {}
+                ) {
+                    Text(selectorCaption)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
         }
         .padding(.top, 10)
@@ -353,6 +361,15 @@ struct DownloadsView: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 26))
         .padding(.horizontal)
         .padding(.bottom, 8)
+    }
+
+    /// What the selector has selected, beside its collapse button.
+    private var selectorCaption: String {
+        switch filter {
+        case .all: appState.catalogProfiles.count > 1 ? "All Servers" : "All Libraries"
+        case .server: appState.catalogProfiles.count > 1 ? "All on \(selectedLibraryName)" : "All Libraries"
+        case .library: selectedLibraryName
+        }
     }
 
     private var selectedLibraryName: String {

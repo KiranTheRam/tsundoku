@@ -47,6 +47,7 @@ struct SearchView: View {
                 SeriesGrid(series: results, onLoadMore: nil).padding()
             }
         }
+        .tabRootCompactTitle("Search", isEnabled: searchFieldIsInTabBar)
         .appThemeBackground()
         .navigationTitle("Search")
         // The search field sits in the tab bar when Search has the search

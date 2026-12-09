@@ -126,6 +126,7 @@ struct SettingsView: View {
         }
         .themedScrollContent()
         .contentMargins(.top, 0, for: .scrollContent)
+        .tabRootCompactTitle("Settings")
         .tabRootNavigation("Settings")
         .task(id: libraryTaskID) {
             async let librariesTask: Void = loadLibraries()

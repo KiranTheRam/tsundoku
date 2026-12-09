@@ -197,6 +197,10 @@ final class AppState {
     /// so they survive the screens being rebuilt. Not persisted: each launch
     /// opens on the Settings defaults.
     @ObservationIgnored var sessionCatalogFilters: [CatalogFilterScreen: CatalogLibraryFilter] = [:]
+    /// Where each library selector was scrolled this session (by its menu
+    /// identifier): the server page, and the bubble of the collapsed row.
+    @ObservationIgnored var sessionSelectorServers: [String: ServerID] = [:]
+    @ObservationIgnored var sessionSelectorChips: [String: LibrarySelectorChipID] = [:]
     var readingStatisticsBuckets: [ReadingStatisticsBucket] = []
     var startupError: String?
     var isPresentingConnection = false

@@ -112,6 +112,7 @@ struct HomeView: View {
             }.padding(.bottom)
         }
         .pullToRefresh { await refreshFromServer() }
+        .tabRootCompactTitle("Home")
         .appThemeBackground()
         .tabRootNavigation("Home")
         .navigationDestination(for: Series.self) { SeriesDetailView(series: $0) }

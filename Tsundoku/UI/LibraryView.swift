@@ -51,6 +51,7 @@ struct LibraryView: View {
                 }
             }
             .pullToRefresh { await refreshFromServer() }
+            .tabRootCompactTitle("Library")
             .overlay(alignment: .trailing) {
                 if showsIndex {
                     LibraryAlphabetIndex(
@@ -188,6 +189,10 @@ struct LibraryView: View {
 
     private var selectedLibraryName: String {
         if isServerWideScope { return "All Libraries" }
+        if filter == .all, appState.catalogProfiles.count > 1 { return "All Servers" }
+        if case .server(let server) = filter, appState.catalogProfiles.count > 1 {
+            return "All on " + (appState.catalogProfiles.first { $0.id == server }?.name ?? "Server")
+        }
         guard let selectedLibrary = filter.libraryID else { return "All Libraries" }
         return libraries.first(where: { $0.id == selectedLibrary })?.name ?? "Selected Library"
     }
@@ -389,6 +394,7 @@ enum LibraryAlphabet {
 
 /// The visible page is independent of the active catalog filter.
 struct LibraryServerSelector<Trailing: View>: View {
+    @Environment(AppState.self) private var appState
     let profiles: [ServerProfile]
     let libraries: [CatalogLibrary]
     let selection: CatalogLibraryFilter
@@ -398,20 +404,25 @@ struct LibraryServerSelector<Trailing: View>: View {
 
     /// Device-local, shared by Library and Downloads: one scrolling row of
     /// bubbles instead of the wrapped grid.
-    @AppStorage(LibrarySelectorLayout.collapsedKey) private var isCollapsed = false
+    @AppStorage(LibrarySelectorLayout.collapsedKey) private var storedCollapsed = false
+    /// A change to `@AppStorage` loses its animation, so the toggle animates
+    /// this copy and saves the stored value alongside it.
+    @State private var animatedCollapsed: Bool?
+    private var isCollapsed: Bool { animatedCollapsed ?? storedCollapsed }
+    /// The server page in view (expanded, several servers).
     @State private var visiblePage: LibrarySelectorPage?
-    /// The bubble a collapsed row scrolls to: the selection, or the first
-    /// bubble of a server chosen from the menu.
-    @State private var collapsedTarget: LibrarySelectorChipID?
+    /// The bubble at the centre of the collapsed row; setting it scrolls.
+    @State private var visibleChip: LibrarySelectorChipID?
+    @Namespace private var chipSpace
 
     var body: some View {
         let librariesByServer = Dictionary(grouping: libraries, by: \.id.serverID)
         let groups = profiles
         let isMultiServer = groups.count > 1
-        // The header names the whole selection when every server is shown,
-        // otherwise the server whose bubbles are in view.
-        let shownServer = selection == .all ? nil : (isCollapsed ? selection.serverID : visiblePage?.serverID)
-        let visibleServer = groups.first { $0.id == shownServer }
+        // The header names the server whose bubbles are in view; the
+        // trailing text says what is selected.
+        let shownServer = isCollapsed ? visibleChip?.serverID : visiblePage?.serverID
+        let visibleServer = groups.first { $0.id == shownServer } ?? groups.first
         HStack {
             if isMultiServer {
                 serverMenu(groups: groups, visibleServer: visibleServer)
@@ -424,28 +435,47 @@ struct LibraryServerSelector<Trailing: View>: View {
         }
         .padding(.horizontal)
 
-        if isCollapsed {
-            collapsedRow(groups: groups, librariesByServer: librariesByServer, isMultiServer: isMultiServer)
-        } else if isMultiServer {
-            pagedGrid(groups: groups, librariesByServer: librariesByServer)
-        } else {
-            LibraryChipGrid {
-                LibraryFilterChip(title: "All Libraries", isSelected: selection.libraryID == nil) { select(.all) }
-                ForEach(libraries) { library in
-                    LibraryFilterChip(title: library.name, isSelected: selection.libraryID == library.id) {
-                        select(.library(library.id))
-                    }
+        Group {
+            if isCollapsed {
+                collapsedRow(groups: groups, librariesByServer: librariesByServer, isMultiServer: isMultiServer)
+            } else if isMultiServer {
+                pagedGrid(groups: groups, librariesByServer: librariesByServer)
+            } else {
+                LibraryChipGrid {
+                    singleServerChips
                 }
+            }
+        }
+        .onChange(of: storedCollapsed) { _, _ in
+            // Follow a toggle made on the other screen's selector.
+            animatedCollapsed = nil
+        }
+        .onChange(of: visiblePage) { _, page in
+            if let server = page?.serverID { appState.sessionSelectorServers[menuIdentifier] = server }
+        }
+        .onChange(of: visibleChip) { _, chip in
+            if let chip { appState.sessionSelectorChips[menuIdentifier] = chip }
+        }
+    }
+
+    @ViewBuilder private var singleServerChips: some View {
+        chip("All Libraries", id: .all, isSelected: selection.libraryID == nil) { select(.all) }
+        ForEach(libraries) { library in
+            chip(library.name, id: .library(library.id), isSelected: selection.libraryID == library.id) {
+                select(.library(library.id))
             }
         }
     }
 
     private var collapseButton: some View {
         Button {
-            withAnimation(.snappy) { isCollapsed.toggle() }
+            let collapsed = !isCollapsed
+            withAnimation(LibrarySelectorLayout.collapseAnimation) { animatedCollapsed = collapsed }
+            storedCollapsed = collapsed
         } label: {
-            Image(systemName: isCollapsed ? "chevron.down" : "chevron.up")
+            Image(systemName: "chevron.up")
                 .font(.subheadline.weight(.semibold))
+                .rotationEffect(.degrees(isCollapsed ? 180 : 0))
                 .frame(width: 32, height: 32)
                 .background(Color.secondary.opacity(0.12), in: Circle())
                 .contentShape(Circle())
@@ -471,7 +501,7 @@ struct LibraryServerSelector<Trailing: View>: View {
                 Button {
                     // Selects the whole server and brings its bubbles into view.
                     if selection != .server(server.id) { select(.server(server.id)) }
-                    show(.server(server.id))
+                    show(server.id)
                 } label: {
                     if selection.serverID == server.id {
                         Label(server.name, systemImage: "checkmark")
@@ -482,6 +512,8 @@ struct LibraryServerSelector<Trailing: View>: View {
             }
         } label: {
             serverHeading(visibleServer?.name ?? "All Servers", showsChevron: true)
+                .contentTransition(.opacity)
+                .animation(.snappy, value: visibleServer?.id)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(visibleServer?.name ?? "All Servers")
@@ -489,12 +521,12 @@ struct LibraryServerSelector<Trailing: View>: View {
         .accessibilityIdentifier(menuIdentifier)
     }
 
-    private func show(_ page: LibrarySelectorPage) {
+    private func show(_ server: ServerID) {
         withAnimation(.snappy) {
             if isCollapsed {
-                collapsedTarget = page.firstChip
+                visibleChip = .server(server)
             } else {
-                visiblePage = page
+                visiblePage = .server(server)
             }
         }
     }
@@ -522,77 +554,77 @@ struct LibraryServerSelector<Trailing: View>: View {
             .scrollTargetBehavior(.paging)
             .scrollPosition(id: $visiblePage)
             .onChange(of: selection.serverID) { _, _ in
-                if let selectedPage { visiblePage = selectedPage }
+                if let selectedPage { withAnimation(.snappy) { visiblePage = selectedPage } }
             }
             .task {
                 // Setting the position before the first layout is ignored,
                 // which left the dots on one page and the bubbles on another.
                 await Task.yield()
-                visiblePage = selectedPage ?? pages.first
+                visiblePage = LibrarySelectorPage.opening(
+                    remembered: appState.sessionSelectorServers[menuIdentifier],
+                    selection: selectedPage,
+                    pages: pages
+                )
             }
             LibrarySelectorPageDots(pages: pages, current: visiblePage ?? pages.first ?? .all)
                 .padding(.bottom, LibrarySelectorLayout.dotsBottomPadding)
         }
     }
 
-    /// Every bubble in one row that scrolls sideways, keeping the selection
-    /// in view.
+    /// Every bubble in one row that scrolls sideways. It reopens where it was
+    /// left this session, else on the selection.
     private func collapsedRow(
         groups: [ServerProfile],
         librariesByServer: [ServerID: [CatalogLibrary]],
         isMultiServer: Bool
     ) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    if !isMultiServer {
-                        LibraryFilterChip(title: "All Libraries", isSelected: selection.libraryID == nil) { select(.all) }
-                            .id(LibrarySelectorChipID.all)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                if isMultiServer {
+                    ForEach(groups) { server in
+                        serverChips(server, libraries: librariesByServer[server.id, default: []])
                     }
-                    if isMultiServer {
-                        ForEach(groups) { server in
-                            serverChips(server, libraries: librariesByServer[server.id, default: []])
-                        }
-                    } else {
-                        ForEach(libraries) { library in
-                            LibraryFilterChip(title: library.name, isSelected: selection.libraryID == library.id) {
-                                select(.library(library.id))
-                            }
-                            .id(LibrarySelectorChipID.library(library.id))
-                        }
-                    }
-                }
-                .padding(.horizontal)
-            }
-            .padding(.bottom, 12)
-            .onAppear {
-                proxy.scrollTo(LibrarySelectorChipID(selection, isMultiServer: isMultiServer), anchor: .center)
-            }
-            .onChange(of: selection) { _, selection in
-                withAnimation(.snappy) {
-                    proxy.scrollTo(LibrarySelectorChipID(selection, isMultiServer: isMultiServer), anchor: .center)
+                } else {
+                    singleServerChips
                 }
             }
-            .onChange(of: collapsedTarget) { _, target in
-                guard let target else { return }
-                withAnimation(.snappy) { proxy.scrollTo(target, anchor: .leading) }
-                collapsedTarget = nil
-            }
+            .scrollTargetLayout()
+            .padding(.horizontal)
+        }
+        .scrollPosition(id: $visibleChip, anchor: .center)
+        .padding(.bottom, 12)
+        .task {
+            await Task.yield()
+            visibleChip = appState.sessionSelectorChips[menuIdentifier]
+                ?? LibrarySelectorChipID(selection, isMultiServer: isMultiServer)
+        }
+        .onChange(of: selection) { _, selection in
+            withAnimation(.snappy) { visibleChip = LibrarySelectorChipID(selection, isMultiServer: isMultiServer) }
         }
     }
 
     @ViewBuilder private func serverChips(_ server: ServerProfile, libraries: [CatalogLibrary]) -> some View {
-        LibraryFilterChip(
-            title: "All on \(server.name)", isSelected: selection == .server(server.id)
-        ) { select(.server(server.id)) }
-        .id(LibrarySelectorChipID.server(server.id))
-        ForEach(libraries) { library in
-            LibraryFilterChip(
-                title: library.title, isSelected: selection == .library(library.id)
-            ) { select(.library(library.id)) }
-            .accessibilityLabel("Show \(library.name)")
-            .id(LibrarySelectorChipID.library(library.id))
+        chip("All on \(server.name)", id: .server(server.id), isSelected: selection == .server(server.id)) {
+            select(.server(server.id))
         }
+        ForEach(libraries) { library in
+            chip(library.title, id: .library(library.id), isSelected: selection == .library(library.id)) {
+                select(.library(library.id))
+            }
+            .accessibilityLabel("Show \(library.name)")
+        }
+    }
+
+    /// A bubble that glides between the grid and the collapsed row.
+    private func chip(
+        _ title: String,
+        id: LibrarySelectorChipID,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        LibraryFilterChip(title: title, isSelected: isSelected, select: action)
+            .matchedGeometryEffect(id: id, in: chipSpace)
+            .id(id)
     }
 
     private func serverHeading(_ name: String, showsChevron: Bool = false) -> some View {
@@ -612,6 +644,7 @@ struct LibraryServerSelector<Trailing: View>: View {
 
 enum LibrarySelectorLayout {
     static let collapsedKey = "librarySelector.collapsed"
+    static let collapseAnimation = Animation.smooth(duration: 0.45)
     /// The paged grid leaves less space under its bubbles because the page
     /// dots sit there.
     static let pagedGridBottomPadding: CGFloat = 8
@@ -630,6 +663,17 @@ enum LibrarySelectorPage: Hashable {
         serverID.map(LibrarySelectorChipID.server) ?? .all
     }
 
+    /// The page the paged grid opens on: where it was left this session,
+    /// else the selection's server, else the first.
+    static func opening(
+        remembered: ServerID?,
+        selection: LibrarySelectorPage?,
+        pages: [LibrarySelectorPage]
+    ) -> LibrarySelectorPage? {
+        if let remembered, pages.contains(.server(remembered)) { return .server(remembered) }
+        return selection ?? pages.first
+    }
+
     /// The server page that shows `filter`; nil for every server, which has
     /// no page of its own.
     static func page(for filter: CatalogLibraryFilter, servers: [ServerID]) -> LibrarySelectorPage? {
@@ -640,6 +684,14 @@ enum LibrarySelectorPage: Hashable {
 
 enum LibrarySelectorChipID: Hashable {
     case all, server(ServerID), library(CatalogLibraryID)
+
+    var serverID: ServerID? {
+        switch self {
+        case .all: nil
+        case .server(let id): id
+        case .library(let id): id.serverID
+        }
+    }
 
     /// The bubble that shows `filter` as selected. A single server has no
     /// per-server bubble: All Libraries stands for the whole server.
