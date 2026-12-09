@@ -22,6 +22,12 @@ struct ServerClient: Sendable {
         client = kavita
     }
 
+    func renamed(to name: String) -> ServerClient {
+        var profile = profile
+        profile.name = name
+        return ServerClient(kavita: client, profile: profile)
+    }
+
     var providerName: String { ServerKind.kavita.title }
 
     func libraries() async throws -> [Library] {

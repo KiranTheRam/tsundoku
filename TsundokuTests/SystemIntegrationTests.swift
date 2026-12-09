@@ -158,9 +158,15 @@ struct SystemIntegrationTests {
     @Test("Only forward settled positions add reading statistics")
     func forwardReadingOnly() throws {
         let suiteName = "SystemIntegrationTests.\(UUID().uuidString)"
+        let otherSuiteName = "SystemIntegrationTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let state = AppState(modelContainer: try AppModelContainer.make(inMemory: true), defaults: defaults)
+        let otherDefaults = try #require(UserDefaults(suiteName: otherSuiteName))
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            otherDefaults.removePersistentDomain(forName: otherSuiteName)
+        }
+        let container = try AppModelContainer.make(inMemory: true)
+        let state = AppState(modelContainer: container, defaults: defaults)
         let serverID = ServerID()
         let book = Book(
             key: BookKey(serverID: serverID, remoteID: "book"),
@@ -182,6 +188,13 @@ struct SystemIntegrationTests {
         state.recordReadingAdvance(book: book, seriesTitle: "Series", from: 13, to: 8)
         #expect(state.readingStatistics().pagesToday == 3)
         #expect(state.readingStatistics().pagesThisWeek == 3)
+
+        let otherDevice = AppState(modelContainer: container, defaults: otherDefaults)
+        #expect(otherDevice.readingStatistics().pagesToday == 3)
+        otherDevice.recordReadingAdvance(book: book, seriesTitle: "Series", from: 13, to: 17)
+        state.refreshReadingStatisticsBuckets()
+        #expect(state.readingStatistics().pagesToday == 7)
+        #expect(state.readingStatistics().currentWeek.reduce(0) { $0 + $1.pages } == 7)
     }
 
     @Test("Recent books merge by book and retain the newest checkpoint")

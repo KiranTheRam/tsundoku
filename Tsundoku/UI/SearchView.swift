@@ -20,7 +20,7 @@ struct SearchView: View {
     var body: some View {
         ScrollView {
             if query.isEmpty {
-                ContentUnavailableView("Search Tsundoku", systemImage: "magnifyingglass", description: Text("Search titles and metadata across the active server."))
+                ContentUnavailableView("Search Tsundoku", systemImage: "magnifyingglass", description: Text("Search titles and metadata across your selected servers."))
                     .frame(minHeight: 400)
             } else if isSearching {
                 SeriesGridSkeleton().padding()
@@ -51,7 +51,7 @@ struct SearchView: View {
             isSearchFocused = true
         }
         .task(id: searchTaskID) {
-            guard !query.isEmpty, appState.activeClient != nil else {
+            guard !query.isEmpty, !appState.catalogClients.isEmpty else {
                 resetSearch()
                 return
             }
@@ -64,19 +64,13 @@ struct SearchView: View {
         }
     }
 
-    private var searchTaskID: String {
-        let profileID = appState.activeProfile?.id.description ?? "none"
-        let clientID = appState.activeClient?.profile.id.description ?? "pending"
-        return "\(profileID):\(clientID):\(query)"
-    }
+    private var searchTaskID: String { "\(appState.catalogConnectionID):\(query)" }
 
     private func search() async {
-        guard let serverID = appState.activeProfile?.id,
-              let client = appState.client(for: serverID) else {
-            resetSearch()
-            return
-        }
+        let clients = appState.catalogClients
+        guard !clients.isEmpty else { resetSearch(); return }
         let searchQuery = query
+        let taskID = searchTaskID
         let searchID = UUID()
         activeSearchID = searchID
         isSearching = true
@@ -87,25 +81,25 @@ struct SearchView: View {
                 isSearching = false
             }
         }
-        do {
-            let fetched = try await client.series(pageSize: 100, search: searchQuery).content
-            guard activeSearchID == searchID,
-                  query == searchQuery,
-                  appState.activeProfile?.id == serverID else {
-                return
-            }
-            results = fetched
-            appState.cacheSeriesForSystemIntegration(fetched)
+        let responses = await ServerCatalog.fetch(clients) {
+            try await $0.series(pageSize: 100, search: searchQuery).content
         }
-        catch is CancellationError { return }
-        catch {
-            guard activeSearchID == searchID,
-                  query == searchQuery,
-                  appState.activeProfile?.id == serverID else {
-                return
+        guard !Task.isCancelled, activeSearchID == searchID, searchTaskID == taskID else { return }
+        var fetched: [Series] = []
+        var failure: String?
+        var succeeded = false
+        for response in responses {
+            switch response.result {
+            case .success(let series):
+                succeeded = true
+                fetched += series
+            case .failure(let error):
+                failure = error.localizedDescription
             }
-            errorMessage = error.localizedDescription
         }
+        results = clients.count == 1 ? fetched : SeriesCatalogOrdering.sorted(fetched)
+        errorMessage = succeeded ? nil : failure
+        appState.cacheSeriesForSystemIntegration(fetched)
     }
 
     private func resetSearch() {

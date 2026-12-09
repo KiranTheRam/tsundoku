@@ -3,7 +3,7 @@ import SwiftUI
 struct CollectionsCatalogView: View {
     @Environment(AppState.self) private var appState
     var refreshRevision = 0
-    @State private var values: [CatalogCollection] = []
+    @State private var values: [CatalogCollectionRoute] = []
     @State private var errorMessage: String?
     @State private var hasLoaded = false
     @State private var loadedSource: CatalogLoadSource?
@@ -22,16 +22,18 @@ struct CollectionsCatalogView: View {
                 ContentUnavailableView("No collections", systemImage: "rectangle.stack", description: Text("This server has no collections."))
                     .frame(minHeight: 300)
             }
-            ForEach(values) { collection in
-                NavigationLink(value: CatalogCollectionRoute(
-                    collection: collection,
-                    serverID: loadedSource?.serverID
-                )) {
+            ForEach(values) { entry in
+                let collection = entry.collection
+                NavigationLink(value: entry) {
                     HStack(spacing: 14) {
                         Image(systemName: collection.ordered ? "rectangle.stack.badge.play" : "rectangle.stack")
                             .font(.title2).frame(width: 42, height: 56).background(.quaternary, in: .rect(cornerRadius: 9))
                         VStack(alignment: .leading) {
                             Text(collection.name).font(.headline)
+                            if appState.catalogProfiles.count > 1,
+                               let profile = appState.catalogProfiles.first(where: { $0.id == entry.serverID }) {
+                                Text(profile.name).font(.caption).foregroundStyle(.secondary)
+                            }
                             Text("\(collection.itemCount) series").foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -40,12 +42,12 @@ struct CollectionsCatalogView: View {
                     .padding()
                 }
                 .buttonStyle(.plain)
-                .id("collection:\(collection.id)")
+                .id(entry.id)
                 Divider().padding(.leading, 70)
             }
         }
         .preference(key: LibraryCatalogIndexes.self, value: [
-            .collections: LibraryAlphabet.targets(in: values, title: \.name) { "collection:\($0.id)" }
+            .collections: LibraryAlphabet.targets(in: values, title: \.collection.name, id: \.id)
         ])
         .navigationDestination(for: CatalogCollectionRoute.self) {
             CollectionDetailView(collection: $0.collection, serverID: $0.serverID)
@@ -55,48 +57,45 @@ struct CollectionsCatalogView: View {
 
     private func load() async {
         let source = loadSource
-        if loadedSource?.serverID != source.serverID {
-            values = []
-            errorMessage = nil
-            hasLoaded = false
-        } else if values.isEmpty {
+        let ids = appState.catalogServerIDs
+        values = values.filter { ids.contains($0.serverID.description) }
+        if loadedSource?.connectionID != source.connectionID {
             errorMessage = nil
             hasLoaded = false
         }
         loadedSource = source
         let loadID = UUID()
         activeLoadID = loadID
-        guard let serverID = source.serverID,
-              let client = appState.client(for: serverID) else {
-            return
+        let responses = await ServerCatalog.fetch(appState.catalogClients) { try await $0.allCollections() }
+        guard !Task.isCancelled, activeLoadID == loadID, loadSource == source else { return }
+        var results = values
+        var failure: String?
+        for response in responses {
+            switch response.result {
+            case .success(let fetched):
+                results.removeAll { $0.serverID == response.serverID }
+                results += fetched.map { CatalogCollectionRoute(collection: $0, serverID: response.serverID) }
+            case .failure(let error):
+                failure = error.localizedDescription
+            }
         }
-        do {
-            let fetched = try await client.allCollections()
-            guard activeLoadID == loadID, loadSource == source else { return }
-            values = fetched.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            errorMessage = nil
-            hasLoaded = true
-        } catch is CancellationError {
-            return
-        } catch {
-            guard activeLoadID == loadID, loadSource == source else { return }
-            errorMessage = error.localizedDescription
+        values = results.sorted {
+            let comparison = $0.collection.name.localizedStandardCompare($1.collection.name)
+            return comparison == .orderedSame ? $0.id < $1.id : comparison == .orderedAscending
         }
+        hasLoaded = true
+        errorMessage = values.isEmpty ? failure : nil
     }
 
     private var loadSource: CatalogLoadSource {
-        CatalogLoadSource(
-            serverID: appState.activeProfile?.id,
-            clientServerID: appState.activeClient?.profile.id,
-            refreshRevision: refreshRevision
-        )
+        CatalogLoadSource(connectionID: appState.catalogConnectionID, refreshRevision: refreshRevision)
     }
 }
 
 private struct CollectionDetailView: View {
     @Environment(AppState.self) private var appState
     let collection: CatalogCollection
-    let serverID: ServerID?
+    let serverID: ServerID
     @State private var series: [Series] = []
     @State private var activeLoadID: UUID?
     @State private var errorMessage: String?
@@ -123,30 +122,30 @@ private struct CollectionDetailView: View {
     private func load() async {
         let loadID = UUID()
         activeLoadID = loadID
-        guard let serverID, let client = appState.client(for: serverID) else { return }
+        guard let client = appState.client(for: serverID) else { return }
         do {
             let fetched = try await client.allCollectionSeries(collectionID: collection.id)
-            guard activeLoadID == loadID, !Task.isCancelled, appState.activeProfile?.id == serverID else { return }
+            guard activeLoadID == loadID, !Task.isCancelled, appState.client(for: serverID) != nil else { return }
             series = fetched
             errorMessage = nil
             hasLoaded = true
         } catch is CancellationError {
             return
         } catch {
-            guard activeLoadID == loadID, !Task.isCancelled, appState.activeProfile?.id == serverID else { return }
+            guard activeLoadID == loadID, !Task.isCancelled, appState.client(for: serverID) != nil else { return }
             errorMessage = error.localizedDescription
         }
     }
 
     private var loadTaskID: String {
-        "\(serverID?.description ?? "none"):\(appState.activeClient?.profile.id.description ?? "pending")"
+        "\(serverID.description):\(appState.client(for: serverID) == nil ? "pending" : "ready")"
     }
 }
 
 struct ReadListsCatalogView: View {
     @Environment(AppState.self) private var appState
     var refreshRevision = 0
-    @State private var values: [CatalogReadingList] = []
+    @State private var values: [CatalogReadListRoute] = []
     @State private var errorMessage: String?
     @State private var hasLoaded = false
     @State private var loadedSource: CatalogLoadSource?
@@ -165,15 +164,17 @@ struct ReadListsCatalogView: View {
                 ContentUnavailableView("No readlists", systemImage: "list.bullet.rectangle", description: Text("This server has no reading lists."))
                     .frame(minHeight: 300)
             }
-            ForEach(values) { readList in
-                NavigationLink(value: CatalogReadListRoute(
-                    readList: readList,
-                    serverID: loadedSource?.serverID
-                )) {
+            ForEach(values) { entry in
+                let readList = entry.readList
+                NavigationLink(value: entry) {
                     HStack(spacing: 14) {
                         Image(systemName: "list.bullet.rectangle").font(.title2).frame(width: 42, height: 56).background(.quaternary, in: .rect(cornerRadius: 9))
                         VStack(alignment: .leading) {
                             Text(readList.name).font(.headline)
+                            if appState.catalogProfiles.count > 1,
+                               let profile = appState.catalogProfiles.first(where: { $0.id == entry.serverID }) {
+                                Text(profile.name).font(.caption).foregroundStyle(.secondary)
+                            }
                             let summary = CatalogDescription.plainText(readList.summary)
                             if !summary.isEmpty { Text(summary).lineLimit(2).foregroundStyle(.secondary) }
                             Text("\(readList.itemCount) books").font(.caption).foregroundStyle(.secondary)
@@ -184,12 +185,12 @@ struct ReadListsCatalogView: View {
                     .padding()
                 }
                 .buttonStyle(.plain)
-                .id("readlist:\(readList.id)")
+                .id(entry.id)
                 Divider().padding(.leading, 70)
             }
         }
         .preference(key: LibraryCatalogIndexes.self, value: [
-            .readLists: LibraryAlphabet.targets(in: values, title: \.name) { "readlist:\($0.id)" }
+            .readLists: LibraryAlphabet.targets(in: values, title: \.readList.name, id: \.id)
         ])
         .navigationDestination(for: CatalogReadListRoute.self) {
             ReadListDetailView(readList: $0.readList, serverID: $0.serverID)
@@ -199,48 +200,45 @@ struct ReadListsCatalogView: View {
 
     private func load() async {
         let source = loadSource
-        if loadedSource?.serverID != source.serverID {
-            values = []
-            errorMessage = nil
-            hasLoaded = false
-        } else if values.isEmpty {
+        let ids = appState.catalogServerIDs
+        values = values.filter { ids.contains($0.serverID.description) }
+        if loadedSource?.connectionID != source.connectionID {
             errorMessage = nil
             hasLoaded = false
         }
         loadedSource = source
         let loadID = UUID()
         activeLoadID = loadID
-        guard let serverID = source.serverID,
-              let client = appState.client(for: serverID) else {
-            return
+        let responses = await ServerCatalog.fetch(appState.catalogClients) { try await $0.allReadLists() }
+        guard !Task.isCancelled, activeLoadID == loadID, loadSource == source else { return }
+        var results = values
+        var failure: String?
+        for response in responses {
+            switch response.result {
+            case .success(let fetched):
+                results.removeAll { $0.serverID == response.serverID }
+                results += fetched.map { CatalogReadListRoute(readList: $0, serverID: response.serverID) }
+            case .failure(let error):
+                failure = error.localizedDescription
+            }
         }
-        do {
-            let fetched = try await client.allReadLists()
-            guard activeLoadID == loadID, loadSource == source else { return }
-            values = fetched.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            errorMessage = nil
-            hasLoaded = true
-        } catch is CancellationError {
-            return
-        } catch {
-            guard activeLoadID == loadID, loadSource == source else { return }
-            errorMessage = error.localizedDescription
+        values = results.sorted {
+            let comparison = $0.readList.name.localizedStandardCompare($1.readList.name)
+            return comparison == .orderedSame ? $0.id < $1.id : comparison == .orderedAscending
         }
+        hasLoaded = true
+        errorMessage = values.isEmpty ? failure : nil
     }
 
     private var loadSource: CatalogLoadSource {
-        CatalogLoadSource(
-            serverID: appState.activeProfile?.id,
-            clientServerID: appState.activeClient?.profile.id,
-            refreshRevision: refreshRevision
-        )
+        CatalogLoadSource(connectionID: appState.catalogConnectionID, refreshRevision: refreshRevision)
     }
 }
 
 private struct ReadListDetailView: View {
     @Environment(AppState.self) private var appState
     let readList: CatalogReadingList
-    let serverID: ServerID?
+    let serverID: ServerID
     @State private var books: [Book] = []
     @State private var hasLoaded = false
     @State private var isLoading = false
@@ -297,38 +295,39 @@ private struct ReadListDetailView: View {
         isLoading = true
         errorMessage = nil
         defer { if activeLoadID == loadID { isLoading = false } }
-        guard let serverID, let client = appState.client(for: serverID) else { return }
+        guard let client = appState.client(for: serverID) else { return }
         do {
             let fetched = try await client.allReadListBooks(readListID: readList.id)
-            guard activeLoadID == loadID, !Task.isCancelled, appState.activeProfile?.id == serverID else { return }
+            guard activeLoadID == loadID, !Task.isCancelled, appState.client(for: serverID) != nil else { return }
             books = fetched
             hasLoaded = true
             errorMessage = nil
         } catch is CancellationError {
             return
         } catch {
-            guard activeLoadID == loadID, !Task.isCancelled, appState.activeProfile?.id == serverID else { return }
+            guard activeLoadID == loadID, !Task.isCancelled, appState.client(for: serverID) != nil else { return }
             errorMessage = error.localizedDescription
         }
     }
 
     private var loadTaskID: String {
-        "\(serverID?.description ?? "none"):\(appState.activeClient?.profile.id.description ?? "pending")"
+        "\(serverID.description):\(appState.client(for: serverID) == nil ? "pending" : "ready")"
     }
 }
 
 struct CatalogLoadSource: Hashable {
-    let serverID: ServerID?
-    let clientServerID: ServerID?
+    let connectionID: String
     var refreshRevision = 0
 }
 
-private struct CatalogCollectionRoute: Hashable {
+private struct CatalogCollectionRoute: Hashable, Identifiable {
     let collection: CatalogCollection
-    let serverID: ServerID?
+    let serverID: ServerID
+    var id: String { "\(serverID):collection:\(collection.id)" }
 }
 
-private struct CatalogReadListRoute: Hashable {
+private struct CatalogReadListRoute: Hashable, Identifiable {
     let readList: CatalogReadingList
-    let serverID: ServerID?
+    let serverID: ServerID
+    var id: String { "\(serverID):readlist:\(readList.id)" }
 }

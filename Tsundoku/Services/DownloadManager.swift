@@ -443,7 +443,8 @@ final class DownloadManager {
     @ObservationIgnored private var progressFlushTask: Task<Void, Never>?
     @ObservationIgnored private var spinePreparations: [UUID: Task<Void, Never>] = [:]
     let transferSpeeds = DownloadTransferSpeeds()
-    private(set) var activeCount = 0
+    private(set) var activeCountByServer: [String: Int] = [:]
+    var activeCount: Int { activeCountByServer.values.reduce(0, +) }
     /// Bumped only when a record transitions into `.complete`; drives
     /// completion feedback in the UI without exposing record internals.
     private(set) var completedDownloadEventCount = 0
@@ -529,7 +530,7 @@ final class DownloadManager {
         clients.removeAll()
         preparedBooks.removeAll()
         imageCursors.removeAll()
-        activeCount = 0
+        activeCountByServer = [:]
         isResetting = false
     }
 
@@ -1343,9 +1344,12 @@ final class DownloadManager {
         let unfinished = FetchDescriptor<DownloadRecord>(predicate: #Predicate { $0.stateRaw != "complete" })
         let records = ((try? container.mainContext.fetch(unfinished)) ?? [])
             .filter { !retiredServerIDs.contains($0.serverID) }
-        let count = records.filter { $0.state == .queued || $0.state == .downloading }.count
-        // Observation notifies on every assignment, and the tab bar reads this.
-        if activeCount != count { activeCount = count }
+        let counts = records.reduce(into: [String: Int]()) { counts, record in
+            if record.state == .queued || record.state == .downloading {
+                counts[record.serverID, default: 0] += 1
+            }
+        }
+        if activeCountByServer != counts { activeCountByServer = counts }
         pendingActivitySnapshots = records.map(DownloadActivitySnapshot.init)
         guard liveActivityUpdateTask == nil else { return }
         liveActivityUpdateTask = Task { [weak self] in

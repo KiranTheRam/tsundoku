@@ -8,6 +8,20 @@ enum CredentialStoreError: LocalizedError {
     }
 }
 
+struct AppAppearanceSnapshot: Codable, Equatable, Sendable {
+    let settings: AppAppearanceSettings
+    let modifiedAt: Date
+
+    func isNewer(than other: Self?) -> Bool {
+        guard let other else { return true }
+        return modifiedAt > other.modifiedAt
+    }
+}
+
+protocol AppAppearanceMirrorStoring: Sendable {
+    func reconcileAppAppearance(_ local: AppAppearanceSnapshot?) async throws -> AppAppearanceSnapshot?
+}
+
 actor CredentialStore {
     enum Kind: String, Sendable {
         case komgaAPIKey
@@ -18,6 +32,7 @@ actor CredentialStore {
         case myAnimeListRefreshToken
         case myAnimeListAccount
         case serverSetup
+        case appAppearance
         case trackerSetup
         case homeState
         case readingStatistics
@@ -80,6 +95,20 @@ actor CredentialStore {
         ]
         let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw CredentialStoreError.keychain(status) }
+    }
+}
+
+extension CredentialStore: AppAppearanceMirrorStoring {
+    func reconcileAppAppearance(_ local: AppAppearanceSnapshot?) throws -> AppAppearanceSnapshot? {
+        try Task.checkCancellation()
+        let account = "v1"
+        let remote = try value(kind: .appAppearance, account: account).map {
+            try JSONDecoder().decode(AppAppearanceSnapshot.self, from: Data($0.utf8))
+        }
+        guard let local, local.isNewer(than: remote) else { return remote }
+        let encoded = try JSONEncoder().encode(local)
+        try save(String(decoding: encoded, as: UTF8.self), kind: .appAppearance, account: account)
+        return local
     }
 }
 

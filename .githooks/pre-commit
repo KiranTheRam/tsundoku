@@ -1,0 +1,8 @@
+#!/bin/sh
+# Blocks commits that add secrets. The repository is public.
+# Enable once per clone: git config core.hooksPath .githooks
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "pre-commit: gitleaks is not installed (brew install gitleaks); CI will still scan." >&2
+  exit 0
+fi
+exec gitleaks git --pre-commit --staged --redact --no-banner

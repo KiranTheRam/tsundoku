@@ -1,0 +1,126 @@
+name: TestFlight
+
+# Builds a signed archive and sends it to one internal TestFlight group.
+# Pushes to dev/** go to the contributor group; run it by hand to pick a group.
+
+on:
+  push:
+    branches: ['dev/**']
+  workflow_dispatch:
+    inputs:
+      group:
+        description: TestFlight group to receive the build (empty = the contributor group)
+        required: false
+        default: ''
+
+concurrency:
+  group: testflight-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  testflight:
+    name: Archive and upload
+    runs-on: macos-26
+    timeout-minutes: 120
+    environment: testflight
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_APP_ID: ${{ vars.ASC_APP_ID }}
+      GROUP: ${{ inputs.group || vars.TESTFLIGHT_GROUP }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: Scripts/ci/select-xcode.sh
+
+      - name: Write Personal.xcconfig
+        env:
+          TEAM: ${{ vars.DEVELOPMENT_TEAM }}
+          BUNDLE: ${{ vars.APP_BUNDLE_IDENTIFIER }}
+          ANILIST: ${{ vars.ANILIST_CLIENT_ID }}
+          MAL: ${{ vars.MAL_CLIENT_ID }}
+        run: Scripts/ci/write-personal-xcconfig.sh
+
+      - name: Install signing
+        env:
+          DIST_CERT_P12_BASE64: ${{ secrets.DIST_CERT_P12_BASE64 }}
+          DIST_CERT_PASSWORD: ${{ secrets.DIST_CERT_PASSWORD }}
+          APP_PROFILE_BASE64: ${{ secrets.APP_PROFILE_BASE64 }}
+          WIDGET_PROFILE_BASE64: ${{ secrets.WIDGET_PROFILE_BASE64 }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: Scripts/ci/install-signing.sh
+
+      - name: Pick the build number
+        run: |
+          BUILD=$(swift Scripts/asc.swift next-build-number)
+          echo "BUILD=$BUILD" >> "$GITHUB_ENV"
+          echo "Build number $BUILD"
+
+      - name: Archive
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project Tsundoku.xcodeproj \
+            -scheme Tsundoku \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "Build/Tsundoku-$BUILD.xcarchive" \
+            CURRENT_PROJECT_VERSION="$BUILD" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            CI_APP_PROFILE_SPECIFIER="Tsundoku CI App Store" \
+            CI_WIDGET_PROFILE_SPECIFIER="Tsundoku CI Widgets App Store" \
+            2>&1 | tee "$RUNNER_TEMP/archive.log" | Scripts/ci/filter-xcodebuild.sh
+
+      - name: Export and verify
+        run: |
+          xcodebuild -exportArchive \
+            -archivePath "Build/Tsundoku-$BUILD.xcarchive" \
+            -exportPath "Build/Tsundoku-$BUILD-local" \
+            -exportOptionsPlist Config/ExportOptions-CI-export.plist
+          python3 Scripts/verify_export.py "$BUILD"
+
+      - name: Upload to App Store Connect
+        run: |
+          xcodebuild -exportArchive \
+            -archivePath "Build/Tsundoku-$BUILD.xcarchive" \
+            -exportPath "Build/Tsundoku-$BUILD-upload" \
+            -exportOptionsPlist Config/ExportOptions-CI-upload.plist \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      - name: Send to the TestFlight group
+        run: |
+          NOTES=$(printf 'Branch %s at %s\n\n%s' "$GITHUB_REF_NAME" "${GITHUB_SHA::7}" "$(git log -1 --format=%B | grep -v '^Co-Authored-By:')")
+          swift Scripts/asc.swift distribute --build "$BUILD" --group "$GROUP" --notes "$NOTES"
+          echo "### TestFlight build $BUILD sent to \"$GROUP\"" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comment on the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PR=$(gh pr list --head "$GITHUB_REF_NAME" --state open --json number --jq '.[0].number')
+          if [ -n "$PR" ]; then
+            gh pr comment "$PR" --body "TestFlight build **$BUILD** from \`${GITHUB_SHA::7}\` is in the \"$GROUP\" group."
+          fi
+
+      - name: Upload the archive log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: archive-log
+          path: ${{ runner.temp }}/archive.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Remove signing material
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/asc" "$HOME/Library/MobileDevice/Provisioning Profiles/tsundoku-ci-"* "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/tsundoku-ci-"*

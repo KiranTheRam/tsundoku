@@ -67,7 +67,9 @@ struct ReaderScreen: View {
         self.onClose = onClose
     }
 
-    var body: some View {
+    // Split from `body` so Xcode 26's type checker (used on GitHub's
+    // runners) can handle the modifier chain in reasonable time.
+    private var readerSurface: some View {
         GeometryReader { rootGeometry in
             let hostedBookID = book.id
             ZStack {
@@ -223,30 +225,59 @@ struct ReaderScreen: View {
             guard !Task.isCancelled, completedTransitionNotice == notice else { return }
             withAnimation(.easeOut(duration: 0.2)) { completedTransitionNotice = nil }
         }
-        .onChange(of: preferences) { _, _ in
-            guard didRestorePreferences else { return }
-            rebuildDisplayUnits()
-        }
-        .onChange(of: book) { _, _ in
-            scrubPage = nil
-            boundaryPull.update(nil)
-        }
-        .onChange(of: canScrubPages) { _, canScrub in
-            if !canScrub { scrubPage = nil }
-        }
-        .onChange(of: scenePhase) { _, phase in saveInterruptedProgress(phase) }
-        .overlay(alignment: .top) {
-            if let notice = progress.syncNotice {
-                ProgressSyncToast(notice: notice)
-                    .padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+    }
+
+    // The modifier chain is split into small pieces with explicitly typed
+    // closures: Xcode 26's type checker (used on GitHub's runners) gives up
+    // on one long chain.
+    private var readerWithChangeHandlers: some View {
+        readerSurface
+            .onChange(of: preferences) { (_: ReaderPreferences, _: ReaderPreferences) in
+                guard didRestorePreferences else { return }
+                rebuildDisplayUnits()
             }
+            .onChange(of: book) { (_: Book, _: Book) in
+                scrubPage = nil
+                boundaryPull.update(nil)
+            }
+            .onChange(of: canScrubPages) { (_: Bool, canScrub: Bool) in
+                if !canScrub { scrubPage = nil }
+            }
+            .onChange(of: scenePhase) { (_: ScenePhase, phase: ScenePhase) in
+                saveInterruptedProgress(phase)
+            }
+    }
+
+    private var readerWithSyncToast: some View {
+        readerWithChangeHandlers
+            .overlay(alignment: .top) { syncToast }
+            .animation(.snappy(duration: 0.3), value: progress.syncNotice)
+    }
+
+    @ViewBuilder private var syncToast: some View {
+        if let notice = progress.syncNotice {
+            ProgressSyncToast(notice: notice)
+                .padding(.top, 8)
+                .transition(.move(edge: .top).combined(with: .opacity))
         }
-        .animation(.snappy(duration: 0.3), value: progress.syncNotice)
-        .sensoryFeedback(.selection, trigger: scrubPage) { _, page in page != nil }
-        .sensoryFeedback(.impact(weight: .light), trigger: bookmarkFeedbackTrigger) { old, new in new > old }
-        .sensoryFeedback(.impact(weight: .medium), trigger: adjacentBookFeedbackTrigger) { old, new in new > old }
-        .sensoryFeedback(.impact(weight: .light), trigger: liveTextFeedbackTrigger) { old, new in new > old }
+    }
+
+    private var readerWithLifecycle: some View {
+        readerWithSyncToast
+            .sensoryFeedback(.selection, trigger: scrubPage) { (_: Int?, page: Int?) -> Bool in page != nil }
+            .sensoryFeedback(.impact(weight: .light), trigger: bookmarkFeedbackTrigger, condition: Self.increased)
+            .sensoryFeedback(.impact(weight: .medium), trigger: adjacentBookFeedbackTrigger, condition: Self.increased)
+            .sensoryFeedback(.impact(weight: .light), trigger: liveTextFeedbackTrigger, condition: Self.increased)
+    }
+
+    private static func increased(_ old: Int, _ new: Int) -> Bool { new > old }
+
+    private var showsErrorAlert: Binding<Bool> {
+        Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
+    }
+
+    var body: some View {
+        readerWithLifecycle
         .sheet(isPresented: $showsSettings, onDismiss: discardSettingsChanges) {
             ReaderSettingsView(
                 preferences: $preferences,
@@ -255,7 +286,7 @@ struct ReaderScreen: View {
                 onSave: saveSettings
             )
         }
-        .alert("Reader error", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) { Button("OK", role: .cancel) {} } message: { Text(errorMessage ?? "") }
+        .alert("Reader error", isPresented: showsErrorAlert) { Button("OK", role: .cancel) {} } message: { Text(errorMessage ?? "") }
     }
 
     /// Laid out in a container that ignores the top and bottom safe areas
@@ -301,6 +332,7 @@ struct ReaderScreen: View {
 
                 Menu {
                     Button("Reader settings", systemImage: "gearshape") {
+                        reloadSavedPreferences()
                         settingsBaseline = preferences
                         showsSettings = true
                     }
@@ -593,15 +625,20 @@ struct ReaderScreen: View {
 
     private func restorePreferences() {
         guard !didRestorePreferences else { return }
+        reloadSavedPreferences()
+        didRestorePreferences = true
+    }
+
+    private func reloadSavedPreferences() {
+        appState.refreshReaderSettings()
         let defaults: ReaderPreferences
         if let saved = appState.readerPreferences() {
             defaults = saved
         } else {
             defaults = ReaderPreferences(mode: defaultMode(for: book))
-            appState.setReaderPreferences(defaults)
+            appState.setReaderPreferences(defaults, inferred: true)
         }
         preferences = appState.readerPreferences(for: book.seriesKey, defaults: defaults)
-        didRestorePreferences = true
     }
 
     private func saveSettings(_ scope: ReaderPreferenceScope) throws {

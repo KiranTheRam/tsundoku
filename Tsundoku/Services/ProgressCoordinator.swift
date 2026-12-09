@@ -80,7 +80,7 @@ final class ProgressCoordinator {
     @ObservationIgnored private var debounceTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var retryTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var noticeDismissTask: Task<Void, Never>?
-    @ObservationIgnored private var backgroundFlushTask: Task<Void, Never>?
+    @ObservationIgnored private var backgroundFlushTasks: [ServerID: Task<Void, Never>] = [:]
     @ObservationIgnored private var backgroundTaskIdentifier: UIBackgroundTaskIdentifier = .invalid
     @ObservationIgnored private var noticeCheckpoints: [String: ReadingCheckpoint] = [:]
     @ObservationIgnored private var suspendedBulkBookIDs: Set<String> = []
@@ -558,14 +558,19 @@ final class ProgressCoordinator {
     /// Gives pending reader checkpoints a finite iOS background-execution window.
     /// The pending SwiftData record remains durable if the request cannot finish.
     func beginBackgroundFlush(client: ServerClient) {
-        guard backgroundFlushTask == nil else { return }
-        backgroundTaskIdentifier = UIApplication.shared.beginBackgroundTask(withName: "Tsundoku read progress") { [weak self] in
-            Task { @MainActor in self?.finishBackgroundFlush(cancel: true) }
+        let serverID = client.profile.id
+        guard backgroundFlushTasks[serverID] == nil else { return }
+        if backgroundFlushTasks.isEmpty {
+            backgroundTaskIdentifier = UIApplication.shared.beginBackgroundTask(withName: "Tsundoku read progress") { [weak self] in
+                Task { @MainActor in self?.finishBackgroundFlush(cancel: true) }
+            }
         }
-        backgroundFlushTask = Task { [weak self] in
+        backgroundFlushTasks[serverID] = Task { [weak self] in
             guard let self else { return }
             await self.flushAllImmediately(client: client)
-            if !Task.isCancelled { self.finishBackgroundFlush(cancel: false) }
+            guard !Task.isCancelled else { return }
+            self.backgroundFlushTasks.removeValue(forKey: serverID)
+            if self.backgroundFlushTasks.isEmpty { self.finishBackgroundFlush(cancel: false) }
         }
     }
 
@@ -574,7 +579,7 @@ final class ProgressCoordinator {
     }
 
     func resumeAfterBackground(client: ServerClient) {
-        guard backgroundFlushTask == nil, syncProblemCount > 0 else { return }
+        guard backgroundFlushTasks[client.profile.id] == nil, syncProblemCount > 0 else { return }
         Task { await retryPending(client: client) }
     }
 
@@ -851,8 +856,8 @@ final class ProgressCoordinator {
     }
 
     private func finishBackgroundFlush(cancel: Bool) {
-        if cancel { backgroundFlushTask?.cancel() }
-        backgroundFlushTask = nil
+        if cancel { backgroundFlushTasks.values.forEach { $0.cancel() } }
+        backgroundFlushTasks.removeAll()
         if backgroundTaskIdentifier != .invalid {
             UIApplication.shared.endBackgroundTask(backgroundTaskIdentifier)
             backgroundTaskIdentifier = .invalid

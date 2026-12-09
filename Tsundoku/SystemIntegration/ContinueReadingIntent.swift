@@ -25,6 +25,6 @@ struct ContinueReadingIntent: AppIntent {
 enum ContinueReadingRoute {
     static func request(from snapshot: TsundokuSystemSnapshot) -> SystemNavigationRequest? {
         guard let item = snapshot.validatedForSystemUse.recentItems.first else { return nil }
-        return .series(serverID: item.serverID, seriesID: item.seriesID, bookID: item.bookID)
+        return .series(serverID: item.serverID, seriesID: item.seriesID, bookID: item.resumeBookID)
     }
 }

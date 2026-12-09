@@ -64,6 +64,63 @@ struct ReaderPreferencesTests {
         #expect(secondDevice.appAppearanceSettings == AppAppearanceSettings(theme: .spectrum, appearance: .light))
         let records = try container.mainContext.fetch(FetchDescriptor<PreferenceRecord>())
         #expect(records.contains { $0.id == "appAppearance.global.v1" })
+
+        secondDevice.setAppAppearanceSync(false)
+        secondDevice.setAppTheme(.kissa)
+        firstDevice.refreshAppAppearanceSettings()
+        #expect(firstDevice.appAppearanceSettings.theme == .spectrum)
+        firstDevice.setAppAppearance(.dark)
+        secondDevice.refreshAppAppearanceSettings()
+        #expect(secondDevice.appAppearanceSettings == AppAppearanceSettings(theme: .kissa, appearance: .light))
+        let relaunched = AppState(modelContainer: container, defaults: secondDefaults)
+        #expect(!relaunched.syncsAppAppearance)
+        #expect(relaunched.appAppearanceSettings.theme == .kissa)
+        relaunched.setAppAppearanceSync(true)
+        #expect(relaunched.appAppearanceSettings == AppAppearanceSettings(theme: .spectrum, appearance: .dark))
+    }
+
+    @MainActor
+    @Test func appearanceUsesKeychainWhenCloudKitHasNotDeliveredPreferences() async throws {
+        let phoneSuite = "AppearanceMirrorPhone.\(UUID())"
+        let tabletSuite = "AppearanceMirrorTablet.\(UUID())"
+        let phoneDefaults = try #require(UserDefaults(suiteName: phoneSuite))
+        let tabletDefaults = try #require(UserDefaults(suiteName: tabletSuite))
+        defer {
+            phoneDefaults.removePersistentDomain(forName: phoneSuite)
+            tabletDefaults.removePersistentDomain(forName: tabletSuite)
+        }
+        // Separate SwiftData stores model two devices identified by the same iCloud Keychain.
+        let phoneStore = try AppModelContainer.make(inMemory: true)
+        let tabletStore = try AppModelContainer.make(inMemory: true)
+        let phone = AppState(modelContainer: phoneStore, defaults: phoneDefaults)
+        let tablet = AppState(modelContainer: tabletStore, defaults: tabletDefaults)
+        let mirror = InMemoryAppAppearanceMirror()
+
+        await tablet.reconcileAppAppearanceMirror(using: mirror)
+        #expect(await mirror.snapshot == nil)
+        phone.setAppTheme(.kissa)
+        phone.setAppAppearance(.dark)
+        await phone.reconcileAppAppearanceMirror(using: mirror)
+        #expect(tablet.appAppearanceSettings == AppAppearanceSettings())
+        await tablet.reconcileAppAppearanceMirror(using: mirror)
+        #expect(tablet.appAppearanceSettings == AppAppearanceSettings(theme: .kissa, appearance: .dark))
+        #expect(try tabletStore.mainContext.fetch(FetchDescriptor<PreferenceRecord>())
+            .contains { $0.id == "appAppearance.global.v1" })
+
+        tablet.setAppAppearanceSync(false)
+        tablet.setAppTheme(.screentone)
+        await tablet.reconcileAppAppearanceMirror(using: mirror)
+        #expect(await mirror.snapshot?.settings.theme == .kissa)
+        phone.setAppTheme(.spectrum)
+        await phone.reconcileAppAppearanceMirror(using: mirror)
+        await tablet.reconcileAppAppearanceMirror(using: mirror)
+        #expect(tablet.appAppearanceSettings.theme == .screentone)
+
+        tablet.setAppAppearanceSync(true)
+        await tablet.reconcileAppAppearanceMirror(using: mirror)
+        #expect(tablet.appAppearanceSettings == AppAppearanceSettings(theme: .spectrum, appearance: .dark))
+        let restored = AppState(modelContainer: tabletStore, defaults: tabletDefaults)
+        #expect(restored.appAppearanceSettings == tablet.appAppearanceSettings)
     }
 
     @Test func decodesOlderPreferencesWithoutResettingSavedMode() throws {
@@ -126,7 +183,7 @@ struct ReaderPreferencesTests {
         )
 
         firstState.setEPUBReaderPreferences(expected)
-        firstState.flushEPUBReaderSettingsMirror()
+        firstState.refreshReaderSettings()
         let relaunchedState = AppState(modelContainer: container, credentials: CredentialStore(), defaults: defaults)
 
         #expect(relaunchedState.epubReaderPreferences() == expected)
@@ -232,7 +289,7 @@ struct ReaderPreferencesTests {
     }
 
     @MainActor
-    @Test func epubPresetsSyncThroughTheCloudBackedPreferenceStore() throws {
+    @Test func readerDefaultsPresetsAndSeriesEditsSyncOnlyForParticipatingDevices() throws {
         let firstSuiteName = "EPUBPresetFirstDeviceTests.\(UUID().uuidString)"
         let secondSuiteName = "EPUBPresetSecondDeviceTests.\(UUID().uuidString)"
         let firstDefaults = try #require(UserDefaults(suiteName: firstSuiteName))
@@ -243,6 +300,14 @@ struct ReaderPreferencesTests {
         }
         let container = try AppModelContainer.make(inMemory: true)
         let firstDevice = AppState(modelContainer: container, credentials: CredentialStore(), defaults: firstDefaults)
+        let imageDefaults = ReaderPreferences(mode: .pagedRightToLeft, pageGap: 14)
+        let series = SeriesKey(serverID: ServerID(), remoteID: "series")
+        var seriesImageSettings = imageDefaults
+        seriesImageSettings.mode = .verticalContinuous
+        firstDevice.setReaderPreferences(imageDefaults)
+        try firstDevice.saveReaderPreferences(
+            seriesImageSettings, comparedTo: imageDefaults, for: series, scope: .series
+        )
         let expected = EPUBReaderPreferences(
             mode: .scrolling,
             theme: .black,
@@ -256,32 +321,128 @@ struct ReaderPreferencesTests {
             wordSpacing: 0.11
         )
         let saved = try #require(firstDevice.saveEPUBReaderPreset(named: "Night", preferences: expected))
+        var seriesEPUBSettings = expected
+        seriesEPUBSettings.fontSize = 31
+        try firstDevice.saveEPUBReaderPreferences(
+            seriesEPUBSettings, comparedTo: expected, for: series, scope: .series
+        )
+        #expect(try container.mainContext.fetch(FetchDescriptor<PreferenceRecord>()).isEmpty)
 
         let secondDevice = AppState(modelContainer: container, credentials: CredentialStore(), defaults: secondDefaults)
+        secondDevice.setReaderPreferences(ReaderPreferences(mode: .pagedLeftToRight), inferred: true)
+        firstDevice.setReaderSettingsSync(true)
+        secondDevice.refreshReaderSettings()
+        #expect(!secondDevice.syncsReaderSettings)
+        #expect(secondDevice.readerPreferences()?.mode == .pagedLeftToRight)
+        #expect(secondDevice.epubReaderPresets.isEmpty)
 
+        secondDevice.setReaderSettingsSync(true)
+        #expect(secondDevice.readerPreferences() == imageDefaults)
+        #expect(secondDevice.readerPreferences(for: series, defaults: imageDefaults) == seriesImageSettings)
         #expect(secondDevice.epubReaderPresets == [saved])
         #expect(secondDevice.epubReaderPreferences() == expected)
+        #expect(secondDevice.epubReaderPreferences(for: series) == seriesEPUBSettings)
 
+        try secondDevice.saveEPUBReaderPreferences(
+            expected, comparedTo: seriesEPUBSettings, for: series, scope: .series
+        )
         secondDevice.deleteEPUBReaderPreset(id: saved.id)
-        firstDevice.refreshEPUBReaderSettings()
+        firstDevice.refreshReaderSettings()
         #expect(firstDevice.epubReaderPresets.isEmpty)
+        #expect(firstDevice.epubReaderPreferences(for: series) == expected)
+
+        secondDevice.setReaderSettingsSync(false)
+        secondDevice.setReaderPreferences(seriesImageSettings)
+        firstDevice.refreshReaderSettings()
+        #expect(firstDevice.readerPreferences() == imageDefaults)
+        let relaunched = AppState(modelContainer: container, defaults: secondDefaults)
+        #expect(!relaunched.syncsReaderSettings)
+        #expect(relaunched.readerPreferences() == seriesImageSettings)
+
+        let optedInRelaunch = AppState(modelContainer: container, defaults: firstDefaults)
+        #expect(optedInRelaunch.syncsReaderSettings)
+        #expect(optedInRelaunch.readerPreferences() == imageDefaults)
     }
 
     @MainActor
-    @Test func olderEPUBPreferencesMigrateIntoTheSyncedSettingsLibrary() throws {
+    @Test func delayedICloudPreferencesReplaceAnInferredMangaModeAcrossSeparateStores() throws {
+        let phoneSuite = "ReaderSettingsPhone.\(UUID())"
+        let tabletSuite = "ReaderSettingsTablet.\(UUID())"
+        let phoneDefaults = try #require(UserDefaults(suiteName: phoneSuite))
+        let tabletDefaults = try #require(UserDefaults(suiteName: tabletSuite))
+        defer {
+            phoneDefaults.removePersistentDomain(forName: phoneSuite)
+            tabletDefaults.removePersistentDomain(forName: tabletSuite)
+        }
+        let phoneCloud = TestReaderSettingsCloud()
+        let tabletCloud = TestReaderSettingsCloud()
+        let phone = AppState(modelContainer: try AppModelContainer.make(inMemory: true),
+                             defaults: phoneDefaults, readerSettingsCloud: phoneCloud)
+        let tablet = AppState(modelContainer: try AppModelContainer.make(inMemory: true),
+                              defaults: tabletDefaults, readerSettingsCloud: tabletCloud)
+        let phonePreferences = ReaderPreferences(mode: .verticalContinuous, pageGap: 16)
+        let tabletPreferences = ReaderPreferences(mode: .pagedRightToLeft)
+        let series = SeriesKey(serverID: ServerID(), remoteID: "series")
+        var override = phonePreferences
+        override.pageGap = 25
+        let epub = EPUBReaderPreferences(theme: .sepia, fontSize: 21)
+
+        phone.setReaderPreferences(phonePreferences)
+        _ = try phone.saveReaderPreferences(override, comparedTo: phonePreferences, for: series, scope: .series)
+        let preset = try #require(phone.saveEPUBReaderPreset(named: "Evening", preferences: epub))
+        #expect(phoneCloud.values.isEmpty)
+        phone.setReaderSettingsSync(true)
+
+        tablet.setReaderPreferences(tabletPreferences, inferred: true)
+        tablet.setReaderSettingsSync(true)
+        #expect(tabletCloud.values.isEmpty)
+        #expect(tablet.readerPreferences()?.mode == .pagedRightToLeft)
+        tabletCloud.values = phoneCloud.values
+        let delivery = Notification(name: NSUbiquitousKeyValueStore.didChangeExternallyNotification)
+        tablet.readerSettingsCloudDidChange(delivery)
+        #expect(tablet.readerPreferences() == phonePreferences)
+        #expect(tablet.readerPreferences(for: series, defaults: phonePreferences) == override)
+        #expect(tablet.epubReaderPreferences() == epub)
+        #expect(tablet.epubReaderPresets == [preset])
+
+        tablet.setReaderSettingsSync(false)
+        tablet.setReaderPreferences(tabletPreferences)
+        tablet.readerSettingsCloudDidChange(delivery)
+        #expect(tablet.readerPreferences() == tabletPreferences)
+        #expect(tabletCloud.values == phoneCloud.values)
+    }
+
+    @MainActor
+    @Test func legacyReaderSettingsStayOnTheDeviceUntilOptIn() throws {
         let suiteName = "EPUBPreferencesMigrationTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let expected = EPUBReaderPreferences(mode: .scrolling, theme: .light, fontFamily: .baskerville)
         defaults.set(try JSONEncoder().encode(expected), forKey: "epubReaderPreferences.global.data")
+        defaults.set(UUID().uuidString, forKey: "tsundoku.installationDeviceID")
 
         let container = try AppModelContainer.make(inMemory: true)
+        let series = SeriesKey(serverID: ServerID(), remoteID: "legacy")
+        let original = ReaderPreferences()
+        var draft = original
+        draft.pageGap = 30
+        var imageDefaults = original
+        var overrides = ReaderPreferenceOverrides(defaults: original)
+        overrides.save(draft, comparedTo: original, scope: .series, defaults: &imageDefaults)
+        let recordID = ReaderPreferences.seriesRecordPrefix + series.id
+        container.mainContext.insert(PreferenceRecord(id: recordID, encodedValue: try JSONEncoder().encode(overrides)))
+        try container.mainContext.save()
+
         let state = AppState(modelContainer: container, credentials: CredentialStore(), defaults: defaults)
 
         #expect(state.epubReaderPreferences() == expected)
         #expect(state.epubReaderPresets.isEmpty)
+        #expect(state.readerPreferences(for: series, defaults: original) == draft)
+        #expect(try container.mainContext.fetch(FetchDescriptor<PreferenceRecord>()).map(\.id) == [recordID])
+        state.setReaderSettingsSync(true)
         let records = try container.mainContext.fetch(FetchDescriptor<PreferenceRecord>())
-        #expect(records.contains { $0.id == "epubReaderSettings.global.v1" })
+        #expect(records.contains { $0.id == "readerSettings.shared.v1:epubReaderSettings.global.v1" })
+        #expect(records.contains { $0.id == "readerSettings.shared.v1:" + recordID })
     }
 
     @MainActor
@@ -351,4 +512,22 @@ struct ReaderPreferencesTests {
             lastModified: .now
         )
     }
+}
+
+private actor InMemoryAppAppearanceMirror: AppAppearanceMirrorStoring {
+    private(set) var snapshot: AppAppearanceSnapshot?
+
+    func reconcileAppAppearance(_ local: AppAppearanceSnapshot?) -> AppAppearanceSnapshot? {
+        if let local, local.isNewer(than: snapshot) { snapshot = local }
+        return snapshot
+    }
+}
+
+@MainActor
+private final class TestReaderSettingsCloud: ReaderSettingsCloudStoring {
+    var values: [String: Data] = [:]
+
+    func data(forKey key: String) -> Data? { values[key] }
+    func set(_ value: Any?, forKey key: String) { values[key] = value as? Data }
+    func synchronize() -> Bool { true }
 }

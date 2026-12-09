@@ -34,7 +34,7 @@ struct SeriesDetailView: View {
     }
 
     private var detailLoadTaskID: String {
-        "\(series.key.id):\(appState.activeClient?.profile.id.description ?? "pending")"
+        "\(series.key.id):\(appState.client(for: series.key.serverID)?.profile.id.description ?? "pending")"
     }
 
     init(series: Series, preferredBookID: String? = nil, resumesReading: Bool = false) {

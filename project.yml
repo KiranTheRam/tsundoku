@@ -9,8 +9,10 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
-    MARKETING_VERSION: "1.3"
-    CURRENT_PROJECT_VERSION: "155"
+    MARKETING_VERSION: "1.4"
+    # The build number is not committed. Release archives pass the next number
+    # from App Store Connect: CURRENT_PROJECT_VERSION=$(swift Scripts/asc.swift next-build-number)
+    CURRENT_PROJECT_VERSION: "1"
     GENERATE_INFOPLIST_FILE: YES
     DEVELOPMENT_TEAM: "$(PERSONAL_DEVELOPMENT_TEAM)"
     ANILIST_CLIENT_ID: "$(PERSONAL_ANILIST_CLIENT_ID)"
@@ -41,6 +43,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(APP_BUNDLE_IDENTIFIER)"
+        # Empty locally (automatic signing); GitHub Actions sets it for manual signing.
+        PROVISIONING_PROFILE_SPECIFIER: "$(CI_APP_PROFILE_SPECIFIER)"
     info:
       path: Tsundoku/Resources/Info.plist
       properties:
@@ -83,6 +87,7 @@ targets:
           - iCloud.$(PRODUCT_BUNDLE_IDENTIFIER)
         com.apple.developer.icloud-services:
           - CloudKit
+        com.apple.developer.ubiquity-kvstore-identifier: "$(TeamIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)"
         com.apple.security.application-groups:
           - group.com.kramji12.KomgaReader
         aps-environment: development
@@ -93,12 +98,15 @@ targets:
       - path: TsundokuWidgets
       - path: Tsundoku/SystemIntegration/SystemSharedStore.swift
       - path: Tsundoku/SystemIntegration/ContinueReadingIntent.swift
+      - path: Tsundoku/Domain/AppAppearance.swift
+      - path: Tsundoku/UI/Shared/ThemePalette.swift
     configFiles:
       Debug: Config/Debug.xcconfig
       Release: Config/Release.xcconfig
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(APP_BUNDLE_IDENTIFIER).Widgets"
+        PROVISIONING_PROFILE_SPECIFIER: "$(CI_WIDGET_PROFILE_SPECIFIER)"
         GENERATE_INFOPLIST_FILE: YES
         SKIP_INSTALL: YES
     info:

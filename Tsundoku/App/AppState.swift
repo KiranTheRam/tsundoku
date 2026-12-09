@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import SwiftData
 import UIKit
+import WidgetKit
 
 enum StartupConnectionErrorPolicy {
     static let requiredConsecutiveFailures = 3
@@ -45,9 +46,11 @@ final class AppState {
     let posters: PosterCache
 
     private let defaults: UserDefaults
+    private let readerSettingsCloud: (any ReaderSettingsCloudStoring)?
     @ObservationIgnored private var activationRequestID = UUID()
     @ObservationIgnored private var setupReconciliationTask: Task<Void, Never>?
-    @ObservationIgnored private var epubReaderSettingsMirrorTask: Task<Void, Never>?
+    @ObservationIgnored private var appAppearanceMirrorTask: Task<Void, Never>?
+    @ObservationIgnored private var readerSettingsSyncTask: Task<Void, Never>?
     @ObservationIgnored private var homeStateMirrorTask: Task<Void, Never>?
     @ObservationIgnored private var homeStateMirrorReplacesActivities = false
     @ObservationIgnored var readingStatisticsMirrorTask: Task<Void, Never>?
@@ -56,22 +59,135 @@ final class AppState {
     @ObservationIgnored var systemSnapshotNeedsReindex = false
     @ObservationIgnored var systemSeriesSummaries: [SystemSeriesSummary] = []
     @ObservationIgnored var hasLoadedSystemSeriesSummaries = false
+    /// Home's Continue Reading rail as the widgets show it; nil until Home
+    /// first publishes it (loaded lazily from the app group).
+    @ObservationIgnored var widgetContinueReading: WidgetContinueReadingRail?
+    @ObservationIgnored var hasLoadedWidgetContinueReading = false
+    @ObservationIgnored var widgetContinueReadingTask: Task<Void, Never>?
 
     private(set) var retiredServerIDs: Set<String> = []
     private(set) var profiles: [ServerProfile] = []
     private(set) var activeProfile: ServerProfile?
     private(set) var activeClient: ServerClient?
+    private var catalogSelection: Set<ServerID>?
+    private var catalogClientsByID: [ServerID: ServerClient] = [:]
+    @ObservationIgnored private var catalogConnectionTask: Task<Void, Never>?
+    private static let catalogSelectionSyncKey = "catalog.selectedServers.iCloudEnabled"
+    private static let catalogSelectionModifiedAtKey = "catalog.selectedServers.modifiedAt"
+    private static let catalogSelectionKey = "catalog.selectedServers.v1"
+    private static let defaultCatalogServerKey = "catalog.defaultServer"
+
+    var catalogProfiles: [ServerProfile] {
+        let selected = profiles.filter { catalogSelection?.contains($0.id) == true }
+        if !selected.isEmpty {
+            return selected.sorted {
+                let comparison = $0.name.localizedStandardCompare($1.name)
+                return comparison == .orderedSame ? $0.id.description < $1.id.description : comparison == .orderedAscending
+            }
+        }
+        return activeProfile.map { [$0] } ?? []
+    }
+
+    var catalogServerIDs: Set<String> {
+        Set(catalogProfiles.map { $0.id.description })
+    }
+
+    var catalogClients: [ServerClient] {
+        catalogProfiles.compactMap { client(for: $0.id) }
+    }
+
+    var catalogSelectionID: String {
+        catalogProfiles.map { $0.id.description }.joined(separator: ",")
+    }
+
+    var catalogConnectionID: String {
+        catalogSelectionID + ":" + catalogClients.map { $0.profile.id.description }.joined(separator: ",")
+    }
+
+    func setCatalogServer(_ id: ServerID, included: Bool) {
+        guard profiles.contains(where: { $0.id == id }) else { return }
+        var selected = Set(catalogProfiles.map(\.id))
+        if included { selected.insert(id) }
+        else { selected.remove(id) }
+        guard !selected.isEmpty, selected != Set(catalogProfiles.map(\.id)) else { return }
+        let knownIDs = Set(profiles.map(\.id))
+        setCatalogSelection(selected.union((catalogSelection ?? []).subtracting(knownIDs)))
+    }
+
+    func setCatalogSelectionSync(_ enabled: Bool) {
+        guard syncsCatalogSelection != enabled else { return }
+        syncsCatalogSelection = enabled
+        defaults.set(enabled, forKey: Self.catalogSelectionSyncKey)
+        refreshCatalogSelection()
+    }
+
+    private func setCatalogSelection(_ selected: Set<ServerID>) {
+        applyCatalogSelection(selected, modifiedAt: .now)
+        refreshCatalogSelection()
+    }
+
+    private func applyCatalogSelection(_ selected: Set<ServerID>, modifiedAt: Date) {
+        if catalogSelection != selected {
+            catalogSelection = selected
+            scheduleCatalogConnections()
+        }
+        defaults.set(selected.map(\.description).sorted(), forKey: Self.catalogSelectionKey)
+        defaults.set(modifiedAt, forKey: Self.catalogSelectionModifiedAtKey)
+    }
+
+    func refreshCatalogSelection() {
+        guard syncsCatalogSelection else { return }
+        let modifiedAt = defaults.object(forKey: Self.catalogSelectionModifiedAtKey) as? Date
+            ?? Date(timeIntervalSince1970: 0)
+        let local = catalogSelection?.sorted { $0.description < $1.description }
+        if let (selection, date) = reconcilePreference(Self.catalogSelectionKey, local: local, modifiedAt: modifiedAt) {
+            applyCatalogSelection(Set(selection), modifiedAt: date)
+        }
+    }
+
+    private func scheduleCatalogConnections() {
+        catalogConnectionTask?.cancel()
+        let profiles = catalogProfiles
+        let ids = Set(profiles.map(\.id))
+        catalogClientsByID = catalogClientsByID.filter { id, client in
+            profiles.contains { $0.id == id && $0.baseURL == client.profile.baseURL && $0.userID == client.profile.userID }
+        }
+        let missing = ids.subtracting(catalogClientsByID.keys).subtracting(activeClient.map { [$0.profile.id] } ?? [])
+        guard !missing.isEmpty else { return }
+        catalogConnectionTask = Task { [weak self] in
+            guard let self else { return }
+            for id in missing {
+                guard !Task.isCancelled else { return }
+                guard let client = await self.downloadClient(serverID: id.description),
+                      !Task.isCancelled, self.catalogServerIDs.contains(id.description) else { continue }
+                self.catalogClientsByID[id] = client
+                self.downloads.register(client)
+                self.progress.resumeAfterBackground(client: client)
+            }
+        }
+    }
     private(set) var posterCacheRevision = 0
     private(set) var cloudSyncStatus: CloudSyncStatus = .checking
     private(set) var setupSyncStatus: SetupSyncStatus = .checking
     private(set) var pinnedSeriesKeys: [SeriesKey] = []
-    private(set) var appAppearanceSettings = AppAppearanceSettings()
-    private(set) var epubReaderSettings = EPUBReaderSettings()
+    private(set) var appAppearanceSettings = AppAppearanceSettings() {
+        didSet {
+            guard appAppearanceSettings != oldValue else { return }
+            publishWidgetAppearance()
+        }
+    }
+    private(set) var syncsCatalogSelection = true
+    private(set) var syncsAppAppearance = true
+    private(set) var syncsReaderSettings = false
+    private var readerSettings: [String: PreferenceValue] = [:]
+    private var epubReaderSettings = EPUBReaderSettings()
     private(set) var continueReadingActivities: [HomeSeriesActivity] = []
     private(set) var recentBookActivities: [HomeBookActivity] = []
     private(set) var presentedReader: ReaderPresentation?
     private(set) var readerDismissalRevision = 0
     private(set) var wantToReadRevision = 0
+    private var libraryPreferenceRevision = 0
+    private(set) var libraryCacheRevision = 0
     var readingStatisticsBuckets: [ReadingStatisticsBucket] = []
     var startupError: String?
     var isPresentingConnection = false
@@ -80,11 +196,17 @@ final class AppState {
         modelContainer: ModelContainer,
         credentials: CredentialStore = CredentialStore(),
         trackerCredentials: (any TrackerCredentialStoring)? = nil,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        readerSettingsCloud: (any ReaderSettingsCloudStoring)? = nil
     ) {
         self.modelContainer = modelContainer
         self.credentials = credentials
         self.defaults = defaults
+        self.readerSettingsCloud = readerSettingsCloud ?? (Self.isRunningUnitTests ? nil : NSUbiquitousKeyValueStore.default)
+        syncsCatalogSelection = defaults.object(forKey: Self.catalogSelectionSyncKey) as? Bool ?? true
+        syncsAppAppearance = defaults.object(forKey: Self.appAppearanceSyncKey) as? Bool ?? true
+        catalogSelection = defaults.stringArray(forKey: Self.catalogSelectionKey)
+            .map { Set($0.compactMap(ServerID.init(string:))) }
         posters = PosterCache()
         let resolvedTrackerCredentials: any TrackerCredentialStoring
         if let trackerCredentials {
@@ -127,7 +249,8 @@ final class AppState {
         }
         refreshPinnedSeries()
         refreshAppAppearanceSettings()
-        refreshEPUBReaderSettings()
+        restoreReaderSettings()
+        refreshCatalogSelection()
         refreshContinueReadingActivities()
         refreshReadingStatisticsBuckets()
         loadProfiles(activateClient: false)
@@ -197,6 +320,7 @@ final class AppState {
             }
             profiles = records.compactMap(\.value).filter { $0.kind == .kavita }
             activeProfile = profiles.first(where: \.isActive) ?? profiles.first
+            if catalogSelection != nil { scheduleCatalogConnections() }
             if let activeProfile {
                 if activateClient, activeClient?.profile != activeProfile {
                     Task { await activate(activeProfile) }
@@ -210,19 +334,18 @@ final class AppState {
         }
     }
 
-    /// Returns the active client only when it owns the requested domain item.
-    /// Navigation stacks can outlive a server switch, so callers must not use a
-    /// newly active provider with identifiers retained from the prior one.
+    /// Resolves the connection that owns a series or book. Remote Kavita IDs
+    /// can repeat across servers, including while a navigation stack is open.
     func client(for serverID: ServerID) -> ServerClient? {
-        guard activeClient?.profile.id == serverID else { return nil }
-        return activeClient
+        if activeClient?.profile.id == serverID { return activeClient }
+        return catalogClientsByID[serverID]
     }
 
     /// Background queues can span saved servers without changing the selected
     /// account or starting catalog/tracker work during URLSession restoration.
     private func downloadClient(serverID: String) async -> ServerClient? {
         guard let profile = profiles.first(where: { $0.id.description == serverID }) else { return nil }
-        if let activeClient, activeClient.profile.id == profile.id { return activeClient }
+        if let client = client(for: profile.id) { return client }
         guard let key = try? await credentials.value(kind: .kavitaAuthKey, account: serverID) else { return nil }
         return ServerClient(kavita: KavitaClient(profile: profile, authKey: key,
             deviceID: installationDeviceID, userAgent: userAgent), profile: profile)
@@ -366,13 +489,51 @@ final class AppState {
         } catch {
             startupError = "The server was added on this device, but its cross-device setup copy could not be saved yet. Tsundoku will retry automatically."
         }
+        let previouslySelected = Set(catalogProfiles.map(\.id))
         loadProfiles(activateClient: false)
+        if !previouslySelected.isEmpty {
+            setCatalogSelection((catalogSelection ?? previouslySelected).union([profile.id]))
+        }
         await activate(profile)
     }
 
     func activate(_ profile: ServerProfile) async {
         if await activate(profile, missingCredentialIsTransient: false) == .connected {
             setupSyncStatus = .ready
+        }
+    }
+
+    func renameServer(_ serverID: ServerID, to name: String) async throws {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        let context = modelContainer.mainContext
+        let id = serverID.description
+        let descriptor = FetchDescriptor<ServerProfileRecord>(predicate: #Predicate { $0.id == id })
+        let records = try context.fetch(descriptor).filter { $0.providerRaw == ServerKind.kavita.rawValue }
+        guard records.contains(where: { $0.name != name }) else { return }
+        do {
+            let modifiedAt = Date.now
+            for record in records {
+                record.name = name
+                record.modifiedAt = modifiedAt
+            }
+            try context.save()
+        } catch {
+            context.rollback()
+            throw error
+        }
+
+        loadProfiles(activateClient: false)
+        if let client = activeClient, client.profile.id == serverID {
+            activeClient = client.renamed(to: name)
+        }
+        if let client = catalogClientsByID[serverID] {
+            catalogClientsByID[serverID] = client.renamed(to: name)
+        }
+        do {
+            try await saveServerSetupMirror()
+        } catch {
+            startupError = "The server was renamed on this device, but its cross-device setup copy could not be saved yet. Tsundoku will retry automatically."
         }
     }
 
@@ -419,8 +580,10 @@ final class AppState {
                 userAgent: userAgent
             )
             _ = try await kavita.validateConnection()
-            let client = ServerClient(kavita: kavita, profile: profile)
             guard activationRequestID == requestID else { return .superseded }
+            var profile = profile
+            profile.name = profiles.first(where: { $0.id == profile.id })?.name ?? profile.name
+            let client = ServerClient(kavita: kavita, profile: profile)
             activeClient = client
             activeProfile = profile
             await trackers.activeServerDidChange(to: profile.id.description)
@@ -482,7 +645,9 @@ final class AppState {
             if delay != .zero { try? await Task.sleep(for: delay) }
             guard !Task.isCancelled else { return }
 
+            await reconcileAppAppearanceMirror()
             await reconcileServerSetupMirror()
+            refreshCatalogSelection()
             loadProfiles(activateClient: false)
             if activeProfile == nil {
                 // A clean installation is a valid completed result, not an
@@ -494,8 +659,7 @@ final class AppState {
             await reconcileHomeStateMirror()
             await reconcileReadingStatisticsMirror()
             refreshPinnedSeries()
-            refreshAppAppearanceSettings()
-            refreshEPUBReaderSettings()
+            refreshReaderSettings()
             trackers.refreshConfiguration()
             await trackers.reconcileKeychainConfiguration()
             await trackers.reconcileKeychainLinks()
@@ -520,14 +684,16 @@ final class AppState {
                 case .missingCredential:
                     missingCredentialAttempts += 1
                     connectionFailureAttempts = 0
-                    if missingCredentialAttempts >= delays.count {
+                    if !catalogClients.isEmpty {
+                        setupSyncStatus = .ready
+                    } else if missingCredentialAttempts >= delays.count {
                         startupError = "Your server setup arrived from iCloud, but its credential has not arrived from iCloud Keychain yet. Keep Tsundoku open and try again shortly."
                     }
                 case .superseded:
                     connectionFailureAttempts = 0
                 case .failed(let message):
                     connectionFailureAttempts += 1
-                    if let sustainedError = StartupConnectionErrorPolicy.message(
+                    if catalogClients.isEmpty, let sustainedError = StartupConnectionErrorPolicy.message(
                         failureCount: connectionFailureAttempts,
                         latestError: message
                     ) {
@@ -553,6 +719,14 @@ final class AppState {
         try context.fetch(descriptor).forEach(context.delete)
         try context.save()
         try await credentials.delete(kind: .kavitaAuthKey, account: id)
+        catalogClientsByID.removeValue(forKey: profile.id)
+        if let catalogSelection, catalogSelection.contains(profile.id) {
+            let remainingSelection = catalogSelection.subtracting([profile.id])
+            setCatalogSelection(remainingSelection)
+        }
+        if defaults.string(forKey: Self.defaultCatalogServerKey) == id {
+            setDefaultCatalogServer(nil)
+        }
         defaults.removeObject(forKey: defaultLibraryKey(serverID: id))
         defaults.removeObject(forKey: defaultDownloadsLibraryKey(serverID: id))
         defaults.removeObject(forKey: cachedLibrariesKey(serverID: id))
@@ -575,8 +749,13 @@ final class AppState {
     /// Keychain credentials so the configuration can restore automatically.
     func resetThisDevice() async throws {
         pauseSetupReconciliation()
+        appAppearanceMirrorTask?.cancel()
+        appAppearanceMirrorTask = nil
         activationRequestID = UUID()
         activeClient = nil
+        catalogConnectionTask?.cancel()
+        catalogClientsByID = [:]
+        catalogSelection = nil
         await trackers.activeServerDidChange(to: nil)
         dismissReader()
         progress.prepareForDeviceReset()
@@ -590,6 +769,12 @@ final class AppState {
             .flatMap { defaults.persistentDomain(forName: $0) }
             ?? defaults.dictionaryRepresentation()
         for key in storedDefaults.keys { defaults.removeObject(forKey: key) }
+        readerSettingsSyncTask?.cancel()
+        readerSettingsSyncTask = nil
+        syncsCatalogSelection = true
+        syncsAppAppearance = true
+        syncsReaderSettings = false
+        saveLocalReaderSettings([:])
         try DownloadPaths.removeAll()
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         for folder in ["PageCache", "PageThumbnails"] {
@@ -604,6 +789,7 @@ final class AppState {
         pinnedSeriesKeys = []
         continueReadingActivities = []
         recentBookActivities = []
+        clearWidgetContinueReading()
         refreshAppAppearanceSettings()
         refreshReadingStatisticsBuckets()
         refreshSystemIntegrationSnapshot(reindexSeries: true)
@@ -621,6 +807,12 @@ final class AppState {
         let serverRecords = try context.fetch(FetchDescriptor<ServerProfileRecord>())
         let serverProfiles = serverRecords.compactMap(\.value)
         try await saveServerSetupMirror([], force: true)
+        let selectionID = Self.catalogSelectionKey
+        let selectionRecord = try preferenceRecord(id: selectionID)
+        try savePreferenceRecords(
+            [selectionID: PreferenceValue([ServerID](), modifiedAt: .now)],
+            existing: selectionRecord.map { [selectionID: $0] } ?? [:]
+        )
         serverRecords.forEach(context.delete)
         try context.fetch(FetchDescriptor<TrackerLinkRecord>()).forEach(context.delete)
         try await trackers.eraseSyncedConfiguration()
@@ -633,12 +825,34 @@ final class AppState {
         try await resetThisDevice()
     }
 
+    var defaultCatalogServerID: ServerID? {
+        _ = libraryPreferenceRevision
+        let enabled = catalogProfiles.map(\.id)
+        if enabled.count == 1 { return enabled.first }
+        if let saved = defaults.string(forKey: Self.defaultCatalogServerKey) {
+            return enabled.first { $0.description == saved }
+        }
+        // Older builds stored the library but never saved the Settings server.
+        let candidates = enabled.filter { defaultLibraryID(for: $0) != nil }
+        return candidates.count == 1 ? candidates.first : nil
+    }
+
+    func setDefaultCatalogServer(_ id: ServerID?) {
+        let value = id?.description ?? ""
+        guard defaults.string(forKey: Self.defaultCatalogServerKey) != value else { return }
+        defaults.set(value, forKey: Self.defaultCatalogServerKey)
+        libraryPreferenceRevision &+= 1
+    }
+
     func defaultLibraryID(for serverID: ServerID) -> String? {
+        _ = libraryPreferenceRevision
         let value = defaults.string(forKey: defaultLibraryKey(serverID: serverID.description))
         return value?.isEmpty == false ? value : nil
     }
 
     func setDefaultLibraryID(_ libraryID: String?, for serverID: ServerID) {
+        guard defaultLibraryID(for: serverID) != libraryID else { return }
+        libraryPreferenceRevision &+= 1
         let key = defaultLibraryKey(serverID: serverID.description)
         if let libraryID, !libraryID.isEmpty {
             defaults.set(libraryID, forKey: key)
@@ -649,11 +863,14 @@ final class AppState {
 
     /// The library Downloads opens with; nil shows every download.
     func defaultDownloadsLibraryID(for serverID: ServerID) -> String? {
+        _ = libraryPreferenceRevision
         let value = defaults.string(forKey: defaultDownloadsLibraryKey(serverID: serverID.description))
         return value?.isEmpty == false ? value : nil
     }
 
     func setDefaultDownloadsLibraryID(_ libraryID: String?, for serverID: ServerID) {
+        guard defaultDownloadsLibraryID(for: serverID) != libraryID else { return }
+        libraryPreferenceRevision &+= 1
         let key = defaultDownloadsLibraryKey(serverID: serverID.description)
         if let libraryID, !libraryID.isEmpty {
             defaults.set(libraryID, forKey: key)
@@ -668,8 +885,10 @@ final class AppState {
     }
 
     func cacheLibraries(_ libraries: [Library], for serverID: ServerID) {
-        guard let data = try? JSONEncoder().encode(libraries) else { return }
+        guard libraries != cachedLibraries(for: serverID),
+              let data = try? JSONEncoder().encode(libraries) else { return }
         defaults.set(data, forKey: cachedLibrariesKey(serverID: serverID.description))
+        libraryCacheRevision &+= 1
     }
 
     func scanTrackerLibrary(
@@ -730,45 +949,26 @@ final class AppState {
         posterCacheRevision &+= 1
     }
 
-    func readerPreferences() -> ReaderPreferences? {
-        let localPreferences = defaults.data(forKey: readerPreferencesDataKey)
-            .flatMap { try? JSONDecoder().decode(ReaderPreferences.self, from: $0) }
-        let localModifiedAt = defaults.object(forKey: readerPreferencesModifiedAtKey) as? Date ?? .distantPast
-        let recordID = "global"
-        let descriptor = FetchDescriptor<PreferenceRecord>(
-            predicate: #Predicate { $0.id == recordID },
-            sortBy: [SortDescriptor(\.modifiedAt, order: .reverse)]
-        )
-        let cloudRecord = try? modelContainer.mainContext.fetch(descriptor).first
-        let cloudPreferences = cloudRecord.flatMap { try? JSONDecoder().decode(ReaderPreferences.self, from: $0.encodedPreferences) }
-
-        if let cloudRecord, let cloudPreferences, cloudRecord.modifiedAt > localModifiedAt {
-            mirrorReaderPreferencesLocally(cloudPreferences, modifiedAt: cloudRecord.modifiedAt)
-            return cloudPreferences
+    func setReaderSettingsSync(_ enabled: Bool) {
+        guard syncsReaderSettings != enabled else { return }
+        syncsReaderSettings = enabled
+        defaults.set(enabled, forKey: Self.readerSyncEnabledKey)
+        if enabled {
+            resumeReaderSettingsSync()
+        } else {
+            readerSettingsSyncTask?.cancel()
+            readerSettingsSyncTask = nil
         }
-        return localPreferences ?? cloudPreferences
     }
 
-    func setReaderPreferences(_ preferences: ReaderPreferences) {
-        let modifiedAt = Date.now
-        mirrorReaderPreferencesLocally(preferences, modifiedAt: modifiedAt)
-        guard let encoded = try? JSONEncoder().encode(preferences) else { return }
+    func readerPreferences() -> ReaderPreferences? {
+        readerSettings[Self.imageReaderSettingsID]?.decode(ReaderPreferences.self)
+    }
 
-        let context = modelContainer.mainContext
-        let recordID = "global"
-        let descriptor = FetchDescriptor<PreferenceRecord>(
-            predicate: #Predicate { $0.id == recordID },
-            sortBy: [SortDescriptor(\.modifiedAt, order: .reverse)]
-        )
-        if let record = try? context.fetch(descriptor).first {
-            record.encodedPreferences = encoded
-            record.modifiedAt = modifiedAt
-        } else {
-            let record = PreferenceRecord(id: recordID, preferences: preferences)
-            record.modifiedAt = modifiedAt
-            context.insert(record)
-        }
-        try? context.save()
+    func setReaderPreferences(_ preferences: ReaderPreferences, inferred: Bool = false) {
+        let modifiedAt: Date = inferred ? .distantPast : .now
+        guard let value = try? PreferenceValue(preferences, modifiedAt: modifiedAt) else { return }
+        saveReaderSettings([Self.imageReaderSettingsID: value])
     }
 
     func readerPreferences(for series: SeriesKey, defaults: ReaderPreferences) -> ReaderPreferences {
@@ -793,18 +993,11 @@ final class AppState {
         for series: SeriesKey,
         scope: ReaderPreferenceScope
     ) throws -> ReaderPreferences {
-        let defaults = readerPreferences() ?? ReaderPreferences()
-        guard draft != baseline else { return readerPreferences(for: series, defaults: defaults) }
-        let modifiedAt = Date.now
-        let result = try saveReaderPreferenceEdit(
+        refreshReaderSettings()
+        return try saveReaderPreferenceEdit(
             draft, comparedTo: baseline, for: series, scope: scope,
-            defaults: defaults,
-            globalRecordID: "global", modifiedAt: modifiedAt
-        ) { try JSONEncoder().encode($0) }
-        if case .global = scope {
-            mirrorReaderPreferencesLocally(result.defaults, modifiedAt: modifiedAt)
-        }
-        return result.effective
+            defaults: readerPreferences() ?? ReaderPreferences(), globalID: Self.imageReaderSettingsID
+        ) { $0 }
     }
 
     func saveEPUBReaderPreferences(
@@ -813,86 +1006,55 @@ final class AppState {
         for series: SeriesKey,
         scope: ReaderPreferenceScope
     ) throws -> EPUBReaderPreferences {
-        refreshEPUBReaderSettings()
-        guard draft != baseline else { return epubReaderPreferences(for: series) }
+        refreshReaderSettings()
         var settings = epubReaderSettings
-        let modifiedAt = Date.now
-        let result = try saveReaderPreferenceEdit(
+        return try saveReaderPreferenceEdit(
             draft, comparedTo: baseline, for: series, scope: scope,
-            defaults: settings.preferences,
-            globalRecordID: epubReaderSettingsRecordID, modifiedAt: modifiedAt
+            defaults: settings.preferences, globalID: Self.epubReaderSettingsID
         ) {
             settings.preferences = $0
-            return try JSONEncoder().encode(settings)
+            return settings
         }
-        if case .global = scope {
-            epubReaderSettingsMirrorTask?.cancel()
-            epubReaderSettingsMirrorTask = nil
-            applyEPUBReaderSettings(settings, modifiedAt: modifiedAt)
-        }
-        return result.effective
     }
 
     private func resolvedReaderPreferences<Preferences: ScopedReaderPreferences>(
-        for series: SeriesKey,
-        defaults: Preferences
+        for series: SeriesKey, defaults: Preferences
     ) -> Preferences {
-        let recordID = Preferences.seriesRecordPrefix + series.id
-        guard let record = try? readerPreferenceRecord(id: recordID),
-              let overrides = try? JSONDecoder().decode(
-                ReaderPreferenceOverrides<Preferences>.self, from: record.encodedPreferences
-              ) else { return defaults }
-        return overrides.applying(to: defaults)
+        let id = Preferences.seriesRecordPrefix + series.id
+        return readerSettings[id]?.decode(ReaderPreferenceOverrides<Preferences>.self)?.applying(to: defaults)
+            ?? defaults
     }
 
-    private func saveReaderPreferenceEdit<Preferences: ScopedReaderPreferences>(
+    private func saveReaderPreferenceEdit<Preferences: ScopedReaderPreferences, Global: Encodable>(
         _ draft: Preferences,
         comparedTo baseline: Preferences,
         for series: SeriesKey,
         scope: ReaderPreferenceScope,
         defaults: Preferences,
-        globalRecordID: String,
-        modifiedAt: Date,
-        encodeGlobal: (Preferences) throws -> Data
-    ) throws -> (defaults: Preferences, effective: Preferences) {
-        let recordID = Preferences.seriesRecordPrefix + series.id
-        let record = try readerPreferenceRecord(id: recordID)
-        var overrides = try record.map {
-            try JSONDecoder().decode(ReaderPreferenceOverrides<Preferences>.self, from: $0.encodedPreferences)
-        } ?? ReaderPreferenceOverrides(defaults: defaults)
+        globalID: String,
+        globalSettings: (Preferences) -> Global
+    ) throws -> Preferences {
+        guard draft != baseline else { return resolvedReaderPreferences(for: series, defaults: defaults) }
+        let id = Preferences.seriesRecordPrefix + series.id
+        var overrides = readerSettings[id]?.decode(ReaderPreferenceOverrides<Preferences>.self)
+            ?? ReaderPreferenceOverrides(defaults: defaults)
         var updatedDefaults = defaults
         overrides.save(draft, comparedTo: baseline, scope: scope, defaults: &updatedDefaults)
-        let effective = overrides.applying(to: updatedDefaults)
-        let seriesData = try JSONEncoder().encode(overrides)
-        let globalRecord: PreferenceRecord?
-        let globalData: Data?
+        let modifiedAt = Date.now
+        var changes: [String: PreferenceValue] = [:]
+        if readerSettings[id] != nil || !overrides.isEmpty {
+            // Keep an empty override when a previous override was cleared so
+            // other devices also inherit the global settings.
+            changes[id] = try PreferenceValue(overrides, modifiedAt: modifiedAt)
+        }
         if case .global = scope {
-            globalRecord = try readerPreferenceRecord(id: globalRecordID)
-            globalData = try encodeGlobal(updatedDefaults)
-        } else {
-            globalRecord = nil
-            globalData = nil
+            changes[globalID] = try PreferenceValue(globalSettings(updatedDefaults), modifiedAt: modifiedAt)
         }
-
-        let context = modelContainer.mainContext
-        // Keep unrelated pending mutations out of the rollback for this edit.
-        if context.hasChanges { try context.save() }
-        if record != nil || !overrides.isEmpty {
-            storeReaderPreferenceRecord(record, id: recordID, data: seriesData, modifiedAt: modifiedAt)
-        }
-        if let globalData {
-            storeReaderPreferenceRecord(globalRecord, id: globalRecordID, data: globalData, modifiedAt: modifiedAt)
-        }
-        do {
-            try context.save()
-        } catch {
-            context.rollback()
-            throw error
-        }
-        return (updatedDefaults, effective)
+        saveReaderSettings(changes)
+        return overrides.applying(to: updatedDefaults)
     }
 
-    private func readerPreferenceRecord(id: String) throws -> PreferenceRecord? {
+    private func preferenceRecord(id: String) throws -> PreferenceRecord? {
         var descriptor = FetchDescriptor<PreferenceRecord>(
             predicate: #Predicate { $0.id == id },
             sortBy: [SortDescriptor(\.modifiedAt, order: .reverse)]
@@ -901,19 +1063,48 @@ final class AppState {
         return try modelContainer.mainContext.fetch(descriptor).first
     }
 
-    private func storeReaderPreferenceRecord(
-        _ record: PreferenceRecord?,
-        id: String,
-        data: Data,
-        modifiedAt: Date
-    ) {
-        if let record {
-            record.encodedPreferences = data
-            record.modifiedAt = modifiedAt
-        } else {
-            let record = PreferenceRecord(id: id, encodedValue: data)
-            record.modifiedAt = modifiedAt
-            modelContainer.mainContext.insert(record)
+    private func reconcilePreference<Value: Codable>(
+        _ id: String, local: Value?, modifiedAt: Date
+    ) -> (Value, Date)? {
+        do {
+            let record = try preferenceRecord(id: id)
+            if let record, local == nil || record.modifiedAt > modifiedAt,
+               let value = PreferenceValue(record).decode(Value.self) {
+                return (value, record.modifiedAt)
+            }
+            if let local, record == nil || modifiedAt > (record?.modifiedAt ?? .distantPast) {
+                try savePreferenceRecords(
+                    [id: PreferenceValue(local, modifiedAt: modifiedAt)],
+                    existing: record.map { [id: $0] } ?? [:]
+                )
+            }
+        } catch {
+            // The local preference remains usable; setup reconciliation retries.
+        }
+        return nil
+    }
+
+    private func savePreferenceRecords(
+        _ values: [String: PreferenceValue], existing: [String: PreferenceRecord]
+    ) throws {
+        guard !values.isEmpty else { return }
+        let context = modelContainer.mainContext
+        if context.hasChanges { try context.save() }
+        for (id, value) in values {
+            if let record = existing[id] {
+                record.encodedPreferences = value.data
+                record.modifiedAt = value.modifiedAt
+            } else {
+                let record = PreferenceRecord(id: id, encodedValue: value.data)
+                record.modifiedAt = value.modifiedAt
+                context.insert(record)
+            }
+        }
+        do {
+            try context.save()
+        } catch {
+            context.rollback()
+            throw error
         }
     }
 
@@ -931,38 +1122,55 @@ final class AppState {
         saveAppAppearanceSettings(settings)
     }
 
-    /// Reconciles the fast local copy with the newest CloudKit-backed value.
-    /// The selected theme therefore survives reinstalls and follows the user
-    /// between devices without delaying launch on CloudKit availability.
-    func refreshAppAppearanceSettings() {
-        let localSettings = defaults.data(forKey: appAppearanceSettingsDataKey)
-            .flatMap { try? JSONDecoder().decode(AppAppearanceSettings.self, from: $0) }
-        let localModifiedAt = defaults.object(forKey: appAppearanceSettingsModifiedAtKey) as? Date ?? .distantPast
-        let recordID = appAppearanceSettingsRecordID
-        let descriptor = FetchDescriptor<PreferenceRecord>(
-            predicate: #Predicate { $0.id == recordID },
-            sortBy: [SortDescriptor(\.modifiedAt, order: .reverse)]
-        )
-        let cloudRecord = try? modelContainer.mainContext.fetch(descriptor).first
-        let cloudSettings = cloudRecord.flatMap {
-            try? JSONDecoder().decode(AppAppearanceSettings.self, from: $0.encodedPreferences)
-        }
+    func setAppAppearanceSync(_ enabled: Bool) {
+        guard syncsAppAppearance != enabled else { return }
+        syncsAppAppearance = enabled
+        defaults.set(enabled, forKey: Self.appAppearanceSyncKey)
+        refreshAppAppearanceSettings()
+        scheduleAppAppearanceMirror()
+    }
 
-        if let cloudRecord, let cloudSettings, cloudRecord.modifiedAt > localModifiedAt {
-            applyAppAppearanceSettings(cloudSettings, modifiedAt: cloudRecord.modifiedAt)
-            return
-        }
-        if let localSettings {
-            appAppearanceSettings = localSettings
-            if cloudRecord == nil || localModifiedAt > (cloudRecord?.modifiedAt ?? .distantPast) {
-                persistAppAppearanceSettings(localSettings, modifiedAt: localModifiedAt)
-            }
-            return
-        }
-        if let cloudSettings {
-            applyAppAppearanceSettings(cloudSettings, modifiedAt: cloudRecord?.modifiedAt ?? .now)
+    func refreshAppAppearanceSettings() {
+        defer { publishWidgetAppearance() }
+        let local = localAppAppearanceSnapshot()
+        if syncsAppAppearance, let (settings, modifiedAt) = reconcilePreference(
+            appAppearanceSettingsRecordID, local: local?.settings, modifiedAt: local?.modifiedAt ?? .distantPast
+        ) {
+            applyAppAppearanceSettings(settings, modifiedAt: modifiedAt)
         } else {
-            appAppearanceSettings = AppAppearanceSettings()
+            let settings = local?.settings ?? AppAppearanceSettings()
+            if appAppearanceSettings != settings { appAppearanceSettings = settings }
+        }
+    }
+
+    func reconcileAppAppearanceMirror(using mirror: (any AppAppearanceMirrorStoring)? = nil) async {
+        guard syncsAppAppearance, !Task.isCancelled else { return }
+        refreshAppAppearanceSettings()
+        do {
+            let store = mirror ?? credentials
+            guard let shared = try await store.reconcileAppAppearance(localAppAppearanceSnapshot()),
+                  syncsAppAppearance, !Task.isCancelled,
+                  shared.isNewer(than: localAppAppearanceSnapshot()) else { return }
+            applyAppAppearanceSettings(shared.settings, modifiedAt: shared.modifiedAt)
+            refreshAppAppearanceSettings()
+        } catch {
+            // CloudKit remains available and the foreground poll retries Keychain.
+        }
+    }
+
+    private func localAppAppearanceSnapshot() -> AppAppearanceSnapshot? {
+        guard let data = defaults.data(forKey: appAppearanceSettingsDataKey),
+              let settings = try? JSONDecoder().decode(AppAppearanceSettings.self, from: data) else { return nil }
+        let modifiedAt = defaults.object(forKey: appAppearanceSettingsModifiedAtKey) as? Date ?? .distantPast
+        return AppAppearanceSnapshot(settings: settings, modifiedAt: modifiedAt)
+    }
+
+    private func scheduleAppAppearanceMirror() {
+        appAppearanceMirrorTask?.cancel()
+        appAppearanceMirrorTask = nil
+        guard syncsAppAppearance, !Self.isRunningUnitTests else { return }
+        appAppearanceMirrorTask = Task { [weak self] in
+            await self?.reconcileAppAppearanceMirror()
         }
     }
 
@@ -974,8 +1182,7 @@ final class AppState {
         guard epubReaderSettings.preferences != preferences else { return }
         var settings = epubReaderSettings
         settings.preferences = preferences
-        applyEPUBReaderSettings(settings, modifiedAt: .now)
-        scheduleEPUBReaderSettingsMirror()
+        saveEPUBReaderSettings(settings, coalescing: true)
     }
 
     var epubReaderPresets: [EPUBReaderPreset] {
@@ -996,8 +1203,7 @@ final class AppState {
             replacing: presetID
         ) else { return nil }
         if !updatesDefaults { settings.preferences = epubReaderSettings.preferences }
-        applyEPUBReaderSettings(settings, modifiedAt: .now)
-        flushEPUBReaderSettingsMirror()
+        saveEPUBReaderSettings(settings)
         return preset
     }
 
@@ -1005,49 +1211,161 @@ final class AppState {
         guard epubReaderSettings.presets.contains(where: { $0.id == id }) else { return }
         var settings = epubReaderSettings
         settings.deletePreset(id: id)
-        applyEPUBReaderSettings(settings, modifiedAt: .now)
-        flushEPUBReaderSettingsMirror()
+        saveEPUBReaderSettings(settings)
     }
 
-    /// Refreshes the local fast mirror from the newest CloudKit-backed copy.
-    /// Older installs are migrated from their preferences-only UserDefaults value.
-    func refreshEPUBReaderSettings() {
-        let localSettings = defaults.data(forKey: epubReaderSettingsDataKey)
-            .flatMap { try? JSONDecoder().decode(EPUBReaderSettings.self, from: $0) }
-        let legacyPreferences = defaults.data(forKey: legacyEPUBReaderPreferencesKey)
-            .flatMap { try? JSONDecoder().decode(EPUBReaderPreferences.self, from: $0) }
-        let localModifiedAt = defaults.object(forKey: epubReaderSettingsModifiedAtKey) as? Date ?? .distantPast
-        let recordID = epubReaderSettingsRecordID
+    private func saveEPUBReaderSettings(_ settings: EPUBReaderSettings, coalescing: Bool = false) {
+        guard let value = try? PreferenceValue(settings, modifiedAt: .now) else { return }
+        saveReaderSettings([Self.epubReaderSettingsID: value], coalescing: coalescing)
+    }
+
+    private static let readerSettingsKey = "readerSettings.local.v1"
+    private static let readerSyncEnabledKey = "readerSettings.iCloudEnabled"
+    private static let readerSyncPrefix = "readerSettings.shared.v1:"
+    private static let readerSettingsCloudKey = "readerSettings.v1"
+    private static let readerSettingsCloudByteLimit = 950_000
+    private static let imageReaderSettingsID = "global"
+    private static let epubReaderSettingsID = "epubReaderSettings.global.v1"
+
+    private func restoreReaderSettings() {
+        syncsReaderSettings = defaults.bool(forKey: Self.readerSyncEnabledKey)
+        if let data = defaults.data(forKey: Self.readerSettingsKey),
+           let settings = try? PropertyListDecoder().decode([String: PreferenceValue].self, from: data) {
+            applyReaderSettingsLocally(settings)
+        } else {
+            migrateReaderSettings()
+        }
+        resumeReaderSettingsSync()
+    }
+
+    private func migrateReaderSettings() {
+        let imageID = Self.imageReaderSettingsID
+        let epubID = Self.epubReaderSettingsID
+        var settings: [String: PreferenceValue] = [:]
+        // Older versions kept series overrides only in the CloudKit-backed
+        // store. Import its on-device contents when upgrading an installation.
+        if defaults.string(forKey: "tsundoku.installationDeviceID") != nil {
+            let imagePrefix = ReaderPreferences.seriesRecordPrefix
+            let epubPrefix = EPUBReaderPreferences.seriesRecordPrefix
+            let descriptor = FetchDescriptor<PreferenceRecord>(
+                predicate: #Predicate {
+                    $0.id == imageID || $0.id == epubID || $0.id.starts(with: imagePrefix) || $0.id.starts(with: epubPrefix)
+                },
+                sortBy: [SortDescriptor(\.modifiedAt)]
+            )
+            for record in (try? modelContainer.mainContext.fetch(descriptor)) ?? [] {
+                settings[record.id] = PreferenceValue(record)
+            }
+        }
+        for (id, key) in [(imageID, "readerPreferences.global"), (epubID, epubID)] {
+            guard let data = defaults.data(forKey: key + ".data") else { continue }
+            let modifiedAt = defaults.object(forKey: key + ".modifiedAt") as? Date
+                ?? Date(timeIntervalSince1970: 0)
+            if settings[id] == nil || modifiedAt >= (settings[id]?.modifiedAt ?? .distantPast) {
+                settings[id] = PreferenceValue(data: data, modifiedAt: modifiedAt)
+            }
+        }
+        if settings[epubID] == nil,
+           let data = defaults.data(forKey: "epubReaderPreferences.global.data"),
+           let preferences = try? JSONDecoder().decode(EPUBReaderPreferences.self, from: data) {
+            settings[epubID] = try? PreferenceValue(EPUBReaderSettings(preferences: preferences),
+                                                    modifiedAt: Date(timeIntervalSince1970: 0))
+        }
+        saveLocalReaderSettings(settings)
+    }
+
+    private func saveLocalReaderSettings(_ settings: [String: PreferenceValue]) {
+        guard let data = try? PropertyListEncoder().encode(settings) else { return }
+        defaults.set(data, forKey: Self.readerSettingsKey)
+        applyReaderSettingsLocally(settings)
+    }
+
+    private func applyReaderSettingsLocally(_ settings: [String: PreferenceValue]) {
+        if settings[Self.epubReaderSettingsID] != readerSettings[Self.epubReaderSettingsID] {
+            epubReaderSettings = settings[Self.epubReaderSettingsID]?.decode(EPUBReaderSettings.self)
+                ?? EPUBReaderSettings()
+        }
+        readerSettings = settings
+    }
+
+    private func saveReaderSettings(_ changes: [String: PreferenceValue], coalescing: Bool = false) {
+        guard !changes.isEmpty else { return }
+        saveLocalReaderSettings(readerSettings.merging(changes) { _, new in new })
+        guard syncsReaderSettings else { return }
+        readerSettingsSyncTask?.cancel()
+        readerSettingsSyncTask = nil
+        if coalescing {
+            readerSettingsSyncTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled else { return }
+                self?.refreshReaderSettings()
+            }
+        } else {
+            refreshReaderSettings()
+        }
+    }
+
+    func resumeReaderSettingsSync() {
+        if syncsReaderSettings { _ = readerSettingsCloud?.synchronize() }
+        refreshReaderSettings()
+    }
+
+    func readerSettingsCloudDidChange(_ notification: Notification) {
+        let reason = notification.userInfo?[NSUbiquitousKeyValueStoreChangeReasonKey] as? Int
+        guard syncsReaderSettings, reason != NSUbiquitousKeyValueStoreQuotaViolationChange else { return }
+        refreshReaderSettings(publishKeyValueStore: reason != NSUbiquitousKeyValueStoreInitialSyncChange)
+    }
+
+    func refreshReaderSettings(publishKeyValueStore: Bool = true) {
+        readerSettingsSyncTask?.cancel()
+        readerSettingsSyncTask = nil
+        guard syncsReaderSettings else { return }
+        let prefix = Self.readerSyncPrefix
         let descriptor = FetchDescriptor<PreferenceRecord>(
-            predicate: #Predicate { $0.id == recordID },
+            predicate: #Predicate { $0.id.starts(with: prefix) },
             sortBy: [SortDescriptor(\.modifiedAt, order: .reverse)]
         )
-        let cloudRecord = try? modelContainer.mainContext.fetch(descriptor).first
-        let cloudSettings = cloudRecord.flatMap {
-            try? JSONDecoder().decode(EPUBReaderSettings.self, from: $0.encodedPreferences)
+        let records = try? modelContainer.mainContext.fetch(descriptor)
+        var shared: [String: PreferenceRecord] = [:]
+        for record in records ?? [] where shared[record.id] == nil { shared[record.id] = record }
+
+        let cloudData = readerSettingsCloud?.data(forKey: Self.readerSettingsCloudKey)
+        let cloudSettings = cloudData.flatMap {
+            try? PropertyListDecoder().decode([String: PreferenceValue].self, from: $0)
+        }
+        var local = readerSettings
+        for (recordID, record) in shared {
+            let id = String(recordID.dropFirst(prefix.count))
+            if record.modifiedAt > (local[id]?.modifiedAt ?? .distantPast) {
+                local[id] = PreferenceValue(record)
+            }
+        }
+        // Prefer the shared copy on equal dates so untimestamped legacy edits
+        // cannot make two devices repeatedly replace each other's snapshots.
+        for (id, value) in cloudSettings ?? [:] where value.modifiedAt >= (local[id]?.modifiedAt ?? .distantPast) {
+            local[id] = value
+        }
+        if local != readerSettings { saveLocalReaderSettings(local) }
+
+        // Opening a book can infer a local mode. Only saved choices are shared.
+        let saved = local.filter { $0.value.modifiedAt > .distantPast }
+        if publishKeyValueStore, let readerSettingsCloud, !saved.isEmpty, saved != cloudSettings,
+           cloudData == nil || cloudSettings != nil,
+           let data = try? PropertyListEncoder().encode(saved), data.count <= Self.readerSettingsCloudByteLimit {
+            readerSettingsCloud.set(data, forKey: Self.readerSettingsCloudKey)
         }
 
-        if let cloudRecord, let cloudSettings, cloudRecord.modifiedAt > localModifiedAt {
-            applyEPUBReaderSettings(cloudSettings, modifiedAt: cloudRecord.modifiedAt)
-            return
-        }
-        if let localSettings {
-            epubReaderSettings = localSettings
-            if cloudRecord == nil || localModifiedAt > (cloudRecord?.modifiedAt ?? .distantPast) {
-                persistEPUBReaderSettings(localSettings, modifiedAt: localModifiedAt)
+        guard records != nil else { return }
+        var outgoing: [String: PreferenceValue] = [:]
+        for (id, value) in saved {
+            let recordID = prefix + id
+            if value.modifiedAt > (shared[recordID]?.modifiedAt ?? .distantPast) {
+                outgoing[recordID] = value
             }
-            return
         }
-        if let legacyPreferences {
-            let migrated = EPUBReaderSettings(preferences: legacyPreferences)
-            let modifiedAt = Date.now
-            applyEPUBReaderSettings(migrated, modifiedAt: modifiedAt)
-            persistEPUBReaderSettings(migrated, modifiedAt: modifiedAt)
-            return
-        }
-        if let cloudSettings {
-            applyEPUBReaderSettings(cloudSettings, modifiedAt: cloudRecord?.modifiedAt ?? .now)
-        }
+        // Keep the individually synchronized CloudKit records, including when
+        // the settings collection exceeds the key-value store's quota.
+        try? savePreferenceRecords(outgoing, existing: shared)
     }
 
     func isPinned(_ series: Series) -> Bool {
@@ -1352,13 +1670,8 @@ final class AppState {
         "inProgressSeries.v1.\(serverID)"
     }
 
-    private var readerPreferencesDataKey: String { "readerPreferences.global.data" }
-    private var readerPreferencesModifiedAtKey: String { "readerPreferences.global.modifiedAt" }
-    private var legacyEPUBReaderPreferencesKey: String { "epubReaderPreferences.global.data" }
-    private var epubReaderSettingsRecordID: String { "epubReaderSettings.global.v1" }
-    private var epubReaderSettingsDataKey: String { "epubReaderSettings.global.v1.data" }
-    private var epubReaderSettingsModifiedAtKey: String { "epubReaderSettings.global.v1.modifiedAt" }
     private var appAppearanceSettingsRecordID: String { "appAppearance.global.v1" }
+    private static let appAppearanceSyncKey = "appAppearance.iCloudEnabled"
     private var appAppearanceSettingsDataKey: String { "appAppearance.global.v1.data" }
     private var appAppearanceSettingsModifiedAtKey: String { "appAppearance.global.v1.modifiedAt" }
     private var pinnedSeriesRecordID: String { "pinnedSeries.global.v1" }
@@ -1380,16 +1693,22 @@ final class AppState {
         return "Tsundoku-iOS/\(version)"
     }
 
-    private func mirrorReaderPreferencesLocally(_ preferences: ReaderPreferences, modifiedAt: Date) {
-        guard let data = try? JSONEncoder().encode(preferences) else { return }
-        defaults.set(data, forKey: readerPreferencesDataKey)
-        defaults.set(modifiedAt, forKey: readerPreferencesModifiedAtKey)
+    /// Gives the widgets the app's theme. Called whenever the settings
+    /// change and once at launch, so a theme chosen in an earlier build
+    /// reaches widgets placed before they were themed.
+    func publishWidgetAppearance() {
+        guard !Self.isRunningUnitTests else { return }
+        guard TsundokuSharedStore.loadAppearance() != appAppearanceSettings else { return }
+        TsundokuSharedStore.saveAppearance(appAppearanceSettings)
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
     private func saveAppAppearanceSettings(_ settings: AppAppearanceSettings) {
-        let modifiedAt = Date.now
-        applyAppAppearanceSettings(settings, modifiedAt: modifiedAt)
-        persistAppAppearanceSettings(settings, modifiedAt: modifiedAt)
+        applyAppAppearanceSettings(settings, modifiedAt: .now)
+        if syncsAppAppearance {
+            refreshAppAppearanceSettings()
+            scheduleAppAppearanceMirror()
+        }
     }
 
     private func applyAppAppearanceSettings(_ settings: AppAppearanceSettings, modifiedAt: Date) {
@@ -1397,69 +1716,6 @@ final class AppState {
         appAppearanceSettings = settings
         defaults.set(data, forKey: appAppearanceSettingsDataKey)
         defaults.set(modifiedAt, forKey: appAppearanceSettingsModifiedAtKey)
-    }
-
-    private func persistAppAppearanceSettings(_ settings: AppAppearanceSettings, modifiedAt: Date) {
-        guard let encoded = try? JSONEncoder().encode(settings) else { return }
-        let context = modelContainer.mainContext
-        let recordID = appAppearanceSettingsRecordID
-        let descriptor = FetchDescriptor<PreferenceRecord>(
-            predicate: #Predicate { $0.id == recordID },
-            sortBy: [SortDescriptor(\.modifiedAt, order: .reverse)]
-        )
-        if let record = try? context.fetch(descriptor).first {
-            record.encodedPreferences = encoded
-            record.modifiedAt = modifiedAt
-        } else {
-            let record = PreferenceRecord(id: recordID, encodedValue: encoded)
-            record.modifiedAt = modifiedAt
-            context.insert(record)
-        }
-        try? context.save()
-    }
-
-    private func applyEPUBReaderSettings(_ settings: EPUBReaderSettings, modifiedAt: Date) {
-        guard let data = try? JSONEncoder().encode(settings) else { return }
-        epubReaderSettings = settings
-        defaults.set(data, forKey: epubReaderSettingsDataKey)
-        defaults.set(modifiedAt, forKey: epubReaderSettingsModifiedAtKey)
-    }
-
-    private func scheduleEPUBReaderSettingsMirror() {
-        epubReaderSettingsMirrorTask?.cancel()
-        epubReaderSettingsMirrorTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(500))
-            guard !Task.isCancelled, let self else { return }
-            let modifiedAt = self.defaults.object(forKey: self.epubReaderSettingsModifiedAtKey) as? Date ?? .now
-            self.persistEPUBReaderSettings(self.epubReaderSettings, modifiedAt: modifiedAt)
-            self.epubReaderSettingsMirrorTask = nil
-        }
-    }
-
-    func flushEPUBReaderSettingsMirror() {
-        epubReaderSettingsMirrorTask?.cancel()
-        epubReaderSettingsMirrorTask = nil
-        let modifiedAt = defaults.object(forKey: epubReaderSettingsModifiedAtKey) as? Date ?? .now
-        persistEPUBReaderSettings(epubReaderSettings, modifiedAt: modifiedAt)
-    }
-
-    private func persistEPUBReaderSettings(_ settings: EPUBReaderSettings, modifiedAt: Date) {
-        guard let encoded = try? JSONEncoder().encode(settings) else { return }
-        let context = modelContainer.mainContext
-        let recordID = epubReaderSettingsRecordID
-        let descriptor = FetchDescriptor<PreferenceRecord>(
-            predicate: #Predicate { $0.id == recordID },
-            sortBy: [SortDescriptor(\.modifiedAt, order: .reverse)]
-        )
-        if let record = try? context.fetch(descriptor).first {
-            record.encodedPreferences = encoded
-            record.modifiedAt = modifiedAt
-        } else {
-            let record = PreferenceRecord(id: recordID, encodedValue: encoded)
-            record.modifiedAt = modifiedAt
-            context.insert(record)
-        }
-        try? context.save()
     }
 
     private func persistPinnedSeries(_ keys: [SeriesKey]) {
@@ -1734,6 +1990,38 @@ enum DeviceResetPolicy {
         try context.fetch(FetchDescriptor<DownloadRecord>()).forEach(context.delete)
         try context.fetch(FetchDescriptor<TrackerMutationRecord>()).forEach(context.delete)
         try context.fetch(FetchDescriptor<TrackerMatchRecord>()).forEach(context.delete)
+    }
+}
+
+@MainActor
+protocol ReaderSettingsCloudStoring {
+    func data(forKey key: String) -> Data?
+    func set(_ value: Any?, forKey key: String)
+    func synchronize() -> Bool
+}
+
+extension NSUbiquitousKeyValueStore: ReaderSettingsCloudStoring {}
+
+private struct PreferenceValue: Codable, Equatable {
+    let data: Data
+    let modifiedAt: Date
+
+    init(data: Data, modifiedAt: Date) {
+        self.data = data
+        self.modifiedAt = modifiedAt
+    }
+
+    @MainActor
+    init(_ record: PreferenceRecord) {
+        self.init(data: record.encodedPreferences, modifiedAt: record.modifiedAt)
+    }
+
+    init<Value: Encodable>(_ value: Value, modifiedAt: Date) throws {
+        self.init(data: try JSONEncoder().encode(value), modifiedAt: modifiedAt)
+    }
+
+    func decode<Value: Decodable>(_ type: Value.Type) -> Value? {
+        try? JSONDecoder().decode(type, from: data)
     }
 }
 

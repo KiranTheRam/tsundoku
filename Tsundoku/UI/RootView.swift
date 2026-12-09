@@ -143,7 +143,7 @@ private struct TabShell: View {
                     .modifier(TrackerResolutionProgressInset())
                     .environment(\.horizontalSizeClass, horizontalSizeClass)
             }
-            .badge(appState.downloads.activeCount)
+            .badge(appState.catalogServerIDs.reduce(0) { $0 + appState.downloads.activeCountByServer[$1, default: 0] })
             Tab("Settings", systemImage: "gearshape", value: .settings) {
                 NavigationStack(path: $settingsPath) { SettingsView() }
                     .modifier(TrackerResolutionProgressInset())
