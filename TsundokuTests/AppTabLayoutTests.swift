@@ -19,9 +19,20 @@ struct AppTabLayoutTests {
         ) == .regular)
     }
 
-    @Test func phoneTabBarCanStayExpandedWhilePadAlwaysStaysFixed() {
-        #expect(AppTabLayout.minimizeBehavior(usesPadTabLayout: false, keepsExpanded: false) == .onScrollDown)
-        #expect(AppTabLayout.minimizeBehavior(usesPadTabLayout: false, keepsExpanded: true) == .never)
-        #expect(AppTabLayout.minimizeBehavior(usesPadTabLayout: true, keepsExpanded: false) == .never)
+    @Test func expandedTabBarNeverShrinks() {
+        #expect(AppTabLayout.minimizeBehavior(keepsExpanded: false) == .onScrollDown)
+        #expect(AppTabLayout.minimizeBehavior(keepsExpanded: true) == .never)
+    }
+
+    @Test func padStartsExpandedAndPhoneStartsShrinking() {
+        #expect(AppTabLayout.keepsExpandedByDefault(usesPadTabLayout: true))
+        #expect(!AppTabLayout.keepsExpandedByDefault(usesPadTabLayout: false))
+    }
+
+    @Test func onlyAnExpandedPadBarKeepsSearchInside() {
+        #expect(AppTabLayout.searchRole(usesPadTabLayout: true, keepsExpanded: true) == nil)
+        #expect(AppTabLayout.searchRole(usesPadTabLayout: true, keepsExpanded: false) != nil)
+        #expect(AppTabLayout.searchRole(usesPadTabLayout: false, keepsExpanded: true) != nil)
+        #expect(AppTabLayout.searchRole(usesPadTabLayout: false, keepsExpanded: false) != nil)
     }
 }

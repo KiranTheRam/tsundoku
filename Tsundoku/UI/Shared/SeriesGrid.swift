@@ -3,9 +3,10 @@ import SwiftUI
 struct SeriesGrid: View {
     let series: [Series]
     let onLoadMore: (() -> Void)?
+    @AppStorage(SeriesGridColumns.storageKey) private var columns = SeriesGridColumns.defaultCount
 
     var body: some View {
-        LazyVGrid(columns: SeriesGridMetrics.columns, alignment: .leading, spacing: 22) {
+        LazyVGrid(columns: SeriesGridColumns.items(stored: columns), alignment: .leading, spacing: 22) {
             ForEach(series) { item in
                 NavigationLink(value: item) { SeriesCard(series: item) }
                     .buttonStyle(PressableCardButtonStyle())
@@ -19,10 +20,32 @@ struct SeriesGrid: View {
     }
 }
 
-enum SeriesGridMetrics {
-    static let columns = [
-        GridItem(.adaptive(minimum: 132, maximum: 184), spacing: 14, alignment: .top)
-    ]
+/// Settings > Appearance > Covers per Row: the column count of the series
+/// grids (Library, Downloads and the others built on `SeriesGrid`).
+/// Device-local; up to 3 on an iPhone and 6 on an iPad.
+enum SeriesGridColumns {
+    static let storageKey = "catalog.gridColumns"
+    static let spacing: CGFloat = 14
+
+    static var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    static func maximum(isPad: Bool) -> Int { isPad ? 6 : 3 }
+
+    /// The column count of the original adaptive grid on an iPhone and an
+    /// iPad mini in portrait.
+    static func defaultCount(isPad: Bool) -> Int { isPad ? 4 : 2 }
+    static var defaultCount: Int { defaultCount(isPad: isPad) }
+
+    static func count(stored: Int, isPad: Bool) -> Int {
+        min(max(stored, 1), maximum(isPad: isPad))
+    }
+
+    static func items(stored: Int) -> [GridItem] {
+        Array(
+            repeating: GridItem(.flexible(), spacing: spacing, alignment: .top),
+            count: count(stored: stored, isPad: isPad)
+        )
+    }
 }
 
 struct SeriesCard: View {

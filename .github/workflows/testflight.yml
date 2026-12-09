@@ -1,17 +1,21 @@
 name: TestFlight
 
 # Builds a signed archive and sends it to one internal TestFlight group.
-# Pushes to dev/** go to the contributor group; run it by hand to pick a group.
+# Each contributor has a branch prefix that builds to their own group:
+#   dev/**      -> Collaborator (Jivan)
+#   slimjim/**  -> slimjim
+# Run it by hand to build any branch for a chosen group.
 
 on:
   push:
-    branches: ['dev/**']
+    branches: ['dev/**', 'slimjim/**']
   workflow_dispatch:
     inputs:
       group:
-        description: TestFlight group to receive the build (empty = the contributor group)
-        required: false
-        default: ''
+        description: TestFlight group to receive the build ("from branch" uses the branch prefix)
+        type: choice
+        options: [from branch, Collaborator, slimjim, Ram]
+        default: from branch
 
 concurrency:
   group: testflight-${{ github.ref }}
@@ -31,8 +35,23 @@ jobs:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
       ASC_APP_ID: ${{ vars.ASC_APP_ID }}
-      GROUP: ${{ inputs.group || vars.TESTFLIGHT_GROUP }}
     steps:
+      - name: Pick the TestFlight group
+        env:
+          REQUESTED: ${{ inputs.group }}
+        run: |
+          if [ -n "$REQUESTED" ] && [ "$REQUESTED" != "from branch" ]; then
+            GROUP="$REQUESTED"
+          else
+            case "$GITHUB_REF_NAME" in
+              dev/*) GROUP=Collaborator ;;
+              slimjim/*) GROUP=slimjim ;;
+              *) echo "::error::$GITHUB_REF_NAME has no TestFlight group. Use a dev/ or slimjim/ branch, or pick a group."; exit 1 ;;
+            esac
+          fi
+          echo "GROUP=$GROUP" >> "$GITHUB_ENV"
+          echo "TestFlight group: $GROUP"
+
       - uses: actions/checkout@v4
 
       - name: Select Xcode

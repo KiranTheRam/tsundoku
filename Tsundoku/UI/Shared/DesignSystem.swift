@@ -385,3 +385,290 @@ struct PressableCardButtonStyle: ButtonStyle {
             .animation(.snappy(duration: 0.2), value: configuration.isPressed)
     }
 }
+
+/// The large title row at the top of each tab's root screen, drawn in the
+/// content instead of the navigation bar so no empty bar row sits above it.
+/// Optional controls sit on the trailing side, level with the title. Pair
+/// with `tabRootNavigation(_:)`, which hides the system bar.
+struct TabRootHeader<Trailing: View>: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.colorScheme) private var colorScheme
+    let title: String
+    @ViewBuilder var trailing: () -> Trailing
+    /// A little larger than the system's 34-point large title, scaling with
+    /// Dynamic Type.
+    @ScaledMetric(relativeTo: .largeTitle) private var titleSize = TabRootHeaderMetrics.titleSize
+
+    init(_ title: String, @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }) {
+        self.title = title
+        self.trailing = trailing
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            titleText
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("tabRoot.title")
+            Spacer(minLength: 0)
+            trailing()
+        }
+        .padding(.horizontal)
+        .padding(.top, TabRootHeaderMetrics.topPadding)
+        .padding(.bottom, TabRootHeaderMetrics.bottomPadding)
+    }
+
+    @ViewBuilder private var titleText: some View {
+        let theme = appState.appAppearanceSettings.theme
+        if theme == .defaultTheme {
+            Text(title).font(.system(size: titleSize, weight: .bold))
+        } else {
+            // Matches `NavigationTitleTypography`'s large titles.
+            let design = theme.design(for: colorScheme)
+            Text(title)
+                .font(.system(size: titleSize, weight: design.displayWeight, design: design.displayDesign))
+                .tracking(design.displayTracking * 1.4)
+                .foregroundStyle(design.ink)
+        }
+    }
+}
+
+enum TabRootHeaderMetrics {
+    static let titleSize: CGFloat = 40
+    static let topPadding: CGFloat = 12
+    /// How far the content scrolls before the large title has gone and the
+    /// small centred title replaces it.
+    static let compactTitleThreshold: CGFloat = 56
+    static let compactBarHeight: CGFloat = 38
+    static let bottomPadding: CGFloat = 10
+}
+
+extension View {
+    /// A tab's root screen: keeps the title for back buttons and the
+    /// accessibility rotor, and hides the navigation bar so the screen's own
+    /// `TabRootHeader` is the first thing below the status bar.
+    func tabRootNavigation(_ title: String) -> some View {
+        modifier(TabRootNavigationModifier(title: title))
+    }
+}
+
+private struct TabRootNavigationModifier: ViewModifier {
+    let title: String
+    @State private var statusBarHeight: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .navigationTitle(title)
+            .toolbar(.hidden, for: .navigationBar)
+            .overlay(alignment: .top) {
+                StatusBarScrim(statusBarHeight: statusBarHeight)
+                    .ignoresSafeArea(edges: .top)
+            }
+            // The overlay cannot read the inset itself (it already sits under
+            // the status bar), so it comes from the window, re-read whenever
+            // the screen's size changes (rotation, split view).
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+                statusBarHeight = Self.windowTopInset
+            }
+    }
+
+    private static var windowTopInset: CGFloat {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)?
+            .safeAreaInsets.top ?? 0
+    }
+}
+
+/// Fades content out under the status bar on screens without a navigation
+/// bar, which would otherwise draw the system's soft scroll edge there.
+/// Invisible until content scrolls beneath it, because it uses the
+/// screen's own background colour.
+private struct StatusBarScrim: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.colorScheme) private var colorScheme
+    let statusBarHeight: CGFloat
+
+    var body: some View {
+        let background = appState.appAppearanceSettings.theme.design(for: colorScheme).background
+        let height = statusBarHeight + StatusBarScrimMetrics.fadeHeight
+        LinearGradient(
+            stops: [
+                .init(color: background, location: 0),
+                .init(color: background, location: statusBarHeight / height),
+                .init(color: background.opacity(0), location: 1),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .frame(height: height)
+        .frame(maxWidth: .infinity)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Pull to refresh for tab root screens. SwiftUI's `refreshable` puts its
+/// spinner in the navigation bar on these screens, so it stops working once
+/// `tabRootNavigation(_:)` hides the bar. Pulling past the threshold and
+/// letting go refreshes; easing back first cancels. The spinner holds space
+/// above the content until the refresh finishes. Apply to the scroll view.
+struct PullToRefreshModifier: ViewModifier {
+    let action: () async -> Void
+    @State private var pullDistance: CGFloat = 0
+    @State private var isArmed = false
+    @State private var isRefreshing = false
+
+    func body(content: Content) -> some View {
+        content
+            .contentMargins(.top, isRefreshing ? PullToRefreshPolicy.refreshingInset : 0, for: .scrollContent)
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                PullToRefreshPolicy.pullDistance(
+                    contentOffsetY: geometry.contentOffset.y,
+                    topInset: geometry.contentInsets.top
+                )
+            } action: { _, distance in
+                // Fires only while the content is pulled past its top, so
+                // ordinary scrolling does no work here. Armed only while the
+                // finger holds the pull past the threshold; release is judged
+                // in the phase change.
+                pullDistance = distance
+                isArmed = !isRefreshing && PullToRefreshPolicy.isPastThreshold(distance)
+            }
+            .onScrollPhaseChange { oldPhase, newPhase in
+                if newPhase == .interacting {
+                    isArmed = false
+                } else if oldPhase == .interacting, isArmed {
+                    startRefresh()
+                }
+            }
+            .overlay(alignment: .top) {
+                if isRefreshing || pullDistance > 0 {
+                    ProgressView()
+                        .controlSize(.regular)
+                        .opacity(isRefreshing ? 1 : PullToRefreshPolicy.progress(pullDistance))
+                        .offset(y: isRefreshing
+                            ? (PullToRefreshPolicy.refreshingInset - 20) / 2
+                            : max(0, pullDistance / 2 - 10))
+                        .allowsHitTesting(false)
+                        .accessibilityLabel("Refreshing")
+                }
+            }
+    }
+
+    private func startRefresh() {
+        isArmed = false
+        guard !isRefreshing else { return }
+        withAnimation(.snappy) { isRefreshing = true }
+        Task {
+            await action()
+            withAnimation(.snappy) { isRefreshing = false }
+        }
+    }
+}
+
+enum PullToRefreshPolicy {
+    static let threshold: CGFloat = 80
+    static let refreshingInset: CGFloat = 44
+
+    /// How far the content is pulled down past its resting position.
+    static func pullDistance(contentOffsetY: CGFloat, topInset: CGFloat) -> CGFloat {
+        max(0, -(contentOffsetY + topInset))
+    }
+
+    static func isPastThreshold(_ distance: CGFloat) -> Bool {
+        distance >= threshold
+    }
+
+    static func progress(_ distance: CGFloat) -> Double {
+        min(1, max(0, Double(distance / threshold)))
+    }
+}
+
+extension View {
+    func pullToRefresh(_ action: @escaping () async -> Void) -> some View {
+        modifier(PullToRefreshModifier(action: action))
+    }
+}
+
+/// Shows a small centred title at the top once the screen's large
+/// `TabRootHeader` title scrolls away, as the system navigation bar did.
+/// Apply to the screen's scroll view (a ScrollView, List or Form).
+struct TabRootCompactTitleModifier: ViewModifier {
+    let title: String
+    var isEnabled = true
+    @State private var showsCompactTitle = false
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                TabRootCompactTitlePolicy.showsCompactTitle(
+                    contentOffsetY: geometry.contentOffset.y,
+                    topInset: geometry.contentInsets.top
+                )
+            } action: { _, shows in
+                withAnimation(.easeInOut(duration: 0.2)) { showsCompactTitle = shows }
+            }
+            .overlay(alignment: .top) {
+                if isEnabled && showsCompactTitle {
+                    TabRootCompactTitle(title: title)
+                        .transition(.opacity.combined(with: .offset(y: 4)))
+                }
+            }
+    }
+}
+
+enum TabRootCompactTitlePolicy {
+    static func showsCompactTitle(contentOffsetY: CGFloat, topInset: CGFloat) -> Bool {
+        contentOffsetY + topInset > TabRootHeaderMetrics.compactTitleThreshold
+    }
+}
+
+private struct TabRootCompactTitle: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.colorScheme) private var colorScheme
+    let title: String
+
+    var body: some View {
+        let theme = appState.appAppearanceSettings.theme
+        let design = theme.design(for: colorScheme)
+        let fade = StatusBarScrimMetrics.fadeHeight
+        let height = TabRootHeaderMetrics.compactBarHeight
+        Text(title)
+            .font(.headline.weight(.semibold))
+            .fontDesign(theme == .defaultTheme ? .default : design.displayDesign)
+            .foregroundStyle(theme == .defaultTheme ? Color.primary : design.ink)
+            .lineLimit(1)
+            .padding(.horizontal, 60)
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .padding(.bottom, fade)
+            .background {
+                // Solid behind the title, fading out below it, in the screen's
+                // own background colour like the status bar scrim above.
+                LinearGradient(
+                    stops: [
+                        .init(color: design.background, location: 0),
+                        .init(color: design.background, location: height / (height + fade)),
+                        .init(color: design.background.opacity(0), location: 1),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+enum StatusBarScrimMetrics {
+    static let fadeHeight: CGFloat = 14
+}
+
+extension View {
+    func tabRootCompactTitle(_ title: String, isEnabled: Bool = true) -> some View {
+        modifier(TabRootCompactTitleModifier(title: title, isEnabled: isEnabled))
+    }
+}

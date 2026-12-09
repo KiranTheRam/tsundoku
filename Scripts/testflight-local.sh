@@ -1,11 +1,13 @@
 #!/bin/bash
 # Archives, verifies, uploads and distributes a TestFlight build from this Mac.
 #
-#   Scripts/testflight-local.sh [--group NAME] [--notes TEXT] [--no-upload]
+#   Scripts/testflight-local.sh [--group NAME] [--notes TEXT] [--build N] [--no-upload]
 #
 # Needs Config/AppStoreConnect.env (gitignored; see the .example next to it)
 # and an Xcode account signed in for automatic signing. The build number is
 # the next one free in App Store Connect, so CI and local builds never collide.
+# A build uploaded moments ago is not listed there yet; if the upload fails
+# with "Redundant Binary Upload", rerun with --build and the next number.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 set -a; source Config/AppStoreConnect.env; set +a
@@ -13,16 +15,18 @@ set -a; source Config/AppStoreConnect.env; set +a
 GROUP="${TESTFLIGHT_GROUP:-}"
 NOTES=""
 UPLOAD=1
+BUILD=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --group) GROUP="$2"; shift 2 ;;
     --notes) NOTES="$2"; shift 2 ;;
+    --build) BUILD="$2"; shift 2 ;;
     --no-upload) UPLOAD=0; shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
 
-BUILD=$(swift Scripts/asc.swift next-build-number)
+[ -n "$BUILD" ] || BUILD=$(swift Scripts/asc.swift next-build-number)
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
 SHA=$(git rev-parse --short HEAD)
 DIRTY=""

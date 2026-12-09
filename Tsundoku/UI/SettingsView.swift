@@ -4,19 +4,16 @@ import SwiftUI
 struct SettingsView: View {
     private enum ResetScope {
         case device
-        case synchronizedSetup
 
         var title: String {
             switch self {
             case .device: "Reset this device?"
-            case .synchronizedSetup: "Erase synchronized setup everywhere?"
             }
         }
 
         var actionTitle: String {
             switch self {
             case .device: "Reset This Device"
-            case .synchronizedSetup: "Erase Everywhere"
             }
         }
 
@@ -24,8 +21,6 @@ struct SettingsView: View {
             switch self {
             case .device:
                 "Downloads, caches, pending work, and device preferences will be erased. Servers and tracker accounts stored in iCloud will restore automatically."
-            case .synchronizedSetup:
-                "Servers, tracker connections, OAuth configuration, and series links will be removed from iCloud and iCloud Keychain for every device. Reading history and bookmarks are not removed."
             }
         }
     }
@@ -39,7 +34,6 @@ struct SettingsView: View {
     private static let allLibraries = "__all_libraries__"
 
     @Environment(AppState.self) private var appState
-    @Query private var pending: [PendingProgressRecord]
     @State private var showsConnection = false
     @State private var removeCandidate: ServerProfile?
     @State private var renameCandidate: ServerProfile?
@@ -52,7 +46,8 @@ struct SettingsView: View {
     @State private var resetNotice: ResetNotice?
     @State private var isResetting = false
     @AppStorage("downloadsWiFiOnly") private var downloadsWiFiOnly = false
-    @AppStorage(AppTabLayout.keepsTabBarExpandedKey) private var keepsTabBarExpanded = false
+    @AppStorage(AppTabLayout.keepsTabBarExpandedKey) private var keepsTabBarExpanded = AppTabLayout.keepsExpandedByDefault
+    @AppStorage(SeriesGridColumns.storageKey) private var gridColumns = SeriesGridColumns.defaultCount
 
     // Split into sections and modifier groups so Xcode 26's type checker
     // (used on GitHub's runners) can handle the view in reasonable time.
@@ -113,19 +108,27 @@ struct SettingsView: View {
 
     private var settingsForm: some View {
         Form {
+            Section {
+                TabRootHeader("Settings")
+                    .padding(.horizontal, -16)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+            .listSectionSpacing(0)
             appearanceSection
-            readerDefaultsSection
             serversSection
-            librarySection
-            iCloudSyncSection
-            synchronizationSection
+            readingSection
+            iCloudSection
             statisticsSection
             storageSection
             resetSection
             aboutSection
         }
         .themedScrollContent()
-        .navigationTitle("Settings")
+        .contentMargins(.top, 0, for: .scrollContent)
+        .tabRootCompactTitle("Settings")
+        .tabRootNavigation("Settings")
         .task(id: libraryTaskID) {
             async let librariesTask: Void = loadLibraries()
             async let cloudTask: Void = appState.refreshCloudSyncStatus()
@@ -162,26 +165,45 @@ struct SettingsView: View {
             .pickerStyle(.segmented)
             .accessibilityIdentifier("settings.appearance")
 
-            if !AppTabLayout.usesPadTabLayout(userInterfaceIdiom: UIDevice.current.userInterfaceIdiom) {
-                Toggle("Keep Tab Bar Expanded", isOn: $keepsTabBarExpanded)
-                    .accessibilityHint("Stops the tab bar from shrinking while you scroll")
-                    .accessibilityIdentifier("settings.keepTabBarExpanded")
+            Picker("Covers per Row", selection: Binding(
+                get: { SeriesGridColumns.count(stored: gridColumns, isPad: SeriesGridColumns.isPad) },
+                set: { gridColumns = $0 }
+            )) {
+                ForEach(1...SeriesGridColumns.maximum(isPad: SeriesGridColumns.isPad), id: \.self) { Text("\($0)").tag($0) }
             }
+            .accessibilityHint("Sets how many covers each row shows in the Library and Downloads")
+            .accessibilityIdentifier("settings.gridColumns")
+
+            Toggle(isOn: $keepsTabBarExpanded) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Keep Tab Bar Expanded")
+                    if AppTabLayout.usesPadTabLayout(userInterfaceIdiom: UIDevice.current.userInterfaceIdiom) {
+                        Text("Centers the tab bar with Search inside it")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .accessibilityHint("Stops the tab bar from shrinking while you scroll")
+            .accessibilityIdentifier("settings.keepTabBarExpanded")
         }
         .themedListRow()
     }
 
-    private var readerDefaultsSection: some View {
+    private var readingSection: some View {
         Section {
             NavigationLink {
                 ImageReaderDefaultsView()
             } label: {
-                Label("Manga & Comics", systemImage: "book.pages")
+                Label("Manga & Comics Defaults", systemImage: "book.pages")
             }
             NavigationLink {
                 EPUBReaderDefaultsView()
             } label: {
-                Label("EPUB Books", systemImage: "text.book.closed")
+                Label("EPUB Defaults", systemImage: "text.book.closed")
+            }
+            NavigationLink { TrackerSettingsView() } label: {
+                Label("AniList & MyAnimeList", systemImage: "arrow.triangle.2.circlepath")
             }
             NavigationLink {
                 ReaderRemoteControlsSettingsView()
@@ -190,7 +212,7 @@ struct SettingsView: View {
             }
             .accessibilityIdentifier("settings.pageTurnControls")
         } header: {
-            Text("Reader Defaults")
+            Text("Reading")
         } footer: {
             Text("While reading, you can save changes for a series or update the defaults.")
         }
@@ -203,16 +225,16 @@ struct SettingsView: View {
                 serverRow(profile)
             }
             Button("Add server", systemImage: "plus") { showsConnection = true }
+            libraryPickers
         } header: {
-            Text("Content Servers")
+            Text("Servers")
         } footer: {
-            Text("Select the servers to include in Home, Library, Search, and Downloads.")
+            Text("Checked servers appear in Home, Library, Search, and Downloads. Library and Downloads open on the default server, each with its own library. Home uses each server’s default library for recent updates.")
         }
         .themedListRow()
     }
 
-    private var librarySection: some View {
-        Section("Library") {
+    @ViewBuilder private var libraryPickers: some View {
             if appState.catalogProfiles.count > 1 {
                 Picker("Default server", selection: Binding(
                     get: { appState.defaultCatalogServerID },
@@ -243,72 +265,16 @@ struct SettingsView: View {
             .disabled(librarySettingsProfile == nil)
             .accessibilityIdentifier("settings.defaultDownloadsLibrary")
 
-            Text("Library and Downloads open on the default server, and each uses its own library setting. Home uses each server’s default library for recent updates.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-
             if let libraryLoadError, libraries.isEmpty {
                 Label(libraryLoadError, systemImage: "exclamationmark.triangle")
                     .font(.footnote)
                     .foregroundStyle(.orange)
             }
-        }
-        .themedListRow()
     }
 
-    private var iCloudSyncSection: some View {
+    private var iCloudSection: some View {
         Section {
-            Toggle("Reader Settings", isOn: Binding(
-                get: { appState.syncsReaderSettings },
-                set: { appState.setReaderSettingsSync($0) }
-            ))
-            .accessibilityIdentifier("settings.syncReaderSettings")
-            Toggle("Appearance", isOn: Binding(
-                get: { appState.syncsAppAppearance },
-                set: { appState.setAppAppearanceSync($0) }
-            ))
-            .accessibilityIdentifier("settings.syncAppearance")
-            Toggle("Enabled Servers", isOn: Binding(
-                get: { appState.syncsCatalogSelection },
-                set: { appState.setCatalogSelectionSync($0) }
-            ))
-            .accessibilityIdentifier("settings.syncEnabledServers")
-        } header: {
-            Text("iCloud Settings Sync")
-        } footer: {
-            Text("Turn on each option on the devices you want to sync. Reader Settings includes Manga & Comics and EPUB defaults, presets, and per-series settings.")
-        }
-        .themedListRow()
-    }
-
-    private var synchronizationSection: some View {
-        Section("Synchronization") {
-            LabeledContent("Setup") {
-                Text(setupSyncTitle)
-                    .foregroundStyle(appState.setupSyncStatus == .ready ? .green : .secondary)
-            }
-            LabeledContent("iCloud metadata") {
-                Text(cloudStatusTitle)
-                    .foregroundStyle(cloudStatusColor)
-            }
-            NavigationLink { SyncProblemsView() } label: {
-                let problemCount = pending.count { record in
-                    record.lastError != nil && !appState.retiredServerIDs.contains(record.serverID)
-                }
-                LabeledContent("Sync problems", value: "\(problemCount)")
-            }
-            NavigationLink { TrackerSettingsView() } label: {
-                Label("AniList & MyAnimeList", systemImage: "arrow.triangle.2.circlepath")
-            }
-            DisclosureGroup("About Sync") {
-                Text("Your active content server is the source of truth for reading progress.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                Text("Reading statistics combine activity from your devices through iCloud.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            .accessibilityIdentifier("settings.aboutSync")
+            ICloudSyncSettingsRow()
         }
         .themedListRow()
     }
@@ -328,7 +294,7 @@ struct SettingsView: View {
     }
 
     private var storageSection: some View {
-        Section("Storage") {
+        Section("Downloads & Storage") {
             Toggle("Downloads on Wi-Fi only", isOn: $downloadsWiFiOnly)
             Picker("Parallel downloads", selection: Binding(
                 get: { appState.downloads.parallelDownloadLimit },
@@ -358,18 +324,12 @@ struct SettingsView: View {
     }
 
     private var resetSection: some View {
-        Section("Reset") {
+        Section {
             Button("Reset This Device", systemImage: "iphone.slash", role: .destructive) {
                 resetCandidate = .device
             }
             .disabled(isResetting)
             .accessibilityIdentifier("settings.resetDevice")
-
-            Button("Erase Synced Setup Everywhere", systemImage: "icloud.slash", role: .destructive) {
-                resetCandidate = .synchronizedSetup
-            }
-            .disabled(isResetting)
-            .accessibilityIdentifier("settings.eraseSyncedSetup")
 
             if isResetting {
                 HStack {
@@ -377,13 +337,10 @@ struct SettingsView: View {
                     Text("Resetting Tsundoku…")
                 }
             }
-
-            DisclosureGroup("Troubleshooting Sync") {
-                Text("Use Reset This Device for normal troubleshooting. To test first-time setup syncing, erase synchronized setup once, reset the second device, then configure one device.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            .accessibilityIdentifier("settings.syncTroubleshooting")
+        } header: {
+            Text("Reset")
+        } footer: {
+            Text("Erases downloads, caches and preferences on this device. Servers and tracker accounts restore from iCloud.")
         }
         .themedListRow()
     }
@@ -474,30 +431,6 @@ struct SettingsView: View {
         }
     }
 
-    private var cloudStatusTitle: String {
-        switch appState.cloudSyncStatus {
-        case .checking: "Checking…"
-        case .available: "Available"
-        case .noAccount: "Sign in to iCloud"
-        case .restricted: "Restricted"
-        case .temporarilyUnavailable: "Temporarily unavailable"
-        case .failed: "Unavailable"
-        }
-    }
-
-    private var setupSyncTitle: String {
-        switch appState.setupSyncStatus {
-        case .checking: "Checking iCloud…"
-        case .waitingForCredentials: "Waiting for Keychain…"
-        case .ready: "Up to date"
-        case .noSetupFound: "No setup found"
-        }
-    }
-
-    private var cloudStatusColor: Color {
-        appState.cloudSyncStatus == .available ? .green : .secondary
-    }
-
     private func refreshCoverArtwork() async {
         guard !isRefreshingArtwork else { return }
         isRefreshingArtwork = true
@@ -517,12 +450,6 @@ struct SettingsView: View {
                     resetNotice = ResetNotice(
                         title: "Device Reset Complete",
                         message: "Device-only data was erased. Tsundoku is now checking iCloud for your synchronized setup."
-                    )
-                case .synchronizedSetup:
-                    try await appState.eraseSyncedSetupEverywhere()
-                    resetNotice = ResetNotice(
-                        title: "Synchronized Setup Erased",
-                        message: "Server and tracker setup was removed from iCloud and this device was reset. Other devices will update when they next synchronize."
                     )
                 }
             } catch {

@@ -101,7 +101,7 @@ private struct TabShell: View {
     @State private var settingsPath = NavigationPath()
     @State private var searchActivationID = 0
     @State private var requestedSearchQuery: String?
-    @AppStorage(AppTabLayout.keepsTabBarExpandedKey) private var keepsTabBarExpanded = false
+    @AppStorage(AppTabLayout.keepsTabBarExpandedKey) private var keepsTabBarExpanded = AppTabLayout.keepsExpandedByDefault
 
     private var usesPadTabLayout: Bool {
         AppTabLayout.usesPadTabLayout(userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
@@ -131,13 +131,6 @@ private struct TabShell: View {
                 .modifier(TrackerResolutionProgressInset())
                 .environment(\.horizontalSizeClass, horizontalSizeClass)
             }
-            Tab("Search", systemImage: "magnifyingglass", value: .search, role: .search) {
-                NavigationStack(path: $searchPath) {
-                    SearchView(activationID: searchActivationID, requestedQuery: requestedSearchQuery)
-                }
-                .modifier(TrackerResolutionProgressInset())
-                .environment(\.horizontalSizeClass, horizontalSizeClass)
-            }
             Tab("Downloads", systemImage: "arrow.down.circle", value: .downloads) {
                 NavigationStack(path: $downloadsPath) { DownloadsView() }
                     .modifier(TrackerResolutionProgressInset())
@@ -149,6 +142,15 @@ private struct TabShell: View {
                     .modifier(TrackerResolutionProgressInset())
                     .environment(\.horizontalSizeClass, horizontalSizeClass)
             }
+            Tab("Search", systemImage: "magnifyingglass", value: .search, role: AppTabLayout.searchRole(
+                usesPadTabLayout: usesPadTabLayout, keepsExpanded: keepsTabBarExpanded
+            )) {
+                NavigationStack(path: $searchPath) {
+                    SearchView(activationID: searchActivationID, requestedQuery: requestedSearchQuery)
+                }
+                .modifier(TrackerResolutionProgressInset())
+                .environment(\.horizontalSizeClass, horizontalSizeClass)
+            }
         }
         .environment(
             \.horizontalSizeClass,
@@ -159,10 +161,7 @@ private struct TabShell: View {
         )
         .tabViewStyle(.tabBarOnly)
         .tint(appState.appAppearanceSettings.theme.accent(for: selection, colorScheme: colorScheme))
-        .tabBarMinimizeBehavior(AppTabLayout.minimizeBehavior(
-            usesPadTabLayout: usesPadTabLayout,
-            keepsExpanded: keepsTabBarExpanded
-        ))
+        .tabBarMinimizeBehavior(AppTabLayout.minimizeBehavior(keepsExpanded: keepsTabBarExpanded))
         .task(id: systemNavigation.pendingRequest?.id) {
             await handleSystemNavigation()
         }
@@ -213,17 +212,35 @@ private struct TabShell: View {
 }
 
 enum AppTabLayout {
-    /// Device-local preference: keep the iPhone tab bar full size while scrolling.
+    /// Device-local preference: keep the tab bar full size while scrolling
+    /// (and, on iPad, centered with Search inside it).
     static let keepsTabBarExpandedKey = "tabBar.keepsExpanded"
 
     static func usesPadTabLayout(userInterfaceIdiom: UIUserInterfaceIdiom) -> Bool {
         userInterfaceIdiom == .pad
     }
 
-    /// iPad's bar is always fixed; iPhone shrinks it on scroll unless the
-    /// reader asked for it to stay expanded.
-    static func minimizeBehavior(usesPadTabLayout: Bool, keepsExpanded: Bool) -> TabBarMinimizeBehavior {
-        usesPadTabLayout || keepsExpanded ? .never : .onScrollDown
+    /// iPad starts expanded and centered; iPhone starts with the system's
+    /// shrinking bar.
+    static func keepsExpandedByDefault(usesPadTabLayout: Bool) -> Bool {
+        usesPadTabLayout
+    }
+
+    static var keepsExpandedByDefault: Bool {
+        keepsExpandedByDefault(usesPadTabLayout: usesPadTabLayout(userInterfaceIdiom: UIDevice.current.userInterfaceIdiom))
+    }
+
+    /// The bar shrinks on scroll unless the reader asked for it to stay
+    /// expanded.
+    static func minimizeBehavior(keepsExpanded: Bool) -> TabBarMinimizeBehavior {
+        keepsExpanded ? .never : .onScrollDown
+    }
+
+    /// An expanded iPad bar keeps Search inside it, after Settings, which
+    /// also centers the bar. With the search role UIKit left-aligns the tabs
+    /// and floats Search at the far right, as iPhone always does.
+    static func searchRole(usesPadTabLayout: Bool, keepsExpanded: Bool) -> TabRole? {
+        usesPadTabLayout && keepsExpanded ? nil : .search
     }
 
     static func tabBarHorizontalSizeClass(

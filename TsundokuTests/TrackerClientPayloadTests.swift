@@ -1044,9 +1044,12 @@ final class TrackerSyncSafetyTests: XCTestCase {
                 rule: .chaptersFromBookNumber(offset: 0)
             )
         }
-        for _ in 0..<100 {
-            if await client.updateCount() > 0 { break }
-            await Task.yield()
+        // Wait (with a deadline, not a fixed number of yields) until the
+        // first update is in flight, so the second sync overlaps it even on
+        // a slow CI runner.
+        let deadline = ContinuousClock.now + .seconds(10)
+        while await client.updateCount() == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(2))
         }
         let second = makeSeries(serverID: first.series.key.serverID, completed: [true, true])
         await setup.engine.syncLinkedProgress(for: second.series, liveBooks: second.books)
