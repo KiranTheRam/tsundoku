@@ -139,12 +139,22 @@ func distribute(build: String, group: String, notes: String?) async throws {
         }
     }
 
-    // 4. Add the build to the group. Link from the build's side: on
-    // 2026-12-08 the group-side endpoint returned 404 ("no resource of type
-    // 'builds'") for build 166 while this one succeeded.
-    try await api("POST", "/v1/builds/\(buildID)/relationships/betaGroups", body: [
-        "data": [["type": "betaGroups", "id": groupID]],
-    ])
+    // 4. Add the build to the group. For several minutes after a build is
+    // VALID, linking it can return 404 ("no resource of type 'builds'"), as
+    // builds 166 and 167 did, so retry that for up to 20 minutes.
+    var attempt = 0
+    while true {
+        do {
+            try await api("POST", "/v1/builds/\(buildID)/relationships/betaGroups", body: [
+                "data": [["type": "betaGroups", "id": groupID]],
+            ])
+            break
+        } catch let failure as Failure where failure.description.contains("HTTP 404") && attempt < 20 {
+            attempt += 1
+            print("Build \(build): not ready to add to \"\(group)\" yet (attempt \(attempt))")
+            try await Task.sleep(for: .seconds(60))
+        }
+    }
     print("Build \(build) is available to TestFlight group \"\(group)\"")
 }
 
