@@ -134,7 +134,6 @@ struct LibraryView: View {
                         .font(.headline)
                         .lineLimit(1)
                     Spacer()
-                    selectorActions
                 }
                 .padding(.horizontal)
                 Label(
@@ -146,11 +145,11 @@ struct LibraryView: View {
                 .padding(.horizontal)
                 .padding(.bottom, 12)
             } else {
-                LibraryFilterMenus(
+                LibraryFilterMenu(
                     profiles: appState.catalogProfiles,
                     libraries: libraries,
                     selection: filter,
-                    identifier: "library",
+                    identifier: "library.libraryMenu",
                     select: { if $0 != filter { selectFilter($0) } }
                 )
                 .padding(.bottom, 10)
@@ -158,13 +157,6 @@ struct LibraryView: View {
         }
         .padding(.top, 10)
         .background(appState.appAppearanceSettings.theme.design(for: colorScheme).surface)
-    }
-
-    @ViewBuilder private var selectorActions: some View {
-        Text(selectedLibraryName)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
     }
 
     @ViewBuilder private var libraryContent: some View {
@@ -188,15 +180,6 @@ struct LibraryView: View {
         }
     }
 
-    private var selectedLibraryName: String {
-        if isServerWideScope { return "All Libraries" }
-        if filter == .all, appState.catalogProfiles.count > 1 { return "All Servers" }
-        if case .server(let server) = filter, appState.catalogProfiles.count > 1 {
-            return "All on " + (appState.catalogProfiles.first { $0.id == server }?.name ?? "Server")
-        }
-        guard let selectedLibrary = filter.libraryID else { return "All Libraries" }
-        return libraries.first(where: { $0.id == selectedLibrary })?.name ?? "Selected Library"
-    }
 
     private var libraries: [CatalogLibrary] { appState.catalogLibraries }
 
@@ -393,101 +376,72 @@ enum LibraryAlphabet {
     }
 }
 
-/// Two menus that choose what Library and Downloads show: a server (or
-/// All Servers), then a library on it. They replace the bubble grid, which
-/// took a lot of space with many libraries.
-struct LibraryFilterMenus: View {
+/// One menu that chooses what Library and Downloads show: All Libraries,
+/// then each server's libraries in a section named after the server (with
+/// one server, just its libraries).
+struct LibraryFilterMenu: View {
     let profiles: [ServerProfile]
     let libraries: [CatalogLibrary]
     let selection: CatalogLibraryFilter
-    /// Prefix for the menus' accessibility identifiers: `<prefix>.serverMenu`
-    /// and `<prefix>.libraryMenu`.
+    /// The menu's accessibility identifier.
     let identifier: String
     let select: (CatalogLibraryFilter) -> Void
 
     var body: some View {
-        let isMultiServer = profiles.count > 1
-        HStack(spacing: 10) {
-            if isMultiServer {
-                serverMenu
-            } else if let server = profiles.first {
-                LibraryFilterMenuLabel(
-                    systemImage: "server.rack", title: server.name, showsChevron: false
-                )
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("\(identifier).serverMenu")
+        let options = LibraryFilterMenuOptions(profiles: profiles, libraries: libraries, selection: selection)
+        HStack {
+            Menu {
+                option("All Libraries", isSelected: options.isAllLibrariesSelected) { select(.all) }
+                ForEach(options.sections) { section in
+                    Section(options.showsServerNames ? section.title : "") {
+                        ForEach(section.libraries) { library in
+                            option(library.title, isSelected: selection.libraryID == library.id) {
+                                select(.library(library.id))
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "books.vertical")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Text(options.title)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 36)
+                .background(Color.secondary.opacity(0.12), in: Capsule())
+                .contentShape(Capsule())
             }
-            libraryMenu(isMultiServer: isMultiServer)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Library")
+            .accessibilityValue(options.title)
+            .accessibilityIdentifier(identifier)
             Spacer(minLength: 0)
         }
         .padding(.horizontal)
     }
 
-    private var serverMenu: some View {
-        let options = LibraryFilterMenuOptions(profiles: profiles, libraries: libraries, selection: selection)
-        return Menu {
-            Picker("Server", selection: Binding(
-                get: { options.selectedServer },
-                set: { server in select(server.map(CatalogLibraryFilter.server) ?? .all) }
-            )) {
-                Text("All Servers").tag(ServerID?.none)
-                ForEach(profiles) { server in
-                    Text(server.name).tag(Optional(server.id))
-                }
+    @ViewBuilder
+    private func option(_ title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            if isSelected {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
             }
-            .pickerStyle(.inline)
-        } label: {
-            LibraryFilterMenuLabel(systemImage: "server.rack", title: options.serverTitle)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Server")
-        .accessibilityValue(options.serverTitle)
-        .accessibilityIdentifier("\(identifier).serverMenu")
-    }
-
-    private func libraryMenu(isMultiServer: Bool) -> some View {
-        let options = LibraryFilterMenuOptions(profiles: profiles, libraries: libraries, selection: selection)
-        return Menu {
-            Button {
-                select(options.allLibrariesFilter)
-            } label: {
-                if selection.libraryID == nil {
-                    Label("All Libraries", systemImage: "checkmark")
-                } else {
-                    Text("All Libraries")
-                }
-            }
-            // With every server shown, each server's libraries are grouped
-            // under its name; picking one also picks its server.
-            ForEach(options.librarySections) { section in
-                Section(isMultiServer && options.selectedServer == nil ? section.title : "") {
-                    ForEach(section.libraries) { library in
-                        Button {
-                            select(.library(library.id))
-                        } label: {
-                            if selection.libraryID == library.id {
-                                Label(library.title, systemImage: "checkmark")
-                            } else {
-                                Text(library.title)
-                            }
-                        }
-                    }
-                }
-            }
-        } label: {
-            LibraryFilterMenuLabel(systemImage: "books.vertical", title: options.libraryTitle)
-        }
-        .buttonStyle(.plain)
-        .layoutPriority(1)
-        .accessibilityLabel("Library")
-        .accessibilityValue(options.libraryTitle)
-        .accessibilityIdentifier("\(identifier).libraryMenu")
     }
 }
 
-/// What the two menus offer and show for a selection.
+/// What the library menu lists and shows for a selection.
 struct LibraryFilterMenuOptions {
-    struct LibrarySection: Identifiable {
+    struct ServerSection: Identifiable {
         let id: ServerID
         let title: String
         let libraries: [CatalogLibrary]
@@ -497,62 +451,36 @@ struct LibraryFilterMenuOptions {
     let libraries: [CatalogLibrary]
     let selection: CatalogLibraryFilter
 
-    /// nil means All Servers.
-    var selectedServer: ServerID? {
-        profiles.count > 1 ? selection.serverID : profiles.first?.id
+    var showsServerNames: Bool { profiles.count > 1 }
+
+    /// With one server, the whole server is All Libraries.
+    var isAllLibrariesSelected: Bool {
+        showsServerNames ? selection == .all : selection.libraryID == nil
     }
 
-    var serverTitle: String {
-        guard let server = selectedServer else { return "All Servers" }
-        return profiles.first { $0.id == server }?.name ?? "Server"
+    /// The menu's label: All Libraries, the library (with its server when
+    /// there are several), or a whole server chosen as the default in
+    /// Settings.
+    var title: String {
+        switch selection {
+        case .all:
+            return "All Libraries"
+        case .server(let server):
+            let name = profiles.first { $0.id == server }?.name ?? "Server"
+            return showsServerNames ? "All on \(name)" : "All Libraries"
+        case .library(let id):
+            guard let library = libraries.first(where: { $0.id == id }) else { return "Library" }
+            return showsServerNames ? library.name : library.title
+        }
     }
 
-    var libraryTitle: String {
-        guard let library = selection.libraryID else { return "All Libraries" }
-        return libraries.first { $0.id == library }?.title ?? "Library"
-    }
-
-    /// All Libraries keeps the chosen server; with one server it is
-    /// everything.
-    var allLibrariesFilter: CatalogLibraryFilter {
-        guard profiles.count > 1, let server = selection.serverID else { return .all }
-        return .server(server)
-    }
-
-    /// The libraries the library menu lists: the chosen server's, or every
-    /// server's in server order.
-    var librarySections: [LibrarySection] {
-        let servers = selectedServer.map { server in profiles.filter { $0.id == server } } ?? profiles
-        return servers.compactMap { server in
+    /// Each server's libraries, in server order; servers without libraries
+    /// are left out.
+    var sections: [ServerSection] {
+        profiles.compactMap { server in
             let owned = libraries.filter { $0.id.serverID == server.id }
-            return owned.isEmpty ? nil : LibrarySection(id: server.id, title: server.name, libraries: owned)
+            return owned.isEmpty ? nil : ServerSection(id: server.id, title: server.name, libraries: owned)
         }
-    }
-}
-
-private struct LibraryFilterMenuLabel: View {
-    let systemImage: String
-    let title: String
-    var showsChevron = true
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: systemImage)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-            if showsChevron {
-                Image(systemName: "chevron.down")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 36)
-        .background(Color.secondary.opacity(0.12), in: Capsule())
-        .contentShape(Capsule())
     }
 }
 

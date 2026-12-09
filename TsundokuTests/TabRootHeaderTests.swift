@@ -68,76 +68,63 @@ struct TabRootCompactTitlePolicyTests {
 
 
 struct LibraryFilterMenuOptionsTests {
-    private let kavita = Self.profile("Kavita")
-    private let mirror = Self.profile("Mirror")
+    private let gotham = Self.profile("Gotham")
+    private let ram = Self.profile("Ram")
 
     private static func profile(_ name: String) -> ServerProfile {
         ServerProfile(id: ServerID(), name: name, baseURL: URL(string: "https://example.com")!,
                       userID: "1", username: "reader", isActive: false)
     }
 
-    private func library(_ server: ServerProfile, _ id: String, _ name: String) -> CatalogLibrary {
-        CatalogLibrary(library: Library(id: id, name: name, unavailable: false), profile: server, showServerNames: true)
+    private func library(_ server: ServerProfile, _ id: String, _ name: String, several: Bool = true) -> CatalogLibrary {
+        CatalogLibrary(library: Library(id: id, name: name, unavailable: false), profile: server, showServerNames: several)
     }
 
-    @Test func allServersListsEveryServersLibrariesBySection() {
+    @Test func severalServersListEachServersLibrariesInASection() {
         let options = LibraryFilterMenuOptions(
-            profiles: [kavita, mirror],
-            libraries: [library(kavita, "1", "Manga"), library(mirror, "2", "Comics")],
+            profiles: [gotham, ram],
+            libraries: [library(gotham, "1", "Manga"), library(ram, "2", "Comics"), library(ram, "3", "Manga")],
             selection: .all
         )
-        #expect(options.selectedServer == nil)
-        #expect(options.serverTitle == "All Servers")
-        #expect(options.libraryTitle == "All Libraries")
-        #expect(options.librarySections.map(\.title) == ["Kavita", "Mirror"])
-        #expect(options.allLibrariesFilter == .all)
+        #expect(options.showsServerNames)
+        #expect(options.isAllLibrariesSelected)
+        #expect(options.title == "All Libraries")
+        #expect(options.sections.map(\.title) == ["Gotham", "Ram"])
+        #expect(options.sections.map { $0.libraries.map(\.title) } == [["Manga"], ["Comics", "Manga"]])
     }
 
-    @Test func aServerListsOnlyItsLibraries() {
-        let manga = library(kavita, "1", "Manga")
-        let options = LibraryFilterMenuOptions(
-            profiles: [kavita, mirror],
-            libraries: [manga, library(mirror, "2", "Comics")],
-            selection: .library(manga.id)
-        )
-        #expect(options.selectedServer == kavita.id)
-        #expect(options.serverTitle == "Kavita")
-        #expect(options.libraryTitle == "Manga")
-        #expect(options.librarySections.map(\.title) == ["Kavita"])
-        #expect(options.allLibrariesFilter == .server(kavita.id))
+    @Test func aLibraryOnOneOfSeveralServersNamesItsServer() {
+        let manga = library(ram, "3", "Manga")
+        let options = LibraryFilterMenuOptions(profiles: [gotham, ram], libraries: [manga], selection: .library(manga.id))
+        #expect(options.title == "Manga · Ram")
+        #expect(!options.isAllLibrariesSelected)
+        #expect(LibraryFilterMenuOptions(profiles: [gotham, ram], libraries: [], selection: .server(ram.id)).title == "All on Ram")
     }
 
-    @Test func oneServerAlwaysShowsItsLibraries() {
-        let options = LibraryFilterMenuOptions(
-            profiles: [kavita],
-            libraries: [library(kavita, "1", "Manga")],
-            selection: .all
-        )
-        #expect(options.selectedServer == kavita.id)
-        #expect(options.librarySections.count == 1)
-        #expect(options.allLibrariesFilter == .all)
+    @Test func oneServerHasNoServerNames() {
+        let manga = library(gotham, "1", "Manga", several: false)
+        let options = LibraryFilterMenuOptions(profiles: [gotham], libraries: [manga], selection: .server(gotham.id))
+        #expect(!options.showsServerNames)
+        #expect(options.isAllLibrariesSelected)
+        #expect(options.title == "All Libraries")
+        #expect(LibraryFilterMenuOptions(profiles: [gotham], libraries: [manga], selection: .library(manga.id)).title == "Manga")
     }
 }
 
-struct SeriesGridSizeTests {
-    @Test func iPhoneRowsHoldThreeTwoAndOneCovers() {
-        // An iPhone 17 Pro's grid: 402 points less 32 of padding and 18 for
-        // the alphabet index.
-        let width: CGFloat = 352
-        #expect(SeriesGridSize.small.columnCount(width: width) == 3)
-        #expect(SeriesGridSize.medium.columnCount(width: width) == 2)
-        #expect(SeriesGridSize.large.columnCount(width: width) == 1)
+struct SeriesGridColumnsTests {
+    @Test func iPhoneAllowsUpToThreeAndIPadUpToSix() {
+        #expect(SeriesGridColumns.maximum(isPad: false) == 3)
+        #expect(SeriesGridColumns.maximum(isPad: true) == 6)
     }
 
-    @Test func largerSizesNeverFitMoreCovers() {
-        for width in stride(from: CGFloat(300), through: 1300, by: 50) {
-            let counts = SeriesGridSize.allCases.map { $0.columnCount(width: width) }
-            #expect(counts == counts.sorted(by: >))
-        }
+    @Test func storedCountsAreClampedToTheDevice() {
+        #expect(SeriesGridColumns.count(stored: 6, isPad: false) == 3)
+        #expect(SeriesGridColumns.count(stored: 6, isPad: true) == 6)
+        #expect(SeriesGridColumns.count(stored: 0, isPad: true) == 1)
     }
 
-    @Test func mediumKeepsTheOriginalLayout() {
-        #expect(SeriesGridSize.medium.minimumWidth == 132)
-        #expect(SeriesGridSize.medium.maximumWidth == 184)
+    @Test func defaultsMatchTheOriginalGrid() {
+        #expect(SeriesGridColumns.defaultCount(isPad: false) == 2)
+        #expect(SeriesGridColumns.defaultCount(isPad: true) == 4)
     }
 }

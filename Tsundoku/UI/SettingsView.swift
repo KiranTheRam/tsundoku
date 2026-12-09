@@ -47,7 +47,7 @@ struct SettingsView: View {
     @State private var isResetting = false
     @AppStorage("downloadsWiFiOnly") private var downloadsWiFiOnly = false
     @AppStorage(AppTabLayout.keepsTabBarExpandedKey) private var keepsTabBarExpanded = AppTabLayout.keepsExpandedByDefault
-    @AppStorage(SeriesGridSize.storageKey) private var gridSize = SeriesGridSize.medium
+    @AppStorage(SeriesGridColumns.storageKey) private var gridColumns = SeriesGridColumns.defaultCount
 
     // Split into sections and modifier groups so Xcode 26's type checker
     // (used on GitHub's runners) can handle the view in reasonable time.
@@ -165,11 +165,14 @@ struct SettingsView: View {
             .pickerStyle(.segmented)
             .accessibilityIdentifier("settings.appearance")
 
-            Picker("Grid Size", selection: $gridSize) {
-                ForEach(SeriesGridSize.allCases) { Text($0.title).tag($0) }
+            Picker("Covers per Row", selection: Binding(
+                get: { SeriesGridColumns.count(stored: gridColumns, isPad: SeriesGridColumns.isPad) },
+                set: { gridColumns = $0 }
+            )) {
+                ForEach(1...SeriesGridColumns.maximum(isPad: SeriesGridColumns.isPad), id: \.self) { Text("\($0)").tag($0) }
             }
-            .accessibilityHint("Sets how large covers are in the Library and Downloads")
-            .accessibilityIdentifier("settings.gridSize")
+            .accessibilityHint("Sets how many covers each row shows in the Library and Downloads")
+            .accessibilityIdentifier("settings.gridColumns")
 
             Toggle(isOn: $keepsTabBarExpanded) {
                 VStack(alignment: .leading, spacing: 2) {

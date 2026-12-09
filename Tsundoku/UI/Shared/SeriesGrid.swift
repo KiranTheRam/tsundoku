@@ -3,10 +3,10 @@ import SwiftUI
 struct SeriesGrid: View {
     let series: [Series]
     let onLoadMore: (() -> Void)?
-    @AppStorage(SeriesGridSize.storageKey) private var gridSize = SeriesGridSize.medium
+    @AppStorage(SeriesGridColumns.storageKey) private var columns = SeriesGridColumns.defaultCount
 
     var body: some View {
-        LazyVGrid(columns: SeriesGridMetrics.columns(for: gridSize), alignment: .leading, spacing: 22) {
+        LazyVGrid(columns: SeriesGridColumns.items(stored: columns), alignment: .leading, spacing: 22) {
             ForEach(series) { item in
                 NavigationLink(value: item) { SeriesCard(series: item) }
                     .buttonStyle(PressableCardButtonStyle())
@@ -20,50 +20,31 @@ struct SeriesGrid: View {
     }
 }
 
-enum SeriesGridMetrics {
-    static func columns(for size: SeriesGridSize) -> [GridItem] {
-        [GridItem(.adaptive(minimum: size.minimumWidth, maximum: size.maximumWidth), spacing: 14, alignment: .top)]
-    }
-}
+/// Settings > Appearance > Covers per Row: the column count of the series
+/// grids (Library, Downloads and the others built on `SeriesGrid`).
+/// Device-local; up to 3 on an iPhone and 6 on an iPad.
+enum SeriesGridColumns {
+    static let storageKey = "catalog.gridColumns"
+    static let spacing: CGFloat = 14
 
-/// Settings > Appearance > Grid Size: how large the covers are in the
-/// Library, Downloads and other series grids. Device-local. On an iPhone
-/// Small, Medium and Large show three, two and one covers per row.
-enum SeriesGridSize: String, CaseIterable, Identifiable {
-    case small, medium, large
+    static var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
-    static let storageKey = "catalog.gridSize"
+    static func maximum(isPad: Bool) -> Int { isPad ? 6 : 3 }
 
-    var id: String { rawValue }
+    /// The column count of the original adaptive grid on an iPhone and an
+    /// iPad mini in portrait.
+    static func defaultCount(isPad: Bool) -> Int { isPad ? 4 : 2 }
+    static var defaultCount: Int { defaultCount(isPad: isPad) }
 
-    var title: String {
-        switch self {
-        case .small: "Small"
-        case .medium: "Medium"
-        case .large: "Large"
-        }
+    static func count(stored: Int, isPad: Bool) -> Int {
+        min(max(stored, 1), maximum(isPad: isPad))
     }
 
-    var minimumWidth: CGFloat {
-        switch self {
-        case .small: 96
-        case .medium: 132
-        case .large: 200
-        }
-    }
-
-    var maximumWidth: CGFloat {
-        switch self {
-        case .small: 130
-        case .medium: 184
-        case .large: 360
-        }
-    }
-
-    /// How many covers fit in a row of `width` points, as the adaptive grid
-    /// lays them out with 14 points between them.
-    func columnCount(width: CGFloat, spacing: CGFloat = 14) -> Int {
-        max(1, Int((width + spacing) / (minimumWidth + spacing)))
+    static func items(stored: Int) -> [GridItem] {
+        Array(
+            repeating: GridItem(.flexible(), spacing: spacing, alignment: .top),
+            count: count(stored: stored, isPad: isPad)
+        )
     }
 }
 

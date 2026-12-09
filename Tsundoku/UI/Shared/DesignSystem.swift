@@ -491,11 +491,9 @@ private struct StatusBarScrim: View {
     @Environment(\.colorScheme) private var colorScheme
     let statusBarHeight: CGFloat
 
-    static let fadeHeight: CGFloat = 14
-
     var body: some View {
         let background = appState.appAppearanceSettings.theme.design(for: colorScheme).background
-        let height = statusBarHeight + Self.fadeHeight
+        let height = statusBarHeight + StatusBarScrimMetrics.fadeHeight
         LinearGradient(
             stops: [
                 .init(color: background, location: 0),
@@ -532,7 +530,12 @@ struct PullToRefreshModifier: ViewModifier {
                     topInset: geometry.contentInsets.top
                 )
             } action: { _, distance in
+                // Fires only while the content is pulled past its top, so
+                // ordinary scrolling does no work here. Armed only while the
+                // finger holds the pull past the threshold; release is judged
+                // in the phase change.
                 pullDistance = distance
+                isArmed = !isRefreshing && PullToRefreshPolicy.isPastThreshold(distance)
             }
             .onScrollPhaseChange { oldPhase, newPhase in
                 if newPhase == .interacting {
@@ -540,11 +543,6 @@ struct PullToRefreshModifier: ViewModifier {
                 } else if oldPhase == .interacting, isArmed {
                     startRefresh()
                 }
-            }
-            .onChange(of: pullDistance) { _, distance in
-                // Armed only while the finger holds the pull past the
-                // threshold; release is judged in the phase change.
-                isArmed = !isRefreshing && PullToRefreshPolicy.isPastThreshold(distance)
             }
             .overlay(alignment: .top) {
                 if isRefreshing || pullDistance > 0 {

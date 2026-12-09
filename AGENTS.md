@@ -69,28 +69,27 @@ Important UX preferences established through testing:
   covers sit 4 points from the 30-point index column. Downloads uses the
   same index and spacing below its On This Device bar, and sorts downloaded
   series like the Library (ignoring a leading "The", "A" or "An").
-- Library and Downloads choose what they show with two menus,
-  `LibraryFilterMenus` (`library.serverMenu`/`libraryMenu`,
-  `downloads.…`): a server (All Servers, or one server) and a library on
-  it (All Libraries, or one). With one server the server is a plain label.
-  Under All Servers the library menu groups libraries by server, and
-  picking one also selects its server; All Libraries keeps the chosen
-  server. Names are the plain library title (`CatalogLibrary.title`).
-  These replaced the bubble selector of builds 158–171 (pages per server,
-  dots, collapse), which took too much space. Library and Downloads keep
-  the filter chosen this session in `AppState.sessionCatalogFilters` (not
-  persisted; `CatalogSessionFilterPolicy`), so returning from a pushed
-  screen or another tab keeps it; a launch or a changed default opens on
-  the Settings default. There is no refresh button: pull down on the page
+- Library and Downloads choose what they show with one menu,
+  `LibraryFilterMenu` (`library.libraryMenu`, `downloads.libraryMenu`):
+  All Libraries, then each server's libraries in a section named after
+  the server (no section names with one server). Its label is All
+  Libraries, the library (with " · server" when there are several), or
+  "All on <server>" when a Settings default or a vanished library selects
+  a whole server. It replaced the bubble selector of builds 158–171 and
+  the two menus of build 172. Library and Downloads keep the filter
+  chosen this session in `AppState.sessionCatalogFilters` (not persisted;
+  `CatalogSessionFilterPolicy`), so returning from a pushed screen or
+  another tab keeps it; a launch or a changed default opens on the
+  Settings default. There is no refresh button: pull down on the page
   instead. Both screens use the Settings default server, with separate
   "Default library" and "Downloads library" settings. A download's
   library is its book's `remoteContext.libraryID`, or its series' cached
   library for older downloads stored without one.
-- Settings > Appearance > Grid Size (`SeriesGridSize`, `catalog.gridSize`,
-  device-local) sets the series grids' cover width: Small, Medium (the
-  original 132–184 points) and Large show three, two and one covers per
-  row on an iPhone, and more on iPad. Library, Downloads and the loading
-  skeleton use it.
+- Settings > Appearance > Covers per Row (`SeriesGridColumns`,
+  `catalog.gridColumns`, device-local) sets the column count of every
+  `SeriesGrid` (Library, Downloads, Search, collections, readlists and
+  the loading skeleton): 1–3 on iPhone (default 2) and 1–6 on any iPad
+  (default 4). A stored count above the device's limit is clamped.
 - Home: section headers sit `HomeLayout.headerSpacing` (16) above their rows;
   sections are 28 apart. Downloads is a Home row. Continue Reading marks
   downloaded content with a badge below the unread count (`HomeDownloadIndex`).
@@ -101,10 +100,12 @@ Important UX preferences established through testing:
 
 ## Current state
 
-- Version 1.4. The latest TestFlight build is 163 (2026-12-08): iCloud
-  key-value sync for reader settings, on top of builds 158–162 (multiple
-  Kavita servers, themed widgets, per-device iCloud sync switches). That
-  work is on `ram/multiple-kavita-servers` (GitHub PR #3).
+- Version 1.4. The latest TestFlight build is 173 (2026-12-09), on
+  `ram/library-dropdowns`: builds 164–173 (iCloud key-value reader
+  settings, the iPad tab bar option, tab root headers with pull to
+  refresh, the library menu and Covers per Row). Builds 158–163 (multiple
+  Kavita servers, themed widgets, per-device iCloud sync switches) were
+  merged in PR #3.
 - Build notes: the history through build 163 is in
   `docs/builds/history-to-163.md`. For each new build, add
   `docs/builds/<BUILD>.md` (what changed, how it was verified, whether it

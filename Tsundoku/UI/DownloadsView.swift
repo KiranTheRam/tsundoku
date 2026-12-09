@@ -18,7 +18,7 @@ struct DownloadsView: View {
     @State private var headerHeight: CGFloat = 0
     @State private var filter: CatalogLibraryFilter = .all
     @State private var hasConfiguration = false
-    @AppStorage(SeriesGridSize.storageKey) private var gridSize = SeriesGridSize.medium
+    @AppStorage(SeriesGridColumns.storageKey) private var gridColumns = SeriesGridColumns.defaultCount
 
     var body: some View {
         let visible = visibleRecords
@@ -175,11 +175,11 @@ struct DownloadsView: View {
             }
             .padding(.horizontal)
             if showsLibrarySelector {
-                LibraryFilterMenus(
+                LibraryFilterMenu(
                     profiles: appState.catalogProfiles,
                     libraries: libraries,
                     selection: filter,
-                    identifier: "downloads",
+                    identifier: "downloads.libraryMenu",
                     select: { filter = $0 }
                 )
             }
@@ -291,7 +291,7 @@ struct DownloadsView: View {
             Text("Downloaded")
                 .font(.headline)
                 .padding(.top, 8)
-            LazyVGrid(columns: SeriesGridMetrics.columns(for: gridSize), alignment: .leading, spacing: 22) {
+            LazyVGrid(columns: SeriesGridColumns.items(stored: gridColumns), alignment: .leading, spacing: 22) {
                 ForEach(groups) { group in
                     let id = DownloadSelectionID.series(group.id)
                     if isSelecting {
