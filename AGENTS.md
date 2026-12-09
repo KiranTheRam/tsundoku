@@ -97,23 +97,11 @@ Important UX preferences established through testing:
 - Home: section headers sit `HomeLayout.headerSpacing` (16) above their rows;
   sections are 28 apart. Downloads is a Home row. Continue Reading marks
   downloaded content with a badge below the unread count (`HomeDownloadIndex`).
-- Continue Reading cards name the book being read (its own cover via
-  Kavita's `chapter-cover`, its title over the series), not just the series.
-  Numbered labels ("Volume 3") stay under the series name (`CardTitles`).
-  The book is this device's last-read book, else Kavita's `continue-point`
-  (`ContinueReadingBookPolicy`); a card never names a book other than the
-  one its play button opens. A finished last-read book gives way to the
-  continue point. Home asks the server again only for series that are new,
-  were just read, or were fetched over five minutes ago
-  (`ContinueReadingRefreshPolicy`).
-- Covers show a progress bar with a percentage along the bottom
-  (`CoverProgressBar`): book progress on Continue Reading, whole-series
-  progress elsewhere, from Kavita's series `pages`/`pagesRead`
-  (`ReadingProgressPolicy`). Only a completed book or series reads 100%.
-- A series holding exactly one book (Kavita files standalone novels as a
-  series of one) shows that book: its progress in the header and one
-  Read/Continue Reading/Read Again button instead of the book list
-  (`SingleBookPresentation`). Mixed volume/chapter series keep their tabs.
+- A Continue Reading card shows the book its play button opens (cover and
+  title, `CardTitles`): this device's last unfinished book, else Kavita's
+  continue point (`ContinueReadingBookPolicy`, `ContinueReadingRefreshPolicy`).
+  Cover progress bars (`ReadingProgressPolicy`) read 100% only when complete.
+  A series of one book shows that book (`SingleBookPresentation`).
 - Test primarily on the newest iPhone simulator (iPhone 18 once its iOS 27.2
   runtime is installed; iPhone 17 Pro until then) and an iPad mini. The iPhone
   Duo serves only a small share of users, so it is a secondary check, never the
@@ -507,19 +495,11 @@ Reader layout invariants:
 - iOS 26.5 ignores `NSAccentColorName` at runtime, so the app accent (with its
   dark-mode variant) is applied via `.tint(Color(.accent))` at the app root in
   `TsundokuApp.swift`; do not remove it assuming the asset alone suffices.
-- Page Turn Controls (a Settings link beside the reader defaults,
-  `ReaderRemoteControls`)
-  bind keyboard keys (Bluetooth page turners present as keyboards),
-  game controller buttons and Apple Pencil double-tap/squeeze to Next
-  Page, Previous Page or Show/Hide Controls. There are no presets: nothing
-  is bound until the user binds it. Bindings are device-local
-  (`readerRemoteBindings.v1` in UserDefaults) and never synced. Keys and
-  controllers are read through GameController (`GCKeyboard`,
-  `GCController`), so they work without a first responder; a bound key
-  replaces the image reader's built-in arrow/space command for that key
-  (`ReaderBuiltInKeys`). Next/previous follow reading order. Both readers
-  accept presses only while nothing covers the page, and the image
-  reader turns through `ReaderPageTurnRequest` like its edge taps.
+- Page Turn Controls (`ReaderRemoteControls`) bind keys, controller buttons
+  and Apple Pencil gestures to reader actions. No presets; bindings are
+  device-local and never synced. A bound key replaces the image reader's
+  built-in command for that key (`ReaderBuiltInKeys`), and readers accept
+  presses only while nothing covers the page.
 - Haptics use `.sensoryFeedback` only for manual mark read/unread outcomes
   (`ManualSyncFeedback` predicate, unit tested), bookmark toggles, scrubbing,
   book boundaries, and download completion. The mark-feedback trigger lives
