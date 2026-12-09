@@ -179,6 +179,11 @@ final class AppState {
     private(set) var syncsCatalogSelection = true
     private(set) var syncsAppAppearance = true
     private(set) var syncsReaderSettings = false
+    /// Increases when reader settings arrive from another device, so an open
+    /// reader can adopt them.
+    private(set) var readerSettingsRevision = 0
+    private(set) var readerSettingsLastSentAt: Date?
+    private(set) var readerSettingsLastReceivedAt: Date?
     private var readerSettings: [String: PreferenceValue] = [:]
     private var epubReaderSettings = EPUBReaderSettings()
     private(set) var continueReadingActivities: [HomeSeriesActivity] = []
@@ -1227,8 +1232,13 @@ final class AppState {
     private static let imageReaderSettingsID = "global"
     private static let epubReaderSettingsID = "epubReaderSettings.global.v1"
 
+    private static let readerSyncSentAtKey = "readerSettings.iCloudLastSentAt"
+    private static let readerSyncReceivedAtKey = "readerSettings.iCloudLastReceivedAt"
+
     private func restoreReaderSettings() {
         syncsReaderSettings = defaults.bool(forKey: Self.readerSyncEnabledKey)
+        readerSettingsLastSentAt = defaults.object(forKey: Self.readerSyncSentAtKey) as? Date
+        readerSettingsLastReceivedAt = defaults.object(forKey: Self.readerSyncReceivedAtKey) as? Date
         if let data = defaults.data(forKey: Self.readerSettingsKey),
            let settings = try? PropertyListDecoder().decode([String: PreferenceValue].self, from: data) {
             applyReaderSettingsLocally(settings)
@@ -1345,7 +1355,12 @@ final class AppState {
         for (id, value) in cloudSettings ?? [:] where value.modifiedAt >= (local[id]?.modifiedAt ?? .distantPast) {
             local[id] = value
         }
-        if local != readerSettings { saveLocalReaderSettings(local) }
+        if local != readerSettings {
+            saveLocalReaderSettings(local)
+            readerSettingsRevision &+= 1
+            readerSettingsLastReceivedAt = .now
+            defaults.set(readerSettingsLastReceivedAt, forKey: Self.readerSyncReceivedAtKey)
+        }
 
         // Opening a book can infer a local mode. Only saved choices are shared.
         let saved = local.filter { $0.value.modifiedAt > .distantPast }
@@ -1353,6 +1368,9 @@ final class AppState {
            cloudData == nil || cloudSettings != nil,
            let data = try? PropertyListEncoder().encode(saved), data.count <= Self.readerSettingsCloudByteLimit {
             readerSettingsCloud.set(data, forKey: Self.readerSettingsCloudKey)
+            _ = readerSettingsCloud.synchronize()
+            readerSettingsLastSentAt = .now
+            defaults.set(readerSettingsLastSentAt, forKey: Self.readerSyncSentAtKey)
         }
 
         guard records != nil else { return }
@@ -1366,6 +1384,52 @@ final class AppState {
         // Keep the individually synchronized CloudKit records, including when
         // the settings collection exceeds the key-value store's quota.
         try? savePreferenceRecords(outgoing, existing: shared)
+    }
+
+    /// What this device, iCloud key-value storage and CloudKit each hold for
+    /// the Manga & Comics default, for the Reader Settings sync status screen.
+    func readerSettingsSyncStatus() -> ReaderSettingsSyncStatus {
+        func entry(_ value: PreferenceValue?) -> ReaderSettingsSyncStatus.Entry? {
+            guard let value else { return nil }
+            return .init(
+                mode: value.decode(ReaderPreferences.self)?.mode,
+                savedAt: value.modifiedAt > .distantPast ? value.modifiedAt : nil
+            )
+        }
+        let id = Self.imageReaderSettingsID
+        let cloudData = readerSettingsCloud?.data(forKey: Self.readerSettingsCloudKey)
+        let cloud = cloudData.flatMap { try? PropertyListDecoder().decode([String: PreferenceValue].self, from: $0) }
+        let recordID = Self.readerSyncPrefix + id
+        var descriptor = FetchDescriptor<PreferenceRecord>(
+            predicate: #Predicate { $0.id == recordID },
+            sortBy: [SortDescriptor(\.modifiedAt, order: .reverse)]
+        )
+        descriptor.fetchLimit = 1
+        let record = (try? modelContainer.mainContext.fetch(descriptor))?.first.map(PreferenceValue.init)
+        return ReaderSettingsSyncStatus(
+            keyValueStoreAvailable: readerSettingsCloud != nil,
+            keyValueStoreHasData: cloudData != nil,
+            keyValueStoreReadable: cloudData == nil || cloud != nil,
+            settingsCount: readerSettings.count,
+            thisDevice: entry(readerSettings[id]),
+            keyValueStore: entry(cloud?[id]),
+            cloudKit: entry(record),
+            lastSentAt: readerSettingsLastSentAt,
+            lastReceivedAt: readerSettingsLastReceivedAt
+        )
+    }
+
+    /// Marks every reader setting on this device as just saved and publishes
+    /// it, so this device's choices replace older ones everywhere. Builds 162
+    /// and earlier saved a mode guessed from the first book opened with the
+    /// time it was guessed, which can otherwise outrank a deliberate choice.
+    func publishReaderSettingsFromThisDevice() {
+        guard syncsReaderSettings else { return }
+        let now = Date.now
+        let restamped = readerSettings.mapValues { PreferenceValue(data: $0.data, modifiedAt: now) }
+        saveLocalReaderSettings(restamped)
+        _ = readerSettingsCloud?.synchronize()
+        refreshReaderSettings()
     }
 
     func isPinned(_ series: Series) -> Bool {
@@ -2001,6 +2065,25 @@ protocol ReaderSettingsCloudStoring {
 }
 
 extension NSUbiquitousKeyValueStore: ReaderSettingsCloudStoring {}
+
+struct ReaderSettingsSyncStatus: Equatable {
+    struct Entry: Equatable {
+        /// nil when the stored value is not a Manga & Comics default.
+        let mode: ReaderMode?
+        /// nil for a mode the app guessed rather than one that was saved.
+        let savedAt: Date?
+    }
+
+    let keyValueStoreAvailable: Bool
+    let keyValueStoreHasData: Bool
+    let keyValueStoreReadable: Bool
+    let settingsCount: Int
+    let thisDevice: Entry?
+    let keyValueStore: Entry?
+    let cloudKit: Entry?
+    let lastSentAt: Date?
+    let lastReceivedAt: Date?
+}
 
 private struct PreferenceValue: Codable, Equatable {
     let data: Data

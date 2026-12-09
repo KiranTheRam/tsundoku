@@ -257,6 +257,10 @@ struct SettingsView: View {
                 set: { appState.setReaderSettingsSync($0) }
             ))
             .accessibilityIdentifier("settings.syncReaderSettings")
+            if appState.syncsReaderSettings {
+                NavigationLink("Reader Settings Sync Status") { ReaderSettingsSyncStatusView() }
+                    .accessibilityIdentifier("settings.readerSettingsSyncStatus")
+            }
             Toggle("Appearance", isOn: Binding(
                 get: { appState.syncsAppAppearance },
                 set: { appState.setAppAppearanceSync($0) }
