@@ -107,6 +107,14 @@ struct SettingsView: View {
 
     private var settingsForm: some View {
         Form {
+            Section {
+                TabRootHeader("Settings")
+                    .padding(.horizontal, -16)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+            .listSectionSpacing(0)
             appearanceSection
             serversSection
             readingSection
@@ -117,7 +125,8 @@ struct SettingsView: View {
             aboutSection
         }
         .themedScrollContent()
-        .navigationTitle("Settings")
+        .contentMargins(.top, 0, for: .scrollContent)
+        .tabRootNavigation("Settings")
         .task(id: libraryTaskID) {
             async let librariesTask: Void = loadLibraries()
             async let cloudTask: Void = appState.refreshCloudSyncStatus()

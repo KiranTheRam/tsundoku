@@ -50,8 +50,17 @@ Important UX preferences established through testing:
   (for example Home to Settings). That is the system's iOS 26 animation:
   recordings for build 168 showed the same lift into Downloads and an idle
   main thread, so it is not caused by the destination screen.
-- On iPad, Library's Series, Collections, and Readlists use the same segmented
-  control as iPhone, centered in the Library navigation bar at the top.
+- Tab root screens (Home, Library, Downloads, Settings, and Search when its
+  field is in the tab bar) hide the navigation bar and draw their own large
+  title row (`TabRootHeader`, applied with `tabRootNavigation(_:)`), so no
+  empty bar row sits above the title. Controls sit at the trailing end,
+  level with the title: Library's Series/Collections/Readlists menu and
+  Downloads' Select/Done. `StatusBarScrim` fades content under the status
+  bar in place of the bar's scroll edge. SwiftUI's `refreshable` spinner
+  lives in the hidden bar, so these screens use `pullToRefresh(_:)`
+  (`PullToRefreshPolicy`) on their scroll view. Search keeps the system bar
+  on an expanded iPad tab bar, where its field needs it. Pushed screens
+  keep the system navigation bar.
 - Library's selector banner spans the full width. Only the catalog below it
   reserves the A–Z index column, and the index starts below the banner. The
   catalog reserves 18 points (`LibraryAlphabetIndex.reservedWidth`), so
@@ -70,7 +79,14 @@ Important UX preferences established through testing:
   height so the catalog does not move while swiping. A bubble is never
   truncated and always reserves its selected width (checkmark and bold),
   so selecting one does not rewrap the rows. A single server shows one
-  such grid. A chip filters to all enabled servers,
+  such grid. With several servers, page dots under the grid show the
+  visible page and that it swipes (Ram asked for a swipe hint; dots were
+  chosen over a pulsing arrow). The chevron button at the trailing end of
+  the selector's header collapses it into one sideways-scrolling row of
+  every bubble (`librarySelector.collapsed`, device-local, shared by
+  Library and Downloads); the server menu then scrolls the row to that
+  server. There is no refresh button: pull down on the page instead.
+  A chip filters to all enabled servers,
   one server, or one library on its owning server. Both screens use the
   Settings default server, with separate "Default library" and "Downloads
   library" settings. A download's library is its book's

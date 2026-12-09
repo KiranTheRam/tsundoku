@@ -17,8 +17,20 @@ struct SearchView: View {
         self.requestedQuery = requestedQuery
     }
 
+    @AppStorage(AppTabLayout.keepsTabBarExpandedKey) private var keepsTabBarExpanded = AppTabLayout.keepsExpandedByDefault
+
+    private var searchFieldIsInTabBar: Bool {
+        AppTabLayout.searchRole(
+            usesPadTabLayout: AppTabLayout.usesPadTabLayout(userInterfaceIdiom: UIDevice.current.userInterfaceIdiom),
+            keepsExpanded: keepsTabBarExpanded
+        ) != nil
+    }
+
     var body: some View {
         ScrollView {
+            if searchFieldIsInTabBar {
+                TabRootHeader("Search")
+            }
             if query.isEmpty {
                 ContentUnavailableView("Search Tsundoku", systemImage: "magnifyingglass", description: Text("Search titles and metadata across your selected servers."))
                     .frame(minHeight: 400)
@@ -37,6 +49,9 @@ struct SearchView: View {
         }
         .appThemeBackground()
         .navigationTitle("Search")
+        // The search field sits in the tab bar when Search has the search
+        // role; otherwise (an expanded iPad bar) it needs the navigation bar.
+        .toolbar(searchFieldIsInTabBar ? .hidden : .automatic, for: .navigationBar)
         .searchable(
             text: $query,
             isPresented: $isSearchPresented,

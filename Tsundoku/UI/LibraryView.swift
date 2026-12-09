@@ -41,12 +41,16 @@ struct LibraryView: View {
                 VStack(spacing: 0) {
                     // The selector spans the full width; only the catalog
                     // below it makes room for the alphabet index.
-                    librarySelector
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { selectorHeight = $0 }
+                    VStack(spacing: 0) {
+                        TabRootHeader("Library") { scopeMenu }
+                        librarySelector
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { selectorHeight = $0 }
                     libraryContent
                         .padding(.trailing, showsIndex ? LibraryAlphabetIndex.reservedWidth : 0)
                 }
             }
+            .pullToRefresh { await refreshFromServer() }
             .overlay(alignment: .trailing) {
                 if showsIndex {
                     LibraryAlphabetIndex(
@@ -74,18 +78,7 @@ struct LibraryView: View {
             }
         }
         .appThemeBackground()
-        .navigationTitle("Library")
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("Catalog", selection: $scope) {
-                    ForEach(LibraryCatalogScope.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 360)
-                .accessibilityIdentifier("library.scopePicker")
-            }
-        }
-        .refreshable { await refreshFromServer() }
+        .tabRootNavigation("Library")
         .onChange(of: appState.catalogLibraryConfiguration(), initial: true) { _, configuration in
             configuredCatalog = configuration
             selectFilter(configuration.initialFilter)
@@ -103,6 +96,29 @@ struct LibraryView: View {
         }
     }
 
+    /// Series, Collections or Readlists, chosen from a menu level with the
+    /// title.
+    private var scopeMenu: some View {
+        Menu {
+            Picker("Catalog", selection: $scope) {
+                ForEach(LibraryCatalogScope.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 6) {
+                Text(scope.title)
+                Image(systemName: "chevron.down")
+                    .font(.footnote.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+            .font(.body.weight(.semibold))
+        }
+        .buttonStyle(.glass)
+        .accessibilityLabel("Catalog")
+        .accessibilityValue(scope.title)
+        .accessibilityIdentifier("library.scopePicker")
+    }
+
     private var librarySelector: some View {
         VStack(alignment: .leading, spacing: 8) {
             if isServerWideScope {
@@ -111,6 +127,7 @@ struct LibraryView: View {
                           systemImage: "books.vertical.fill")
                         .font(.headline)
                         .lineLimit(1)
+                    Spacer()
                     selectorActions
                 }
                 .padding(.horizontal)
@@ -137,25 +154,10 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private var selectorActions: some View {
-        Spacer()
         Text(selectedLibraryName)
             .font(.caption)
             .foregroundStyle(.secondary)
             .lineLimit(1)
-        Button {
-            Task { await refreshFromServer() }
-        } label: {
-            if isRefreshingFromServer {
-                ProgressView().controlSize(.small)
-            } else {
-                Image(systemName: "arrow.clockwise")
-            }
-        }
-        .buttonStyle(.borderless)
-        .disabled(isRefreshingFromServer || appState.catalogClients.isEmpty)
-        .accessibilityLabel("Refresh from server")
-        .accessibilityHint("Reloads the catalog and fetches current cover artwork")
-        .accessibilityIdentifier("library.refreshFromServer")
     }
 
     @ViewBuilder private var libraryContent: some View {
@@ -388,91 +390,37 @@ struct LibraryServerSelector<Trailing: View>: View {
     let select: (CatalogLibraryFilter) -> Void
     @ViewBuilder let trailing: () -> Trailing
 
-    @State private var visiblePage: Page?
-
-    private enum Page: Hashable {
-        case all, server(ServerID)
-    }
+    /// Device-local, shared by Library and Downloads: one scrolling row of
+    /// bubbles instead of the wrapped grid.
+    @AppStorage(LibrarySelectorLayout.collapsedKey) private var isCollapsed = false
+    @State private var visiblePage: LibrarySelectorPage?
+    /// The bubble a collapsed row scrolls to: the selection, or the first
+    /// bubble of a server chosen from the menu.
+    @State private var collapsedTarget: LibrarySelectorChipID?
 
     var body: some View {
         let librariesByServer = Dictionary(grouping: libraries, by: \.id.serverID)
         let groups = profiles
-        if groups.count > 1 {
-            Group {
-                let visibleServer = groups.first { visiblePage == .server($0.id) }
-                HStack {
-                    Menu {
-                        Button {
-                            withAnimation(.snappy) { visiblePage = .all }
-                        } label: {
-                            if visibleServer == nil {
-                                Label("All Servers", systemImage: "checkmark")
-                            } else {
-                                Text("All Servers")
-                            }
-                        }
-                        ForEach(groups) { server in
-                            Button {
-                                withAnimation(.snappy) { visiblePage = .server(server.id) }
-                            } label: {
-                                if server.id == visibleServer?.id {
-                                    Label(server.name, systemImage: "checkmark")
-                                } else {
-                                    Text(server.name)
-                                }
-                            }
-                        }
-                    } label: {
-                        serverHeading(visibleServer?.name ?? "All Servers", showsChevron: true)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(visibleServer?.name ?? "All Servers")
-                    .accessibilityHint("Jumps to a server’s libraries")
-                    .accessibilityIdentifier(menuIdentifier)
-                    trailing()
-                }
-                .padding(.horizontal)
-
-                // One page per server, after a page for every server. The
-                // row takes the tallest page's height, so the catalog below
-                // stays put while swiping.
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 0) {
-                        LibraryChipGrid {
-                            LibraryFilterChip(title: "All Libraries", isSelected: selection == .all) { select(.all) }
-                        }
-                        .containerRelativeFrame(.horizontal)
-                        .id(Page.all)
-                        ForEach(groups) { server in
-                            LibraryChipGrid {
-                                LibraryFilterChip(
-                                    title: "All on \(server.name)", isSelected: selection == .server(server.id)
-                                ) { select(.server(server.id)) }
-                                ForEach(librariesByServer[server.id, default: []]) { library in
-                                    LibraryFilterChip(
-                                        title: library.title, isSelected: selection == .library(library.id)
-                                    ) { select(.library(library.id)) }
-                                    .accessibilityLabel("Show \(library.name)")
-                                }
-                            }
-                            .containerRelativeFrame(.horizontal)
-                            .id(Page.server(server.id))
-                        }
-                    }
-                    .scrollTargetLayout()
-                }
-                .scrollTargetBehavior(.paging)
-                .scrollPosition(id: $visiblePage)
-                .onChange(of: selection.serverID, initial: true) { _, serverID in
-                    visiblePage = serverID.map(Page.server) ?? .all
-                }
-            }
-        } else {
-            HStack {
+        let isMultiServer = groups.count > 1
+        let shownServer = isCollapsed ? selection.serverID : visiblePage?.serverID
+        let visibleServer = groups.first { $0.id == shownServer }
+        HStack {
+            if isMultiServer {
+                serverMenu(groups: groups, visibleServer: visibleServer)
+            } else {
                 serverHeading(groups.first?.name ?? profiles.first?.name ?? "Library")
-                trailing()
             }
-            .padding(.horizontal)
+            Spacer(minLength: 8)
+            trailing()
+            collapseButton
+        }
+        .padding(.horizontal)
+
+        if isCollapsed {
+            collapsedRow(groups: groups, librariesByServer: librariesByServer, isMultiServer: isMultiServer)
+        } else if isMultiServer {
+            pagedGrid(groups: groups, librariesByServer: librariesByServer)
+        } else {
             LibraryChipGrid {
                 LibraryFilterChip(title: "All Libraries", isSelected: selection.libraryID == nil) { select(.all) }
                 ForEach(libraries) { library in
@@ -481,6 +429,156 @@ struct LibraryServerSelector<Trailing: View>: View {
                     }
                 }
             }
+        }
+    }
+
+    private var collapseButton: some View {
+        Button {
+            withAnimation(.snappy) { isCollapsed.toggle() }
+        } label: {
+            Image(systemName: isCollapsed ? "chevron.down" : "chevron.up")
+                .font(.subheadline.weight(.semibold))
+                .frame(width: 32, height: 32)
+                .background(Color.secondary.opacity(0.12), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isCollapsed ? "Show all libraries" : "Show libraries in one row")
+        .accessibilityIdentifier("librarySelector.collapse")
+    }
+
+    private func serverMenu(groups: [ServerProfile], visibleServer: ServerProfile?) -> some View {
+        Menu {
+            Button {
+                show(.all)
+            } label: {
+                if visibleServer == nil {
+                    Label("All Servers", systemImage: "checkmark")
+                } else {
+                    Text("All Servers")
+                }
+            }
+            ForEach(groups) { server in
+                Button {
+                    show(.server(server.id))
+                } label: {
+                    if server.id == visibleServer?.id {
+                        Label(server.name, systemImage: "checkmark")
+                    } else {
+                        Text(server.name)
+                    }
+                }
+            }
+        } label: {
+            serverHeading(visibleServer?.name ?? "All Servers", showsChevron: true)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(visibleServer?.name ?? "All Servers")
+        .accessibilityHint("Jumps to a server’s libraries")
+        .accessibilityIdentifier(menuIdentifier)
+    }
+
+    private func show(_ page: LibrarySelectorPage) {
+        withAnimation(.snappy) {
+            if isCollapsed {
+                collapsedTarget = page.firstChip
+            } else {
+                visiblePage = page
+            }
+        }
+    }
+
+    /// One page per server, after a page for every server. The row takes the
+    /// tallest page's height, so the catalog below stays put while swiping.
+    /// Dots under the pages show that there is more to swipe to.
+    private func pagedGrid(groups: [ServerProfile], librariesByServer: [ServerID: [CatalogLibrary]]) -> some View {
+        let pages = [LibrarySelectorPage.all] + groups.map { .server($0.id) }
+        return VStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 0) {
+                    LibraryChipGrid(bottomPadding: LibrarySelectorLayout.pagedGridBottomPadding) {
+                        LibraryFilterChip(title: "All Libraries", isSelected: selection == .all) { select(.all) }
+                    }
+                    .containerRelativeFrame(.horizontal)
+                    .id(LibrarySelectorPage.all)
+                    ForEach(groups) { server in
+                        LibraryChipGrid(bottomPadding: LibrarySelectorLayout.pagedGridBottomPadding) {
+                            serverChips(server, libraries: librariesByServer[server.id, default: []])
+                        }
+                        .containerRelativeFrame(.horizontal)
+                        .id(LibrarySelectorPage.server(server.id))
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: $visiblePage)
+            .onChange(of: selection.serverID, initial: true) { _, serverID in
+                visiblePage = serverID.map(LibrarySelectorPage.server) ?? .all
+            }
+            LibrarySelectorPageDots(pages: pages, current: visiblePage ?? .all)
+                .padding(.bottom, LibrarySelectorLayout.dotsBottomPadding)
+        }
+    }
+
+    /// Every bubble in one row that scrolls sideways, keeping the selection
+    /// in view.
+    private func collapsedRow(
+        groups: [ServerProfile],
+        librariesByServer: [ServerID: [CatalogLibrary]],
+        isMultiServer: Bool
+    ) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    LibraryFilterChip(
+                        title: "All Libraries",
+                        isSelected: isMultiServer ? selection == .all : selection.libraryID == nil
+                    ) { select(.all) }
+                    .id(LibrarySelectorChipID.all)
+                    if isMultiServer {
+                        ForEach(groups) { server in
+                            serverChips(server, libraries: librariesByServer[server.id, default: []])
+                        }
+                    } else {
+                        ForEach(libraries) { library in
+                            LibraryFilterChip(title: library.name, isSelected: selection.libraryID == library.id) {
+                                select(.library(library.id))
+                            }
+                            .id(LibrarySelectorChipID.library(library.id))
+                        }
+                    }
+                }
+                .padding(.horizontal)
+            }
+            .padding(.bottom, 12)
+            .onAppear {
+                proxy.scrollTo(LibrarySelectorChipID(selection, isMultiServer: isMultiServer), anchor: .center)
+            }
+            .onChange(of: selection) { _, selection in
+                withAnimation(.snappy) {
+                    proxy.scrollTo(LibrarySelectorChipID(selection, isMultiServer: isMultiServer), anchor: .center)
+                }
+            }
+            .onChange(of: collapsedTarget) { _, target in
+                guard let target else { return }
+                withAnimation(.snappy) { proxy.scrollTo(target, anchor: .leading) }
+                collapsedTarget = nil
+            }
+        }
+    }
+
+    @ViewBuilder private func serverChips(_ server: ServerProfile, libraries: [CatalogLibrary]) -> some View {
+        LibraryFilterChip(
+            title: "All on \(server.name)", isSelected: selection == .server(server.id)
+        ) { select(.server(server.id)) }
+        .id(LibrarySelectorChipID.server(server.id))
+        ForEach(libraries) { library in
+            LibraryFilterChip(
+                title: library.title, isSelected: selection == .library(library.id)
+            ) { select(.library(library.id)) }
+            .accessibilityLabel("Show \(library.name)")
+            .id(LibrarySelectorChipID.library(library.id))
         }
     }
 
@@ -499,15 +597,74 @@ struct LibraryServerSelector<Trailing: View>: View {
     }
 }
 
+enum LibrarySelectorLayout {
+    static let collapsedKey = "librarySelector.collapsed"
+    /// The paged grid leaves less space under its bubbles because the page
+    /// dots sit there.
+    static let pagedGridBottomPadding: CGFloat = 8
+    static let dotsBottomPadding: CGFloat = 10
+}
+
+enum LibrarySelectorPage: Hashable {
+    case all, server(ServerID)
+
+    var serverID: ServerID? {
+        if case .server(let id) = self { return id }
+        return nil
+    }
+
+    var firstChip: LibrarySelectorChipID {
+        serverID.map(LibrarySelectorChipID.server) ?? .all
+    }
+}
+
+enum LibrarySelectorChipID: Hashable {
+    case all, server(ServerID), library(CatalogLibraryID)
+
+    /// The bubble that shows `filter` as selected. A single server has no
+    /// per-server bubble: All Libraries stands for the whole server.
+    init(_ filter: CatalogLibraryFilter, isMultiServer: Bool) {
+        if let library = filter.libraryID {
+            self = .library(library)
+        } else if isMultiServer, let server = filter.serverID {
+            self = .server(server)
+        } else {
+            self = .all
+        }
+    }
+}
+
+/// Small dots under the paged bubbles: one per page, the visible page
+/// filled. They show that the bubbles swipe sideways and how many pages
+/// there are; the server menu is the accessible way to change pages.
+private struct LibrarySelectorPageDots: View {
+    let pages: [LibrarySelectorPage]
+    let current: LibrarySelectorPage
+
+    var body: some View {
+        HStack(spacing: 7) {
+            ForEach(pages, id: \.self) { page in
+                Capsule()
+                    .fill(page == current ? Color.primary.opacity(0.55) : Color.secondary.opacity(0.28))
+                    .frame(width: page == current ? 14 : 6, height: 6)
+            }
+        }
+        .animation(.snappy, value: current)
+        .accessibilityHidden(true)
+        .accessibilityIdentifier("librarySelector.pageDots")
+    }
+}
+
 /// Library bubbles packed into as few centered rows as fit, so bubbles of
 /// different widths sit between the ones above rather than in columns.
 private struct LibraryChipGrid<Content: View>: View {
+    var bottomPadding: CGFloat = 12
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         StaggeredChipLayout(spacing: 8, rowSpacing: 8) { content() }
             .padding(.horizontal)
-            .padding(.bottom, 12)
+            .padding(.bottom, bottomPadding)
             .frame(maxWidth: .infinity)
     }
 }

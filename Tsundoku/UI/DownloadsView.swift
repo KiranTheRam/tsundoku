@@ -30,8 +30,15 @@ struct DownloadsView: View {
                 VStack(spacing: 0) {
                     // Like the Library, the header spans the full width and
                     // only the content below it makes room for the index.
-                    header
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
+                    VStack(spacing: 0) {
+                        TabRootHeader(
+                            isSelecting ? DownloadSelectionPolicy.title(selectedCount: selection.count) : "Downloads"
+                        ) {
+                            selectButton(isEmpty: visible.isEmpty)
+                        }
+                        header
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
                     Group {
                         if visible.isEmpty && filter == .all {
                             ContentUnavailableView(
@@ -77,24 +84,9 @@ struct DownloadsView: View {
             }
         }
         .appThemeBackground()
-        .navigationTitle(isSelecting ? DownloadSelectionPolicy.title(selectedCount: selection.count) : "Downloads")
-        .navigationBarTitleDisplayMode(isSelecting ? .inline : .automatic)
+        .tabRootNavigation("Downloads")
         .navigationDestination(for: DownloadedSeriesRoute.self) { route in
             DownloadedSeriesView(route: route)
-        }
-        .toolbar {
-            if isSelecting {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { endSelection() }
-                        .fontWeight(.semibold)
-                        .accessibilityIdentifier("downloads.selectDone")
-                }
-            } else if !visible.isEmpty {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Select") { isSelecting = true }
-                        .accessibilityIdentifier("downloads.select")
-                }
-            }
         }
         .safeAreaInset(edge: .bottom) {
             if isSelecting {
@@ -141,6 +133,22 @@ struct DownloadsView: View {
 
     private var design: AppThemeDesign {
         appState.appAppearanceSettings.theme.design(for: colorScheme)
+    }
+
+    /// Select or Done, level with the title where the Library's catalog
+    /// menu sits.
+    @ViewBuilder private func selectButton(isEmpty: Bool) -> some View {
+        if isSelecting {
+            Button("Done") { endSelection() }
+                .font(.body.weight(.semibold))
+                .buttonStyle(.glassProminent)
+                .accessibilityIdentifier("downloads.selectDone")
+        } else if !isEmpty {
+            Button("Select") { isSelecting = true }
+                .font(.body.weight(.semibold))
+                .buttonStyle(.glass)
+                .accessibilityIdentifier("downloads.select")
+        }
     }
 
     private var header: some View {
