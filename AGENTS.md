@@ -132,10 +132,14 @@ Important UX preferences established through testing:
   (`swift Scripts/asc.swift next-build-number`), so local and CI builds
   never collide. The marketing version (`MARKETING_VERSION`) is committed
   and changes only on Ram's instruction.
-- TestFlight groups: Ram's local builds go to his internal group through
-  `Scripts/testflight-local.sh`; pushes to `dev/**` run
-  `.github/workflows/testflight.yml`, which builds on a GitHub macOS runner
-  and sends the build only to the contributor's internal group. Neither
+- TestFlight groups: Ram's local builds go to his internal group ("Ram")
+  through `Scripts/testflight-local.sh`. Contributors push to their own
+  branch prefix and `.github/workflows/testflight.yml` builds on a GitHub
+  macOS runner and sends the build only to their internal group: `dev/**`
+  to "Collaborator" (Jivan) and `slimjim/**` to "slimjim". The manual
+  workflows "Send a build to Jivan" and "Send a build to slimjim"
+  (`send-to-*.yml`, sharing `distribute-build.yml`) add an existing build to
+  that group without rebuilding, so the two can test each other's work. No
   group receives builds automatically. Sending a build to the external
   group (dokusha) or submitting to the App Store happens only on Ram's
   instruction, using a build that is already uploaded.

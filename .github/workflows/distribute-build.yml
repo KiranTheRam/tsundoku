@@ -1,0 +1,66 @@
+name: Distribute a build (shared steps)
+
+# Called by "Send a build to Jivan" and "Send a build to slimjim". Adds a
+# build that is already in TestFlight to an internal group without
+# rebuilding.
+
+on:
+  workflow_call:
+    inputs:
+      build:
+        required: true
+        type: string
+      group:
+        required: true
+        type: string
+      notes:
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  distribute:
+    name: Send build ${{ inputs.build }} to ${{ inputs.group }}
+    runs-on: macos-26
+    timeout-minutes: 100
+    environment: testflight
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_APP_ID: ${{ vars.ASC_APP_ID }}
+      BUILD: ${{ inputs.build }}
+      GROUP: ${{ inputs.group }}
+      NOTES: ${{ inputs.notes }}
+    steps:
+      - name: Check the build number
+        run: |
+          if ! [[ "$BUILD" =~ ^[0-9]+$ ]]; then
+            echo "::error::The build number must be digits only, for example 165."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: Scripts/ci/select-xcode.sh
+
+      - name: Install the App Store Connect key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
+          chmod 600 "$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
+          echo "ASC_KEY_PATH=$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8" >> "$GITHUB_ENV"
+
+      - name: Send the build
+        run: |
+          swift Scripts/asc.swift distribute --build "$BUILD" --group "$GROUP" --notes "$NOTES"
+          echo "### TestFlight build $BUILD sent to \"$GROUP\" by $GITHUB_ACTOR" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove the key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/asc"

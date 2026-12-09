@@ -1,0 +1,29 @@
+name: Send a build to slimjim
+
+# Adds a build that is already in TestFlight to slimjim's internal group
+# ("slimjim") without rebuilding, so slimjim can test it. Find the build
+# number in TestFlight or in the build's pull request comment.
+
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Build number
+        required: true
+        type: string
+      notes:
+        description: Replace the build's What to Test notes (optional; every group sees the same notes)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  send:
+    uses: ./.github/workflows/distribute-build.yml
+    with:
+      build: ${{ inputs.build }}
+      group: slimjim
+      notes: ${{ inputs.notes }}
+    secrets: inherit
