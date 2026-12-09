@@ -183,6 +183,12 @@ struct SettingsView: View {
             } label: {
                 Label("EPUB Books", systemImage: "text.book.closed")
             }
+            NavigationLink {
+                ReaderRemoteControlsSettingsView()
+            } label: {
+                Label("Page Turn Controls", systemImage: "gamecontroller")
+            }
+            .accessibilityIdentifier("settings.pageTurnControls")
         } header: {
             Text("Reader Defaults")
         } footer: {

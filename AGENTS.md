@@ -471,6 +471,19 @@ Reader layout invariants:
 - iOS 26.5 ignores `NSAccentColorName` at runtime, so the app accent (with its
   dark-mode variant) is applied via `.tint(Color(.accent))` at the app root in
   `TsundokuApp.swift`; do not remove it assuming the asset alone suffices.
+- Page Turn Controls (a Settings link beside the reader defaults,
+  `ReaderRemoteControls`)
+  bind keyboard keys (Bluetooth page turners present as keyboards),
+  game controller buttons and Apple Pencil double-tap/squeeze to Next
+  Page, Previous Page or Show/Hide Controls. There are no presets: nothing
+  is bound until the user binds it. Bindings are device-local
+  (`readerRemoteBindings.v1` in UserDefaults) and never synced. Keys and
+  controllers are read through GameController (`GCKeyboard`,
+  `GCController`), so they work without a first responder; a bound key
+  replaces the image reader's built-in arrow/space command for that key
+  (`ReaderBuiltInKeys`). Next/previous follow reading order. Both readers
+  accept presses only while nothing covers the page, and the image
+  reader turns through `ReaderPageTurnRequest` like its edge taps.
 - Haptics use `.sensoryFeedback` only for manual mark read/unread outcomes
   (`ManualSyncFeedback` predicate, unit tested), bookmark toggles, scrubbing,
   book boundaries, and download completion. The mark-feedback trigger lives

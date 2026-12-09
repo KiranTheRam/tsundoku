@@ -11,6 +11,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     private let preferences: ReaderPreferences
     private let initialPage: Int
     private var lastNavigationRequestID: Int
+    private var lastPageTurnRequestID: Int?
     private var pageReportingState = ReaderPageReportingState()
     private var preloadTask: Task<Void, Never>?
     private var preloadSchedulingState = ReaderPreloadSchedulingState()
@@ -173,11 +174,25 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     }
 
     override var keyCommands: [UIKeyCommand]? {
-        [
-            UIKeyCommand(title: "Previous page", action: #selector(previousUnit), input: UIKeyCommand.inputLeftArrow, modifierFlags: []),
-            UIKeyCommand(title: "Next page", action: #selector(nextUnit), input: UIKeyCommand.inputRightArrow, modifierFlags: []),
-            UIKeyCommand(title: "Next page", action: #selector(nextUnit), input: " ", modifierFlags: [])
-        ]
+        // A key the user bound in Page Turn Controls does only what they
+        // chose, so the built-in command for that key steps aside.
+        let bound = ReaderRemoteControls.shared.bindings.boundKeyUsages
+        return ReaderBuiltInKeys.commands(excluding: bound).map { key in
+            UIKeyCommand(title: key.next ? "Next page" : "Previous page",
+                         action: key.next ? #selector(nextUnit) : #selector(previousUnit),
+                         input: key.input, modifierFlags: [])
+        }
+    }
+
+    func ignorePageTurnRequest(_ request: ReaderPageTurnRequest?) {
+        lastPageTurnRequestID = request?.id
+    }
+
+    func handlePageTurnRequest(_ request: ReaderPageTurnRequest?) {
+        guard let request, request.id != lastPageTurnRequestID else { return }
+        lastPageTurnRequestID = request.id
+        guard hasPositionedInitially, !isRestoringLayout else { return }
+        if request.next { nextUnit() } else { previousUnit() }
     }
 
     func navigate(toPage page: Int, animated: Bool, centerInVerticalMode: Bool = false) {
@@ -568,6 +583,25 @@ enum ReaderTapNavigation {
             return mode == .pagedRightToLeft ? .previousPage : .nextPage
         }
         return .toggleChrome
+    }
+}
+
+/// The reader's own keyboard shortcuts, by USB HID usage.
+@MainActor enum ReaderBuiltInKeys {
+    struct Command: Equatable {
+        let input: String
+        let usage: Int
+        let next: Bool
+    }
+
+    static let all: [Command] = [
+        Command(input: UIKeyCommand.inputLeftArrow, usage: 0x50, next: false),
+        Command(input: UIKeyCommand.inputRightArrow, usage: 0x4F, next: true),
+        Command(input: " ", usage: 0x2C, next: true)
+    ]
+
+    static func commands(excluding boundUsages: Set<Int>) -> [Command] {
+        all.filter { !boundUsages.contains($0.usage) }
     }
 }
 

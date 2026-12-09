@@ -50,6 +50,7 @@ struct ReaderScreen: View {
     @State private var showsLiveTextNotice = false
     @State private var liveTextFeedbackTrigger = 0
     @State private var boundaryPull = ReaderBoundaryPullModel()
+    @State private var pageTurnRequest: ReaderPageTurnRequest?
 
     init(
         book: Book,
@@ -105,7 +106,8 @@ struct ReaderScreen: View {
                                 onReadingPageChanged: { page in
                                     guard !showsSettings, !didCloseReader, hostedBookID == book.id else { return }
                                     unsettledPage = PageKey(book: book.key, index: page)
-                                }
+                                },
+                                pageTurnRequest: pageTurnRequest
                             )
                             .id("\(book.id)-\(preferences.mode.rawValue)-\(preferences.spreadMode.rawValue)")
                             .transition(readerContentTransition)
@@ -278,6 +280,7 @@ struct ReaderScreen: View {
 
     var body: some View {
         readerWithLifecycle
+        .readerRemoteControls(isActive: acceptsRemoteControls, perform: performRemoteAction)
         .sheet(isPresented: $showsSettings, onDismiss: discardSettingsChanges) {
             ReaderSettingsView(
                 preferences: $preferences,
@@ -586,6 +589,23 @@ struct ReaderScreen: View {
             return "Pages \(range.lowerBound + 1)–\(range.upperBound + 1) of \(pages.count)"
         }
         return "Page \(displayedPage + 1) of \(pages.count)"
+    }
+
+    /// Bound keyboard, controller and Apple Pencil presses reach the reader
+    /// only while a page is on screen and nothing covers it.
+    private var acceptsRemoteControls: Bool {
+        !didCloseReader && !showsSettings && !showsPageGrid && progressConflict == nil
+            && isResumePositionReady && !pages.isEmpty
+    }
+
+    private func performRemoteAction(_ action: ReaderRemoteAction) {
+        switch action {
+        case .nextPage, .previousPage:
+            let id = (pageTurnRequest?.id ?? 0) &+ 1
+            pageTurnRequest = ReaderPageTurnRequest(id: id, next: action == .nextPage)
+        case .toggleControls:
+            withAnimation(.snappy) { showsChrome.toggle() }
+        }
     }
 
     private var canScrubPages: Bool {
