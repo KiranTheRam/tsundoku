@@ -1,25 +1,22 @@
-name: Send a build to a tester
+name: Distribute a build (shared steps)
 
-# Adds a build that is already in TestFlight to another internal group,
-# without rebuilding, so contributors can test each other's work. Find the
-# build number in TestFlight or in the build's pull request comment.
+# Called by "Send a build to Jivan" and "Send a build to slimjim". Adds a
+# build that is already in TestFlight to an internal group without
+# rebuilding.
 
 on:
-  workflow_dispatch:
+  workflow_call:
     inputs:
       build:
-        description: Build number
         required: true
         type: string
       group:
-        description: TestFlight group to receive it
         required: true
-        type: choice
-        options: [Collaborator, slimjim]
+        type: string
       notes:
-        description: Replace the build's What to Test notes (optional; every group sees the same notes)
         required: false
         type: string
+        default: ''
 
 permissions:
   contents: read

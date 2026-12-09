@@ -24,17 +24,17 @@ CI scans the whole history on every pull request as well.
 
 ## Workflow
 
-1. Branch from `main` as `dev/<topic>`, for example `dev/reader-gestures`.
-2. Commit and push as you go. Every push to a `dev/` branch:
+1. Branch from `main` with your own prefix: Jivan uses `dev/<topic>`
+   (for example `dev/reader-gestures`) and slimjim uses `slimjim/<topic>`.
+2. Commit and push as you go. Every push to a branch with your prefix:
    - builds a signed app on a GitHub macOS runner and uploads it to
      TestFlight, in your own internal group, which contains only you (about
-     20–40 minutes, plus Apple's processing). Ram maps your GitHub username
-     to your group; if the run says no group is set up for you, ask him;
+     20–40 minutes, plus Apple's processing);
    - comments the build number on your pull request, if one is open.
 3. Install the build from the TestFlight app and test it.
 4. To have the other contributor test it, open the Actions tab, choose
-   **Send a build to a tester**, enter the build number and pick their
-   group. The build is added to their group within a few minutes, with no
+   **Send a build to Jivan** or **Send a build to slimjim**, and enter the
+   build number. The build is added to their group within a few minutes, with no
    rebuild. Installing someone else's build replaces your own in the
    TestFlight app; reinstall yours from TestFlight afterwards.
 5. Open a pull request to `main` when the change is ready for review. CI

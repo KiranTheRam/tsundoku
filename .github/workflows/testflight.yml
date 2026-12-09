@@ -1,20 +1,21 @@
 name: TestFlight
 
 # Builds a signed archive and sends it to one internal TestFlight group.
-# A push to dev/** goes to the pusher's own group, looked up from the
-# TESTFLIGHT_GROUPS repository variable (a JSON map of GitHub username to
-# group). Run it by hand to send the build to a different group.
+# Each contributor has a branch prefix that builds to their own group:
+#   dev/**      -> Collaborator (Jivan)
+#   slimjim/**  -> slimjim
+# Run it by hand to build any branch for a chosen group.
 
 on:
   push:
-    branches: ['dev/**']
+    branches: ['dev/**', 'slimjim/**']
   workflow_dispatch:
     inputs:
       group:
-        description: TestFlight group to receive the build
+        description: TestFlight group to receive the build ("from branch" uses the branch prefix)
         type: choice
-        options: [mine, Collaborator, slimjim, Ram]
-        default: mine
+        options: [from branch, Collaborator, slimjim, Ram]
+        default: from branch
 
 concurrency:
   group: testflight-${{ github.ref }}
@@ -38,17 +39,15 @@ jobs:
       - name: Pick the TestFlight group
         env:
           REQUESTED: ${{ inputs.group }}
-          GROUPS_JSON: ${{ vars.TESTFLIGHT_GROUPS }}
         run: |
-          if [ -n "$REQUESTED" ] && [ "$REQUESTED" != mine ]; then
+          if [ -n "$REQUESTED" ] && [ "$REQUESTED" != "from branch" ]; then
             GROUP="$REQUESTED"
           else
-            [ -n "$GROUPS_JSON" ] || GROUPS_JSON='{}'
-            GROUP=$(jq -r --arg actor "$GITHUB_ACTOR" '.[$actor] // empty' <<<"$GROUPS_JSON")
-          fi
-          if [ -z "$GROUP" ]; then
-            echo "::error::No TestFlight group is set up for $GITHUB_ACTOR. Ask Ram to add you to the TESTFLIGHT_GROUPS variable."
-            exit 1
+            case "$GITHUB_REF_NAME" in
+              dev/*) GROUP=Collaborator ;;
+              slimjim/*) GROUP=slimjim ;;
+              *) echo "::error::$GITHUB_REF_NAME has no TestFlight group. Use a dev/ or slimjim/ branch, or pick a group."; exit 1 ;;
+            esac
           fi
           echo "GROUP=$GROUP" >> "$GITHUB_ENV"
           echo "TestFlight group: $GROUP"
