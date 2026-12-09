@@ -456,6 +456,33 @@ final class KavitaTests: XCTestCase {
         XCTAssertEqual(unreadJSON["generateReadingSession"] as? Bool, false)
     }
 
+    func testContinuePointNamesWholeVolumesLikeTheSeriesPage() async throws {
+        // Kavita's continue point carries only the -100000 marker for a
+        // whole-volume archive; chapter-info has the volume number.
+        KavitaMockURLProtocol.handler = { request in
+            switch request.url?.path {
+            case "/api/Reader/continue-point":
+                return KavitaMockURLProtocol.response(request, body: #"{"id":2345,"range":"-100000","minNumber":-100000,"sortOrder":0,"pages":190,"isSpecial":false,"title":"-100000","titleName":"","volumeTitle":"","volumeId":912,"pagesRead":7,"format":1,"files":[{"id":1,"pages":190,"bytes":1,"format":1,"filePath":"/manga/We Never Learn v17.cbz"}]}"#)
+            case "/api/Reader/chapter-info":
+                return KavitaMockURLProtocol.response(request, body: #"{"chapterNumber":"-100000","volumeNumber":"17","volumeId":912,"seriesName":"We Never Learn","seriesFormat":1,"seriesId":286,"libraryId":3,"libraryType":0,"chapterTitle":"","pages":190,"fileName":"We Never Learn v17.cbz"}"#)
+            case "/api/Reader/get-progress":
+                return KavitaMockURLProtocol.response(request, body: #"{"volumeId":912,"chapterId":2345,"pageNum":7,"seriesId":286,"libraryId":3}"#)
+            default:
+                return KavitaMockURLProtocol.response(request, status: 404, body: "{}")
+            }
+        }
+        let client = makeClient()
+        let series = Series(
+            key: SeriesKey(serverID: ServerID(), remoteID: "286"), libraryID: "3", title: "We Never Learn", summary: "",
+            status: "", readingDirection: "", genres: [], tags: [], booksCount: 21, booksReadCount: 16,
+            booksInProgressCount: 1, lastModified: nil
+        )
+        let book = try await client.continuePoint(series: series)
+        XCTAssertEqual(book.key.remoteID, "2345")
+        XCTAssertEqual(book.displayTitle, "Volume 17")
+        XCTAssertEqual(book.readPage, 8)  // raw zero-based 7
+    }
+
     func testPDFManifestAndPageRequestsEnableExtraction() async throws {
         KavitaMockURLProtocol.handler = { request in
             KavitaMockURLProtocol.response(
