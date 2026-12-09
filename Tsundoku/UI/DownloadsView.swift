@@ -8,7 +8,6 @@ struct DownloadsView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.colorScheme) private var colorScheme
     @Query private var records: [DownloadRecord]
     @State private var errorMessage: String?
     @State private var queueExpanded = true
@@ -142,12 +141,7 @@ struct DownloadsView: View {
         }
     }
 
-    private var design: AppThemeDesign {
-        appState.appAppearanceSettings.theme.design(for: colorScheme)
-    }
-
-    /// Select or Done, level with the title where the Library's catalog
-    /// menu sits.
+    /// Select or Done, level with the title.
     @ViewBuilder private func selectButton(isEmpty: Bool) -> some View {
         if isSelecting {
             Button("Done") { endSelection() }
@@ -162,18 +156,10 @@ struct DownloadsView: View {
         }
     }
 
+    /// The library menu, with how much this device stores on the trailing
+    /// side.
     private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label("On This Device", systemImage: "arrow.down.circle.fill")
-                    .font(.headline)
-                Spacer()
-                Text(storageText)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("downloads.storage")
-            }
-            .padding(.horizontal)
+        HStack(spacing: 8) {
             if showsLibrarySelector {
                 LibraryFilterMenu(
                     profiles: appState.catalogProfiles,
@@ -183,10 +169,16 @@ struct DownloadsView: View {
                     select: { filter = $0 }
                 )
             }
+            Spacer(minLength: 8)
+            Label(storageText, systemImage: "internaldrive")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .accessibilityIdentifier("downloads.storage")
         }
-        .padding(.top, 10)
+        .frame(minHeight: 36)
+        .padding(.horizontal)
         .padding(.bottom, 12)
-        .background(design.surface)
     }
 
     private func activeSection(_ queue: [DownloadRecord]) -> some View {

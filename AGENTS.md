@@ -54,8 +54,7 @@ Important UX preferences established through testing:
   field is in the tab bar) hide the navigation bar and draw their own large
   title row (`TabRootHeader`, applied with `tabRootNavigation(_:)`), so no
   empty bar row sits above the title. Controls sit at the trailing end,
-  level with the title: Library's Series/Collections/Readlists menu and
-  Downloads' Select/Done. `StatusBarScrim` fades content under the status
+  level with the title: Downloads' Select/Done. `StatusBarScrim` fades content under the status
   bar in place of the bar's scroll edge. Once the large title scrolls away,
   `tabRootCompactTitle(_:)` shows a small centred title at the top, as the
   system bar did. SwiftUI's `refreshable` spinner
@@ -63,12 +62,17 @@ Important UX preferences established through testing:
   (`PullToRefreshPolicy`) on their scroll view. Search keeps the system bar
   on an expanded iPad tab bar, where its field needs it. Pushed screens
   keep the system navigation bar.
-- Library's selector banner spans the full width. Only the catalog below it
-  reserves the A–Z index column, and the index starts below the banner. The
+- Below the title, Library has one row: the library menu on the leading
+  side and the Series/Collections/Readlists menu on the trailing side,
+  both `CatalogMenuLabel` capsules. Downloads' row has the library menu
+  and, trailing, a subtle caption of the storage used. Neither row has a
+  band of colour behind it (Ram removed it); the rows sit on the page
+  background. The row spans the full width. Only the catalog below it
+  reserves the A–Z index column, and the index starts below the row. The
   catalog reserves 18 points (`LibraryAlphabetIndex.reservedWidth`), so
   covers sit 4 points from the 30-point index column. Downloads uses the
-  same index and spacing below its On This Device bar, and sorts downloaded
-  series like the Library (ignoring a leading "The", "A" or "An").
+  same index and spacing, and sorts downloaded series like the Library
+  (ignoring a leading "The", "A" or "An").
 - Library and Downloads choose what they show with one menu,
   `LibraryFilterMenu` (`library.libraryMenu`, `downloads.libraryMenu`):
   All Libraries, then each server's libraries in a section named after

@@ -5,12 +5,18 @@ enum LibraryCatalogScope: String, CaseIterable, Identifiable {
     case series, collections, readLists
     var id: String { rawValue }
     var title: String { self == .readLists ? "Readlists" : rawValue.capitalized }
+    var systemImage: String {
+        switch self {
+        case .series: "square.grid.2x2"
+        case .collections: "rectangle.stack"
+        case .readLists: "list.bullet"
+        }
+    }
 }
 
 struct LibraryView: View {
 
     @Environment(AppState.self) private var appState
-    @Environment(\.colorScheme) private var colorScheme
     @State private var filter: CatalogLibraryFilter = .all
     @State private var items: [Series] = []
     @State private var nextPages: [ServerID: Int] = [:]
@@ -42,7 +48,7 @@ struct LibraryView: View {
                     // The selector spans the full width; only the catalog
                     // below it makes room for the alphabet index.
                     VStack(spacing: 0) {
-                        TabRootHeader("Library") { scopeMenu }
+                        TabRootHeader("Library")
                         librarySelector
                     }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { selectorHeight = $0 }
@@ -102,8 +108,8 @@ struct LibraryView: View {
         }
     }
 
-    /// Series, Collections or Readlists, chosen from a menu level with the
-    /// title.
+    /// Series, Collections or Readlists, at the trailing end of the
+    /// library menu's row.
     private var scopeMenu: some View {
         Menu {
             Picker("Catalog", selection: $scope) {
@@ -111,52 +117,48 @@ struct LibraryView: View {
             }
             .pickerStyle(.inline)
         } label: {
-            HStack(spacing: 6) {
-                Text(scope.title)
-                Image(systemName: "chevron.down")
-                    .font(.footnote.weight(.semibold))
-                    .accessibilityHidden(true)
-            }
-            .font(.body.weight(.semibold))
+            CatalogMenuLabel(systemImage: scope.systemImage, title: scope.title)
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.plain)
         .accessibilityLabel("Catalog")
         .accessibilityValue(scope.title)
         .accessibilityIdentifier("library.scopePicker")
     }
 
+    /// The library menu, or the servers that collections and readlists
+    /// span, with the catalog menu on the trailing side.
     private var librarySelector: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if isServerWideScope {
-                HStack {
+            HStack(spacing: 8) {
+                if isServerWideScope {
                     Label(appState.catalogProfiles.count == 1 ? appState.catalogProfiles[0].name : "All Servers",
-                          systemImage: "books.vertical.fill")
-                        .font(.headline)
+                          systemImage: "books.vertical")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
-                    Spacer()
+                } else {
+                    LibraryFilterMenu(
+                        profiles: appState.catalogProfiles,
+                        libraries: libraries,
+                        selection: filter,
+                        identifier: "library.libraryMenu",
+                        select: { if $0 != filter { selectFilter($0) } }
+                    )
                 }
-                .padding(.horizontal)
+                Spacer(minLength: 8)
+                scopeMenu
+            }
+            if isServerWideScope {
                 Label(
                     "Kavita collections and reading lists span all libraries.",
                     systemImage: "info.circle"
                 )
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-                .padding(.horizontal)
-                .padding(.bottom, 12)
-            } else {
-                LibraryFilterMenu(
-                    profiles: appState.catalogProfiles,
-                    libraries: libraries,
-                    selection: filter,
-                    identifier: "library.libraryMenu",
-                    select: { if $0 != filter { selectFilter($0) } }
-                )
-                .padding(.bottom, 10)
             }
         }
-        .padding(.top, 10)
-        .background(appState.appAppearanceSettings.theme.design(for: colorScheme).surface)
+        .padding(.horizontal)
+        .padding(.bottom, 12)
     }
 
     @ViewBuilder private var libraryContent: some View {
@@ -389,42 +391,25 @@ struct LibraryFilterMenu: View {
 
     var body: some View {
         let options = LibraryFilterMenuOptions(profiles: profiles, libraries: libraries, selection: selection)
-        HStack {
-            Menu {
-                option("All Libraries", isSelected: options.isAllLibrariesSelected) { select(.all) }
-                ForEach(options.sections) { section in
-                    Section(options.showsServerNames ? section.title : "") {
-                        ForEach(section.libraries) { library in
-                            option(library.title, isSelected: selection.libraryID == library.id) {
-                                select(.library(library.id))
-                            }
+        Menu {
+            option("All Libraries", isSelected: options.isAllLibrariesSelected) { select(.all) }
+            ForEach(options.sections) { section in
+                Section(options.showsServerNames ? section.title : "") {
+                    ForEach(section.libraries) { library in
+                        option(library.title, isSelected: selection.libraryID == library.id) {
+                            select(.library(library.id))
                         }
                     }
                 }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "books.vertical")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Text(options.title)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 12)
-                .frame(minHeight: 36)
-                .background(Color.secondary.opacity(0.12), in: Capsule())
-                .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Library")
-            .accessibilityValue(options.title)
-            .accessibilityIdentifier(identifier)
-            Spacer(minLength: 0)
+        } label: {
+            CatalogMenuLabel(systemImage: "books.vertical", title: options.title)
         }
-        .padding(.horizontal)
+        .buttonStyle(.plain)
+        .layoutPriority(1)
+        .accessibilityLabel("Library")
+        .accessibilityValue(options.title)
+        .accessibilityIdentifier(identifier)
     }
 
     @ViewBuilder
@@ -436,6 +421,30 @@ struct LibraryFilterMenu: View {
                 Text(title)
             }
         }
+    }
+}
+
+/// The capsule label shared by the Library's and Downloads' menus.
+struct CatalogMenuLabel: View {
+    let systemImage: String
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: systemImage)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            Image(systemName: "chevron.down")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 36)
+        .background(Color.secondary.opacity(0.12), in: Capsule())
+        .contentShape(Capsule())
     }
 }
 
