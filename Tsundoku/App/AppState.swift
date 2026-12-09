@@ -193,6 +193,10 @@ final class AppState {
     private(set) var wantToReadRevision = 0
     private var libraryPreferenceRevision = 0
     private(set) var libraryCacheRevision = 0
+    /// The library filters chosen on Library and Downloads in this session,
+    /// so they survive the screens being rebuilt. Not persisted: each launch
+    /// opens on the Settings defaults.
+    @ObservationIgnored var sessionCatalogFilters: [CatalogFilterScreen: CatalogLibraryFilter] = [:]
     var readingStatisticsBuckets: [ReadingStatisticsBucket] = []
     var startupError: String?
     var isPresentingConnection = false

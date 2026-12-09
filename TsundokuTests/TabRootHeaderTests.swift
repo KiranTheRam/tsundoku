@@ -42,3 +42,47 @@ struct LibrarySelectorChipIDTests {
         #expect(LibrarySelectorPage.server(server).serverID == server)
     }
 }
+
+struct CatalogSessionFilterPolicyTests {
+    private let server = ServerID()
+    private var library: CatalogLibraryFilter { .library(CatalogLibraryID(serverID: server, remoteID: "7")) }
+
+    private func configuration(_ initial: CatalogLibraryFilter, servers: [ServerID]? = nil) -> CatalogLibraryConfiguration {
+        CatalogLibraryConfiguration(serverIDs: Set((servers ?? [server]).map(\.description)), initialFilter: initial)
+    }
+
+    @Test func launchOpensOnTheDefault() {
+        #expect(CatalogSessionFilterPolicy.filter(remembered: nil, previous: nil, configuration: configuration(.all)) == .all)
+    }
+
+    @Test func returningKeepsThisSessionsChoice() {
+        #expect(CatalogSessionFilterPolicy.filter(remembered: library, previous: nil, configuration: configuration(.all)) == library)
+        let same = configuration(.all)
+        #expect(CatalogSessionFilterPolicy.filter(remembered: library, previous: same, configuration: same) == library)
+    }
+
+    @Test func aChangedDefaultReplacesTheChoice() {
+        let changed = configuration(.server(server))
+        #expect(CatalogSessionFilterPolicy.filter(
+            remembered: library, previous: configuration(.all), configuration: changed
+        ) == .server(server))
+    }
+
+    @Test func aChoiceOnAHiddenServerFallsBackToTheDefault() {
+        let other = ServerID()
+        #expect(CatalogSessionFilterPolicy.filter(
+            remembered: library, previous: nil, configuration: configuration(.all, servers: [other])
+        ) == .all)
+    }
+}
+
+struct LibrarySelectorPageTests {
+    @Test func everyServerHasNoPageOfItsOwn() {
+        let server = ServerID()
+        #expect(LibrarySelectorPage.page(for: .all, servers: [server]) == nil)
+        #expect(LibrarySelectorPage.page(for: .server(server), servers: [server]) == .server(server))
+        let library = CatalogLibraryID(serverID: server, remoteID: "1")
+        #expect(LibrarySelectorPage.page(for: .library(library), servers: [server]) == .server(server))
+        #expect(LibrarySelectorPage.page(for: .server(server), servers: []) == nil)
+    }
+}

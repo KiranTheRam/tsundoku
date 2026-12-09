@@ -395,6 +395,9 @@ struct TabRootHeader<Trailing: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     let title: String
     @ViewBuilder var trailing: () -> Trailing
+    /// A little larger than the system's 34-point large title, scaling with
+    /// Dynamic Type.
+    @ScaledMetric(relativeTo: .largeTitle) private var titleSize = TabRootHeaderMetrics.titleSize
 
     init(_ title: String, @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }) {
         self.title = title
@@ -419,13 +422,12 @@ struct TabRootHeader<Trailing: View>: View {
     @ViewBuilder private var titleText: some View {
         let theme = appState.appAppearanceSettings.theme
         if theme == .defaultTheme {
-            Text(title).font(.largeTitle.bold())
+            Text(title).font(.system(size: titleSize, weight: .bold))
         } else {
             // Matches `NavigationTitleTypography`'s large titles.
             let design = theme.design(for: colorScheme)
             Text(title)
-                .font(.largeTitle.weight(design.displayWeight))
-                .fontDesign(design.displayDesign)
+                .font(.system(size: titleSize, weight: design.displayWeight, design: design.displayDesign))
                 .tracking(design.displayTracking * 1.4)
                 .foregroundStyle(design.ink)
         }
@@ -433,7 +435,8 @@ struct TabRootHeader<Trailing: View>: View {
 }
 
 enum TabRootHeaderMetrics {
-    static let topPadding: CGFloat = 4
+    static let titleSize: CGFloat = 40
+    static let topPadding: CGFloat = 12
     static let bottomPadding: CGFloat = 10
 }
 

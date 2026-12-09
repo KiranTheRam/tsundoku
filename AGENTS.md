@@ -68,9 +68,16 @@ Important UX preferences established through testing:
   same index and spacing below its On This Device bar, and sorts downloaded
   series like the Library (ignoring a leading "The", "A" or "An").
 - Library and Downloads share `LibraryServerSelector`. With several
-  servers it pages horizontally: an All Libraries page, then one page per
-  server (All on <server> and its libraries). The header names the visible
-  page ("All Servers" on the first) and its menu jumps to a page. Bubbles
+  servers it pages horizontally, one page per server (All on <server> and
+  its libraries); there is no lone All Libraries page. The header names
+  the visible page, or "All Servers" while every server is selected; its
+  menu selects All Servers or a whole server (and swipes to its page).
+  The page position is set after the first layout, since an earlier
+  `scrollPosition` is ignored. Library and Downloads keep the filter
+  chosen this session in `AppState.sessionCatalogFilters` (not persisted;
+  `CatalogSessionFilterPolicy`), so returning from a pushed screen or
+  another tab keeps it; a launch or a changed default opens on the
+  Settings default. Bubbles
   are packed into as few centered rows as fit (`StaggeredChipLayout`),
   filling earlier rows first: bubbles may move out of alphabetical order
   to fill a row, but the All bubble leads the first row and each row keeps

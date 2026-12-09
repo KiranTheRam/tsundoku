@@ -79,9 +79,14 @@ struct LibraryView: View {
         }
         .appThemeBackground()
         .tabRootNavigation("Library")
-        .onChange(of: appState.catalogLibraryConfiguration(), initial: true) { _, configuration in
+        .onChange(of: appState.catalogLibraryConfiguration(), initial: true) { previous, configuration in
+            let isFirst = configuredCatalog == nil
             configuredCatalog = configuration
-            selectFilter(configuration.initialFilter)
+            selectFilter(CatalogSessionFilterPolicy.filter(
+                remembered: appState.sessionCatalogFilters[.library],
+                previous: isFirst ? nil : previous,
+                configuration: configuration
+            ))
         }
         .task(id: appState.catalogConnectionID) { await loadLibraries() }
         .task(id: catalogTaskID) { if scope == .series { await reload() } }
@@ -336,6 +341,7 @@ struct LibraryView: View {
     private func selectFilter(_ filter: CatalogLibraryFilter) {
         invalidateLoad()
         self.filter = filter
+        appState.sessionCatalogFilters[.library] = filter
         setItems(cachedSeries(for: filter))
     }
 
@@ -402,7 +408,9 @@ struct LibraryServerSelector<Trailing: View>: View {
         let librariesByServer = Dictionary(grouping: libraries, by: \.id.serverID)
         let groups = profiles
         let isMultiServer = groups.count > 1
-        let shownServer = isCollapsed ? selection.serverID : visiblePage?.serverID
+        // The header names the whole selection when every server is shown,
+        // otherwise the server whose bubbles are in view.
+        let shownServer = selection == .all ? nil : (isCollapsed ? selection.serverID : visiblePage?.serverID)
         let visibleServer = groups.first { $0.id == shownServer }
         HStack {
             if isMultiServer {
@@ -450,19 +458,22 @@ struct LibraryServerSelector<Trailing: View>: View {
     private func serverMenu(groups: [ServerProfile], visibleServer: ServerProfile?) -> some View {
         Menu {
             Button {
-                show(.all)
+                select(.all)
             } label: {
-                if visibleServer == nil {
+                if selection == .all {
                     Label("All Servers", systemImage: "checkmark")
                 } else {
                     Text("All Servers")
                 }
             }
+            Divider()
             ForEach(groups) { server in
                 Button {
+                    // Selects the whole server and brings its bubbles into view.
+                    if selection != .server(server.id) { select(.server(server.id)) }
                     show(.server(server.id))
                 } label: {
-                    if server.id == visibleServer?.id {
+                    if selection.serverID == server.id {
                         Label(server.name, systemImage: "checkmark")
                     } else {
                         Text(server.name)
@@ -474,7 +485,7 @@ struct LibraryServerSelector<Trailing: View>: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(visibleServer?.name ?? "All Servers")
-        .accessibilityHint("Jumps to a server’s libraries")
+        .accessibilityHint("Shows every server, or one server and its libraries")
         .accessibilityIdentifier(menuIdentifier)
     }
 
@@ -488,19 +499,16 @@ struct LibraryServerSelector<Trailing: View>: View {
         }
     }
 
-    /// One page per server, after a page for every server. The row takes the
-    /// tallest page's height, so the catalog below stays put while swiping.
-    /// Dots under the pages show that there is more to swipe to.
+    /// One page per server; All Servers is chosen from the server menu. The
+    /// row takes the tallest page's height, so the catalog below stays put
+    /// while swiping. Dots under the pages show that there is more to swipe
+    /// to.
     private func pagedGrid(groups: [ServerProfile], librariesByServer: [ServerID: [CatalogLibrary]]) -> some View {
-        let pages = [LibrarySelectorPage.all] + groups.map { .server($0.id) }
+        let pages = groups.map { LibrarySelectorPage.server($0.id) }
+        let selectedPage = LibrarySelectorPage.page(for: selection, servers: groups.map(\.id))
         return VStack(spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 0) {
-                    LibraryChipGrid(bottomPadding: LibrarySelectorLayout.pagedGridBottomPadding) {
-                        LibraryFilterChip(title: "All Libraries", isSelected: selection == .all) { select(.all) }
-                    }
-                    .containerRelativeFrame(.horizontal)
-                    .id(LibrarySelectorPage.all)
                     ForEach(groups) { server in
                         LibraryChipGrid(bottomPadding: LibrarySelectorLayout.pagedGridBottomPadding) {
                             serverChips(server, libraries: librariesByServer[server.id, default: []])
@@ -513,10 +521,16 @@ struct LibraryServerSelector<Trailing: View>: View {
             }
             .scrollTargetBehavior(.paging)
             .scrollPosition(id: $visiblePage)
-            .onChange(of: selection.serverID, initial: true) { _, serverID in
-                visiblePage = serverID.map(LibrarySelectorPage.server) ?? .all
+            .onChange(of: selection.serverID) { _, _ in
+                if let selectedPage { visiblePage = selectedPage }
             }
-            LibrarySelectorPageDots(pages: pages, current: visiblePage ?? .all)
+            .task {
+                // Setting the position before the first layout is ignored,
+                // which left the dots on one page and the bubbles on another.
+                await Task.yield()
+                visiblePage = selectedPage ?? pages.first
+            }
+            LibrarySelectorPageDots(pages: pages, current: visiblePage ?? pages.first ?? .all)
                 .padding(.bottom, LibrarySelectorLayout.dotsBottomPadding)
         }
     }
@@ -531,11 +545,10 @@ struct LibraryServerSelector<Trailing: View>: View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    LibraryFilterChip(
-                        title: "All Libraries",
-                        isSelected: isMultiServer ? selection == .all : selection.libraryID == nil
-                    ) { select(.all) }
-                    .id(LibrarySelectorChipID.all)
+                    if !isMultiServer {
+                        LibraryFilterChip(title: "All Libraries", isSelected: selection.libraryID == nil) { select(.all) }
+                            .id(LibrarySelectorChipID.all)
+                    }
                     if isMultiServer {
                         ForEach(groups) { server in
                             serverChips(server, libraries: librariesByServer[server.id, default: []])
@@ -615,6 +628,13 @@ enum LibrarySelectorPage: Hashable {
 
     var firstChip: LibrarySelectorChipID {
         serverID.map(LibrarySelectorChipID.server) ?? .all
+    }
+
+    /// The server page that shows `filter`; nil for every server, which has
+    /// no page of its own.
+    static func page(for filter: CatalogLibraryFilter, servers: [ServerID]) -> LibrarySelectorPage? {
+        guard let server = filter.serverID, servers.contains(server) else { return nil }
+        return .server(server)
     }
 }
 

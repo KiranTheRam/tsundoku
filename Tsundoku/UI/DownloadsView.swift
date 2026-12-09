@@ -17,6 +17,7 @@ struct DownloadsView: View {
     @State private var isConfirmingDelete = false
     @State private var headerHeight: CGFloat = 0
     @State private var filter: CatalogLibraryFilter = .all
+    @State private var hasConfiguration = false
 
     var body: some View {
         let visible = visibleRecords
@@ -102,12 +103,18 @@ struct DownloadsView: View {
             selection = DownloadSelectionPolicy.pruned(selection, queue: queue, groups: groups)
             if records.isEmpty { endSelection() }
         }
-        .onChange(of: filter) { _, _ in
+        .onChange(of: filter) { _, filter in
+            appState.sessionCatalogFilters[.downloads] = filter
             // Only what the chosen library shows can stay selected.
             selection = DownloadSelectionPolicy.pruned(selection, queue: queue, groups: groups)
         }
-        .onChange(of: appState.catalogLibraryConfiguration(downloads: true), initial: true) { _, configuration in
-            filter = configuration.initialFilter
+        .onChange(of: appState.catalogLibraryConfiguration(downloads: true), initial: true) { previous, configuration in
+            filter = CatalogSessionFilterPolicy.filter(
+                remembered: appState.sessionCatalogFilters[.downloads],
+                previous: hasConfiguration ? previous : nil,
+                configuration: configuration
+            )
+            hasConfiguration = true
         }
         .task(id: appState.catalogConnectionID) { await loadLibraries() }
         .confirmationDialog(
