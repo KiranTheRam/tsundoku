@@ -38,9 +38,16 @@ Important UX preferences established through testing:
 - Manual Mark Read/Mark Unread actions always show completion or error toasts.
 - Library/catalog data should remain visible from cache during refreshes.
 - Covers use a consistent manga-cover aspect ratio and crop to fill.
-- iPad uses the same native tab-bar design as iPhone, fixed at the bottom and
-  never adapted into the system's top tab bar or leading sidebar. Search remains
-  a separate tab.
+- iPad uses the native bottom tab bar, never the system's top tab bar or
+  leading sidebar. It is always expanded and centered, with Search as the
+  last tab inside the bar (`AppTabLayout.searchRole` drops the `.search`
+  role on iPad; with the role, UIKit left-aligns the tabs and floats Search
+  at the far right). iPad has no Keep Tab Bar Expanded setting. On iPhone,
+  Search keeps the system's separate search button.
+- The tab bar's glass selector swells and rises briefly after a long jump
+  (for example Home to Settings). That is the system's iOS 26 animation:
+  recordings for build 168 showed the same lift into Downloads and an idle
+  main thread, so it is not caused by the destination screen.
 - On iPad, Library's Series, Collections, and Readlists use the same segmented
   control as iPhone, centered in the Library navigation bar at the top.
 - Library's selector banner spans the full width. Only the catalog below it

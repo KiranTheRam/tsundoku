@@ -131,13 +131,6 @@ private struct TabShell: View {
                 .modifier(TrackerResolutionProgressInset())
                 .environment(\.horizontalSizeClass, horizontalSizeClass)
             }
-            Tab("Search", systemImage: "magnifyingglass", value: .search, role: .search) {
-                NavigationStack(path: $searchPath) {
-                    SearchView(activationID: searchActivationID, requestedQuery: requestedSearchQuery)
-                }
-                .modifier(TrackerResolutionProgressInset())
-                .environment(\.horizontalSizeClass, horizontalSizeClass)
-            }
             Tab("Downloads", systemImage: "arrow.down.circle", value: .downloads) {
                 NavigationStack(path: $downloadsPath) { DownloadsView() }
                     .modifier(TrackerResolutionProgressInset())
@@ -148,6 +141,13 @@ private struct TabShell: View {
                 NavigationStack(path: $settingsPath) { SettingsView() }
                     .modifier(TrackerResolutionProgressInset())
                     .environment(\.horizontalSizeClass, horizontalSizeClass)
+            }
+            Tab("Search", systemImage: "magnifyingglass", value: .search, role: AppTabLayout.searchRole(usesPadTabLayout: usesPadTabLayout)) {
+                NavigationStack(path: $searchPath) {
+                    SearchView(activationID: searchActivationID, requestedQuery: requestedSearchQuery)
+                }
+                .modifier(TrackerResolutionProgressInset())
+                .environment(\.horizontalSizeClass, horizontalSizeClass)
             }
         }
         .environment(
@@ -224,6 +224,12 @@ enum AppTabLayout {
     /// reader asked for it to stay expanded.
     static func minimizeBehavior(usesPadTabLayout: Bool, keepsExpanded: Bool) -> TabBarMinimizeBehavior {
         usesPadTabLayout || keepsExpanded ? .never : .onScrollDown
+    }
+
+    /// iPad keeps Search inside the tab bar, after Settings; iPhone shows it
+    /// as the system's separate search button.
+    static func searchRole(usesPadTabLayout: Bool) -> TabRole? {
+        usesPadTabLayout ? nil : .search
     }
 
     static func tabBarHorizontalSizeClass(

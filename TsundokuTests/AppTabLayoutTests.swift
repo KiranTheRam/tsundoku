@@ -24,4 +24,9 @@ struct AppTabLayoutTests {
         #expect(AppTabLayout.minimizeBehavior(usesPadTabLayout: false, keepsExpanded: true) == .never)
         #expect(AppTabLayout.minimizeBehavior(usesPadTabLayout: true, keepsExpanded: false) == .never)
     }
+
+    @Test func padKeepsSearchInsideTheCenteredBar() {
+        #expect(AppTabLayout.searchRole(usesPadTabLayout: true) == nil)
+        #expect(AppTabLayout.searchRole(usesPadTabLayout: false) != nil)
+    }
 }
