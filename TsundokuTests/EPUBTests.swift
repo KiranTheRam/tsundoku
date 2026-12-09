@@ -822,7 +822,11 @@ final class EPUBTests: XCTestCase {
             // A real turn after reflow still settles.
             if paged {
                 try await webView.evaluateJavaScript("window.tsundokuTurnPage(1)")
-                try await Task.sleep(for: .milliseconds(800))
+                let deadline = ContinuousClock.now + .seconds(10)
+                while !handler.messages.contains(where: { $0["settled"] as? Bool == true }),
+                      ContinuousClock.now < deadline {
+                    try await Task.sleep(for: .milliseconds(50))
+                }
                 XCTAssertTrue(handler.messages.contains { $0["settled"] as? Bool == true })
             }
         }
