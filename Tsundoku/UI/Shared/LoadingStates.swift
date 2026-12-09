@@ -29,9 +29,10 @@ struct SeriesCardPlaceholder: View {
 /// Grid of card placeholders using SeriesGrid's column layout.
 struct SeriesGridSkeleton: View {
     var count: Int = 8
+    @AppStorage(SeriesGridSize.storageKey) private var gridSize = SeriesGridSize.medium
 
     var body: some View {
-        LazyVGrid(columns: SeriesGridMetrics.columns, alignment: .leading, spacing: 22) {
+        LazyVGrid(columns: SeriesGridMetrics.columns(for: gridSize), alignment: .leading, spacing: 22) {
             ForEach(0..<count, id: \.self) { _ in
                 SeriesCardPlaceholder()
             }

@@ -3,9 +3,10 @@ import SwiftUI
 struct SeriesGrid: View {
     let series: [Series]
     let onLoadMore: (() -> Void)?
+    @AppStorage(SeriesGridSize.storageKey) private var gridSize = SeriesGridSize.medium
 
     var body: some View {
-        LazyVGrid(columns: SeriesGridMetrics.columns, alignment: .leading, spacing: 22) {
+        LazyVGrid(columns: SeriesGridMetrics.columns(for: gridSize), alignment: .leading, spacing: 22) {
             ForEach(series) { item in
                 NavigationLink(value: item) { SeriesCard(series: item) }
                     .buttonStyle(PressableCardButtonStyle())
@@ -20,9 +21,50 @@ struct SeriesGrid: View {
 }
 
 enum SeriesGridMetrics {
-    static let columns = [
-        GridItem(.adaptive(minimum: 132, maximum: 184), spacing: 14, alignment: .top)
-    ]
+    static func columns(for size: SeriesGridSize) -> [GridItem] {
+        [GridItem(.adaptive(minimum: size.minimumWidth, maximum: size.maximumWidth), spacing: 14, alignment: .top)]
+    }
+}
+
+/// Settings > Appearance > Grid Size: how large the covers are in the
+/// Library, Downloads and other series grids. Device-local. On an iPhone
+/// Small, Medium and Large show three, two and one covers per row.
+enum SeriesGridSize: String, CaseIterable, Identifiable {
+    case small, medium, large
+
+    static let storageKey = "catalog.gridSize"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .small: "Small"
+        case .medium: "Medium"
+        case .large: "Large"
+        }
+    }
+
+    var minimumWidth: CGFloat {
+        switch self {
+        case .small: 96
+        case .medium: 132
+        case .large: 200
+        }
+    }
+
+    var maximumWidth: CGFloat {
+        switch self {
+        case .small: 130
+        case .medium: 184
+        case .large: 360
+        }
+    }
+
+    /// How many covers fit in a row of `width` points, as the adaptive grid
+    /// lays them out with 14 points between them.
+    func columnCount(width: CGFloat, spacing: CGFloat = 14) -> Int {
+        max(1, Int((width + spacing) / (minimumWidth + spacing)))
+    }
 }
 
 struct SeriesCard: View {

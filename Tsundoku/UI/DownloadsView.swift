@@ -18,6 +18,7 @@ struct DownloadsView: View {
     @State private var headerHeight: CGFloat = 0
     @State private var filter: CatalogLibraryFilter = .all
     @State private var hasConfiguration = false
+    @AppStorage(SeriesGridSize.storageKey) private var gridSize = SeriesGridSize.medium
 
     var body: some View {
         let visible = visibleRecords
@@ -174,22 +175,17 @@ struct DownloadsView: View {
             }
             .padding(.horizontal)
             if showsLibrarySelector {
-                LibraryServerSelector(
+                LibraryFilterMenus(
                     profiles: appState.catalogProfiles,
                     libraries: libraries,
                     selection: filter,
-                    menuIdentifier: "downloads.serverMenu",
+                    identifier: "downloads",
                     select: { filter = $0 }
-                ) {
-                    Text(selectorCaption)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+                )
             }
         }
         .padding(.top, 10)
-        .padding(.bottom, showsLibrarySelector ? 0 : 12)
+        .padding(.bottom, 12)
         .background(design.surface)
     }
 
@@ -295,7 +291,7 @@ struct DownloadsView: View {
             Text("Downloaded")
                 .font(.headline)
                 .padding(.top, 8)
-            LazyVGrid(columns: SeriesGridMetrics.columns, alignment: .leading, spacing: 22) {
+            LazyVGrid(columns: SeriesGridMetrics.columns(for: gridSize), alignment: .leading, spacing: 22) {
                 ForEach(groups) { group in
                     let id = DownloadSelectionID.series(group.id)
                     if isSelecting {
@@ -361,15 +357,6 @@ struct DownloadsView: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 26))
         .padding(.horizontal)
         .padding(.bottom, 8)
-    }
-
-    /// What the selector has selected, beside its collapse button.
-    private var selectorCaption: String {
-        switch filter {
-        case .all: appState.catalogProfiles.count > 1 ? "All Servers" : "All Libraries"
-        case .server: appState.catalogProfiles.count > 1 ? "All on \(selectedLibraryName)" : "All Libraries"
-        case .library: selectedLibraryName
-        }
     }
 
     private var selectedLibraryName: String {

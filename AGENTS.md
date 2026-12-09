@@ -69,42 +69,28 @@ Important UX preferences established through testing:
   covers sit 4 points from the 30-point index column. Downloads uses the
   same index and spacing below its On This Device bar, and sorts downloaded
   series like the Library (ignoring a leading "The", "A" or "An").
-- Library and Downloads share `LibraryServerSelector`. With several
-  servers it pages horizontally, one page per server (All on <server> and
-  its libraries); there is no lone All Libraries page. The header names
-  the visible page; its menu selects All Servers or a whole server (and swipes to its page).
-  The page position is set after the first layout, since an earlier
-  `scrollPosition` is ignored. Library and Downloads keep the filter
-  chosen this session in `AppState.sessionCatalogFilters` (not persisted;
-  `CatalogSessionFilterPolicy`), so returning from a pushed screen or
-  another tab keeps it; a launch or a changed default opens on the
-  Settings default. Bubbles
-  are packed into as few centered rows as fit (`StaggeredChipLayout`),
-  filling earlier rows first: bubbles may move out of alphabetical order
-  to fill a row, but the All bubble leads the first row and each row keeps
-  its bubbles in order. They stagger rather than line up in columns (Ram
-  preferred fewer rows to strict order); the selector keeps the tallest page's
-  height so the catalog does not move while swiping. A bubble is never
-  truncated and always reserves its selected width (checkmark and bold),
-  so selecting one does not rewrap the rows. A single server shows one
-  such grid. With several servers, page dots under the grid show the
-  visible page and that it swipes (Ram asked for a swipe hint; dots were
-  chosen over a pulsing arrow). The chevron button at the trailing end of
-  the selector's header collapses it into one sideways-scrolling row of
-  every bubble (`librarySelector.collapsed`, device-local, shared by
-  Library and Downloads); the server menu then scrolls the row to that
-  server. Bubbles glide between the two layouts (`matchedGeometryEffect`);
-  the toggle animates a `@State` copy because `@AppStorage` changes lose
-  their animation. In both layouts the header names the server whose
-  bubbles are in view and the trailing caption names the selection. Each
-  selector reopens where it was scrolled this session
-  (`AppState.sessionSelectorServers`/`sessionSelectorChips`). There is no refresh button: pull down on the page instead.
-  A chip filters to all enabled servers,
-  one server, or one library on its owning server. Both screens use the
-  Settings default server, with separate "Default library" and "Downloads
-  library" settings. A download's library is its book's
-  `remoteContext.libraryID`, or its series' cached library for older
-  downloads stored without one.
+- Library and Downloads choose what they show with two menus,
+  `LibraryFilterMenus` (`library.serverMenu`/`libraryMenu`,
+  `downloads.…`): a server (All Servers, or one server) and a library on
+  it (All Libraries, or one). With one server the server is a plain label.
+  Under All Servers the library menu groups libraries by server, and
+  picking one also selects its server; All Libraries keeps the chosen
+  server. Names are the plain library title (`CatalogLibrary.title`).
+  These replaced the bubble selector of builds 158–171 (pages per server,
+  dots, collapse), which took too much space. Library and Downloads keep
+  the filter chosen this session in `AppState.sessionCatalogFilters` (not
+  persisted; `CatalogSessionFilterPolicy`), so returning from a pushed
+  screen or another tab keeps it; a launch or a changed default opens on
+  the Settings default. There is no refresh button: pull down on the page
+  instead. Both screens use the Settings default server, with separate
+  "Default library" and "Downloads library" settings. A download's
+  library is its book's `remoteContext.libraryID`, or its series' cached
+  library for older downloads stored without one.
+- Settings > Appearance > Grid Size (`SeriesGridSize`, `catalog.gridSize`,
+  device-local) sets the series grids' cover width: Small, Medium (the
+  original 132–184 points) and Large show three, two and one covers per
+  row on an iPhone, and more on iPad. Library, Downloads and the loading
+  skeleton use it.
 - Home: section headers sit `HomeLayout.headerSpacing` (16) above their rows;
   sections are 28 apart. Downloads is a Home row. Continue Reading marks
   downloaded content with a badge below the unread count (`HomeDownloadIndex`).
@@ -705,7 +691,13 @@ For a TestFlight release from this Mac:
    `Scripts/verify_export.py` (signature, entitlements, versions, dSYMs,
    raster icons, private files), uploads with
    `Config/ExportOptions-Local-upload.plist`, waits for Apple's processing,
-   then sets What to Test and adds the build to the group.
+   then sets What to Test and adds the build to the group. Apple's
+   processing has two stages: App Store Connect marks the build VALID a
+   few minutes after upload, then TestFlight keeps processing it
+   (`buildBetaDetail.internalBuildState` PROCESSING, often 10 to 40
+   minutes); until that ends, adding it to a group returns HTTP 404. The
+   script waits for both, up to 90 minutes; `swift Scripts/asc.swift
+   testflight-state --build N` shows the second state.
 4. Write `docs/builds/<BUILD>.md` and push the branch.
 
 App icons must be valid raster assets; an earlier SVG icon caused

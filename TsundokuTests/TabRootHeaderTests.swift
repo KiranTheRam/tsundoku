@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Testing
 @testable import Tsundoku
 
@@ -21,27 +22,6 @@ struct PullToRefreshPolicyTests {
     }
 }
 
-struct LibrarySelectorChipIDTests {
-    @Test func collapsedRowScrollsToTheSelectedBubble() {
-        let server = ServerID()
-        let library = CatalogLibraryID(serverID: server, remoteID: "3")
-        #expect(LibrarySelectorChipID(.library(library), isMultiServer: true) == .library(library))
-        #expect(LibrarySelectorChipID(.library(library), isMultiServer: false) == .library(library))
-        #expect(LibrarySelectorChipID(.server(server), isMultiServer: true) == .server(server))
-        #expect(LibrarySelectorChipID(.all, isMultiServer: true) == .all)
-    }
-
-    @Test func singleServerUsesAllLibrariesForTheWholeServer() {
-        #expect(LibrarySelectorChipID(.server(ServerID()), isMultiServer: false) == .all)
-    }
-
-    @Test func serverMenuJumpsToEachServersFirstBubble() {
-        let server = ServerID()
-        #expect(LibrarySelectorPage.all.firstChip == .all)
-        #expect(LibrarySelectorPage.server(server).firstChip == .server(server))
-        #expect(LibrarySelectorPage.server(server).serverID == server)
-    }
-}
 
 struct CatalogSessionFilterPolicyTests {
     private let server = ServerID()
@@ -76,16 +56,6 @@ struct CatalogSessionFilterPolicyTests {
     }
 }
 
-struct LibrarySelectorPageTests {
-    @Test func everyServerHasNoPageOfItsOwn() {
-        let server = ServerID()
-        #expect(LibrarySelectorPage.page(for: .all, servers: [server]) == nil)
-        #expect(LibrarySelectorPage.page(for: .server(server), servers: [server]) == .server(server))
-        let library = CatalogLibraryID(serverID: server, remoteID: "1")
-        #expect(LibrarySelectorPage.page(for: .library(library), servers: [server]) == .server(server))
-        #expect(LibrarySelectorPage.page(for: .server(server), servers: []) == nil)
-    }
-}
 
 struct TabRootCompactTitlePolicyTests {
     @Test func smallTitleAppearsOnceTheLargeTitleScrollsAway() {
@@ -96,19 +66,78 @@ struct TabRootCompactTitlePolicyTests {
     }
 }
 
-struct LibrarySelectorOpeningTests {
-    @Test func reopensWhereItWasLeftThisSession() {
-        let first = ServerID(), second = ServerID()
-        let pages: [LibrarySelectorPage] = [.server(first), .server(second)]
-        #expect(LibrarySelectorPage.opening(remembered: second, selection: .server(first), pages: pages) == .server(second))
-        #expect(LibrarySelectorPage.opening(remembered: nil, selection: .server(second), pages: pages) == .server(second))
-        #expect(LibrarySelectorPage.opening(remembered: ServerID(), selection: nil, pages: pages) == .server(first))
+
+struct LibraryFilterMenuOptionsTests {
+    private let kavita = Self.profile("Kavita")
+    private let mirror = Self.profile("Mirror")
+
+    private static func profile(_ name: String) -> ServerProfile {
+        ServerProfile(id: ServerID(), name: name, baseURL: URL(string: "https://example.com")!,
+                      userID: "1", username: "reader", isActive: false)
     }
 
-    @Test func bubblesBelongToTheirServer() {
-        let server = ServerID()
-        #expect(LibrarySelectorChipID.server(server).serverID == server)
-        #expect(LibrarySelectorChipID.library(CatalogLibraryID(serverID: server, remoteID: "2")).serverID == server)
-        #expect(LibrarySelectorChipID.all.serverID == nil)
+    private func library(_ server: ServerProfile, _ id: String, _ name: String) -> CatalogLibrary {
+        CatalogLibrary(library: Library(id: id, name: name, unavailable: false), profile: server, showServerNames: true)
+    }
+
+    @Test func allServersListsEveryServersLibrariesBySection() {
+        let options = LibraryFilterMenuOptions(
+            profiles: [kavita, mirror],
+            libraries: [library(kavita, "1", "Manga"), library(mirror, "2", "Comics")],
+            selection: .all
+        )
+        #expect(options.selectedServer == nil)
+        #expect(options.serverTitle == "All Servers")
+        #expect(options.libraryTitle == "All Libraries")
+        #expect(options.librarySections.map(\.title) == ["Kavita", "Mirror"])
+        #expect(options.allLibrariesFilter == .all)
+    }
+
+    @Test func aServerListsOnlyItsLibraries() {
+        let manga = library(kavita, "1", "Manga")
+        let options = LibraryFilterMenuOptions(
+            profiles: [kavita, mirror],
+            libraries: [manga, library(mirror, "2", "Comics")],
+            selection: .library(manga.id)
+        )
+        #expect(options.selectedServer == kavita.id)
+        #expect(options.serverTitle == "Kavita")
+        #expect(options.libraryTitle == "Manga")
+        #expect(options.librarySections.map(\.title) == ["Kavita"])
+        #expect(options.allLibrariesFilter == .server(kavita.id))
+    }
+
+    @Test func oneServerAlwaysShowsItsLibraries() {
+        let options = LibraryFilterMenuOptions(
+            profiles: [kavita],
+            libraries: [library(kavita, "1", "Manga")],
+            selection: .all
+        )
+        #expect(options.selectedServer == kavita.id)
+        #expect(options.librarySections.count == 1)
+        #expect(options.allLibrariesFilter == .all)
+    }
+}
+
+struct SeriesGridSizeTests {
+    @Test func iPhoneRowsHoldThreeTwoAndOneCovers() {
+        // An iPhone 17 Pro's grid: 402 points less 32 of padding and 18 for
+        // the alphabet index.
+        let width: CGFloat = 352
+        #expect(SeriesGridSize.small.columnCount(width: width) == 3)
+        #expect(SeriesGridSize.medium.columnCount(width: width) == 2)
+        #expect(SeriesGridSize.large.columnCount(width: width) == 1)
+    }
+
+    @Test func largerSizesNeverFitMoreCovers() {
+        for width in stride(from: CGFloat(300), through: 1300, by: 50) {
+            let counts = SeriesGridSize.allCases.map { $0.columnCount(width: width) }
+            #expect(counts == counts.sorted(by: >))
+        }
+    }
+
+    @Test func mediumKeepsTheOriginalLayout() {
+        #expect(SeriesGridSize.medium.minimumWidth == 132)
+        #expect(SeriesGridSize.medium.maximumWidth == 184)
     }
 }

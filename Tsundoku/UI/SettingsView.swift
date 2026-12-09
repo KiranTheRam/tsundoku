@@ -47,6 +47,7 @@ struct SettingsView: View {
     @State private var isResetting = false
     @AppStorage("downloadsWiFiOnly") private var downloadsWiFiOnly = false
     @AppStorage(AppTabLayout.keepsTabBarExpandedKey) private var keepsTabBarExpanded = AppTabLayout.keepsExpandedByDefault
+    @AppStorage(SeriesGridSize.storageKey) private var gridSize = SeriesGridSize.medium
 
     // Split into sections and modifier groups so Xcode 26's type checker
     // (used on GitHub's runners) can handle the view in reasonable time.
@@ -163,6 +164,12 @@ struct SettingsView: View {
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("settings.appearance")
+
+            Picker("Grid Size", selection: $gridSize) {
+                ForEach(SeriesGridSize.allCases) { Text($0.title).tag($0) }
+            }
+            .accessibilityHint("Sets how large covers are in the Library and Downloads")
+            .accessibilityIdentifier("settings.gridSize")
 
             Toggle(isOn: $keepsTabBarExpanded) {
                 VStack(alignment: .leading, spacing: 2) {
