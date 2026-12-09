@@ -18,6 +18,8 @@ struct ReaderHost: UIViewControllerRepresentable {
     var onLiveTextRequested: (() -> Void)?
     var onBoundaryPull: ((ReaderBoundaryPull?) -> Void)?
     var onReadingPageChanged: ((Int) -> Void)?
+    /// A page turn from a bound keyboard, controller or Apple Pencil.
+    var pageTurnRequest: ReaderPageTurnRequest?
 
     func makeUIViewController(context: Context) -> ReaderCollectionController {
         let controller = ReaderCollectionController(
@@ -38,6 +40,9 @@ struct ReaderHost: UIViewControllerRepresentable {
         controller.onLiveTextRequested = onLiveTextRequested
         controller.onBoundaryPull = onBoundaryPull
         controller.setLiveTextActive(liveTextActive)
+        // A new book or layout starts a new controller; the request that
+        // turned the previous one must not turn this one too.
+        controller.ignorePageTurnRequest(pageTurnRequest)
         return controller
     }
 
@@ -55,5 +60,13 @@ struct ReaderHost: UIViewControllerRepresentable {
             page: initialPage,
             centerInVerticalMode: centersVerticalNavigation
         )
+        controller.handlePageTurnRequest(pageTurnRequest)
     }
+}
+
+/// Asks the hosted reader to turn one page in reading order. Each request
+/// has a new `id`, so SwiftUI updates never repeat a turn.
+struct ReaderPageTurnRequest: Equatable {
+    let id: Int
+    let next: Bool
 }

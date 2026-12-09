@@ -193,6 +193,22 @@ struct EPUBReaderScreen: View {
             .sensoryFeedback(.selection, trigger: scrubSectionIndex) { _, new in new != nil }
             .sensoryFeedback(.impact(weight: .light), trigger: bookmarkFeedbackTrigger) { old, new in new > old }
             .sensoryFeedback(.impact(weight: .medium), trigger: adjacentBookFeedbackTrigger) { old, new in new > old }
+            .readerRemoteControls(isActive: acceptsRemoteControls, perform: performRemoteAction)
+    }
+
+    /// Bound keyboard, controller and Apple Pencil presses reach the reader
+    /// only while a section is on screen and nothing covers it.
+    private var acceptsRemoteControls: Bool {
+        !didCloseReader && !showsSettings && presentedSheet == nil && errorMessage == nil
+            && activeSpinePresentationID != nil
+    }
+
+    private func performRemoteAction(_ action: ReaderRemoteAction) {
+        switch action {
+        case .nextPage: requestPageTurn(next: true)
+        case .previousPage: requestPageTurn(next: false)
+        case .toggleControls: withAnimation(.snappy) { showsChrome.toggle() }
+        }
     }
 
     private var displayedReader: some View {
@@ -1843,6 +1859,12 @@ private struct EPUBWebView: UIViewRepresentable {
 
         @objc func tapped(_ gesture: UITapGestureRecognizer) {
             guard let webView else { return }
+            if ReaderRemoteControls.shared.bindings.hasKeyBindings {
+                // A tap can make WebKit the first responder, and WebKit then
+                // scrolls on arrow and space keys too. With keys bound, the
+                // reader alone turns pages, so hand focus back after the tap.
+                Task { @MainActor [weak webView] in webView?.endEditing(true) }
+            }
             let point = gesture.location(in: webView)
             guard didRestoreInitialLocation else { handleTap(at: point, in: webView); return }
             // Content JavaScript is disabled, so the reader resolves links

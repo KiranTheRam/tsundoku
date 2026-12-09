@@ -112,6 +112,39 @@ struct SystemSeriesSummary: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+/// Which title leads a Continue Reading card or widget. A book with its own
+/// name (a novel in a series) leads, over the series. A numbered label
+/// ("Volume 3", "Ch. 12.5") or a book named like its series stays under or
+/// behind the series name.
+struct ResumeTitles: Equatable, Sendable {
+    let primary: String
+    let secondary: String?
+
+    static func make(seriesTitle: String, bookTitle: String?, bookNumber: String?) -> ResumeTitles {
+        let book = (bookTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if book.isEmpty || sameTitle(book, seriesTitle) {
+            return ResumeTitles(primary: seriesTitle, secondary: nil)
+        }
+        if isNumberedLabel(book, number: bookNumber) {
+            return ResumeTitles(primary: seriesTitle, secondary: book)
+        }
+        return ResumeTitles(primary: book, secondary: seriesTitle)
+    }
+
+    /// "Volume 3", "Vol. 3", "Chapter 12.5", "Book 2", "#4" or a bare number.
+    static func isNumberedLabel(_ title: String, number: String?) -> Bool {
+        if let number, sameTitle(title, number) { return true }
+        let pattern = #"^(volume|vol\.?|chapter|ch\.?|book|issue|episode|part|#)?\s*\d+([.,]\d+)?$"#
+        return title.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    private static func sameTitle(_ lhs: String, _ rhs: String) -> Bool {
+        lhs.trimmingCharacters(in: .whitespacesAndNewlines)
+            .compare(rhs.trimmingCharacters(in: .whitespacesAndNewlines),
+                     options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+    }
+}
+
 struct SystemResumeItem: Codable, Hashable, Sendable, Identifiable {
     let serverID: String
     let seriesID: String
@@ -121,15 +154,35 @@ struct SystemResumeItem: Codable, Hashable, Sendable, Identifiable {
     let page: Int
     let pageCount: Int
     let readAt: Date
+    /// The book's number, so "3" or "Volume 3" stays under the series name.
+    /// Nil in items stored before widgets named books like Home.
+    var bookNumber: String? = nil
+    /// Kavita marks the book complete. Only then does progress read 100%.
+    var completed: Bool? = nil
 
     /// An empty `bookID` marks a series whose resume book is not known yet;
     /// opening it lets the series page choose the book to resume.
     var id: String { bookID.isEmpty ? seriesEntityID : "\(serverID):book:\(bookID)" }
     var seriesEntityID: String { "\(serverID):series:\(seriesID)" }
-    var coverURL: URL { TsundokuSharedStore.coverURL(for: seriesEntityID) }
+    /// The book's own cover once the app has cached it, else the series'.
+    var coverURL: URL {
+        if let bookCoverURL, FileManager.default.fileExists(atPath: bookCoverURL.path) { return bookCoverURL }
+        return seriesCoverURL
+    }
+    var seriesCoverURL: URL { TsundokuSharedStore.coverURL(for: seriesEntityID) }
+    /// Where `PosterCache` keeps a book cover (`PosterCache.bookKey`).
+    var bookCoverURL: URL? {
+        bookID.isEmpty ? nil : TsundokuSharedStore.coverURL(for: "book-\(serverID):book:\(bookID)")
+    }
+    var titles: ResumeTitles {
+        ResumeTitles.make(seriesTitle: seriesTitle, bookTitle: bookTitle, bookNumber: bookNumber)
+    }
     var progress: Double {
+        if completed == true { return 1 }
         guard pageCount > 0 else { return 0 }
-        return min(1, max(0, Double(page) / Double(pageCount)))
+        let fraction = min(1, max(0, Double(page) / Double(pageCount)))
+        // As on Home, an open book on its last page is not yet complete.
+        return completed == false ? min(fraction, 0.99) : fraction
     }
 
     var resumeBookID: String? { bookID.isEmpty ? nil : bookID }
@@ -145,13 +198,14 @@ struct SystemResumeItem: Codable, Hashable, Sendable, Identifiable {
         return page > 0 ? "p. \(page)" : "In progress"
     }
 
-    /// The book and its progress, for rows with room for both.
+    /// The second title (the book under a series, or the series under a
+    /// book) and the progress, for rows with room for both.
     var detailLabel: String {
-        bookTitle.isEmpty ? progressLabel : "\(bookTitle) · \(progressLabel)"
+        titles.secondary.map { "\($0) · \(progressLabel)" } ?? progressLabel
     }
 
     var compactDetailLabel: String {
-        bookTitle.isEmpty ? compactProgressLabel : "\(bookTitle) · \(compactProgressLabel)"
+        titles.secondary.map { "\($0) · \(compactProgressLabel)" } ?? compactProgressLabel
     }
 
     var hasValidNavigationIdentity: Bool {

@@ -9,6 +9,14 @@ struct HomeView: View {
     @State private var pinnedSeries: [Series] = []
     @State private var recentlyUpdated: [Series] = []
     @State private var continueReading: [Series] = []
+    /// The book each Continue Reading series resumes.
+    @State private var resumeBooks: [SeriesKey: Book] = [:]
+    /// When each series' book was last fetched, so Home asks the server again
+    /// only for series that changed (`ContinueReadingRefreshPolicy`).
+    @State private var resumeBookResolutions: [SeriesKey: ContinueReadingResolution] = [:]
+    /// Books this device last read that turned out to be finished. The card
+    /// and play button move on to the series' next book instead.
+    @State private var finishedPreferredIDs: [SeriesKey: String] = [:]
     @State private var wantToRead: [Series] = []
     @State private var wantToReadError: String?
     @State private var isLoadingUpdates = false
@@ -26,7 +34,11 @@ struct HomeView: View {
 
     var body: some View {
         let downloads = HomeDownloadIndex(records: completedDownloads)
-        let resumeBookIDs = preferredResumeBookIDs
+        let preferredIDs = ContinueReadingBookPolicy.effectivePreferredIDs(
+            preferredResumeBookIDs, finished: finishedPreferredIDs
+        )
+        let railBooks = ContinueReadingBookPolicy.displayedBooks(preferredIDs: preferredIDs, resolved: resumeBooks)
+        let resumeBookIDs = preferredIDs.merging(railBooks.mapValues(\.key.remoteID)) { preferred, _ in preferred }
         ScrollView {
             TabRootHeader("Home")
             LazyVStack(alignment: .leading, spacing: HomeLayout.sectionSpacing) {
@@ -47,6 +59,7 @@ struct HomeView: View {
                         symbol: "play.circle.fill",
                         series: continueReading,
                         resumeBookIDs: resumeBookIDs,
+                        resumeBooks: railBooks,
                         isDownloaded: { downloads.isDownloaded($0, resumeBookID: resumeBookIDs[$0.key]) }
                     )
                 }
@@ -127,6 +140,7 @@ struct HomeView: View {
         .task(id: pinnedSeriesTaskID) { await loadPinnedSeries() }
         .task(id: homeLoadTaskID) { await loadRecentlyUpdated() }
         .task(id: continueReadingTaskID) { await loadContinueReading() }
+        .task(id: resumeBooksTaskID) { await loadResumeBooks() }
         .task(id: wantToReadTaskID) { await loadWantToRead() }
         .alert("Want to Read", isPresented: Binding(
             get: { wantToReadError != nil },
@@ -142,7 +156,8 @@ struct HomeView: View {
         Label(title, systemImage: symbol).displayHeader().padding(.horizontal)
     }
 
-    private var preferredResumeBookIDs: [SeriesKey: String] {
+    /// Reading on this device and the synced recent activity.
+    private var homeBookActivities: [HomeBookActivity] {
         let localHistory = history.map {
             HomeBookActivity(
                 serverID: $0.serverID,
@@ -155,7 +170,11 @@ struct HomeView: View {
                 readAt: $0.readAt
             )
         }
-        let activity = appState.recentBookActivities + localHistory
+        return appState.recentBookActivities + localHistory
+    }
+
+    private var preferredResumeBookIDs: [SeriesKey: String] {
+        let activity = homeBookActivities
         return appState.catalogProfiles.reduce(into: [:]) { ids, profile in
             for (seriesID, bookID) in HomeSyncPolicy.preferredResumeBookIDs(serverID: profile.id.description, from: activity) {
                 ids[SeriesKey(serverID: profile.id, remoteID: seriesID)] = bookID
@@ -167,6 +186,12 @@ struct HomeView: View {
         let updates = history.prefix(30).map { "\($0.id):\($0.readAt.timeIntervalSince1970)" }
             + appState.continueReadingActivities.map { "\($0.id):\($0.readAt.timeIntervalSince1970)" }
         return appState.catalogConnectionID + ":" + updates.joined(separator: ",")
+    }
+
+    private var resumeBooksTaskID: String {
+        let preferred = preferredResumeBookIDs
+        let entries = continueReading.map { "\($0.key.id)=\(preferred[$0.key] ?? "")" }
+        return "\(appState.catalogConnectionID):\(appState.readerDismissalRevision):\(entries.joined(separator: ","))"
     }
 
     private var wantToReadTaskID: String {
@@ -364,7 +389,113 @@ struct HomeView: View {
             cache(fetchedLocal + (remote ?? []))
         }
         continueReading = HomeSyncPolicy.stableRefresh(previous: continueReading, refreshed: mixedRail())
-        appState.publishWidgetContinueReading(continueReading, preferredBookIDs: preferredResumeBookIDs)
+        // The widgets are published with each series' book by `loadResumeBooks`.
+    }
+
+    /// Shows cached books at once, then asks the server for the current book
+    /// of each series that needs it: the one this device last read, else
+    /// Kavita's continue point. A finished book gives way to the continue
+    /// point. Series fetched in the last few minutes with no reading since
+    /// are not asked again. A failed lookup keeps whatever was already shown.
+    private func loadResumeBooks() async {
+        let rail = continueReading.map(\.key)
+        let seriesByKey = Dictionary(continueReading.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        let preferred = preferredResumeBookIDs
+        let activities = homeBookActivities
+        resumeBookResolutions = resumeBookResolutions.filter { seriesByKey[$0.key] != nil }
+        let needed = ContinueReadingRefreshPolicy.seriesNeedingFetch(
+            rail: rail,
+            preferredIDs: preferred,
+            resolutions: resumeBookResolutions,
+            lastActivity: ContinueReadingRefreshPolicy.lastActivity(
+                activities, profiles: appState.catalogProfiles.map(\.id)
+            ),
+            now: Date()
+        )
+        // Decoding cached books is main-thread work, so only for series about
+        // to be fetched or with no book shown yet; the rest keep their book.
+        let neededSet = Set(needed)
+        let candidates = cachedBooks(for: rail.filter { neededSet.contains($0) || resumeBooks[$0] == nil })
+
+        var finished = finishedPreferredIDs.filter { preferred[$0.key] == $0.value }
+        // The cache's word counts until the server has answered for that book.
+        for (key, id) in ContinueReadingBookPolicy.finishedPreferredIDs(preferredIDs: preferred, books: candidates)
+        where resumeBookResolutions[key]?.preferredID != id {
+            finished[key] = id
+        }
+        finishedPreferredIDs = finished
+
+        let cached = ContinueReadingBookPolicy.cachedBooks(
+            for: rail,
+            preferredIDs: ContinueReadingBookPolicy.effectivePreferredIDs(preferred, finished: finished),
+            from: candidates
+        )
+        // Books fetched recently stay; series about to be fetched show the cache.
+        var shown = resumeBooks.filter { seriesByKey[$0.key] != nil && !neededSet.contains($0.key) }
+        shown.merge(cached) { kept, _ in kept }
+        for key in needed { if let book = cached[key] { shown[key] = book } }
+        resumeBooks = shown.mapValues { ContinueReadingBookPolicy.withLocalProgress($0, activities: activities) }
+        publishWidgetRail()
+        guard !needed.isEmpty else { return }
+
+        let connection = appState.catalogConnectionID
+        let fetchList = needed.compactMap { seriesByKey[$0] }
+        // A few at a time: the rail holds up to 20 series per server.
+        for start in stride(from: 0, to: fetchList.count, by: 4) {
+            let chunk = fetchList[start..<min(start + 4, fetchList.count)]
+            var results: [ContinueReadingFetch] = []
+            await withTaskGroup(of: ContinueReadingFetch?.self) { group in
+                for series in chunk {
+                    guard let client = appState.client(for: series.key.serverID) else { continue }
+                    let preferredID = preferred[series.key]
+                    group.addTask {
+                        await ContinueReadingFetch.resolve(series: series, preferredID: preferredID, client: client)
+                    }
+                }
+                for await result in group {
+                    if let result { results.append(result) }
+                }
+            }
+            guard !Task.isCancelled, appState.catalogConnectionID == connection else { return }
+            let resolvedAt = Date()
+            for result in results {
+                // The server may not have this device's final checkpoint yet.
+                resumeBooks[result.series] = ContinueReadingBookPolicy.withLocalProgress(result.book, activities: activities)
+                resumeBookResolutions[result.series] = ContinueReadingResolution(
+                    preferredID: preferred[result.series], resolvedAt: resolvedAt
+                )
+                if let id = preferred[result.series] {
+                    if result.preferredIsFinished { finishedPreferredIDs[result.series] = id }
+                    else { finishedPreferredIDs[result.series] = nil }
+                }
+            }
+        }
+        publishWidgetRail()
+    }
+
+    /// The widgets list Home's rail with the book, cover, title and progress
+    /// each card shows.
+    private func publishWidgetRail() {
+        let preferred = ContinueReadingBookPolicy.effectivePreferredIDs(
+            preferredResumeBookIDs, finished: finishedPreferredIDs
+        )
+        appState.publishWidgetContinueReading(
+            continueReading,
+            preferredBookIDs: preferred,
+            resumeBooks: ContinueReadingBookPolicy.displayedBooks(preferredIDs: preferred, resolved: resumeBooks)
+        )
+    }
+
+    private func cachedBooks(for keys: [SeriesKey]) -> [Book] {
+        Dictionary(grouping: keys, by: \.serverID).flatMap { serverID, keys -> [Book] in
+            let serverID = serverID.description
+            let seriesIDs = keys.map(\.remoteID)
+            let descriptor = FetchDescriptor<CachedBookRecord>(predicate: #Predicate {
+                $0.serverID == serverID && seriesIDs.contains($0.seriesID)
+            })
+            return ((try? appState.modelContainer.mainContext.fetch(descriptor)) ?? [])
+                .compactMap { try? JSONDecoder().decode(Book.self, from: $0.payload) }
+        }
     }
 
     private func cache(_ seriesValues: [Series]) {
@@ -397,6 +528,143 @@ struct HomeView: View {
         })
         return ((try? appState.modelContainer.mainContext.fetch(descriptor)) ?? [])
             .compactMap { try? JSONDecoder().decode(Series.self, from: $0.payload) }
+    }
+}
+
+/// One server lookup of the book a Continue Reading series resumes.
+private struct ContinueReadingFetch: Sendable {
+    let series: SeriesKey
+    let book: Book
+    /// The book this device last read is complete, so `book` is Kavita's
+    /// continue point instead.
+    let preferredIsFinished: Bool
+
+    static func resolve(series: Series, preferredID: String?, client: ServerClient) async -> ContinueReadingFetch? {
+        if let preferredID {
+            guard let book = try? await client.book(id: preferredID) else { return nil }
+            guard book.completed else {
+                return ContinueReadingFetch(series: series.key, book: book, preferredIsFinished: false)
+            }
+            guard let next = try? await client.continuePoint(for: series) else { return nil }
+            return ContinueReadingFetch(series: series.key, book: next, preferredIsFinished: true)
+        }
+        guard let book = try? await client.continuePoint(for: series) else { return nil }
+        return ContinueReadingFetch(series: series.key, book: book, preferredIsFinished: false)
+    }
+}
+
+/// When Home last asked the server for a series' book, and for which
+/// preferred book it asked.
+struct ContinueReadingResolution: Equatable, Sendable {
+    let preferredID: String?
+    let resolvedAt: Date
+}
+
+/// Which Continue Reading series Home asks the server about. Closing the
+/// reader refetches only the series just read, not the whole rail.
+enum ContinueReadingRefreshPolicy {
+    static let refreshInterval: TimeInterval = 5 * 60
+
+    static func seriesNeedingFetch(
+        rail: [SeriesKey],
+        preferredIDs: [SeriesKey: String],
+        resolutions: [SeriesKey: ContinueReadingResolution],
+        lastActivity: [SeriesKey: Date],
+        now: Date
+    ) -> [SeriesKey] {
+        rail.filter { key in
+            guard let resolution = resolutions[key] else { return true }
+            if resolution.preferredID != preferredIDs[key] { return true }
+            if now.timeIntervalSince(resolution.resolvedAt) >= refreshInterval { return true }
+            return (lastActivity[key] ?? .distantPast) > resolution.resolvedAt
+        }
+    }
+
+    /// The newest reading in each series, from this device and synced activity.
+    static func lastActivity(_ activities: [HomeBookActivity], profiles: [ServerID]) -> [SeriesKey: Date] {
+        let profilesByID = Dictionary(profiles.map { ($0.description, $0) }, uniquingKeysWith: { first, _ in first })
+        var result: [SeriesKey: Date] = [:]
+        for activity in activities {
+            guard let serverID = profilesByID[activity.serverID] else { continue }
+            let key = SeriesKey(serverID: serverID, remoteID: activity.seriesID)
+            result[key] = max(result[key] ?? .distantPast, activity.readAt)
+        }
+        return result
+    }
+}
+
+/// Which book each Continue Reading card shows.
+enum ContinueReadingBookPolicy {
+    /// The book this device last read in each series, except books known to
+    /// be finished: those series resume their next book instead.
+    static func effectivePreferredIDs<Key: Hashable>(_ preferredIDs: [Key: String], finished: [Key: String]) -> [Key: String] {
+        preferredIDs.filter { finished[$0.key] != $0.value }
+    }
+
+    /// The book with this device's position when it is newer than the
+    /// server's, which may not have received the final checkpoint yet.
+    /// Completion stays the server's decision.
+    static func withLocalProgress(_ book: Book, activities: [HomeBookActivity]) -> Book {
+        guard !book.completed,
+              let local = activities
+                .filter({ $0.serverID == book.key.serverID.description && $0.bookID == book.key.remoteID })
+                .max(by: { $0.readAt < $1.readAt }),
+              local.page > 0,
+              local.readAt > (book.readProgressModifiedAt ?? .distantPast)
+        else { return book }
+        return Book(
+            key: book.key,
+            seriesKey: book.seriesKey,
+            title: book.title,
+            number: book.number,
+            numberSort: book.numberSort,
+            sizeBytes: book.sizeBytes,
+            fileHash: book.fileHash,
+            mediaType: book.mediaType,
+            pageCount: book.pageCount,
+            readPage: min(local.page, max(1, book.pageCount)),
+            completed: false,
+            readProgressModifiedAt: local.readAt,
+            lastModified: book.lastModified,
+            contentKind: book.contentKind,
+            remoteContext: book.remoteContext,
+            contentRevision: book.contentRevision,
+            trackerProgressUnit: book.trackerProgressUnit,
+            trackerFileName: book.trackerFileName,
+            trackerIsSpecial: book.trackerIsSpecial
+        )
+    }
+
+    /// Preferred books that the given books show as complete.
+    static func finishedPreferredIDs(preferredIDs: [SeriesKey: String], books: [Book]) -> [SeriesKey: String] {
+        let completed = Set(books.filter(\.completed).map { "\($0.seriesKey.id)|\($0.key.remoteID)" })
+        return preferredIDs.filter { completed.contains("\($0.key.id)|\($0.value)") }
+    }
+
+    /// A resolved book is shown only while it is the book this device last
+    /// read in the series (or when this device has read none there), so a
+    /// card never names one book while its play button opens another.
+    static func displayedBooks<Key: Hashable>(preferredIDs: [Key: String], resolved: [Key: Book]) -> [Key: Book] {
+        resolved.filter { series, book in
+            guard let preferred = preferredIDs[series] else { return true }
+            return book.key.remoteID == preferred
+        }
+    }
+
+    /// Books already on this device: the preferred book when cached, else
+    /// the series' most recently read unfinished book.
+    static func cachedBooks(for series: [SeriesKey], preferredIDs: [SeriesKey: String], from books: [Book]) -> [SeriesKey: Book] {
+        let bySeries = Dictionary(grouping: books, by: \.seriesKey)
+        var result: [SeriesKey: Book] = [:]
+        for key in series {
+            let candidates = bySeries[key] ?? []
+            if let preferred = preferredIDs[key] {
+                if let book = candidates.first(where: { $0.key.remoteID == preferred }) { result[key] = book }
+            } else if let book = SeriesBookOrdering.inProgressBook(in: candidates) {
+                result[key] = book
+            }
+        }
+        return result
     }
 }
 
@@ -454,6 +722,7 @@ private struct HomeSeriesRail: View {
     let series: [Series]
     let removal: HomeRailRemoval?
     let resumeBookIDs: [SeriesKey: String]?
+    let resumeBooks: [SeriesKey: Book]
     let isDownloaded: ((Series) -> Bool)?
 
     init(
@@ -462,6 +731,7 @@ private struct HomeSeriesRail: View {
         series: [Series],
         removal: HomeRailRemoval? = nil,
         resumeBookIDs: [SeriesKey: String]? = nil,
+        resumeBooks: [SeriesKey: Book] = [:],
         isDownloaded: ((Series) -> Bool)? = nil
     ) {
         self.title = title
@@ -469,6 +739,7 @@ private struct HomeSeriesRail: View {
         self.series = series
         self.removal = removal
         self.resumeBookIDs = resumeBookIDs
+        self.resumeBooks = resumeBooks
         self.isDownloaded = isDownloaded
     }
 
@@ -480,8 +751,12 @@ private struct HomeSeriesRail: View {
                     ForEach(series) { item in
                         ZStack(alignment: .topTrailing) {
                             NavigationLink(value: item) {
-                                SeriesCard(series: item, showsDownloadBadge: isDownloaded?(item) ?? false)
-                                    .frame(width: 142)
+                                SeriesCard(
+                                    series: item,
+                                    showsDownloadBadge: isDownloaded?(item) ?? false,
+                                    resumeBook: resumeBooks[item.key]
+                                )
+                                .frame(width: 142)
                             }
                             .buttonStyle(PressableCardButtonStyle())
                             .contextMenu {
@@ -512,12 +787,14 @@ private struct HomeSeriesRail: View {
                                                 .contentShape(Circle())
                                         }
                                         .buttonStyle(.plain)
-                                        .accessibilityLabel("Resume \(item.title)")
+                                        .accessibilityLabel("Resume \(resumeBooks[item.key]?.displayTitle ?? item.title)")
                                         .accessibilityHint("Opens the reader at your saved position")
                                         .accessibilityIdentifier("home.continue-reading.resume.\(item.key.remoteID)")
                                     }
                                 }
                                 .padding(6)
+                                // Clear of the cover's progress bar.
+                                .padding(.bottom, hasProgressBar(item) ? CoverProgressBar.height - 6 : 0)
                                 .frame(
                                     width: 142,
                                     height: 142 / SeriesCardMetrics.coverAspectRatio
@@ -531,6 +808,10 @@ private struct HomeSeriesRail: View {
             .scrollIndicators(.hidden)
             .accessibilityIdentifier("home.\(title.lowercased().replacingOccurrences(of: " ", with: "-"))")
         }
+    }
+
+    private func hasProgressBar(_ item: Series) -> Bool {
+        (resumeBooks[item.key]?.readingProgress ?? item.readingProgress) > 0
     }
 }
 

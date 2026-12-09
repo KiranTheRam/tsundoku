@@ -113,6 +113,16 @@ struct ServerClient: Sendable {
         return try await client.posterData(seriesID: series.key.remoteID)
     }
 
+    func bookPosterData(for book: Book) async throws -> Data {
+        try validateServerOwnership(book.key.serverID)
+        return try await client.bookPosterData(chapterID: book.remoteContext.chapterID)
+    }
+
+    func continuePoint(for series: Series) async throws -> Book {
+        try validateServerOwnership(series.key.serverID)
+        return try await client.continuePoint(series: series)
+    }
+
     func pageRequest(book: Book, zeroBasedPage: Int) async throws -> URLRequest {
         try validateServerOwnership(book.key.serverID)
         return try await client.pageRequest(book: book, zeroBasedPage: zeroBasedPage)

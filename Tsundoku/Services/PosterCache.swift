@@ -42,6 +42,19 @@ actor PosterCache {
         }
     }
 
+    /// A book's own cover. Its key cannot collide with a series cover, which
+    /// widgets read by series ID.
+    func image(for book: Book, client: ServerClient?) async throws -> UIImage? {
+        try await image(for: Self.bookKey(book)) {
+            guard let client else {
+                throw ServerClientError.unsupported("This cover is not cached on this device.")
+            }
+            return try await client.bookPosterData(for: book)
+        }
+    }
+
+    static func bookKey(_ book: Book) -> String { "book-" + book.id }
+
     /// Share both downloaded bytes and prepared thumbnails between visible
     /// cards, navigation destinations, and cells recreated while scrolling.
     func image(for key: String, load: @escaping @Sendable () async throws -> Data) async throws -> UIImage? {

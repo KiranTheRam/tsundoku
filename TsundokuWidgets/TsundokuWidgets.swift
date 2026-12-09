@@ -113,10 +113,16 @@ private struct SmallResumeView: View {
                 .frame(maxHeight: .infinity)
 
             VStack(alignment: .leading, spacing: 5) {
-                Text(item.seriesTitle)
+                Text(item.titles.primary)
                     .font(.caption.weight(.semibold))
-                    .lineLimit(3)
+                    .lineLimit(item.titles.secondary == nil ? 3 : 2)
                     .truncationMode(.tail)
+                if let secondary = item.titles.secondary {
+                    Text(secondary)
+                        .font(.caption2)
+                        .foregroundStyle(design.secondaryInk)
+                        .lineLimit(1)
+                }
                 Text(progressLabel(item))
                     .font(.caption2)
                     .foregroundStyle(design.secondaryInk)
@@ -130,7 +136,7 @@ private struct SmallResumeView: View {
         }
         .padding(10)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Resume \(item.seriesTitle), \(progressLabel(item))")
+        .accessibilityLabel("Resume \(item.titles.primary), \(progressLabel(item))")
     }
 }
 
@@ -166,7 +172,7 @@ private struct ResumeRow: View {
             WidgetCover(item: item, cornerRadius: design.cardCornerRadius / 2, shadowScale: 0.5)
                 .frame(width: 32, height: 48)
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.seriesTitle)
+                Text(item.titles.primary)
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
                 Text(item.detailLabel)
@@ -259,15 +265,15 @@ private struct ContinueReadingAccessoryView: View {
             }
             .gaugeStyle(.accessoryCircular)
             .widgetAccentable()
-            .accessibilityLabel("Resume \(item.seriesTitle), \(progressLabel(item))")
+            .accessibilityLabel("Resume \(item.titles.primary), \(progressLabel(item))")
         case .accessoryInline:
-            Label("\(item.seriesTitle) · \(compactProgressLabel(item))", systemImage: "book.fill")
+            Label("\(item.titles.primary) · \(compactProgressLabel(item))", systemImage: "book.fill")
         default:
             VStack(alignment: .leading, spacing: 2) {
                 Label("Continue Reading", systemImage: "book.fill")
                     .font(.caption2.weight(.semibold))
                     .widgetAccentable()
-                Text(item.seriesTitle)
+                Text(item.titles.primary)
                     .font(.headline)
                     .lineLimit(1)
                 Text(item.compactDetailLabel)
@@ -278,7 +284,7 @@ private struct ContinueReadingAccessoryView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Resume \(item.seriesTitle), \(item.detailLabel)")
+            .accessibilityLabel("Resume \(item.titles.primary), \(item.detailLabel)")
         }
     }
 

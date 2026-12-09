@@ -55,6 +55,7 @@ struct SeriesDetailView: View {
         let visibleBooks = visibleBooks
         let orderedBooks = booksDescending ? Array(visibleBooks.reversed()) : visibleBooks
         let selectedBooks = SeriesSelectionPolicy.selectedBooks(in: visibleBooks, matching: selectedBookIDs)
+        let singleBook = singleBook
         List {
             Section {
                 let headerLayout = dynamicTypeSize.isAccessibilitySize
@@ -67,9 +68,18 @@ struct SeriesDetailView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(series.title).displayHeader()
                         if !series.status.isEmpty { Label(series.status.capitalized, systemImage: "books.vertical") }
-                        Text("\(series.booksReadCount) of \(series.booksCount) books read")
-                            .foregroundStyle(.secondary)
-                        ThemedLinearProgress(value: series.progress)
+                        if let singleBook {
+                            Text(SingleBookPresentation.progressText(for: singleBook))
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("series.singleBook.progress")
+                            ThemedLinearProgress(value: singleBook.readingProgress)
+                        } else {
+                            if SingleBookPresentation.showsBookCount(series: series, loadedBooks: books) {
+                                Text("\(series.booksReadCount) of \(series.booksCount) books read")
+                                    .foregroundStyle(.secondary)
+                            }
+                            ThemedLinearProgress(value: series.readingProgress)
+                        }
                         if series.libraryContentType != .other {
                             trackerStatusButton
                         }
@@ -83,7 +93,12 @@ struct SeriesDetailView: View {
             }
             .themedListRow()
 
-            if !isSelecting, let book = SeriesBookOrdering.inProgressBook(in: books) {
+            if let singleBook {
+                singleBookSection(singleBook, downloadRecord: downloads[singleBook.id])
+                    .themedListRow()
+            }
+
+            if singleBook == nil, !isSelecting, let book = SeriesBookOrdering.inProgressBook(in: books) {
                 Section("Continue Reading") {
                     Button { presentReader(book) } label: {
                         HStack(spacing: 12) {
@@ -100,50 +115,52 @@ struct SeriesDetailView: View {
                 .themedListRow()
             }
 
-            Section {
-                if showsBookKinds {
-                    SeriesBookKindPicker(
-                        selection: $bookKind,
-                        accent: accent,
-                        accentInk: theme == .defaultTheme ? .black : design.accentInk
-                    )
-                    .listRowSeparator(.hidden)
-                }
-                if isLoading && books.isEmpty { ProgressView().frame(maxWidth: .infinity) }
-                if let loadErrorMessage, books.isEmpty, !isLoading {
-                    LoadFailureView(title: "Couldn't load books", message: loadErrorMessage) {
-                        Task { await load() }
+            if singleBook == nil {
+                Section {
+                    if showsBookKinds {
+                        SeriesBookKindPicker(
+                            selection: $bookKind,
+                            accent: accent,
+                            accentInk: theme == .defaultTheme ? .black : design.accentInk
+                        )
+                        .listRowSeparator(.hidden)
                     }
-                    .listRowSeparator(.hidden)
-                }
-                ForEach(orderedBooks) { book in
-                    if isSelecting {
-                        selectableRow(book, downloadRecord: downloads[book.id], orderedBooks: orderedBooks)
-                    } else {
-                        bookRow(book, downloadRecord: downloads[book.id])
+                    if isLoading && books.isEmpty { ProgressView().frame(maxWidth: .infinity) }
+                    if let loadErrorMessage, books.isEmpty, !isLoading {
+                        LoadFailureView(title: "Couldn't load books", message: loadErrorMessage) {
+                            Task { await load() }
+                        }
+                        .listRowSeparator(.hidden)
                     }
+                    ForEach(orderedBooks) { book in
+                        if isSelecting {
+                            selectableRow(book, downloadRecord: downloads[book.id], orderedBooks: orderedBooks)
+                        } else {
+                            bookRow(book, downloadRecord: downloads[book.id])
+                        }
+                    }
+                } header: {
+                    Button {
+                        booksDescending.toggle()
+                    } label: {
+                        Label(booksDescending ? "Descending" : "Ascending",
+                              systemImage: booksDescending ? "arrow.down" : "arrow.up")
+                            .labelStyle(.titleAndIcon)
+                            .font(.subheadline)
+                            .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(design.ink)
+                    .accessibilityIdentifier("series.sortOrder")
+                    .accessibilityHint("Reverse the order of books")
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    // Pull the control toward the card above while keeping its
+                    // 44-point hit target.
+                    .padding(.top, -10)
+                    .textCase(nil)
                 }
-            } header: {
-                Button {
-                    booksDescending.toggle()
-                } label: {
-                    Label(booksDescending ? "Descending" : "Ascending",
-                          systemImage: booksDescending ? "arrow.down" : "arrow.up")
-                        .labelStyle(.titleAndIcon)
-                        .font(.subheadline)
-                        .frame(minHeight: 44)
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(design.ink)
-                .accessibilityIdentifier("series.sortOrder")
-                .accessibilityHint("Reverse the order of books")
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                // Pull the control toward the card above while keeping its
-                // 44-point hit target.
-                .padding(.top, -10)
-                .textCase(nil)
+                .themedListRow()
             }
-            .themedListRow()
         }
         .themedScrollContent()
         .tint(accent)
@@ -214,12 +231,16 @@ struct SeriesDetailView: View {
         .accessibilityIdentifier("series.togglePin")
 
         Menu {
-            if !books.isEmpty {
+            if !books.isEmpty, singleBook == nil {
                 Button("Select books", systemImage: "checklist") { beginSelection() }
                     .accessibilityIdentifier("series.selectBooks")
                 Divider()
             }
-            if matchingClient != nil {
+            if matchingClient != nil, let book = singleBook {
+                Button("Mark read", systemImage: "checkmark.circle") { Task { await markRead(book) } }
+                Button("Mark unread", systemImage: "circle") { Task { await markUnread(book) } }
+                Divider()
+            } else if matchingClient != nil {
                 Button("Mark series read", systemImage: "checkmark.circle") {
                     Task { await setSeriesReadStatus(read: true) }
                 }
@@ -238,8 +259,12 @@ struct SeriesDetailView: View {
                     systemImage: "link"
                 ) { openTrackerLinks() }
             }
-            Button("Download unread books", systemImage: "arrow.down.circle") {
-                Task { await download(books.filter { !$0.completed }) }
+            if let book = singleBook {
+                Button("Download", systemImage: "arrow.down.circle") { Task { await download(book) } }
+            } else {
+                Button("Download unread books", systemImage: "arrow.down.circle") {
+                    Task { await download(books.filter { !$0.completed }) }
+                }
             }
             Button("Refresh", systemImage: "arrow.clockwise") { Task { await load() } }
         } label: { Image(systemName: "ellipsis.circle") }
@@ -443,6 +468,63 @@ struct SeriesDetailView: View {
         }
         .buttonStyle(.borderless)
         .accessibilityIdentifier(identifier)
+    }
+
+    /// Kavita files every book in a series, so a standalone novel is a
+    /// series of one. Such a page shows the book itself instead of a list.
+    private var singleBook: Book? {
+        SingleBookPresentation.book(in: books, isMixed: showsBookKinds)
+    }
+
+    private func singleBookSection(_ book: Book, downloadRecord: DownloadRecord?) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 12) {
+                Button { presentReader(book) } label: {
+                    Label(SingleBookPresentation.readActionTitle(for: book), systemImage: "book.fill")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("series.singleBook.read")
+                .accessibilityHint(book.readPage != nil && !book.completed
+                    ? "Opens the reader at your saved position" : "Opens the reader")
+
+                HStack(spacing: 8) {
+                    Text(BookRow.metadata(for: book, includesNumber: false))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    if downloadRecord?.state == .complete {
+                        Label("Downloaded", systemImage: "arrow.down.circle.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tint)
+                    } else if downloadRecord == nil {
+                        Button { Task { await download(book) } } label: {
+                            Label("Download", systemImage: "arrow.down.circle")
+                                .font(.caption.weight(.semibold))
+                                .frame(minHeight: 44)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("series.singleBook.download")
+                    } else if let downloadRecord,
+                              let title = SingleBookPresentation.downloadRetryTitle(for: downloadRecord.state) {
+                        // The same resume the Downloads tab offers, so a
+                        // paused or failed download can restart from here.
+                        Button { appState.downloads.resume(downloadRecord) } label: {
+                            Label(title, systemImage: downloadRecord.state == .failed ? "arrow.clockwise" : "play.circle")
+                                .font(.caption.weight(.semibold))
+                                .frame(minHeight: 44)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("series.singleBook.resumeDownload")
+                    }
+                }
+                if let downloadRecord, let progress = BookDownloadProgress(record: downloadRecord) {
+                    BookDownloadProgressView(progress: progress)
+                }
+            }
+            .padding(.vertical, 4)
+        }
     }
 
     private var showsBookKinds: Bool {
@@ -675,6 +757,47 @@ struct SeriesDetailView: View {
         books = ((try? appState.modelContainer.mainContext.fetch(descriptor)) ?? [])
             .compactMap { try? JSONDecoder().decode(Book.self, from: $0.payload) }
         books = SeriesBookOrdering.sorted(books)
+    }
+}
+
+/// How a series of exactly one book is presented.
+enum SingleBookPresentation {
+    /// The only book, once the series is known to hold just one. Series
+    /// mixing volume and chapter files keep their tabs.
+    static func book(in books: [Book], isMixed: Bool) -> Book? {
+        guard books.count == 1, !isMixed else { return nil }
+        return books[0]
+    }
+
+    /// Kavita's series lists count every series as one book until its
+    /// details load, so a count is shown only when it is known to be real.
+    static func showsBookCount(series: Series, loadedBooks: [Book]) -> Bool {
+        loadedBooks.count > 1 || (loadedBooks.isEmpty && series.booksCount > 1)
+    }
+
+    /// The button that restarts an unfinished download, or nil while it is
+    /// queued, running or complete.
+    static func downloadRetryTitle(for state: DownloadState) -> String? {
+        switch state {
+        case .failed: "Retry Download"
+        case .paused: "Resume Download"
+        case .queued, .downloading, .complete: nil
+        }
+    }
+
+    static func readActionTitle(for book: Book) -> String {
+        if book.completed { return "Read Again" }
+        return book.readPage == nil ? "Start Reading" : "Continue Reading"
+    }
+
+    static func progressText(for book: Book) -> String {
+        let unit = book.contentKind == .epub ? "Section" : "Page"
+        if book.completed { return "Read" }
+        guard let page = book.readPage else {
+            return "Unread · \(book.pageCount) \(unit.lowercased())\(book.pageCount == 1 ? "" : "s")"
+        }
+        let percent = ReadingProgressPolicy.percentLabel(book.readingProgress)
+        return "\(unit) \(page) of \(book.pageCount) · \(percent)"
     }
 }
 
@@ -996,13 +1119,17 @@ private struct BookRow: View {
         .padding(.vertical, 3)
     }
 
-    private var metadata: String {
+    private var metadata: String { Self.metadata(for: book) }
+
+    static func metadata(for book: Book, includesNumber: Bool = true) -> String {
         var parts: [String] = []
-        if book.number.caseInsensitiveCompare(book.displayTitle) != .orderedSame {
+        if includesNumber, book.number.caseInsensitiveCompare(book.displayTitle) != .orderedSame {
             parts.append("#\(book.number)")
         }
         parts.append("\(book.pageCount) \(book.contentKind == .epub ? "sections" : "pages")")
-        parts.append(ByteCountFormatter.string(fromByteCount: book.sizeBytes, countStyle: .file))
+        if book.sizeBytes > 0 {
+            parts.append(ByteCountFormatter.string(fromByteCount: book.sizeBytes, countStyle: .file))
+        }
         return parts.joined(separator: " · ")
     }
 

@@ -205,6 +205,12 @@ struct SettingsView: View {
             NavigationLink { TrackerSettingsView() } label: {
                 Label("AniList & MyAnimeList", systemImage: "arrow.triangle.2.circlepath")
             }
+            NavigationLink {
+                ReaderRemoteControlsSettingsView()
+            } label: {
+                Label("Page Turn Controls", systemImage: "gamecontroller")
+            }
+            .accessibilityIdentifier("settings.pageTurnControls")
         } header: {
             Text("Reading")
         } footer: {

@@ -55,6 +55,9 @@ struct SeriesCard: View {
     /// Marks content that can be read from this device. It sits in the top
     /// trailing corner, directly below the unread count when there is one.
     var showsDownloadBadge = false
+    /// The book Continue Reading resumes. The card then shows that book's
+    /// cover, title and progress, with the series as context.
+    var resumeBook: Book? = nil
 
     var body: some View {
         let theme = appState.appAppearanceSettings.theme
@@ -62,10 +65,20 @@ struct SeriesCard: View {
         let badgeFill = theme == .spectrum
             ? theme.accent(for: series.libraryContentType, colorScheme: colorScheme)
             : design.badgeBackground
+        let titles = CardTitles.make(series: series, resumeBook: resumeBook)
+        let progress = resumeBook?.readingProgress ?? series.readingProgress
         VStack(alignment: .leading, spacing: 8) {
             GeometryReader { proxy in
-                RemotePosterView(series: series)
+                cover
                     .frame(width: proxy.size.width, height: proxy.size.height)
+                    .overlay(alignment: .bottom) {
+                        if progress > 0 {
+                            CoverProgressBar(
+                                value: progress,
+                                accent: theme.accent(for: series.libraryContentType, colorScheme: colorScheme)
+                            )
+                        }
+                    }
                     .clipShape(.rect(cornerRadius: design.cardCornerRadius))
                     .contentShape(.rect(cornerRadius: design.cardCornerRadius))
                     .cardShadow()
@@ -94,9 +107,15 @@ struct SeriesCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 let server = appState.catalogProfiles.count > 1
                     ? appState.catalogProfiles.first { $0.id == series.key.serverID } : nil
-                Text(series.title)
+                Text(titles.primary)
                     .font(.headline)
-                    .lineLimit(2, reservesSpace: server == nil)
+                    .lineLimit(titles.secondary == nil ? 2 : 1, reservesSpace: server == nil)
+                if let secondary = titles.secondary {
+                    Text(secondary)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 if let server {
                     Text(server.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -105,6 +124,75 @@ struct SeriesCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var cover: some View {
+        if let resumeBook {
+            RemoteBookPosterView(book: resumeBook, series: series)
+        } else {
+            RemotePosterView(series: series)
+        }
+    }
+}
+
+/// Reading progress along the bottom edge of a cover, with its percentage.
+struct CoverProgressBar: View {
+    /// The strip's height, so controls over the cover can sit above it.
+    static let height: CGFloat = 34
+
+    let value: Double
+    let accent: Color
+
+    var body: some View {
+        let fraction = min(1, max(0, value))
+        HStack(spacing: 6) {
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.3))
+                    Capsule().fill(accent)
+                        .frame(width: max(4, proxy.size.width * fraction))
+                }
+            }
+            .frame(height: 4)
+            Text(ReadingProgressPolicy.percentLabel(fraction))
+                .font(.caption2.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.white)
+                .fixedSize()
+        }
+        .padding(.horizontal, 8)
+        .padding(.bottom, 7)
+        .frame(height: Self.height, alignment: .bottom)
+        .frame(maxWidth: .infinity)
+        .background {
+            LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom)
+        }
+        .environment(\.colorScheme, .dark)
+        .accessibilityElement()
+        .accessibilityLabel("Progress")
+        .accessibilityValue(ReadingProgressPolicy.percentLabel(fraction))
+        .accessibilityIdentifier("cover.progress")
+    }
+}
+
+/// The lines under a card. Continue Reading names the book being read, so a
+/// later novel in a series is not shown under the first one's name. Numbered
+/// volumes and chapters ("Volume 3") read better under the series' name.
+/// The widgets use the same rule (`ResumeTitles`).
+struct CardTitles: Equatable {
+    let primary: String
+    let secondary: String?
+
+    static func make(series: Series, resumeBook: Book?) -> CardTitles {
+        let titles = ResumeTitles.make(
+            seriesTitle: series.title,
+            bookTitle: resumeBook?.displayTitle,
+            bookNumber: resumeBook?.number
+        )
+        return CardTitles(primary: titles.primary, secondary: titles.secondary)
+    }
+
+    static func isNumberedLabel(_ title: String, number: String) -> Bool {
+        ResumeTitles.isNumberedLabel(title, number: number)
     }
 }
 

@@ -97,6 +97,11 @@ Important UX preferences established through testing:
 - Home: section headers sit `HomeLayout.headerSpacing` (16) above their rows;
   sections are 28 apart. Downloads is a Home row. Continue Reading marks
   downloaded content with a badge below the unread count (`HomeDownloadIndex`).
+- A Continue Reading card shows the book its play button opens (cover and
+  title, `CardTitles`): this device's last unfinished book, else Kavita's
+  continue point (`ContinueReadingBookPolicy`, `ContinueReadingRefreshPolicy`).
+  Cover progress bars (`ReadingProgressPolicy`) read 100% only when complete.
+  A series of one book shows that book (`SingleBookPresentation`).
 - Test primarily on the newest iPhone simulator (iPhone 18 once its iOS 27.2
   runtime is installed; iPhone 17 Pro until then) and an iPad mini. The iPhone
   Duo serves only a small share of users, so it is a secondary check, never the
@@ -490,6 +495,11 @@ Reader layout invariants:
 - iOS 26.5 ignores `NSAccentColorName` at runtime, so the app accent (with its
   dark-mode variant) is applied via `.tint(Color(.accent))` at the app root in
   `TsundokuApp.swift`; do not remove it assuming the asset alone suffices.
+- Page Turn Controls (`ReaderRemoteControls`) bind keys, controller buttons
+  and Apple Pencil gestures to reader actions. No presets; bindings are
+  device-local and never synced. A bound key replaces the image reader's
+  built-in command for that key (`ReaderBuiltInKeys`), and readers accept
+  presses only while nothing covers the page.
 - Haptics use `.sensoryFeedback` only for manual mark read/unread outcomes
   (`ManualSyncFeedback` predicate, unit tested), bookmark toggles, scrubbing,
   book boundaries, and download completion. The mark-feedback trigger lives
@@ -515,12 +525,13 @@ Reader layout invariants:
   opens the series page when no reading has started.
 - Continue Reading widgets show shared cover artwork and exact resume links in
   small, medium, and large sizes. They list Home's Continue Reading rail in
-  its order: after each load Home calls `publishWidgetContinueReading`,
-  which fetches the first eight series' books and picks the book the play
-  button opens (preferred local book, else `SeriesBookOrdering
-  .inProgressBook`) at its newest page (`WidgetContinueReadingPolicy`).
-  Reading on the device is laid over the stored rail at once. A resolved
-  rail is reused for five minutes while its series are unchanged. Before
+  its order: once Home has resolved its cards' books it calls
+  `publishWidgetContinueReading` with them, so each widget item is the
+  card's book at its newest page (`WidgetContinueReadingPolicy`), titled
+  like the card (`ResumeTitles`) and drawn with the book's cover once
+  `PosterCache` has it (the publisher fetches the first eight). The
+  widgets make no requests of their own. Reading on the device is laid
+  over the stored rail at once. Before
   Home has published a rail the widgets fall back to local reading
   history. An item without a known book has an empty `bookID`, shows "In
   progress" and opens the series page. Reading Statistics widgets and Settings show

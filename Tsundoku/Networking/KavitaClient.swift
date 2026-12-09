@@ -56,6 +56,11 @@ struct KavitaConnection: Sendable {
     let authKeyExpiresAt: Date?
 }
 
+/// Only the chapter ID of `api/Reader/continue-point`.
+private struct KavitaContinuePointDTO: Decodable, Sendable {
+    let id: Int
+}
+
 actor KavitaClient {
     static let minimumVersion = KavitaVersion("0.9.0.2")!
 
@@ -430,6 +435,36 @@ actor KavitaClient {
             accept: "image/*",
             cachePolicy: .reloadIgnoringLocalCacheData
         ).data
+    }
+
+    /// The cover of one chapter or volume file, which for a novel series is
+    /// that book's own cover rather than the series' first one.
+    func bookPosterData(chapterID: String) async throws -> Data {
+        try await request(
+            path: "api/Image/chapter-cover",
+            // Like the series cover, the image controller binds the key from
+            // the query. The URL is used only for this request.
+            queryItems: [
+                .init(name: "chapterId", value: chapterID),
+                .init(name: "apiKey", value: authKey)
+            ],
+            accept: "image/*",
+            cachePolicy: .reloadIgnoringLocalCacheData
+        ).data
+    }
+
+    /// The book Kavita would resume for a series: the in-progress one, else
+    /// the first unread one. `continue-point` returns a whole-volume archive
+    /// with only Kavita's -100000 marker (no volume number or title), so the
+    /// book is loaded by ID to be named "Volume 17" as on the series page
+    /// rather than after its file.
+    func continuePoint(series: Series) async throws -> Book {
+        let response = try await request(
+            path: "api/Reader/continue-point",
+            queryItems: [.init(name: "seriesId", value: series.key.remoteID)]
+        )
+        let chapter = try decoder.decode(KavitaContinuePointDTO.self, from: response.data)
+        return try await book(id: String(chapter.id))
     }
 
     func pageRequest(book: Book, zeroBasedPage: Int) throws -> URLRequest {
