@@ -256,8 +256,12 @@ struct ICloudSyncSettingsView: View {
         _ title: String, detail: String, isOn: Binding<Bool>, identifier: String
     ) -> some View {
         Toggle(isOn: isOn) {
-            Text(title)
-            Text(detail)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(detail)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
         }
         .accessibilityIdentifier(identifier)
     }
@@ -295,7 +299,7 @@ struct ICloudSyncSettingsView: View {
             }
 
             DisclosureGroup("Sync Details") {
-                detailRows
+                detailRows.font(.footnote)
             }
             .accessibilityIdentifier("iCloudSync.details")
         } header: {
@@ -331,7 +335,6 @@ struct ICloudSyncSettingsView: View {
                 Text(missing)
             }
         }
-        .font(.footnote)
     }
 
     private func keyValueMissingText(_ status: ReaderSettingsSyncStatus) -> String {
