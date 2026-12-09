@@ -177,33 +177,22 @@ struct CoverProgressBar: View {
 /// The lines under a card. Continue Reading names the book being read, so a
 /// later novel in a series is not shown under the first one's name. Numbered
 /// volumes and chapters ("Volume 3") read better under the series' name.
+/// The widgets use the same rule (`ResumeTitles`).
 struct CardTitles: Equatable {
     let primary: String
     let secondary: String?
 
     static func make(series: Series, resumeBook: Book?) -> CardTitles {
-        guard let resumeBook else { return CardTitles(primary: series.title, secondary: nil) }
-        let bookTitle = resumeBook.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        if bookTitle.isEmpty || sameTitle(bookTitle, series.title) {
-            return CardTitles(primary: series.title, secondary: nil)
-        }
-        if isNumberedLabel(bookTitle, number: resumeBook.number) {
-            return CardTitles(primary: series.title, secondary: bookTitle)
-        }
-        return CardTitles(primary: bookTitle, secondary: series.title)
+        let titles = ResumeTitles.make(
+            seriesTitle: series.title,
+            bookTitle: resumeBook?.displayTitle,
+            bookNumber: resumeBook?.number
+        )
+        return CardTitles(primary: titles.primary, secondary: titles.secondary)
     }
 
-    private static func sameTitle(_ lhs: String, _ rhs: String) -> Bool {
-        lhs.trimmingCharacters(in: .whitespacesAndNewlines)
-            .compare(rhs.trimmingCharacters(in: .whitespacesAndNewlines),
-                     options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
-    }
-
-    /// "Volume 3", "Vol. 3", "Chapter 12.5", "Book 2", "#4" or a bare number.
     static func isNumberedLabel(_ title: String, number: String) -> Bool {
-        if sameTitle(title, number) { return true }
-        let pattern = #"^(volume|vol\.?|chapter|ch\.?|book|issue|episode|part|#)?\s*\d+([.,]\d+)?$"#
-        return title.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+        ResumeTitles.isNumberedLabel(title, number: number)
     }
 }
 

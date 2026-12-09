@@ -313,6 +313,36 @@ struct ReadingProgressPresentationTests {
         #expect(ContinueReadingBookPolicy.displayedBooks(preferredIDs: effective, resolved: resolved)[key]?.key.remoteID == "4")
     }
 
+    @Test("A card shows this device's newer position until the server has it")
+    func localProgressOverlay() {
+        func activity(_ bookID: String, page: Int, at seconds: TimeInterval) -> HomeBookActivity {
+            HomeBookActivity(serverID: serverID.description, seriesID: "s", bookID: bookID, seriesTitle: "", bookTitle: "",
+                             page: page, pageCount: 0, readAt: Date(timeIntervalSince1970: seconds))
+        }
+        let server = Book(key: BookKey(serverID: serverID, remoteID: "b"), seriesKey: SeriesKey(serverID: serverID, remoteID: "s"),
+                          title: "B", number: "1", numberSort: 1, sizeBytes: 0, fileHash: "b", mediaType: "",
+                          pageCount: 100, readPage: 20, completed: false,
+                          readProgressModifiedAt: Date(timeIntervalSince1970: 100), lastModified: nil)
+        // The final checkpoint has not reached the server yet.
+        #expect(ContinueReadingBookPolicy.withLocalProgress(server, activities: [activity("b", page: 45, at: 200)]).readPage == 45)
+        // The server's newer position wins, and other books are ignored.
+        #expect(ContinueReadingBookPolicy.withLocalProgress(server, activities: [activity("b", page: 5, at: 50)]).readPage == 20)
+        #expect(ContinueReadingBookPolicy.withLocalProgress(server, activities: [activity("c", page: 90, at: 300)]).readPage == 20)
+        // A position past the end is clamped to the last page, not complete.
+        let clamped = ContinueReadingBookPolicy.withLocalProgress(server, activities: [activity("b", page: 140, at: 300)])
+        #expect(clamped.readPage == 100)
+        #expect(clamped.readingProgress == 0.99)
+    }
+
+    @Test("A single book's paused or failed download can restart from its page")
+    func singleBookDownloadRetry() {
+        #expect(SingleBookPresentation.downloadRetryTitle(for: .failed) == "Retry Download")
+        #expect(SingleBookPresentation.downloadRetryTitle(for: .paused) == "Resume Download")
+        #expect(SingleBookPresentation.downloadRetryTitle(for: .queued) == nil)
+        #expect(SingleBookPresentation.downloadRetryTitle(for: .downloading) == nil)
+        #expect(SingleBookPresentation.downloadRetryTitle(for: .complete) == nil)
+    }
+
     @Test("Home refetches only series that are new, changed, stale or just read")
     func resumeBookRefresh() {
         let now = Date(timeIntervalSince1970: 10_000)

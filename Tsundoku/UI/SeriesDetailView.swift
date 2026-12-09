@@ -506,6 +506,17 @@ struct SeriesDetailView: View {
                         }
                         .buttonStyle(.borderless)
                         .accessibilityIdentifier("series.singleBook.download")
+                    } else if let downloadRecord,
+                              let title = SingleBookPresentation.downloadRetryTitle(for: downloadRecord.state) {
+                        // The same resume the Downloads tab offers, so a
+                        // paused or failed download can restart from here.
+                        Button { appState.downloads.resume(downloadRecord) } label: {
+                            Label(title, systemImage: downloadRecord.state == .failed ? "arrow.clockwise" : "play.circle")
+                                .font(.caption.weight(.semibold))
+                                .frame(minHeight: 44)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("series.singleBook.resumeDownload")
                     }
                 }
                 if let downloadRecord, let progress = BookDownloadProgress(record: downloadRecord) {
@@ -762,6 +773,16 @@ enum SingleBookPresentation {
     /// details load, so a count is shown only when it is known to be real.
     static func showsBookCount(series: Series, loadedBooks: [Book]) -> Bool {
         loadedBooks.count > 1 || (loadedBooks.isEmpty && series.booksCount > 1)
+    }
+
+    /// The button that restarts an unfinished download, or nil while it is
+    /// queued, running or complete.
+    static func downloadRetryTitle(for state: DownloadState) -> String? {
+        switch state {
+        case .failed: "Retry Download"
+        case .paused: "Resume Download"
+        case .queued, .downloading, .complete: nil
+        }
     }
 
     static func readActionTitle(for book: Book) -> String {

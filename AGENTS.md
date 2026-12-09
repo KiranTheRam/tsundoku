@@ -525,12 +525,13 @@ Reader layout invariants:
   opens the series page when no reading has started.
 - Continue Reading widgets show shared cover artwork and exact resume links in
   small, medium, and large sizes. They list Home's Continue Reading rail in
-  its order: after each load Home calls `publishWidgetContinueReading`,
-  which fetches the first eight series' books and picks the book the play
-  button opens (preferred local book, else `SeriesBookOrdering
-  .inProgressBook`) at its newest page (`WidgetContinueReadingPolicy`).
-  Reading on the device is laid over the stored rail at once. A resolved
-  rail is reused for five minutes while its series are unchanged. Before
+  its order: once Home has resolved its cards' books it calls
+  `publishWidgetContinueReading` with them, so each widget item is the
+  card's book at its newest page (`WidgetContinueReadingPolicy`), titled
+  like the card (`ResumeTitles`) and drawn with the book's cover once
+  `PosterCache` has it (the publisher fetches the first eight). The
+  widgets make no requests of their own. Reading on the device is laid
+  over the stored rail at once. Before
   Home has published a rail the widgets fall back to local reading
   history. An item without a known book has an empty `bookID`, shows "In
   progress" and opens the series page. Reading Statistics widgets and Settings show

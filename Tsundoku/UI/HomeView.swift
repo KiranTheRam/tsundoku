@@ -389,7 +389,7 @@ struct HomeView: View {
             cache(fetchedLocal + (remote ?? []))
         }
         continueReading = HomeSyncPolicy.stableRefresh(previous: continueReading, refreshed: mixedRail())
-        appState.publishWidgetContinueReading(continueReading, preferredBookIDs: preferredResumeBookIDs)
+        // The widgets are published with each series' book by `loadResumeBooks`.
     }
 
     /// Shows cached books at once, then asks the server for the current book
@@ -401,8 +401,21 @@ struct HomeView: View {
         let rail = continueReading.map(\.key)
         let seriesByKey = Dictionary(continueReading.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         let preferred = preferredResumeBookIDs
-        let candidates = cachedBooks(for: rail)
-        let now = Date()
+        let activities = homeBookActivities
+        resumeBookResolutions = resumeBookResolutions.filter { seriesByKey[$0.key] != nil }
+        let needed = ContinueReadingRefreshPolicy.seriesNeedingFetch(
+            rail: rail,
+            preferredIDs: preferred,
+            resolutions: resumeBookResolutions,
+            lastActivity: ContinueReadingRefreshPolicy.lastActivity(
+                activities, profiles: appState.catalogProfiles.map(\.id)
+            ),
+            now: Date()
+        )
+        // Decoding cached books is main-thread work, so only for series about
+        // to be fetched or with no book shown yet; the rest keep their book.
+        let neededSet = Set(needed)
+        let candidates = cachedBooks(for: rail.filter { neededSet.contains($0) || resumeBooks[$0] == nil })
 
         var finished = finishedPreferredIDs.filter { preferred[$0.key] == $0.value }
         // The cache's word counts until the server has answered for that book.
@@ -411,27 +424,18 @@ struct HomeView: View {
             finished[key] = id
         }
         finishedPreferredIDs = finished
-        resumeBookResolutions = resumeBookResolutions.filter { seriesByKey[$0.key] != nil }
 
-        let needed = ContinueReadingRefreshPolicy.seriesNeedingFetch(
-            rail: rail,
-            preferredIDs: preferred,
-            resolutions: resumeBookResolutions,
-            lastActivity: ContinueReadingRefreshPolicy.lastActivity(
-                homeBookActivities, profiles: appState.catalogProfiles.map(\.id)
-            ),
-            now: now
-        )
         let cached = ContinueReadingBookPolicy.cachedBooks(
             for: rail,
             preferredIDs: ContinueReadingBookPolicy.effectivePreferredIDs(preferred, finished: finished),
             from: candidates
         )
         // Books fetched recently stay; series about to be fetched show the cache.
-        var shown = resumeBooks.filter { seriesByKey[$0.key] != nil && !needed.contains($0.key) }
+        var shown = resumeBooks.filter { seriesByKey[$0.key] != nil && !neededSet.contains($0.key) }
         shown.merge(cached) { kept, _ in kept }
         for key in needed { if let book = cached[key] { shown[key] = book } }
-        resumeBooks = shown
+        resumeBooks = shown.mapValues { ContinueReadingBookPolicy.withLocalProgress($0, activities: activities) }
+        publishWidgetRail()
         guard !needed.isEmpty else { return }
 
         let connection = appState.catalogConnectionID
@@ -455,7 +459,8 @@ struct HomeView: View {
             guard !Task.isCancelled, appState.catalogConnectionID == connection else { return }
             let resolvedAt = Date()
             for result in results {
-                resumeBooks[result.series] = result.book
+                // The server may not have this device's final checkpoint yet.
+                resumeBooks[result.series] = ContinueReadingBookPolicy.withLocalProgress(result.book, activities: activities)
                 resumeBookResolutions[result.series] = ContinueReadingResolution(
                     preferredID: preferred[result.series], resolvedAt: resolvedAt
                 )
@@ -465,6 +470,20 @@ struct HomeView: View {
                 }
             }
         }
+        publishWidgetRail()
+    }
+
+    /// The widgets list Home's rail with the book, cover, title and progress
+    /// each card shows.
+    private func publishWidgetRail() {
+        let preferred = ContinueReadingBookPolicy.effectivePreferredIDs(
+            preferredResumeBookIDs, finished: finishedPreferredIDs
+        )
+        appState.publishWidgetContinueReading(
+            continueReading,
+            preferredBookIDs: preferred,
+            resumeBooks: ContinueReadingBookPolicy.displayedBooks(preferredIDs: preferred, resolved: resumeBooks)
+        )
     }
 
     private func cachedBooks(for keys: [SeriesKey]) -> [Book] {
@@ -580,6 +599,40 @@ enum ContinueReadingBookPolicy {
     /// be finished: those series resume their next book instead.
     static func effectivePreferredIDs<Key: Hashable>(_ preferredIDs: [Key: String], finished: [Key: String]) -> [Key: String] {
         preferredIDs.filter { finished[$0.key] != $0.value }
+    }
+
+    /// The book with this device's position when it is newer than the
+    /// server's, which may not have received the final checkpoint yet.
+    /// Completion stays the server's decision.
+    static func withLocalProgress(_ book: Book, activities: [HomeBookActivity]) -> Book {
+        guard !book.completed,
+              let local = activities
+                .filter({ $0.serverID == book.key.serverID.description && $0.bookID == book.key.remoteID })
+                .max(by: { $0.readAt < $1.readAt }),
+              local.page > 0,
+              local.readAt > (book.readProgressModifiedAt ?? .distantPast)
+        else { return book }
+        return Book(
+            key: book.key,
+            seriesKey: book.seriesKey,
+            title: book.title,
+            number: book.number,
+            numberSort: book.numberSort,
+            sizeBytes: book.sizeBytes,
+            fileHash: book.fileHash,
+            mediaType: book.mediaType,
+            pageCount: book.pageCount,
+            readPage: min(local.page, max(1, book.pageCount)),
+            completed: false,
+            readProgressModifiedAt: local.readAt,
+            lastModified: book.lastModified,
+            contentKind: book.contentKind,
+            remoteContext: book.remoteContext,
+            contentRevision: book.contentRevision,
+            trackerProgressUnit: book.trackerProgressUnit,
+            trackerFileName: book.trackerFileName,
+            trackerIsSpecial: book.trackerIsSpecial
+        )
     }
 
     /// Preferred books that the given books show as complete.
