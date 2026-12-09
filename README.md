@@ -70,6 +70,8 @@ xcodebuild test -quiet \
   CODE_SIGNING_ALLOWED=NO
 ```
 
+TestFlight builds are made with `Scripts/testflight-local.sh` on a Mac or by the GitHub Actions workflows in `.github/workflows`. See `CONTRIBUTING.md` for the branch and TestFlight workflow, including development without a Mac.
+
 The credential-gated live Kavita test also accepts `KAVITA_LIVE_URL` and `KAVITA_LIVE_AUTH_KEY` as build settings. It restores the selected book's original read state even when an assertion fails.
 
 Coverage includes retired profile compatibility, Kavita version/auth/header/filter/pagination/error policies, archive/PDF request construction, list mapping, forward/backward/complete EPUB progress, sanitization and credential removal, offline manifest completeness, reader page/tap/preload math, navigation, and tracker formulas.

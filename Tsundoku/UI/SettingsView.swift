@@ -54,257 +54,11 @@ struct SettingsView: View {
     @AppStorage("downloadsWiFiOnly") private var downloadsWiFiOnly = false
     @AppStorage(AppTabLayout.keepsTabBarExpandedKey) private var keepsTabBarExpanded = false
 
+    // Split into sections and modifier groups so Xcode 26's type checker
+    // (used on GitHub's runners) can handle the view in reasonable time.
     var body: some View {
-        Form {
-            Section("Appearance") {
-                AppThemePicker(selection: themeBinding)
-
-                Picker("Appearance", selection: appearanceBinding) {
-                    ForEach(AppAppearanceMode.allCases) { appearance in
-                        Text(appearance.title).tag(appearance)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("settings.appearance")
-
-                if !AppTabLayout.usesPadTabLayout(userInterfaceIdiom: UIDevice.current.userInterfaceIdiom) {
-                    Toggle("Keep Tab Bar Expanded", isOn: $keepsTabBarExpanded)
-                        .accessibilityHint("Stops the tab bar from shrinking while you scroll")
-                        .accessibilityIdentifier("settings.keepTabBarExpanded")
-                }
-            }
-            .themedListRow()
-
-            Section {
-                NavigationLink {
-                    ImageReaderDefaultsView()
-                } label: {
-                    Label("Manga & Comics", systemImage: "book.pages")
-                }
-                NavigationLink {
-                    EPUBReaderDefaultsView()
-                } label: {
-                    Label("EPUB Books", systemImage: "text.book.closed")
-                }
-            } header: {
-                Text("Reader Defaults")
-            } footer: {
-                Text("While reading, you can save changes for a series or update the defaults.")
-            }
-            .themedListRow()
-
-            Section {
-                ForEach(appState.profiles) { profile in
-                    serverRow(profile)
-                }
-                Button("Add server", systemImage: "plus") { showsConnection = true }
-            } header: {
-                Text("Content Servers")
-            } footer: {
-                Text("Select the servers to include in Home, Library, Search, and Downloads.")
-            }
-            .themedListRow()
-
-            Section("Library") {
-                if appState.catalogProfiles.count > 1 {
-                    Picker("Default server", selection: Binding(
-                        get: { appState.defaultCatalogServerID },
-                        set: { appState.setDefaultCatalogServer($0) }
-                    )) {
-                        Text("All Servers").tag(nil as ServerID?)
-                        ForEach(appState.catalogProfiles) { profile in
-                            Text(profile.name).tag(Optional(profile.id))
-                        }
-                    }
-                    .accessibilityIdentifier("settings.defaultServer")
-                }
-                Picker("Default library", selection: libraryPreference(downloads: false)) {
-                    Text("All Libraries").tag(Self.allLibraries)
-                    ForEach(libraries.filter { !$0.unavailable }) { library in
-                        Text(library.name).tag(library.id)
-                    }
-                }
-                .disabled(librarySettingsProfile == nil)
-                .accessibilityIdentifier("settings.defaultLibrary")
-
-                Picker("Downloads library", selection: libraryPreference(downloads: true)) {
-                    Text("All Libraries").tag(Self.allLibraries)
-                    ForEach(libraries.filter { !$0.unavailable }) { library in
-                        Text(library.name).tag(library.id)
-                    }
-                }
-                .disabled(librarySettingsProfile == nil)
-                .accessibilityIdentifier("settings.defaultDownloadsLibrary")
-
-                Text("Library and Downloads open on the default server, and each uses its own library setting. Home uses each server’s default library for recent updates.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-
-                if let libraryLoadError, libraries.isEmpty {
-                    Label(libraryLoadError, systemImage: "exclamationmark.triangle")
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
-                }
-            }
-            .themedListRow()
-
-            Section {
-                Toggle("Reader Settings", isOn: Binding(
-                    get: { appState.syncsReaderSettings },
-                    set: { appState.setReaderSettingsSync($0) }
-                ))
-                .accessibilityIdentifier("settings.syncReaderSettings")
-                Toggle("Appearance", isOn: Binding(
-                    get: { appState.syncsAppAppearance },
-                    set: { appState.setAppAppearanceSync($0) }
-                ))
-                .accessibilityIdentifier("settings.syncAppearance")
-                Toggle("Enabled Servers", isOn: Binding(
-                    get: { appState.syncsCatalogSelection },
-                    set: { appState.setCatalogSelectionSync($0) }
-                ))
-                .accessibilityIdentifier("settings.syncEnabledServers")
-            } header: {
-                Text("iCloud Settings Sync")
-            } footer: {
-                Text("Turn on each option on the devices you want to sync. Reader Settings includes Manga & Comics and EPUB defaults, presets, and per-series settings.")
-            }
-            .themedListRow()
-
-            Section("Synchronization") {
-                LabeledContent("Setup") {
-                    Text(setupSyncTitle)
-                        .foregroundStyle(appState.setupSyncStatus == .ready ? .green : .secondary)
-                }
-                LabeledContent("iCloud metadata") {
-                    Text(cloudStatusTitle)
-                        .foregroundStyle(cloudStatusColor)
-                }
-                NavigationLink { SyncProblemsView() } label: {
-                    let problemCount = pending.count { record in
-                        record.lastError != nil && !appState.retiredServerIDs.contains(record.serverID)
-                    }
-                    LabeledContent("Sync problems", value: "\(problemCount)")
-                }
-                NavigationLink { TrackerSettingsView() } label: {
-                    Label("AniList & MyAnimeList", systemImage: "arrow.triangle.2.circlepath")
-                }
-                DisclosureGroup("About Sync") {
-                    Text("Your active content server is the source of truth for reading progress.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Text("Reading statistics combine activity from your devices through iCloud.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityIdentifier("settings.aboutSync")
-            }
-            .themedListRow()
-
-            Section("Reading Statistics") {
-                LabeledContent("Pages today", value: appState.readingStatistics().pagesToday.formatted())
-                LabeledContent("Pages this week", value: appState.readingStatistics().pagesThisWeek.formatted())
-                DisclosureGroup("How Reading Is Counted") {
-                    Text("Counts settled forward reading across your devices. Restores, scrubbing, and moving backward do not add pages. EPUBs use sections because rendered pages vary by device and typography.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityIdentifier("settings.readingStatisticsInfo")
-            }
-            .themedListRow()
-
-            Section("Storage") {
-                Toggle("Downloads on Wi-Fi only", isOn: $downloadsWiFiOnly)
-                Picker("Parallel downloads", selection: Binding(
-                    get: { appState.downloads.parallelDownloadLimit },
-                    set: { appState.downloads.setParallelDownloadLimit($0) }
-                )) {
-                    ForEach(DownloadQueuePolicy.limits, id: \.self) { Text("\($0)").tag($0) }
-                }
-                .accessibilityIdentifier("settings.parallelDownloads")
-                Text("Books beyond this limit wait in Downloads as queued. Changing the limit updates the current queue.")
-                    .font(.footnote).foregroundStyle(.secondary)
-                Button {
-                    Task { await refreshCoverArtwork() }
-                } label: {
-                    if isRefreshingArtwork {
-                        Label("Refreshing cover artwork…", systemImage: "arrow.clockwise")
-                    } else {
-                        Label("Refresh cover artwork", systemImage: "arrow.clockwise")
-                    }
-                }
-                .disabled(isRefreshingArtwork || appState.activeClient == nil)
-                .accessibilityIdentifier("settings.refreshCoverArtwork")
-                Text("Clears cached covers and fetches current artwork from the active server. Downloads and reading data are not removed.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            .themedListRow()
-
-            Section("Reset") {
-                Button("Reset This Device", systemImage: "iphone.slash", role: .destructive) {
-                    resetCandidate = .device
-                }
-                .disabled(isResetting)
-                .accessibilityIdentifier("settings.resetDevice")
-
-                Button("Erase Synced Setup Everywhere", systemImage: "icloud.slash", role: .destructive) {
-                    resetCandidate = .synchronizedSetup
-                }
-                .disabled(isResetting)
-                .accessibilityIdentifier("settings.eraseSyncedSetup")
-
-                if isResetting {
-                    HStack {
-                        ProgressView()
-                        Text("Resetting Tsundoku…")
-                    }
-                }
-
-                DisclosureGroup("Troubleshooting Sync") {
-                    Text("Use Reset This Device for normal troubleshooting. To test first-time setup syncing, erase synchronized setup once, reset the second device, then configure one device.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityIdentifier("settings.syncTroubleshooting")
-            }
-            .themedListRow()
-
-            Section("About") {
-                LabeledContent("Requires", value: "iOS 26 · Kavita 0.9.0.2+")
-                Text("HTTP is allowed only for local addresses. Local HTTP exposes credentials and reading activity to the LAN; use HTTPS when possible.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            .themedListRow()
-        }
-        .themedScrollContent()
-        .navigationTitle("Settings")
-        .task(id: libraryTaskID) {
-            async let librariesTask: Void = loadLibraries()
-            async let cloudTask: Void = appState.refreshCloudSyncStatus()
-            _ = await (librariesTask, cloudTask)
-        }
-        .sheet(isPresented: $showsConnection) { NavigationStack { ConnectionView() } }
-        .alert("Rename Server", isPresented: Binding(get: { renameCandidate != nil }, set: { if !$0 { renameCandidate = nil } })) {
-            TextField("Server name", text: $serverName)
-                .textInputAutocapitalization(.words)
-            Button("Save") {
-                guard let id = renameCandidate?.id else { return }
-                let name = serverName
-                Task {
-                    do { try await appState.renameServer(id, to: name) }
-                    catch { renameError = error.localizedDescription }
-                }
-            }
-            .disabled(serverName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            Button("Cancel", role: .cancel) {}
-        }
-        .alert("Couldn’t Rename Server", isPresented: Binding(get: { renameError != nil }, set: { if !$0 { renameError = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(renameError ?? "")
-        }
-        .confirmationDialog("Remove this server?", isPresented: Binding(get: { removeCandidate != nil }, set: { if !$0 { removeCandidate = nil } }), titleVisibility: .visible) {
+        settingsWithRenameAlerts
+        .confirmationDialog("Remove this server?", isPresented: showsRemoveDialog, titleVisibility: .visible) {
             Button("Remove", role: .destructive) {
                 guard let profile = removeCandidate else { return }
                 Task { try? await appState.remove(profile); removeCandidate = nil }
@@ -313,10 +67,7 @@ struct SettingsView: View {
         }
         .confirmationDialog(
             resetCandidate?.title ?? "Reset Tsundoku?",
-            isPresented: Binding(
-                get: { resetCandidate != nil },
-                set: { if !$0 { resetCandidate = nil } }
-            ),
+            isPresented: showsResetDialog,
             titleVisibility: .visible
         ) {
             if let resetCandidate {
@@ -335,6 +86,309 @@ struct SettingsView: View {
                 dismissButton: .default(Text("OK"))
             )
         }
+    }
+
+    private var settingsWithRenameAlerts: some View {
+        settingsForm
+        .alert("Rename Server", isPresented: showsRenameAlert) {
+            TextField("Server name", text: $serverName)
+                .textInputAutocapitalization(.words)
+            Button("Save") {
+                guard let id = renameCandidate?.id else { return }
+                let name = serverName
+                Task {
+                    do { try await appState.renameServer(id, to: name) }
+                    catch { renameError = error.localizedDescription }
+                }
+            }
+            .disabled(serverName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("Couldn’t Rename Server", isPresented: showsRenameError) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(renameError ?? "")
+        }
+    }
+
+    private var settingsForm: some View {
+        Form {
+            appearanceSection
+            readerDefaultsSection
+            serversSection
+            librarySection
+            iCloudSyncSection
+            synchronizationSection
+            statisticsSection
+            storageSection
+            resetSection
+            aboutSection
+        }
+        .themedScrollContent()
+        .navigationTitle("Settings")
+        .task(id: libraryTaskID) {
+            async let librariesTask: Void = loadLibraries()
+            async let cloudTask: Void = appState.refreshCloudSyncStatus()
+            _ = await (librariesTask, cloudTask)
+        }
+        .sheet(isPresented: $showsConnection) { NavigationStack { ConnectionView() } }
+    }
+
+    private var showsRenameAlert: Binding<Bool> {
+        Binding(get: { renameCandidate != nil }, set: { if !$0 { renameCandidate = nil } })
+    }
+
+    private var showsRenameError: Binding<Bool> {
+        Binding(get: { renameError != nil }, set: { if !$0 { renameError = nil } })
+    }
+
+    private var showsRemoveDialog: Binding<Bool> {
+        Binding(get: { removeCandidate != nil }, set: { if !$0 { removeCandidate = nil } })
+    }
+
+    private var showsResetDialog: Binding<Bool> {
+        Binding(get: { resetCandidate != nil }, set: { if !$0 { resetCandidate = nil } })
+    }
+
+    private var appearanceSection: some View {
+        Section("Appearance") {
+            AppThemePicker(selection: themeBinding)
+
+            Picker("Appearance", selection: appearanceBinding) {
+                ForEach(AppAppearanceMode.allCases) { appearance in
+                    Text(appearance.title).tag(appearance)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("settings.appearance")
+
+            if !AppTabLayout.usesPadTabLayout(userInterfaceIdiom: UIDevice.current.userInterfaceIdiom) {
+                Toggle("Keep Tab Bar Expanded", isOn: $keepsTabBarExpanded)
+                    .accessibilityHint("Stops the tab bar from shrinking while you scroll")
+                    .accessibilityIdentifier("settings.keepTabBarExpanded")
+            }
+        }
+        .themedListRow()
+    }
+
+    private var readerDefaultsSection: some View {
+        Section {
+            NavigationLink {
+                ImageReaderDefaultsView()
+            } label: {
+                Label("Manga & Comics", systemImage: "book.pages")
+            }
+            NavigationLink {
+                EPUBReaderDefaultsView()
+            } label: {
+                Label("EPUB Books", systemImage: "text.book.closed")
+            }
+        } header: {
+            Text("Reader Defaults")
+        } footer: {
+            Text("While reading, you can save changes for a series or update the defaults.")
+        }
+        .themedListRow()
+    }
+
+    private var serversSection: some View {
+        Section {
+            ForEach(appState.profiles) { profile in
+                serverRow(profile)
+            }
+            Button("Add server", systemImage: "plus") { showsConnection = true }
+        } header: {
+            Text("Content Servers")
+        } footer: {
+            Text("Select the servers to include in Home, Library, Search, and Downloads.")
+        }
+        .themedListRow()
+    }
+
+    private var librarySection: some View {
+        Section("Library") {
+            if appState.catalogProfiles.count > 1 {
+                Picker("Default server", selection: Binding(
+                    get: { appState.defaultCatalogServerID },
+                    set: { appState.setDefaultCatalogServer($0) }
+                )) {
+                    Text("All Servers").tag(nil as ServerID?)
+                    ForEach(appState.catalogProfiles) { profile in
+                        Text(profile.name).tag(Optional(profile.id))
+                    }
+                }
+                .accessibilityIdentifier("settings.defaultServer")
+            }
+            Picker("Default library", selection: libraryPreference(downloads: false)) {
+                Text("All Libraries").tag(Self.allLibraries)
+                ForEach(libraries.filter { !$0.unavailable }) { library in
+                    Text(library.name).tag(library.id)
+                }
+            }
+            .disabled(librarySettingsProfile == nil)
+            .accessibilityIdentifier("settings.defaultLibrary")
+
+            Picker("Downloads library", selection: libraryPreference(downloads: true)) {
+                Text("All Libraries").tag(Self.allLibraries)
+                ForEach(libraries.filter { !$0.unavailable }) { library in
+                    Text(library.name).tag(library.id)
+                }
+            }
+            .disabled(librarySettingsProfile == nil)
+            .accessibilityIdentifier("settings.defaultDownloadsLibrary")
+
+            Text("Library and Downloads open on the default server, and each uses its own library setting. Home uses each server’s default library for recent updates.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+
+            if let libraryLoadError, libraries.isEmpty {
+                Label(libraryLoadError, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+            }
+        }
+        .themedListRow()
+    }
+
+    private var iCloudSyncSection: some View {
+        Section {
+            Toggle("Reader Settings", isOn: Binding(
+                get: { appState.syncsReaderSettings },
+                set: { appState.setReaderSettingsSync($0) }
+            ))
+            .accessibilityIdentifier("settings.syncReaderSettings")
+            Toggle("Appearance", isOn: Binding(
+                get: { appState.syncsAppAppearance },
+                set: { appState.setAppAppearanceSync($0) }
+            ))
+            .accessibilityIdentifier("settings.syncAppearance")
+            Toggle("Enabled Servers", isOn: Binding(
+                get: { appState.syncsCatalogSelection },
+                set: { appState.setCatalogSelectionSync($0) }
+            ))
+            .accessibilityIdentifier("settings.syncEnabledServers")
+        } header: {
+            Text("iCloud Settings Sync")
+        } footer: {
+            Text("Turn on each option on the devices you want to sync. Reader Settings includes Manga & Comics and EPUB defaults, presets, and per-series settings.")
+        }
+        .themedListRow()
+    }
+
+    private var synchronizationSection: some View {
+        Section("Synchronization") {
+            LabeledContent("Setup") {
+                Text(setupSyncTitle)
+                    .foregroundStyle(appState.setupSyncStatus == .ready ? .green : .secondary)
+            }
+            LabeledContent("iCloud metadata") {
+                Text(cloudStatusTitle)
+                    .foregroundStyle(cloudStatusColor)
+            }
+            NavigationLink { SyncProblemsView() } label: {
+                let problemCount = pending.count { record in
+                    record.lastError != nil && !appState.retiredServerIDs.contains(record.serverID)
+                }
+                LabeledContent("Sync problems", value: "\(problemCount)")
+            }
+            NavigationLink { TrackerSettingsView() } label: {
+                Label("AniList & MyAnimeList", systemImage: "arrow.triangle.2.circlepath")
+            }
+            DisclosureGroup("About Sync") {
+                Text("Your active content server is the source of truth for reading progress.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Text("Reading statistics combine activity from your devices through iCloud.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityIdentifier("settings.aboutSync")
+        }
+        .themedListRow()
+    }
+
+    private var statisticsSection: some View {
+        Section("Reading Statistics") {
+            LabeledContent("Pages today", value: appState.readingStatistics().pagesToday.formatted())
+            LabeledContent("Pages this week", value: appState.readingStatistics().pagesThisWeek.formatted())
+            DisclosureGroup("How Reading Is Counted") {
+                Text("Counts settled forward reading across your devices. Restores, scrubbing, and moving backward do not add pages. EPUBs use sections because rendered pages vary by device and typography.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityIdentifier("settings.readingStatisticsInfo")
+        }
+        .themedListRow()
+    }
+
+    private var storageSection: some View {
+        Section("Storage") {
+            Toggle("Downloads on Wi-Fi only", isOn: $downloadsWiFiOnly)
+            Picker("Parallel downloads", selection: Binding(
+                get: { appState.downloads.parallelDownloadLimit },
+                set: { appState.downloads.setParallelDownloadLimit($0) }
+            )) {
+                ForEach(DownloadQueuePolicy.limits, id: \.self) { Text("\($0)").tag($0) }
+            }
+            .accessibilityIdentifier("settings.parallelDownloads")
+            Text("Books beyond this limit wait in Downloads as queued. Changing the limit updates the current queue.")
+                .font(.footnote).foregroundStyle(.secondary)
+            Button {
+                Task { await refreshCoverArtwork() }
+            } label: {
+                if isRefreshingArtwork {
+                    Label("Refreshing cover artwork…", systemImage: "arrow.clockwise")
+                } else {
+                    Label("Refresh cover artwork", systemImage: "arrow.clockwise")
+                }
+            }
+            .disabled(isRefreshingArtwork || appState.activeClient == nil)
+            .accessibilityIdentifier("settings.refreshCoverArtwork")
+            Text("Clears cached covers and fetches current artwork from the active server. Downloads and reading data are not removed.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .themedListRow()
+    }
+
+    private var resetSection: some View {
+        Section("Reset") {
+            Button("Reset This Device", systemImage: "iphone.slash", role: .destructive) {
+                resetCandidate = .device
+            }
+            .disabled(isResetting)
+            .accessibilityIdentifier("settings.resetDevice")
+
+            Button("Erase Synced Setup Everywhere", systemImage: "icloud.slash", role: .destructive) {
+                resetCandidate = .synchronizedSetup
+            }
+            .disabled(isResetting)
+            .accessibilityIdentifier("settings.eraseSyncedSetup")
+
+            if isResetting {
+                HStack {
+                    ProgressView()
+                    Text("Resetting Tsundoku…")
+                }
+            }
+
+            DisclosureGroup("Troubleshooting Sync") {
+                Text("Use Reset This Device for normal troubleshooting. To test first-time setup syncing, erase synchronized setup once, reset the second device, then configure one device.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityIdentifier("settings.syncTroubleshooting")
+        }
+        .themedListRow()
+    }
+
+    private var aboutSection: some View {
+        Section("About") {
+            LabeledContent("Requires", value: "iOS 26 · Kavita 0.9.0.2+")
+            Text("HTTP is allowed only for local addresses. Local HTTP exposes credentials and reading activity to the LAN; use HTTPS when possible.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        .themedListRow()
     }
 
     private func serverRow(_ profile: ServerProfile) -> some View {

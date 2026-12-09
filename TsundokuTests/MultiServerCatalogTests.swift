@@ -217,7 +217,8 @@ struct StaggeredChipLayoutTests {
         let rows = StaggeredChipLayout.rows(for: widths.map { CGSize(width: $0, height: 30) }, maxWidth: 360, spacing: 8)
         #expect(rows.flatMap(\.indices).sorted() == Array(widths.indices))
         #expect(rows.allSatisfy { $0.width <= 360 })
-        let lowerBound = Int(((widths.reduce(0, +) + 8 * 40) / 368).rounded(.up))
+        let totalWidth: CGFloat = widths.reduce(0, +) + 8 * 40
+        let lowerBound = Int((totalWidth / 368).rounded(.up))
         #expect(rows.count <= lowerBound + 1)
     }
 }

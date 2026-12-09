@@ -1,0 +1,42 @@
+name: Regenerate Xcode project
+
+# For contributors without a Mac: regenerates Tsundoku.xcodeproj from
+# project.yml with the pinned XcodeGen and commits it to the chosen branch.
+# Pushes made with the workflow token do not start other workflows, so push
+# again (or run TestFlight by hand) to build the result.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  regenerate:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - name: Refuse to run on main
+        if: github.ref == 'refs/heads/main'
+        run: |
+          echo "::error::Run this on your own branch, not main."
+          exit 1
+
+      - uses: actions/checkout@v4
+
+      - name: Regenerate
+        run: |
+          Scripts/ci/install-xcodegen.sh
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate --quiet
+
+      - name: Commit if changed
+        run: |
+          if git diff --quiet -- Tsundoku.xcodeproj; then
+            echo "The project is already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Tsundoku.xcodeproj
+          git commit -m "Regenerate Xcode project from project.yml"
+          git push

@@ -83,8 +83,14 @@ final class TrackerResolutionBackground: TrackerResolutionBackgroundExecuting {
             // Keep the operation responsive if continued processing is unavailable.
             request.strategy = .fail
             do {
+                // The async API needs the iOS 27 SDK (Swift 6.4, Xcode 27). GitHub's
+                // runners still build with Xcode 26, which uses the synchronous call.
+                #if compiler(>=6.4)
                 if #available(iOS 27.0, *) { try await BGTaskScheduler.shared.submitTaskRequest(request) }
                 else { try BGTaskScheduler.shared.submit(request) }
+                #else
+                try BGTaskScheduler.shared.submit(request)
+                #endif
                 return nil
             } catch {
                 let failure = error as NSError
