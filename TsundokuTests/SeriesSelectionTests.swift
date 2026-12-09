@@ -275,6 +275,84 @@ struct ReadingProgressPresentationTests {
         #expect(ContinueReadingBookPolicy.displayedBooks(preferredIDs: [:], resolved: resolved).count == 2)
     }
 
+    @Test("A refreshed series takes finished or reset state from fresh page totals")
+    func preserveDetailsFollowsFreshCompletion() {
+        let cached = series(books: 3, read: 1, pages: 30, pagesRead: 10)
+        // Finished elsewhere: the stale count must not hold the cover at 99%.
+        let finished = HomeSyncPolicy.preserveDetails(in: series(books: 1, pages: 30, pagesRead: 30), from: cached)
+        #expect(finished.booksReadCount == 3)
+        #expect(finished.readingProgress == 1)
+        // Marked unread elsewhere.
+        let reset = HomeSyncPolicy.preserveDetails(in: series(books: 1, pages: 30, pagesRead: 0), from: cached)
+        #expect(reset.booksReadCount == 0)
+        // Part read: the cached count stays, but never claims every book.
+        #expect(HomeSyncPolicy.preserveDetails(in: series(books: 1, pages: 30, pagesRead: 20), from: cached).booksReadCount == 1)
+        let allRead = series(books: 3, read: 3, pages: 30, pagesRead: 30)
+        #expect(HomeSyncPolicy.preserveDetails(in: series(books: 1, pages: 30, pagesRead: 20), from: allRead).booksReadCount == 2)
+        // No page totals: the cached count stays.
+        #expect(HomeSyncPolicy.preserveDetails(in: series(books: 1), from: cached).booksReadCount == 1)
+    }
+
+    @Test("A finished book this device last read gives way to the series' next book")
+    func finishedPreferredBooks() {
+        let key = SeriesKey(serverID: serverID, remoteID: "s")
+        let other = SeriesKey(serverID: serverID, remoteID: "t")
+        let books = [book("3", title: "Three", completed: true), book("4", title: "Four")]
+        #expect(ContinueReadingBookPolicy.finishedPreferredIDs(preferredIDs: [key: "3"], books: books) == [key: "3"])
+        #expect(ContinueReadingBookPolicy.finishedPreferredIDs(preferredIDs: [key: "4"], books: books).isEmpty)
+        // The same book ID in another series is a different book.
+        #expect(ContinueReadingBookPolicy.finishedPreferredIDs(preferredIDs: [other: "3"], books: books).isEmpty)
+
+        let effective = ContinueReadingBookPolicy.effectivePreferredIDs([key: "3", other: "7"], finished: [key: "3"])
+        #expect(effective == [other: "7"])
+        // A newer preferred book in the same series is no longer the finished one.
+        #expect(ContinueReadingBookPolicy.effectivePreferredIDs([key: "4"], finished: [key: "3"]) == [key: "4"])
+
+        // With the preference dropped, the card shows Kavita's continue point.
+        let resolved = [key: book("4", title: "Four")]
+        #expect(ContinueReadingBookPolicy.displayedBooks(preferredIDs: effective, resolved: resolved)[key]?.key.remoteID == "4")
+    }
+
+    @Test("Home refetches only series that are new, changed, stale or just read")
+    func resumeBookRefresh() {
+        let now = Date(timeIntervalSince1970: 10_000)
+        let a = SeriesKey(serverID: serverID, remoteID: "a")
+        let b = SeriesKey(serverID: serverID, remoteID: "b")
+        let c = SeriesKey(serverID: serverID, remoteID: "c")
+        let d = SeriesKey(serverID: serverID, remoteID: "d")
+        let e = SeriesKey(serverID: serverID, remoteID: "e")
+        let recent = now.addingTimeInterval(-60)
+        let resolutions: [SeriesKey: ContinueReadingResolution] = [
+            a: .init(preferredID: "1", resolvedAt: recent),
+            b: .init(preferredID: "1", resolvedAt: recent),
+            c: .init(preferredID: nil, resolvedAt: now.addingTimeInterval(-ContinueReadingRefreshPolicy.refreshInterval)),
+            d: .init(preferredID: nil, resolvedAt: recent)
+        ]
+        let needed = ContinueReadingRefreshPolicy.seriesNeedingFetch(
+            rail: [a, b, c, d, e],
+            preferredIDs: [a: "1", b: "2"],
+            resolutions: resolutions,
+            lastActivity: [a: recent.addingTimeInterval(-1), d: recent.addingTimeInterval(1)],
+            now: now
+        )
+        // a is fresh; b's preferred book changed; c is stale; d was read since; e is new.
+        #expect(needed == [b, c, d, e])
+    }
+
+    @Test("Last activity is grouped by series on enabled servers")
+    func lastActivityBySeries() {
+        func activity(_ server: String, _ series: String, _ seconds: TimeInterval) -> HomeBookActivity {
+            HomeBookActivity(serverID: server, seriesID: series, bookID: "b", seriesTitle: "", bookTitle: "",
+                             page: 1, pageCount: 0, readAt: Date(timeIntervalSince1970: seconds))
+        }
+        let result = ContinueReadingRefreshPolicy.lastActivity([
+            activity(serverID.description, "s", 10),
+            activity(serverID.description, "s", 30),
+            activity(ServerID().description, "s", 50)
+        ], profiles: [serverID])
+        #expect(result == [SeriesKey(serverID: serverID, remoteID: "s"): Date(timeIntervalSince1970: 30)])
+    }
+
     @Test("Cached resume books prefer this device's last book, else the latest unfinished one")
     func cachedResumeBooks() {
         let cached = [

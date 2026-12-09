@@ -102,7 +102,10 @@ Important UX preferences established through testing:
   Numbered labels ("Volume 3") stay under the series name (`CardTitles`).
   The book is this device's last-read book, else Kavita's `continue-point`
   (`ContinueReadingBookPolicy`); a card never names a book other than the
-  one its play button opens.
+  one its play button opens. A finished last-read book gives way to the
+  continue point. Home asks the server again only for series that are new,
+  were just read, or were fetched over five minutes ago
+  (`ContinueReadingRefreshPolicy`).
 - Covers show a progress bar with a percentage along the bottom
   (`CoverProgressBar`): book progress on Continue Reading, whole-series
   progress elsewhere, from Kavita's series `pages`/`pagesRead`

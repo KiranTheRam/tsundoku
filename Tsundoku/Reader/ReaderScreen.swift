@@ -602,6 +602,8 @@ struct ReaderScreen: View {
     private var acceptsRemoteControls: Bool {
         !didCloseReader && !showsSettings && !showsPageGrid && progressConflict == nil
             && isResumePositionReady && !pages.isEmpty
+            // Live Text selection and the error alert cover the page too.
+            && !isLiveTextActive && errorMessage == nil
     }
 
     private func performRemoteAction(_ action: ReaderRemoteAction) {

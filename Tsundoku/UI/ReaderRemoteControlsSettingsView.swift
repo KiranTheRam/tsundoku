@@ -65,7 +65,7 @@ struct ReaderRemoteControlsSettingsView: View {
     private var devicesFooter: String {
         var text = "Bluetooth page turners and pedals usually connect as keyboards. Bindings are saved on this device only."
         if isPad {
-            text += " Apple Pencil double-tap and squeeze can also turn pages."
+            text += " Apple Pencil double-tap and squeeze can also turn pages, unless they are set to Ignore in Settings > Apple Pencil."
         }
         return text
     }

@@ -199,7 +199,8 @@ struct EPUBReaderScreen: View {
     /// Bound keyboard, controller and Apple Pencil presses reach the reader
     /// only while a section is on screen and nothing covers it.
     private var acceptsRemoteControls: Bool {
-        !didCloseReader && !showsSettings && presentedSheet == nil && activeSpinePresentationID != nil
+        !didCloseReader && !showsSettings && presentedSheet == nil && errorMessage == nil
+            && activeSpinePresentationID != nil
     }
 
     private func performRemoteAction(_ action: ReaderRemoteAction) {

@@ -2331,13 +2331,27 @@ enum HomeSyncPolicy {
             genres: fresh.genres.isEmpty ? cached.genres : fresh.genres,
             tags: fresh.tags.isEmpty ? cached.tags : fresh.tags,
             booksCount: hasDetailedBookCounts ? cached.booksCount : fresh.booksCount,
-            booksReadCount: hasDetailedBookCounts ? cached.booksReadCount : fresh.booksReadCount,
+            booksReadCount: hasDetailedBookCounts
+                ? preservedBooksReadCount(fresh: fresh, cached: cached)
+                : fresh.booksReadCount,
             booksInProgressCount: fresh.booksInProgressCount,
             lastModified: fresh.lastModified ?? cached.lastModified,
             libraryContentType: fresh.libraryContentType ?? cached.libraryContentType,
             pageCount: fresh.pageCount ?? cached.pageCount,
             pagesRead: fresh.pageCount == nil ? cached.pagesRead : fresh.pagesRead
         )
+    }
+
+    /// The cached read count, unless the fresh page totals show the series
+    /// finished or reset since. Otherwise a stale count below the total
+    /// would hold a finished series at 99% (`ReadingProgressPolicy`).
+    private static func preservedBooksReadCount(fresh: Series, cached: Series) -> Int {
+        guard let pageCount = fresh.pageCount, pageCount > 0, let pagesRead = fresh.pagesRead else {
+            return cached.booksReadCount
+        }
+        if pagesRead >= pageCount { return cached.booksCount }
+        if pagesRead == 0 { return 0 }
+        return min(cached.booksReadCount, cached.booksCount - 1)
     }
 }
 

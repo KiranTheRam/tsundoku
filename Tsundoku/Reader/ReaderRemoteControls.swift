@@ -403,14 +403,24 @@ struct ReaderPencilInteractionView: UIViewRepresentable {
 
         func pencilInteraction(_ interaction: UIPencilInteraction,
                                didReceiveTap tap: UIPencilInteraction.Tap) {
+            guard ReaderPencilPreference.allows(UIPencilInteraction.preferredTapAction) else { return }
             onGesture?(.doubleTap)
         }
 
         func pencilInteraction(_ interaction: UIPencilInteraction,
                                didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
-            guard squeeze.phase == .ended else { return }
+            guard squeeze.phase == .ended,
+                  ReaderPencilPreference.allows(UIPencilInteraction.preferredSqueezeAction) else { return }
             onGesture?(.squeeze)
         }
+    }
+}
+
+/// Apple Pencil gestures the user set to Ignore in Settings > Apple Pencil
+/// do nothing in Tsundoku either, as Apple's guidelines ask.
+enum ReaderPencilPreference {
+    static func allows(_ action: UIPencilPreferredAction) -> Bool {
+        action != .ignore
     }
 }
 

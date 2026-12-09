@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import Tsundoku
 
 struct ReaderRemoteControlsTests {
@@ -180,6 +181,12 @@ struct ReaderRemoteControlsTests {
         #expect(!ReaderRemoteKey.isBindable(usage: 0x00))
         #expect(ReaderRemoteKey.shouldHandle(usage: 0x2C, commandHeld: false))
         #expect(!ReaderRemoteKey.shouldHandle(usage: 0x2C, commandHeld: true))
+    }
+
+    @Test func applePencilGesturesSetToIgnoreDoNothing() {
+        #expect(!ReaderPencilPreference.allows(.ignore))
+        #expect(ReaderPencilPreference.allows(.switchEraser))
+        #expect(ReaderPencilPreference.allows(.switchPrevious))
     }
 
     @MainActor
