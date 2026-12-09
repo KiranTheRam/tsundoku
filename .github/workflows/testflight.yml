@@ -1,7 +1,9 @@
 name: TestFlight
 
 # Builds a signed archive and sends it to one internal TestFlight group.
-# Pushes to dev/** go to the contributor group; run it by hand to pick a group.
+# A push to dev/** goes to the pusher's own group, looked up from the
+# TESTFLIGHT_GROUPS repository variable (a JSON map of GitHub username to
+# group). Run it by hand to send the build to a different group.
 
 on:
   push:
@@ -9,9 +11,10 @@ on:
   workflow_dispatch:
     inputs:
       group:
-        description: TestFlight group to receive the build (empty = the contributor group)
-        required: false
-        default: ''
+        description: TestFlight group to receive the build
+        type: choice
+        options: [mine, Collaborator, slimjim, Ram]
+        default: mine
 
 concurrency:
   group: testflight-${{ github.ref }}
@@ -31,8 +34,25 @@ jobs:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
       ASC_APP_ID: ${{ vars.ASC_APP_ID }}
-      GROUP: ${{ inputs.group || vars.TESTFLIGHT_GROUP }}
     steps:
+      - name: Pick the TestFlight group
+        env:
+          REQUESTED: ${{ inputs.group }}
+          GROUPS_JSON: ${{ vars.TESTFLIGHT_GROUPS }}
+        run: |
+          if [ -n "$REQUESTED" ] && [ "$REQUESTED" != mine ]; then
+            GROUP="$REQUESTED"
+          else
+            [ -n "$GROUPS_JSON" ] || GROUPS_JSON='{}'
+            GROUP=$(jq -r --arg actor "$GITHUB_ACTOR" '.[$actor] // empty' <<<"$GROUPS_JSON")
+          fi
+          if [ -z "$GROUP" ]; then
+            echo "::error::No TestFlight group is set up for $GITHUB_ACTOR. Ask Ram to add you to the TESTFLIGHT_GROUPS variable."
+            exit 1
+          fi
+          echo "GROUP=$GROUP" >> "$GITHUB_ENV"
+          echo "TestFlight group: $GROUP"
+
       - uses: actions/checkout@v4
 
       - name: Select Xcode

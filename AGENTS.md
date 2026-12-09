@@ -128,8 +128,13 @@ Important UX preferences established through testing:
 - TestFlight groups: Ram's local builds go to his internal group through
   `Scripts/testflight-local.sh`; pushes to `dev/**` run
   `.github/workflows/testflight.yml`, which builds on a GitHub macOS runner
-  and sends the build only to the contributor's internal group. Neither
-  group receives builds automatically. Sending a build to the external
+  and sends the build only to the pusher's own internal group (the
+  `TESTFLIGHT_GROUPS` repository variable maps GitHub usernames to groups:
+  jivandabeast to "Collaborator", slimjimserver to "slimjim", KiranTheRam to
+  "Ram"). `.github/workflows/distribute.yml` ("Send a build to a tester")
+  adds an existing build to the Collaborator or slimjim group without
+  rebuilding, so contributors can test each other's builds. No group
+  receives builds automatically. Sending a build to the external
   group (dokusha) or submitting to the App Store happens only on Ram's
   instruction, using a build that is already uploaded.
 - Every build uses the same bundle ID, iCloud container and Kavita
