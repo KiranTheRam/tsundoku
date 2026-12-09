@@ -139,9 +139,11 @@ func distribute(build: String, group: String, notes: String?) async throws {
         }
     }
 
-    // 4. Add the build to the group.
-    try await api("POST", "/v1/betaGroups/\(groupID)/relationships/builds", body: [
-        "data": [["type": "builds", "id": buildID]],
+    // 4. Add the build to the group. Link from the build's side: on
+    // 2026-12-08 the group-side endpoint returned 404 ("no resource of type
+    // 'builds'") for build 166 while this one succeeded.
+    try await api("POST", "/v1/builds/\(buildID)/relationships/betaGroups", body: [
+        "data": [["type": "betaGroups", "id": groupID]],
     ])
     print("Build \(build) is available to TestFlight group \"\(group)\"")
 }
