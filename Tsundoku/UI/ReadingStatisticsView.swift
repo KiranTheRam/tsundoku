@@ -171,7 +171,8 @@ struct ReadingStatisticsView: View {
             Spacer()
             Text(period.title(today: today, calendar: calendar))
                 .displayHeader()
-                .contentTransition(.interpolate)
+                .id(period.title(today: today, calendar: calendar))
+                .transition(.blurReplace)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Spacer()
@@ -475,7 +476,7 @@ private struct ReadingStatsChartCard: View {
                 AxisMarks(values: labelledIDs) { value in
                     AxisValueLabel {
                         if let id = value.as(String.self), let index = Int(id), bars.indices.contains(index) {
-                            Text(bars[index].label)
+                            Text(bars[index].label).fixedSize()
                         }
                     }
                 }
@@ -501,8 +502,8 @@ private struct ReadingStatsChartCard: View {
             }
             .frame(height: 190)
             .overlay {
-                if missingHourlyDetail {
-                    Text("Hourly detail is recorded from this update on.")
+                if missingHourlyDetail || bars.allSatisfy({ $0.pages == 0 }) {
+                    Text(missingHourlyDetail ? "Hourly detail is recorded from this update on." : "No reading")
                         .font(.caption)
                         .foregroundStyle(palette.design.secondaryInk)
                         .padding(8)
@@ -559,16 +560,21 @@ private struct ReadingStatsHeatmapCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            let metrics = Metrics(columns: layout.columns, width: width - labelWidth)
-            ScrollView(.horizontal, showsIndicators: false) {
-                grid(metrics: metrics)
+            let metrics = Metrics(columns: layout.columns, width: width)
+            HStack(alignment: .top, spacing: 0) {
+                // Weekday labels stay put while a wide grid scrolls.
+                ZStack(alignment: .topLeading) {
+                    ForEach([1, 3, 5], id: \.self) { row in
+                        Text(weekdaySymbol(row: row))
+                            .font(.caption2)
+                            .foregroundStyle(palette.design.secondaryInk)
+                            .frame(width: labelWidth - 4, height: metrics.cell, alignment: .leading)
+                            .offset(y: headerHeight + CGFloat(row) * metrics.step)
+                    }
+                }
+                .frame(width: labelWidth, height: headerHeight + metrics.step * 7, alignment: .topLeading)
+                heatmapScroll(metrics: metrics)
             }
-            .scrollPosition($scrollPosition)
-            .scrollDisabled(metrics.fits)
-            .frame(height: headerHeight + metrics.step * 7)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            .onChange(of: layout.cells.first?.id) { _, _ in scrollToSelection(metrics: metrics) }
-            .onAppear { scrollToSelection(metrics: metrics) }
             legend
         }
         .padding(14)
@@ -577,6 +583,24 @@ private struct ReadingStatsHeatmapCard: View {
         .accessibilityLabel("Reading heatmap")
         .accessibilityValue(accessibilitySummary)
         .accessibilityIdentifier("stats.heatmap")
+    }
+
+    private func heatmapScroll(metrics: Metrics) -> some View {
+            ScrollView(.horizontal, showsIndicators: false) {
+                grid(metrics: metrics)
+            }
+            .scrollPosition($scrollPosition)
+            .scrollDisabled(metrics.fits)
+            .frame(height: headerHeight + metrics.step * 7)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .task(id: scrollTarget(metrics: metrics)) {
+                // Scroll once the grid has finished growing into its new
+                // scale; earlier, the narrower content clamps the offset.
+                guard let target = scrollTarget(metrics: metrics) else { return }
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled else { return }
+                withAnimation(.smooth) { scrollPosition.scrollTo(x: target) }
+            }
     }
 
     private struct Metrics {
@@ -597,22 +621,15 @@ private struct ReadingStatsHeatmapCard: View {
     }
 
     private func grid(metrics: Metrics) -> some View {
-        let contentWidth = labelWidth + metrics.step * CGFloat(layout.columns)
+        let contentWidth = metrics.step * CGFloat(layout.columns)
         return ZStack(alignment: .topLeading) {
             ForEach(layout.monthLabels) { label in
                 Text(label.title)
                     .font(.caption2)
                     .foregroundStyle(palette.design.secondaryInk)
                     .fixedSize()
-                    .offset(x: labelWidth + CGFloat(label.column) * metrics.step, y: 0)
+                    .offset(x: CGFloat(label.column) * metrics.step, y: 0)
                     .transition(.opacity)
-            }
-            ForEach([1, 3, 5], id: \.self) { row in
-                Text(weekdaySymbol(row: row))
-                    .font(.caption2)
-                    .foregroundStyle(palette.design.secondaryInk)
-                    .frame(width: labelWidth - 4, height: metrics.cell, alignment: .leading)
-                    .offset(y: headerHeight + CGFloat(row) * metrics.step)
             }
             ForEach(layout.cells) { cell in
                 RoundedRectangle(cornerRadius: max(2, metrics.cell * 0.22), style: .continuous)
@@ -626,7 +643,7 @@ private struct ReadingStatsHeatmapCard: View {
                     .frame(width: metrics.cell, height: metrics.cell)
                     .opacity(cell.isInPeriod ? 1 : 0.5)
                     .offset(
-                        x: labelWidth + CGFloat(cell.column) * metrics.step,
+                        x: CGFloat(cell.column) * metrics.step,
                         y: headerHeight + CGFloat(cell.row) * metrics.step
                     )
                     .transition(.scale(scale: 0.1, anchor: .center).combined(with: .opacity))
@@ -660,12 +677,15 @@ private struct ReadingStatsHeatmapCard: View {
         return symbols[(calendar.firstWeekday - 1 + row) % 7]
     }
 
-    private func scrollToSelection(metrics: Metrics) {
-        guard !metrics.fits else { return }
+    /// Where a grid wider than the card scrolls: the selected day, else the
+    /// latest day, centred.
+    private func scrollTarget(metrics: Metrics) -> CGFloat? {
+        guard !metrics.fits, width > 0 else { return nil }
         let column = layout.cells.first { $0.id == selectedDay }?.column
             ?? layout.cells.last { !$0.isFuture }?.column ?? layout.columns
-        let x = labelWidth + CGFloat(column) * metrics.step - width / 2
-        scrollPosition.scrollTo(x: max(0, x))
+        let contentWidth = metrics.step * CGFloat(layout.columns)
+        let x = CGFloat(column) * metrics.step + metrics.cell / 2 - width / 2
+        return min(max(0, x), max(0, contentWidth - width))
     }
 
     private var accessibilitySummary: String {

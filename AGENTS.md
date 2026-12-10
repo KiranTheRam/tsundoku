@@ -278,7 +278,18 @@ Each device stores only its own reading-statistics bucket in the CloudKit
 store. Other devices' buckets read from the Keychain mirror stay in memory;
 up to build 176 they were written into the store, which made duplicates of
 the owning device's bucket, so `recordReadingAdvance` counts on from the
-largest copy and deletes the rest.
+largest copy and deletes the rest. The whole history stays in memory
+(`ReadingHistory`); only the Keychain mirror is trimmed to 32 days. Buckets
+carry optional reading time, hourly pages and per-book tallies (from build
+178). Manual edits are one shared bucket per day with the `adjustment`
+device ID; the newest edit wins, and a day's total is the device sum plus
+the adjustment, never below zero. The daily goal is the
+`readingStatisticsGoal.v1` preference record. Reading time comes from
+`ReadingTimeMeter`: gaps between a reader's position reports count up to
+five minutes, and readers end the session on close or leaving the
+foreground. There are no reading notifications or reminders (Ram's
+choice). Debug builds launched with `-sampleReadingStatistics` add a year
+of sample reading in memory, never saved or mirrored, for UI checks.
 
 Content-server progress rules:
 
@@ -546,8 +557,15 @@ Reader layout invariants:
   over the stored rail at once. Before
   Home has published a rail the widgets fall back to local reading
   history. An item without a known book has an empty `bookID`, shows "In
-  progress" and opens the series page. Reading Statistics widgets and Settings show
-  pages read today and this week across devices. The Home Screen widgets
+  progress" and opens the series page. Reading Statistics widgets show
+  pages read today and this week across devices. Settings > Reading
+  Statistics (`ReadingStatisticsView`) shows the history by Day (hours),
+  Week, Month and Year (months; tapping one opens it) with animated
+  Swift Charts bars, a GitHub-style heatmap (weeks as columns; 5, 13, 26
+  weeks or the whole year, scrolling horizontally when cells would be
+  under 9 points), streaks, the daily goal ring, period totals, reading
+  time, pages per hour, top series and books, and an editor that sets a
+  day's total or adds/removes pages. It uses the theme's Settings accent. The Home Screen widgets
   draw in the app's theme and Light/Dark choice (`ThemedWidget`): the app
   writes `AppAppearanceSettings` to the app group
   (`TsundokuSharedStore.saveAppearance`, from `AppState

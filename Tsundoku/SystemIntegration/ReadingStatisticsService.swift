@@ -518,7 +518,7 @@ extension AppState {
             .compactMap { try? JSONDecoder().decode(ReadingStatisticsBucket.self, from: $0.encodedPreferences) }
         // Statistics are never erased, so keep buckets already read from the
         // Keychain mirror; the store alone holds only what CloudKit imported.
-        let merged = ReadingStatisticsPolicy.merge(readingStatisticsBuckets, buckets)
+        let merged = ReadingStatisticsPolicy.merge(readingStatisticsBuckets, buckets + Self.sampleStatisticsIfRequested())
         if merged != readingStatisticsBuckets { readingStatisticsBuckets = merged }
         let goal = records
             .filter { $0.id == ReadingGoal.recordID }
@@ -540,6 +540,7 @@ extension AppState {
             // wrote them into the CloudKit store, creating duplicates of the
             // owning device's bucket. Each device stores only its own.
             if merged != readingStatisticsBuckets { readingStatisticsBuckets = merged }
+            guard !Self.usesSampleStatistics else { return }
             try await saveReadingStatisticsMirror(merged, replacing: remote)
         } catch {
             // CloudKit-backed preference buckets remain the source of truth.
@@ -614,7 +615,7 @@ extension AppState {
     }
 
     private func scheduleReadingStatisticsMirror() {
-        guard !Self.isRunningUnitTests else { return }
+        guard !Self.isRunningUnitTests, !Self.usesSampleStatistics else { return }
         readingStatisticsMirrorTask?.cancel()
         readingStatisticsMirrorTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
@@ -667,4 +668,42 @@ extension AppState {
         guard let value = String(data: data, encoding: .utf8) else { return }
         try await credentials.save(value, kind: .readingStatistics, account: "default")
     }
+}
+
+extension AppState {
+    #if DEBUG
+    /// Simulator UI checks only (`-sampleReadingStatistics`): a year of
+    /// sample reading kept in memory, never saved or mirrored.
+    static let usesSampleStatistics = ProcessInfo.processInfo.arguments.contains("-sampleReadingStatistics")
+
+    static func sampleStatistics(now: Date = .now, calendar: Calendar = .current) -> [ReadingStatisticsBucket] {
+        let titles = [("Sample Manga", "Volume 3"), ("Sample Comic", "Issue 12"), ("Sample Novel", "Part 1")]
+        let today = calendar.startOfDay(for: now)
+        return (1...400).compactMap { offset -> ReadingStatisticsBucket? in
+            guard let day = calendar.date(byAdding: .day, value: -offset, to: today) else { return nil }
+            // Deterministic pseudo-random reading, with quiet stretches.
+            let seed = (offset * 7_919) % 101
+            guard seed % 4 != 0 else { return nil }
+            let pages = 5 + (seed * 37) % 90
+            let title = titles[seed % titles.count]
+            let id = ReadingStatisticsPolicy.bucketID(day: day, deviceID: "sample")
+            return ReadingStatisticsBucket(
+                id: id, day: day, deviceID: "sample", pages: pages, modifiedAt: day,
+                seconds: pages * 50,
+                hourlyPages: [String(19 + seed % 4): pages],
+                books: ["sample:\(seed % 3)": ReadingBookTally(
+                    serverID: "sample", seriesID: title.0, bookID: "\(seed % 3)",
+                    seriesTitle: title.0, bookTitle: title.1, pages: pages, seconds: pages * 50
+                )]
+            )
+        }
+    }
+
+    static func sampleStatisticsIfRequested() -> [ReadingStatisticsBucket] {
+        usesSampleStatistics ? sampleStatistics() : []
+    }
+    #else
+    static let usesSampleStatistics = false
+    static func sampleStatisticsIfRequested() -> [ReadingStatisticsBucket] { [] }
+    #endif
 }
