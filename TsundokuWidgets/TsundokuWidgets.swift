@@ -467,7 +467,7 @@ private struct ReadingStatisticsWidgetView: View {
     private var entryDate: Date { .now }
 }
 
-private struct WeeklyBarGraph: View {
+struct WeeklyBarGraph: View {
     @Environment(\.widgetTheme) private var theme
     @Environment(\.widgetDesign) private var design
     let days: [DailyReadingStatistics]
@@ -526,7 +526,7 @@ extension EnvironmentValues {
 /// Draws a widget in the theme chosen in the app: its background and print
 /// texture, ink, accent and display type. Tinted and Clear Home Screens
 /// replace the background and colours as they do for every widget.
-private struct ThemedWidget<Content: View>: View {
+struct ThemedWidget<Content: View>: View {
     @Environment(\.colorScheme) private var systemColorScheme
     let appearance: AppAppearanceSettings
     @ViewBuilder let content: () -> Content
@@ -553,7 +553,7 @@ private struct ThemedWidget<Content: View>: View {
 
 /// A section title in the theme's display type, its symbol in the accent,
 /// as the app's section headers are drawn.
-private struct WidgetHeader: View {
+struct WidgetHeader: View {
     @Environment(\.widgetDesign) private var design
     let title: String
     let systemImage: String
@@ -620,7 +620,7 @@ private func progressLabel(_ item: SystemResumeItem) -> String { item.progressLa
 
 private func compactProgressLabel(_ item: SystemResumeItem) -> String { item.compactProgressLabel }
 
-private extension TsundokuSystemSnapshot {
+extension TsundokuSystemSnapshot {
     static let preview: Self = {
         let item = SystemResumeItem(
             serverID: "preview",
@@ -642,7 +642,19 @@ private extension TsundokuSystemSnapshot {
                     Calendar.current.date(byAdding: .day, value: offset - 6, to: .now).map {
                         DailyReadingStatistics(date: $0, pages: pages)
                     }
-                }
+                },
+                // The widget gallery shows a plausible year of reading.
+                recentDays: (0..<366).compactMap { offset in
+                    let pattern = [0, 18, 31, 0, 42, 12, 24, 55, 0, 8, 37, 20, 0, 0, 28]
+                    let pages = pattern[(offset * 7 + offset / 9) % pattern.count]
+                    let start = Calendar.current.startOfDay(for: .now)
+                    return Calendar.current.date(byAdding: .day, value: -offset, to: start).map {
+                        DailyReadingStatistics(date: $0, pages: offset < 7 ? [12, 24, 37, 42, 22, 31, 18][offset] : pages)
+                    }
+                },
+                goal: 40,
+                currentStreak: 9,
+                longestStreak: 23
             ),
             generatedAt: .now
         )
@@ -656,6 +668,7 @@ struct TsundokuWidgetBundle: WidgetBundle {
         ContinueReadingAccessoryWidget()
         ContinueReadingControl()
         ReadingStatisticsWidget()
+        ReadingCalendarWidget()
         DownloadLiveActivity()
     }
 }

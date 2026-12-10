@@ -561,11 +561,24 @@ Reader layout invariants:
   pages read today and this week across devices. Settings > Reading
   Statistics (`ReadingStatisticsView`) shows the history by Day (hours),
   Week, Month and Year (months; tapping one opens it) with animated
-  Swift Charts bars, a GitHub-style heatmap (weeks as columns; 5, 13, 26
-  weeks or the whole year, scrolling horizontally when cells would be
-  under 9 points), streaks, the daily goal ring, period totals, reading
-  time, pages per hour, top series and books, and an editor that sets a
-  day's total or adds/removes pages. It uses the theme's Settings accent. The Home Screen widgets
+  Swift Charts bars (a tap shows the bar's total in a callout; in Year a
+  second tap opens the month), a calendar heatmap
+  (`ReadingCalendarLayout`, drawn by `ReadingCalendarHeatmap`: a week row,
+  an ordinary month calendar, or twelve small month calendars, 4 per row
+  on iPhone and 6 when the card is 560 points wide), streaks, the daily
+  goal ring, period totals, reading time, pages per hour, top series and
+  books, and an editor that sets a day's total or adds/removes pages.
+  Tapping a calendar day only selects it for the card below; it never
+  changes the period (Ram found the GitHub-style map of build 178, weeks
+  as columns, hard to read, and its taps moved it). The grid is one tap
+  target that picks the nearest day, because year squares are about 9
+  points on iPhone. Say "stronger colour", not "darker": dark themes
+  brighten busy days. It uses the theme's Settings accent. The Reading
+  Calendar widget (`ReadingCalendarWidget`, all four system sizes) shows
+  this month (large adds this week's bars; extra large shows the year
+  beside the week) from `ReadingStatistics.recentDays`, the daily totals
+  from the start of last month or this year, whichever is earlier; the
+  two calendar files are compiled into the widget extension. The Home Screen widgets
   draw in the app's theme and Light/Dark choice (`ThemedWidget`): the app
   writes `AppAppearanceSettings` to the app group
   (`TsundokuSharedStore.saveAppearance`, from `AppState

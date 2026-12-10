@@ -236,19 +236,34 @@ struct ReadingStatistics: Codable, Equatable, Sendable {
     let pagesToday: Int
     let pagesThisWeek: Int
     let currentWeek: [DailyReadingStatistics]
+    /// Daily totals from the start of last month or this year, whichever is
+    /// earlier, to today: enough for the calendar widgets. Empty before
+    /// build 179.
+    let recentDays: [DailyReadingStatistics]
+    let goal: Int
+    let currentStreak: Int
+    let longestStreak: Int
 
     init(
         pagesToday: Int,
         pagesThisWeek: Int,
-        currentWeek: [DailyReadingStatistics] = []
+        currentWeek: [DailyReadingStatistics] = [],
+        recentDays: [DailyReadingStatistics] = [],
+        goal: Int = 0,
+        currentStreak: Int = 0,
+        longestStreak: Int = 0
     ) {
         self.pagesToday = pagesToday
         self.pagesThisWeek = pagesThisWeek
         self.currentWeek = currentWeek
+        self.recentDays = recentDays
+        self.goal = goal
+        self.currentStreak = currentStreak
+        self.longestStreak = longestStreak
     }
 
     private enum CodingKeys: String, CodingKey {
-        case pagesToday, pagesThisWeek, currentWeek
+        case pagesToday, pagesThisWeek, currentWeek, recentDays, goal, currentStreak, longestStreak
     }
 
     init(from decoder: Decoder) throws {
@@ -256,6 +271,17 @@ struct ReadingStatistics: Codable, Equatable, Sendable {
         pagesToday = try values.decode(Int.self, forKey: .pagesToday)
         pagesThisWeek = try values.decode(Int.self, forKey: .pagesThisWeek)
         currentWeek = try values.decodeIfPresent([DailyReadingStatistics].self, forKey: .currentWeek) ?? []
+        recentDays = try values.decodeIfPresent([DailyReadingStatistics].self, forKey: .recentDays) ?? []
+        goal = try values.decodeIfPresent(Int.self, forKey: .goal) ?? 0
+        currentStreak = try values.decodeIfPresent(Int.self, forKey: .currentStreak) ?? 0
+        longestStreak = try values.decodeIfPresent(Int.self, forKey: .longestStreak) ?? 0
+    }
+
+    /// Pages on a day, from `recentDays` (or this week for older snapshots).
+    func pages(on day: Date, calendar: Calendar) -> Int {
+        let start = calendar.startOfDay(for: day)
+        let days = recentDays.isEmpty ? currentWeek : recentDays
+        return days.first { calendar.isDate($0.date, inSameDayAs: start) }?.pages ?? 0
     }
 
     static let zero = ReadingStatistics(pagesToday: 0, pagesThisWeek: 0)

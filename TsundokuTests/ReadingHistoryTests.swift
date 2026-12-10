@@ -105,28 +105,68 @@ struct ReadingHistoryTests {
         #expect(year[1].pages == 11 && year[11].pages == 7)
     }
 
-    @Test("The heatmap lays out weeks as columns and weekdays as rows")
-    func heatmap() {
+    @Test("The calendar heatmap is a week row, a month calendar or twelve month calendars")
+    func calendarLayout() throws {
         let calendar = Self.calendar()
-        let day = Self.date(2026, 12, 10) // a Thursday
+        let day = Self.date(2026, 12, 10) // a Thursday; December 1 is a Tuesday
+        let start = calendar.startOfDay(for: day)
         let history = ReadingHistory(buckets: [Self.bucket(day, device: "phone", pages: 20)], calendar: calendar)
-        let week = history.heatmap(for: .containing(day, scale: .week, calendar: calendar), goal: 0, today: day)
-        #expect(week.columns == 13)
-        #expect(week.cells.count == 13 * 7)
-        let cell = try! #require(week.cells.first { $0.id == calendar.startOfDay(for: day) })
-        #expect(cell.column == 12 && cell.row == 4 && cell.level == 4 && cell.isInPeriod)
+        func layout(_ scale: ReadingStatsScale, goal: Int = 0, perRow: Int = 4) -> ReadingCalendarLayout {
+            history.calendarLayout(for: .containing(day, scale: scale, calendar: calendar), goal: goal, today: day, monthsPerRow: perRow)
+        }
+
+        let week = layout(.week)
+        #expect(week.columns == 7 && week.rows == 2)
+        #expect(week.cells.count == 7 && week.labels.count == 7)
+        let weekCell = try #require(week.cells.first { $0.id == start })
+        #expect(weekCell.column == 4 && weekCell.row == 1 && weekCell.level == 4 && weekCell.isToday)
         #expect(week.cells.filter(\.isFuture).count == 2)
+        #expect(week.showsDayNumbers)
 
-        let year = history.heatmap(for: .containing(day, scale: .year, calendar: calendar), goal: 40, today: day)
+        let month = layout(.month)
+        #expect(month.columns == 7 && month.rows == 6) // weekday row and five weeks
+        #expect(month.cells.count == 31)
+        #expect(month.cells.first?.column == 2 && month.cells.first?.row == 1)
+        let monthCell = try #require(month.cells.first { $0.id == start })
+        #expect(monthCell.column == 4 && monthCell.row == 2 && monthCell.dayNumber == 10)
+        #expect(layout(.day).cells.count == 31) // the Day view shows its month
+
+        let year = layout(.year, goal: 40)
+        #expect(year.isYear && !year.showsDayNumbers)
         #expect(year.cells.count == 365)
-        #expect(year.columns == 53)
-        #expect(year.monthLabels.count == 12)
-        #expect(year.cells.first { $0.id == calendar.startOfDay(for: day) }?.level == 2)
+        #expect(year.labels.filter(\.isMonth).count == 12)
+        #expect(year.columns == 31 && year.rows == 23)
+        let yearCell = try #require(year.cells.first { $0.id == start })
+        #expect(yearCell.column == 28 && yearCell.row == 18 && yearCell.level == 2 && !yearCell.metGoal)
+        #expect(layout(.year, perRow: 6).columns == 47)
 
-        #expect(ReadingHistory.level(pages: 0, goal: 10, maximum: 50) == 0)
-        #expect(ReadingHistory.level(pages: 1, goal: 10, maximum: 50) == 1)
-        #expect(ReadingHistory.level(pages: 10, goal: 10, maximum: 50) == 4)
-        #expect(ReadingHistory.level(pages: 26, goal: 0, maximum: 50) == 3)
+        // Taps pick the nearest past day; future days and far taps pick none.
+        #expect(ReadingCalendarLayout.nearestCell(in: year.cells, column: 28.4, row: 17.7)?.id == start)
+        #expect(ReadingCalendarLayout.nearestCell(in: year.cells, column: 7, row: 3) == nil) // the gap between months
+        #expect(ReadingCalendarLayout.nearestCell(in: year.cells, column: 40, row: 40) == nil)
+
+        #expect(ReadingCalendarLayout.level(pages: 0, goal: 10, maximum: 50) == 0)
+        #expect(ReadingCalendarLayout.level(pages: 1, goal: 10, maximum: 50) == 1)
+        #expect(ReadingCalendarLayout.level(pages: 10, goal: 10, maximum: 50) == 4)
+        #expect(ReadingCalendarLayout.level(pages: 26, goal: 0, maximum: 50) == 3)
+    }
+
+    @Test("Older widget snapshots decode, and day lookups use the daily totals")
+    func widgetStatisticsDecoding() throws {
+        let calendar = Self.calendar()
+        let old = Data(#"{"pagesToday":3,"pagesThisWeek":9,"currentWeek":[]}"#.utf8)
+        let decoded = try JSONDecoder().decode(ReadingStatistics.self, from: old)
+        #expect(decoded.recentDays.isEmpty && decoded.goal == 0 && decoded.currentStreak == 0)
+
+        let day = Self.date(2026, 11, 2)
+        let statistics = ReadingStatistics(
+            pagesToday: 0, pagesThisWeek: 0,
+            recentDays: [DailyReadingStatistics(date: calendar.startOfDay(for: day), pages: 14)]
+        )
+        #expect(statistics.pages(on: day, calendar: calendar) == 14)
+        #expect(statistics.pages(on: Self.date(2026, 11, 3), calendar: calendar) == 0)
+        let roundTrip = try JSONDecoder().decode(ReadingStatistics.self, from: JSONEncoder().encode(statistics))
+        #expect(roundTrip == statistics)
     }
 
     @Test("Period summaries count days up to today and time-weighted speed")

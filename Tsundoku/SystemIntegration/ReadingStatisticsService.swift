@@ -151,6 +151,7 @@ enum ReadingStatisticsPolicy {
 
     static func statistics(
         from buckets: [ReadingStatisticsBucket],
+        goal: Int = 0,
         now: Date = .now,
         calendar: Calendar = .current
     ) -> ReadingStatistics {
@@ -162,10 +163,27 @@ enum ReadingStatisticsPolicy {
             let normalizedDay = calendar.startOfDay(for: day)
             return DailyReadingStatistics(date: normalizedDay, pages: history.pages(on: normalizedDay))
         }
+        // The widgets show up to this year and last month as calendars.
+        let lastMonth = calendar.date(byAdding: .month, value: -1, to: today)
+            .flatMap { calendar.dateInterval(of: .month, for: $0)?.start } ?? today
+        let yearStart = calendar.dateInterval(of: .year, for: today)?.start ?? today
+        var recentDays: [DailyReadingStatistics] = []
+        var day = min(lastMonth, yearStart)
+        while day <= today {
+            let pages = history.pages(on: day)
+            if pages > 0 { recentDays.append(DailyReadingStatistics(date: day, pages: pages)) }
+            guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+            day = next
+        }
+        let streaks = history.streaks(today: now)
         return ReadingStatistics(
             pagesToday: history.pages(on: today),
             pagesThisWeek: currentWeek.reduce(0) { $0 + $1.pages },
-            currentWeek: currentWeek
+            currentWeek: currentWeek,
+            recentDays: recentDays,
+            goal: goal,
+            currentStreak: streaks.current,
+            longestStreak: streaks.longest
         )
     }
 }
@@ -492,6 +510,7 @@ extension AppState {
             context.insert(record)
         }
         try? context.save()
+        scheduleSystemIntegrationSnapshot()
     }
 
     // MARK: Reading
@@ -502,6 +521,7 @@ extension AppState {
     ) -> ReadingStatistics {
         ReadingStatisticsPolicy.statistics(
             from: readingStatisticsBuckets,
+            goal: readingGoal.pagesPerDay,
             now: now,
             calendar: calendar
         )

@@ -2,7 +2,7 @@ import Charts
 import SwiftUI
 
 /// Settings > Reading Statistics: reading across devices by day, week,
-/// month and year, a GitHub-style heatmap, streaks, the daily goal, top
+/// month and year, a calendar heatmap, streaks, the daily goal, top
 /// titles, and editing a day's total.
 struct ReadingStatisticsView: View {
     @Environment(AppState.self) private var appState
@@ -41,13 +41,15 @@ struct ReadingStatisticsView: View {
                     missingHourlyDetail: scale == .day && history.day(period.interval.start).pages > 0
                         && !history.day(period.interval.start).hasHourlyDetail,
                     palette: palette,
-                    onSelect: select(bar:)
+                    onSelectDay: { day in select(day: day) },
+                    onOpenMonth: open(month:)
                 )
-                ReadingStatsHeatmapCard(
-                    layout: history.heatmap(for: period, goal: goal, today: today),
-                    selectedDay: selectedDay,
+                ReadingStatsCalendarCard(
+                    history: history,
+                    period: period,
                     goal: goal,
-                    calendar: calendar,
+                    today: today,
+                    selectedDay: selectedDay,
                     palette: palette,
                     onSelect: { day in select(day: day) }
                 )
@@ -358,24 +360,21 @@ struct ReadingStatisticsView: View {
         }
     }
 
+    /// Selects a day for the card below. Only the Day view moves with it:
+    /// the calendar and the other views keep their period.
     private func select(day: Date) {
         withAnimation(Self.animation) {
             selectedDay = calendar.startOfDay(for: day)
-            anchor = selectedDay
+            if scale == .day { anchor = selectedDay }
         }
     }
 
-    private func select(bar: ReadingChartBar) {
-        if let day = bar.day {
-            select(day: day)
-        } else if scale == .year {
-            // A month bar opens that month.
-            withAnimation(Self.animation) {
-                anchor = bar.start
-                let month = ReadingPeriod.containing(bar.start, scale: .month, calendar: calendar)
-                if !month.contains(selectedDay) { selectedDay = bar.start }
-                scale = .month
-            }
+    private func open(month: Date) {
+        withAnimation(Self.animation) {
+            anchor = month
+            let period = ReadingPeriod.containing(month, scale: .month, calendar: calendar)
+            if !period.contains(selectedDay) { selectedDay = period.interval.start }
+            scale = .month
         }
     }
 }
@@ -386,15 +385,7 @@ struct ReadingStatsPalette {
     let accent: Color
     let design: AppThemeDesign
 
-    func heat(_ level: Int) -> Color {
-        switch level {
-        case 0: design.progressTrack
-        case 1: accent.opacity(0.3)
-        case 2: accent.opacity(0.5)
-        case 3: accent.opacity(0.75)
-        default: accent
-        }
-    }
+    var heat: ReadingHeatPalette { ReadingHeatPalette(accent: accent, design: design) }
 }
 
 enum ReadingStatsFormat {
@@ -444,7 +435,11 @@ private struct ReadingStatsChartCard: View {
     let selectedDay: Date
     let missingHourlyDetail: Bool
     let palette: ReadingStatsPalette
-    let onSelect: (ReadingChartBar) -> Void
+    let onSelectDay: (Date) -> Void
+    let onOpenMonth: (Date) -> Void
+
+    /// The bar whose total the callout shows.
+    @State private var calloutID: Int?
 
     private var showsGoal: Bool { goal > 0 && (scale == .week || scale == .month) }
 
@@ -462,14 +457,20 @@ private struct ReadingStatsChartCard: View {
                     )
                     .foregroundStyle(color(for: bar))
                     .clipShape(.rect(cornerRadius: scale == .month ? 2 : 4))
+                    .annotation(
+                        position: .top,
+                        spacing: 4,
+                        overflowResolution: .init(x: .fit(to: .chart), y: .disabled)
+                    ) {
+                        if bar.id == calloutID {
+                            callout(for: bar)
+                        }
+                    }
                 }
                 if showsGoal {
                     RuleMark(y: .value("Goal", goal))
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
                         .foregroundStyle(palette.design.secondaryInk)
-                        .annotation(position: .top, alignment: .trailing) {
-                            Text("Goal").font(.caption2).foregroundStyle(palette.design.secondaryInk)
-                        }
                 }
             }
             .chartXAxis {
@@ -487,6 +488,8 @@ private struct ReadingStatsChartCard: View {
                     AxisValueLabel()
                 }
             }
+            // Headroom so the callout above the tallest bar stays inside.
+            .chartYScale(domain: 0...yMaximum)
             .chartXScale(domain: bars.map { String($0.id) })
             .chartOverlay { proxy in
                 GeometryReader { geometry in
@@ -495,12 +498,15 @@ private struct ReadingStatsChartCard: View {
                             guard let frame = proxy.plotFrame else { return }
                             let x = location.x - geometry[frame].origin.x
                             guard let id: String = proxy.value(atX: x), let index = Int(id),
-                                  bars.indices.contains(index), !bars[index].isFuture else { return }
-                            onSelect(bars[index])
+                                  bars.indices.contains(index), !bars[index].isFuture else {
+                                withAnimation(.snappy) { calloutID = nil }
+                                return
+                            }
+                            tap(bars[index])
                         }
                 }
             }
-            .frame(height: 190)
+            .frame(height: 210)
             .overlay {
                 if missingHourlyDetail || bars.allSatisfy({ $0.pages == 0 }) {
                     Text(missingHourlyDetail ? "Hourly detail is recorded from this update on." : "No reading")
@@ -515,13 +521,54 @@ private struct ReadingStatsChartCard: View {
         .padding(14)
         .cardSurface()
         .animation(.smooth(duration: 0.45), value: bars)
+        .sensoryFeedback(.selection, trigger: calloutID)
+        // A new period or scale starts without a callout.
+        .onChange(of: bars.first?.start) { _, _ in calloutID = nil }
+        .onChange(of: scale) { _, _ in calloutID = nil }
+    }
+
+    private func callout(for bar: ReadingChartBar) -> some View {
+        VStack(spacing: 1) {
+            Text(bar.pages == 1 ? "1 page" : "\(bar.pages.formatted()) pages")
+                .font(.caption.weight(.bold))
+            Text(bar.detail)
+                .font(.caption2)
+                .foregroundStyle(palette.design.secondaryInk)
+            if scale == .year {
+                Text("Tap again to open")
+                    .font(.caption2)
+                    .foregroundStyle(palette.accent)
+            }
+        }
+        .fixedSize()
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(palette.design.elevatedSurface, in: .rect(cornerRadius: 8))
+        .overlay { RoundedRectangle(cornerRadius: 8).stroke(palette.design.hairline) }
+        .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+        .transition(.scale(scale: 0.8, anchor: .bottom).combined(with: .opacity))
+        .accessibilityIdentifier("stats.chartCallout")
+    }
+
+    private func tap(_ bar: ReadingChartBar) {
+        if scale == .year, calloutID == bar.id {
+            onOpenMonth(bar.start)
+            return
+        }
+        withAnimation(.snappy) { calloutID = bar.id }
+        if let day = bar.day { onSelectDay(day) }
+    }
+
+    private var yMaximum: Int {
+        let tallest = max(bars.map(\.pages).max() ?? 0, showsGoal ? goal : 0, 4)
+        return Int((Double(tallest) * 1.3).rounded(.up))
     }
 
     private var caption: String {
         switch scale {
-        case .day: "Pages by hour"
-        case .week, .month: "Pages by day"
-        case .year: "Pages by month · tap a month to open it"
+        case .day: "Pages by hour · tap a bar for its total"
+        case .week, .month: "Pages by day · tap a bar for its total"
+        case .year: "Pages by month · tap a month for its total"
         }
     }
 
@@ -536,162 +583,59 @@ private struct ReadingStatsChartCard: View {
     }
 
     private func color(for bar: ReadingChartBar) -> Color {
+        if let calloutID { return bar.id == calloutID ? palette.accent : palette.accent.opacity(0.4) }
         if let day = bar.day, day == selectedDay { return palette.accent }
         if scale == .day || scale == .year { return palette.accent }
         return palette.accent.opacity(0.55)
     }
 }
 
-// MARK: - Heatmap
+// MARK: - Calendar heatmap
 
-private struct ReadingStatsHeatmapCard: View {
-    let layout: ReadingHeatmapLayout
-    let selectedDay: Date
+private struct ReadingStatsCalendarCard: View {
+    let history: ReadingHistory
+    let period: ReadingPeriod
     let goal: Int
-    let calendar: Calendar
+    let today: Date
+    let selectedDay: Date
     let palette: ReadingStatsPalette
     let onSelect: (Date) -> Void
 
     @State private var width: CGFloat = 0
-    @State private var scrollPosition = ScrollPosition()
-
-    private let labelWidth: CGFloat = 28
-    private let headerHeight: CGFloat = 16
 
     var body: some View {
+        let layout = history.calendarLayout(
+            for: period, goal: goal, today: today, monthsPerRow: width >= 560 ? 6 : 4
+        )
         VStack(alignment: .leading, spacing: 10) {
-            let metrics = Metrics(columns: layout.columns, width: width)
-            HStack(alignment: .top, spacing: 0) {
-                // Weekday labels stay put while a wide grid scrolls.
-                ZStack(alignment: .topLeading) {
-                    ForEach([1, 3, 5], id: \.self) { row in
-                        Text(weekdaySymbol(row: row))
-                            .font(.caption2)
-                            .foregroundStyle(palette.design.secondaryInk)
-                            .frame(width: labelWidth - 4, height: metrics.cell, alignment: .leading)
-                            .offset(y: headerHeight + CGFloat(row) * metrics.step)
-                    }
+            HStack(alignment: .firstTextBaseline) {
+                Label("Reading Calendar", systemImage: "calendar").displayHeader().font(.headline)
+                Spacer()
+                if period.scale == .day {
+                    Text(period.interval.start.formatted(.dateTime.month(.wide)))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.design.secondaryInk)
                 }
-                .frame(width: labelWidth, height: headerHeight + metrics.step * 7, alignment: .topLeading)
-                heatmapScroll(metrics: metrics)
             }
-            legend
+            Text(layout.isYear
+                 ? "Each square is a day; the stronger the colour, the more pages. Tap a day to see it below."
+                 : "The stronger the colour, the more pages. Tap a day to see it below.")
+                .font(.caption)
+                .foregroundStyle(palette.design.secondaryInk)
+            ReadingCalendarHeatmap(
+                layout: layout,
+                palette: palette.heat,
+                selectedDay: selectedDay,
+                maximumCellSize: 46,
+                onSelect: onSelect
+            )
+            .frame(maxWidth: .infinity)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            ReadingHeatLegend(palette: palette.heat, showsGoalNote: goal > 0)
         }
         .padding(14)
         .cardSurface()
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Reading heatmap")
-        .accessibilityValue(accessibilitySummary)
         .accessibilityIdentifier("stats.heatmap")
-    }
-
-    private func heatmapScroll(metrics: Metrics) -> some View {
-            ScrollView(.horizontal, showsIndicators: false) {
-                grid(metrics: metrics)
-            }
-            .scrollPosition($scrollPosition)
-            .scrollDisabled(metrics.fits)
-            .frame(height: headerHeight + metrics.step * 7)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            .task(id: scrollTarget(metrics: metrics)) {
-                // Scroll once the grid has finished growing into its new
-                // scale; earlier, the narrower content clamps the offset.
-                guard let target = scrollTarget(metrics: metrics) else { return }
-                try? await Task.sleep(for: .milliseconds(500))
-                guard !Task.isCancelled else { return }
-                withAnimation(.smooth) { scrollPosition.scrollTo(x: target) }
-            }
-    }
-
-    private struct Metrics {
-        let cell: CGFloat
-        let gap: CGFloat
-        let fits: Bool
-
-        init(columns: Int, width: CGFloat) {
-            let columns = CGFloat(max(1, columns))
-            let gap: CGFloat = columns > 30 ? 2 : 4
-            let fitted = (width - gap * (columns - 1)) / columns
-            fits = fitted >= 9
-            cell = fits ? min(30, fitted) : 11
-            self.gap = gap
-        }
-
-        var step: CGFloat { cell + gap }
-    }
-
-    private func grid(metrics: Metrics) -> some View {
-        let contentWidth = metrics.step * CGFloat(layout.columns)
-        return ZStack(alignment: .topLeading) {
-            ForEach(layout.monthLabels) { label in
-                Text(label.title)
-                    .font(.caption2)
-                    .foregroundStyle(palette.design.secondaryInk)
-                    .fixedSize()
-                    .offset(x: CGFloat(label.column) * metrics.step, y: 0)
-                    .transition(.opacity)
-            }
-            ForEach(layout.cells) { cell in
-                RoundedRectangle(cornerRadius: max(2, metrics.cell * 0.22), style: .continuous)
-                    .fill(cell.isFuture ? palette.design.progressTrack.opacity(0.35) : palette.heat(cell.level))
-                    .overlay {
-                        if cell.id == selectedDay {
-                            RoundedRectangle(cornerRadius: max(2, metrics.cell * 0.22), style: .continuous)
-                                .stroke(palette.design.ink, lineWidth: metrics.cell > 14 ? 2 : 1.5)
-                        }
-                    }
-                    .frame(width: metrics.cell, height: metrics.cell)
-                    .opacity(cell.isInPeriod ? 1 : 0.5)
-                    .offset(
-                        x: CGFloat(cell.column) * metrics.step,
-                        y: headerHeight + CGFloat(cell.row) * metrics.step
-                    )
-                    .transition(.scale(scale: 0.1, anchor: .center).combined(with: .opacity))
-                    .onTapGesture {
-                        guard !cell.isFuture else { return }
-                        onSelect(cell.id)
-                    }
-            }
-        }
-        .frame(width: max(contentWidth, width), height: headerHeight + metrics.step * 7, alignment: .topLeading)
-    }
-
-    private var legend: some View {
-        HStack(spacing: 4) {
-            Text("Less")
-            ForEach(0..<5) { level in
-                RoundedRectangle(cornerRadius: 2).fill(palette.heat(level)).frame(width: 10, height: 10)
-            }
-            Text("More")
-            Spacer()
-            if goal > 0 {
-                Text("Darkest: goal met")
-            }
-        }
-        .font(.caption2)
-        .foregroundStyle(palette.design.secondaryInk)
-    }
-
-    private func weekdaySymbol(row: Int) -> String {
-        let symbols = calendar.shortWeekdaySymbols
-        return symbols[(calendar.firstWeekday - 1 + row) % 7]
-    }
-
-    /// Where a grid wider than the card scrolls: the selected day, else the
-    /// latest day, centred.
-    private func scrollTarget(metrics: Metrics) -> CGFloat? {
-        guard !metrics.fits, width > 0 else { return nil }
-        let column = layout.cells.first { $0.id == selectedDay }?.column
-            ?? layout.cells.last { !$0.isFuture }?.column ?? layout.columns
-        let contentWidth = metrics.step * CGFloat(layout.columns)
-        let x = CGFloat(column) * metrics.step + metrics.cell / 2 - width / 2
-        return min(max(0, x), max(0, contentWidth - width))
-    }
-
-    private var accessibilitySummary: String {
-        let days = layout.cells.filter { $0.isInPeriod && !$0.isFuture }
-        let active = days.filter { $0.pages > 0 }.count
-        return "\(active) of \(days.count) days with reading"
     }
 }
 

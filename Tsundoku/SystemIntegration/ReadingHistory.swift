@@ -86,16 +86,6 @@ enum ReadingStatsScale: String, CaseIterable, Identifiable, Sendable {
         case .year: .year
         }
     }
-
-    /// Weeks the heatmap shows, ending with the period (a year shows itself).
-    var heatmapWeeks: Int {
-        switch self {
-        case .day: 5
-        case .week: 13
-        case .month: 26
-        case .year: 53
-        }
-    }
 }
 
 /// A day, week, month or year.
@@ -156,35 +146,13 @@ struct ReadingChartBar: Identifiable, Equatable, Sendable {
     /// The bar's position, so bars morph between scales.
     let id: Int
     let label: String
+    /// What the tap callout names: "9 AM", "Tue, Dec 8" or "March 2026".
+    let detail: String
     let pages: Int
     /// The day a tap selects; `nil` for hours and months.
     let day: Date?
     let start: Date
     let isFuture: Bool
-}
-
-struct ReadingHeatmapCell: Identifiable, Equatable, Sendable {
-    let id: Date
-    let column: Int
-    let row: Int
-    let pages: Int
-    /// 0 (none) to 4.
-    let level: Int
-    let isInPeriod: Bool
-    let isFuture: Bool
-    let metGoal: Bool
-}
-
-struct ReadingHeatmapMonthLabel: Identifiable, Equatable, Sendable {
-    let id: Date
-    let column: Int
-    let title: String
-}
-
-struct ReadingHeatmapLayout: Equatable, Sendable {
-    let columns: Int
-    let cells: [ReadingHeatmapCell]
-    let monthLabels: [ReadingHeatmapMonthLabel]
 }
 
 struct ReadingPeriodSummary: Equatable, Sendable {
@@ -320,6 +288,7 @@ struct ReadingHistory: Sendable {
                 return ReadingChartBar(
                     id: hour,
                     label: Self.hourLabel(hour, calendar: calendar),
+                    detail: start.formatted(.dateTime.hour()),
                     pages: day.hourlyPages[hour],
                     day: nil,
                     start: start,
@@ -333,6 +302,7 @@ struct ReadingHistory: Sendable {
                     label: period.scale == .week
                         ? date.formatted(.dateTime.weekday(.narrow))
                         : date.formatted(.dateTime.day()),
+                    detail: date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()),
                     pages: pages(on: date),
                     day: date,
                     start: date,
@@ -348,6 +318,7 @@ struct ReadingHistory: Sendable {
                 return ReadingChartBar(
                     id: month,
                     label: start.formatted(.dateTime.month(.narrow)),
+                    detail: start.formatted(.dateTime.month(.wide).year()),
                     pages: pages,
                     day: nil,
                     start: start,
@@ -364,60 +335,22 @@ struct ReadingHistory: Sendable {
         return date.formatted(.dateTime.hour(.defaultDigits(amPM: .narrow)))
     }
 
-    /// A GitHub-style grid: one column per week, one row per weekday.
-    func heatmap(for period: ReadingPeriod, goal: Int, today: Date) -> ReadingHeatmapLayout {
-        let todayStart = calendar.startOfDay(for: today)
-        let lastDay = calendar.date(byAdding: .day, value: -1, to: period.interval.end) ?? period.interval.start
-        let lastWeek = calendar.dateInterval(of: .weekOfYear, for: lastDay)?.start ?? lastDay
-        let firstWeek: Date
-        if period.scale == .year {
-            firstWeek = calendar.dateInterval(of: .weekOfYear, for: period.interval.start)?.start ?? period.interval.start
-        } else {
-            firstWeek = calendar.date(byAdding: .weekOfYear, value: -(period.scale.heatmapWeeks - 1), to: lastWeek) ?? lastWeek
+    /// The calendar heatmap for a period: a week, the month (for a day or
+    /// a month), or the year.
+    func calendarLayout(for period: ReadingPeriod, goal: Int, today: Date, monthsPerRow: Int) -> ReadingCalendarLayout {
+        let style: ReadingCalendarLayout.Style = switch period.scale {
+        case .day, .month: .month
+        case .week: .week
+        case .year: .year(monthsPerRow: monthsPerRow)
         }
-        var dates: [Date] = []
-        var cursor = firstWeek
-        let windowEnd = calendar.date(byAdding: .weekOfYear, value: 1, to: lastWeek) ?? lastWeek
-        while cursor < windowEnd {
-            if period.scale != .year || period.contains(cursor) { dates.append(cursor) }
-            guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
-            cursor = next
-        }
-        let maximum = dates.filter { $0 <= todayStart }.map { pages(on: $0) }.max() ?? 0
-        var monthLabels: [ReadingHeatmapMonthLabel] = []
-        var lastLabelColumn = -3
-        var cells: [ReadingHeatmapCell] = []
-        for date in dates {
-            let column = calendar.dateComponents([.weekOfYear], from: firstWeek, to: date).weekOfYear ?? 0
-            let row = (calendar.component(.weekday, from: date) - calendar.firstWeekday + 7) % 7
-            let pages = date <= todayStart ? pages(on: date) : 0
-            cells.append(ReadingHeatmapCell(
-                id: date,
-                column: column,
-                row: row,
-                pages: pages,
-                level: Self.level(pages: pages, goal: goal, maximum: maximum),
-                isInPeriod: period.contains(date),
-                isFuture: date > todayStart,
-                metGoal: goal > 0 && pages >= goal
-            ))
-            // Label a column when a month starts in it, as GitHub does.
-            if calendar.component(.day, from: date) == 1, column - lastLabelColumn >= 3 {
-                monthLabels.append(ReadingHeatmapMonthLabel(
-                    id: date, column: column, title: date.formatted(.dateTime.month(.abbreviated))
-                ))
-                lastLabelColumn = column
-            }
-        }
-        let columns = (cells.map(\.column).max() ?? 0) + 1
-        return ReadingHeatmapLayout(columns: columns, cells: cells, monthLabels: monthLabels)
-    }
-
-    static func level(pages: Int, goal: Int, maximum: Int) -> Int {
-        guard pages > 0 else { return 0 }
-        let scale = goal > 0 ? goal : max(1, maximum)
-        let fraction = Double(pages) / Double(scale)
-        return min(4, max(1, Int((fraction * 4).rounded(.up))))
+        return ReadingCalendarLayout.make(
+            style: style,
+            containing: period.interval.start,
+            today: today,
+            goal: goal,
+            calendar: calendar,
+            pages: { pages(on: $0) }
+        )
     }
 
     func topSeries(in period: ReadingPeriod, limit: Int = 5) -> [ReadingTitleTotal] {
