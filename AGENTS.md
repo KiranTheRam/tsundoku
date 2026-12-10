@@ -567,7 +567,12 @@ Reader layout invariants:
   Swift Charts bars (a tap shows the bar's total in a callout; in Year a
   second tap opens the month), a calendar heatmap
   and a separate GitHub-style Activity map (`ReadingActivityLayout`,
-  `ReadingActivityCard`) with weekday labels, month dividers and tap totals.
+  `ReadingActivityCard`) that follows the selected period: Day shows hourly
+  AM/PM rows, Week shows seven days, and Month/Year use week columns with
+  weekday labels, month dividers and tap totals. Year covers the selected
+  calendar year. Hour cells show recorded reading; manual day edits remain
+  in the daily total with an explanatory caption. Selecting a cell leaves
+  the period unchanged, and changing periods clears the callout.
   Charts scroll horizontally between periods with sparse date labels and
   an optional previous-period comparison; arrows and scrolling share the
   selected period through a paged `TabView` tagged by period start. Each

@@ -430,9 +430,13 @@ struct ReadingHistory: Sendable {
         }
     }
 
-    /// The last year of reading as GitHub draws it: weeks as columns.
-    func activityLayout(today: Date, goal: Int) -> ReadingActivityLayout {
-        ReadingActivityLayout.make(today: today, goal: goal, calendar: calendar) { pages(on: $0) }
+    /// The same selected period as the chart and summary above it.
+    func activityLayout(for period: ReadingPeriod, today: Date, goal: Int) -> ReadingActivityLayout {
+        let selected = day(period.interval.start)
+        return ReadingActivityLayout.make(
+            period: period, today: today, goal: goal, calendar: calendar,
+            hourlyPages: selected.hourlyPages, hasHourlyDetail: selected.hasHourlyDetail
+        ) { pages(on: $0) }
     }
 
     private static func hourLabel(_ hour: Int, calendar: Calendar) -> String {

@@ -58,7 +58,7 @@ struct ReadingStatisticsView: View {
                     onSelect: { day in select(day: day) }
                 )
                 ReadingActivityCard(
-                    layout: history.activityLayout(today: today, goal: goal),
+                    layout: history.activityLayout(for: period, today: today, goal: goal),
                     goal: goal,
                     palette: palette,
                     onSelect: { day in select(day: day) }

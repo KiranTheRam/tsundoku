@@ -1,33 +1,38 @@
 import SwiftUI
 
-/// The last 12 months in GitHub's layout: a column per week, a labelled
-/// row per weekday, month names and a divider where each month starts.
-/// Tapping a square shows its total in place; the map never moves.
+/// Follows the statistics picker and period navigation. Day shows hours,
+/// Week shows days, and Month/Year use GitHub-style week columns.
 struct ReadingActivityCard: View {
     let layout: ReadingActivityLayout
     let goal: Int
     let palette: ReadingStatsPalette
     let onSelect: (Date) -> Void
 
-    @State private var tooltipDay: Date?
+    @State private var tooltipID: String?
     @State private var width: CGFloat = 0
 
-    private let labelWidth: CGFloat = 30
+    private var labelWidth: CGFloat { layout.period.scale == .week ? 0 : 30 }
     private let monthRowHeight: CGFloat = 16
 
     var body: some View {
         // Squares fill the card on iPad and stay readable on iPhone,
         // where the weeks scroll and open on the latest.
-        let step = min(18, max(14, (width - labelWidth) / CGFloat(layout.columns)))
+        let maximum: CGFloat = switch layout.period.scale {
+        case .day: 28
+        case .week: 44
+        case .month: 36
+        case .year: 18
+        }
+        let step = min(maximum, max(14, (width - labelWidth) / CGFloat(layout.columns)))
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 Label("Activity", systemImage: "square.grid.3x3.fill").displayHeader().font(.headline)
                 Spacer()
-                Text("Last 12 months")
+                Text(layout.period.title(today: .now, calendar: .current))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(palette.design.secondaryInk)
             }
-            Text("Each column is a week and each row a weekday. Tap a square to see its pages.")
+            Text(explanation)
                 .font(.caption)
                 .foregroundStyle(palette.design.secondaryInk)
             HStack(alignment: .top, spacing: 0) {
@@ -36,28 +41,53 @@ struct ReadingActivityCard: View {
                     grid(step: step)
                 }
                 .frame(width: max(0, width - labelWidth))
-                .defaultScrollAnchor(.trailing)
+                .defaultScrollAnchor(layout.period.scale == .year ? .trailing : .leading)
+                .defaultScrollAnchor(.leading, for: .alignment)
+                .id("\(layout.period.scale.rawValue):\(layout.period.interval.start.timeIntervalSince1970)")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             HStack {
-                Text("\(layout.totalPages.formatted()) pages on \(layout.activeDays.formatted()) days")
+                Text("\(layout.totalPages.formatted()) pages · \(layout.activeCells.formatted()) active \(layout.isHourly ? "hours" : "days")")
                 Spacer()
                 ReadingHeatLegend(palette: palette.heat)
             }
             .font(.caption)
             .foregroundStyle(palette.design.secondaryInk)
+            if layout.isHourly && ((!layout.hasHourlyDetail && layout.totalPages > 0) || layout.hourlyTotalDiffers) {
+                Text(layout.hasHourlyDetail
+                     ? "Hourly cells show recorded hourly detail. Older reading and daily edits are included only in the total."
+                     : "Hourly detail is recorded from the statistics update on.")
+                    .font(.caption)
+                    .foregroundStyle(palette.design.secondaryInk)
+            }
         }
         .padding(14)
         .cardSurface()
-        .sensoryFeedback(.selection, trigger: tooltipDay)
+        .sensoryFeedback(.selection, trigger: tooltipID)
+        .onChange(of: layout.period) { _, _ in tooltipID = nil }
         .accessibilityIdentifier("stats.activity")
+    }
+
+    private var explanation: String {
+        switch layout.period.scale {
+        case .day: "Columns are hours; rows are AM and PM. Tap a square to see its pages."
+        case .week: "Each square is a day of this week. Tap a square to see its pages."
+        case .month, .year: "Each column is a week and each row a weekday. Tap a square to see its pages."
+        }
+    }
+
+    private func cellDetail(_ cell: ReadingActivityLayout.Cell) -> String {
+        if let hour = cell.hour {
+            return "\(hour % 12 == 0 ? 12 : hour % 12) \(hour < 12 ? "AM" : "PM")"
+        }
+        return cell.date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
     }
 
     private func weekdayLabels(step: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Color.clear.frame(height: monthRowHeight)
-            ForEach(Array(layout.weekdays.enumerated()), id: \.offset) { _, name in
+            ForEach(Array(layout.rowLabels.enumerated()), id: \.offset) { _, name in
                 Text(name)
                     .font(.system(size: min(11, step * 0.68), weight: .medium))
                     .foregroundStyle(palette.design.secondaryInk)
@@ -75,18 +105,18 @@ struct ReadingActivityCard: View {
         let divider = palette.design.secondaryInk.opacity(0.55)
         let accent = palette.accent
         let heat = palette.heat
-        let selected = tooltipDay
+        let selected = tooltipID
         // One Canvas: hundreds of small views in a horizontal scroll view
         // were left undrawn away from the trailing edge.
         return Canvas { context, _ in
-            for label in layout.monthLabels {
+            for label in layout.columnLabels {
                 context.draw(
                     Text(label.text).font(.system(size: 11, weight: .semibold)).foregroundStyle(ink),
                     at: CGPoint(x: step * CGFloat(label.column), y: monthRowHeight / 2),
                     anchor: .leading
                 )
             }
-            for cell in layout.cells where !cell.isFuture {
+            for cell in layout.cells {
                 let rect = CGRect(
                     x: step * CGFloat(cell.column),
                     y: monthRowHeight + step * CGFloat(cell.row),
@@ -94,7 +124,7 @@ struct ReadingActivityCard: View {
                     height: size
                 )
                 let shape = Path(roundedRect: rect, cornerRadius: max(2, size * 0.22), style: .continuous)
-                context.fill(shape, with: .color(heat.fill(level: cell.level)))
+                context.fill(shape, with: .color(heat.fill(level: cell.level).opacity(cell.isFuture ? 0.25 : 1)))
                 if cell.id == selected {
                     context.stroke(shape, with: .color(ink), lineWidth: 1.5)
                 } else if cell.isToday {
@@ -104,28 +134,32 @@ struct ReadingActivityCard: View {
             context.translateBy(x: 0, y: monthRowHeight)
             context.stroke(dividers(step: step, gap: gap), with: .color(divider), lineWidth: 1)
         }
-        .frame(width: gridWidth, height: monthRowHeight + step * 7)
+        .frame(width: gridWidth, height: monthRowHeight + step * CGFloat(layout.rows))
         .drawingGroup()
         .overlay {
-            if let tooltipDay, let cell = layout.cells.first(where: { $0.id == tooltipDay }) {
+            if let tooltipID, let cell = layout.cells.first(where: { $0.id == tooltipID }) {
                 tooltip(for: cell, step: step, gridWidth: gridWidth)
             }
         }
+        // Short hour/week grids need room below their cells so the scroll
+        // view does not clip the tap callout.
+        .padding(.bottom, layout.rows < 3 ? 52 : 0)
         .contentShape(.rect)
         .onTapGesture { location in
             let column = Int(location.x / step)
             let row = Int((location.y - monthRowHeight) / step)
             guard location.y >= monthRowHeight, let cell = layout.cell(column: column, row: row),
-                  !cell.isFuture, tooltipDay != cell.id else {
-                withAnimation(.snappy) { tooltipDay = nil }
+                  !cell.isFuture, tooltipID != cell.id else {
+                withAnimation(.snappy) { tooltipID = nil }
                 return
             }
-            withAnimation(.snappy) { tooltipDay = cell.id }
-            onSelect(cell.id)
+            withAnimation(.snappy) { tooltipID = cell.id }
+            onSelect(cell.date)
         }
         .accessibilityElement()
-        .accessibilityLabel("Reading over the last 12 months")
-        .accessibilityValue("\(layout.totalPages) pages on \(layout.activeDays) days. Days are listed in the Reading Calendar.")
+        .accessibilityLabel("Reading activity for \(layout.period.title(today: .now, calendar: .current))")
+        .accessibilityIdentifier("stats.activityGrid")
+        .accessibilityValue("\(layout.totalPages) pages. Details are also available in the chart and Reading Calendar.")
     }
 
     /// GitHub's stepped month boundary: down the left of the month's first
@@ -136,7 +170,7 @@ struct ReadingActivityCard: View {
                 let left = CGFloat(start.column) * step - gap / 2
                 let right = left + step
                 let split = CGFloat(start.row) * step - gap / 2
-                let bottom = step * 7 - gap
+                let bottom = step * CGFloat(layout.rows) - gap
                 if start.row == 0 {
                     path.move(to: CGPoint(x: left, y: -gap / 2))
                     path.addLine(to: CGPoint(x: left, y: bottom))
@@ -160,10 +194,10 @@ struct ReadingActivityCard: View {
         return VStack(spacing: 1) {
             Text(cell.pages == 1 ? "1 page" : "\(cell.pages.formatted()) pages")
                 .font(.caption.weight(.bold))
-            Text(cell.id.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
+            Text(cellDetail(cell))
                 .font(.caption2)
                 .foregroundStyle(palette.design.secondaryInk)
-            if goal > 0, cell.pages >= goal {
+            if !layout.isHourly, goal > 0, cell.pages >= goal {
                 Text("Goal met")
                     .font(.caption2)
                     .foregroundStyle(palette.accent)

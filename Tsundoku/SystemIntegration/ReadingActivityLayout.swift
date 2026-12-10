@@ -1,116 +1,134 @@
 import Foundation
 
-/// The last year of reading in GitHub's layout: one column per week
-/// (oldest on the left), one row per weekday, a month name above the first
-/// full week of each month, and a divider where each month starts.
+/// Activity for the selected period: hourly AM/PM rows for Day, seven
+/// columns for Week, and GitHub-style week columns for Month and Year.
 struct ReadingActivityLayout: Equatable, Sendable {
     struct Cell: Identifiable, Equatable, Sendable {
-        let id: Date
+        let date: Date
+        let hour: Int?
         let column: Int
         let row: Int
         let pages: Int
         let level: Int
         let isFuture: Bool
         let isToday: Bool
+
+        var id: String { "\(date.timeIntervalSince1970):\(hour.map(String.init) ?? "day")" }
     }
 
-    /// Where a month's first day sits, for its divider.
     struct MonthStart: Identifiable, Equatable, Sendable {
         let id: Date
         let column: Int
         let row: Int
     }
 
-    struct MonthLabel: Identifiable, Equatable, Sendable {
-        let id: Date
+    struct ColumnLabel: Identifiable, Equatable, Sendable {
+        let id: String
         let column: Int
         let text: String
     }
 
+    let period: ReadingPeriod
     let columns: Int
+    let rows: Int
     let cells: [Cell]
     let monthStarts: [MonthStart]
-    let monthLabels: [MonthLabel]
-    /// Short weekday names in row order, from the calendar's first weekday.
-    let weekdays: [String]
+    let columnLabels: [ColumnLabel]
+    let rowLabels: [String]
     let totalPages: Int
-    let activeDays: Int
+    let activeCells: Int
+    let hasHourlyDetail: Bool
+
+    var isHourly: Bool { period.scale == .day }
+    var hourlyTotalDiffers: Bool { isHourly && totalPages != cells.reduce(0) { $0 + $1.pages } }
 
     static func make(
+        period: ReadingPeriod,
         today: Date,
-        weeks: Int = 53,
         goal: Int,
         calendar: Calendar,
+        hourlyPages: [Int] = [],
+        hasHourlyDetail: Bool = false,
         pages: (Date) -> Int
     ) -> ReadingActivityLayout {
         let todayStart = calendar.startOfDay(for: today)
-        let thisWeek = calendar.dateInterval(of: .weekOfYear, for: todayStart)?.start ?? todayStart
-        let start = calendar.date(byAdding: .weekOfYear, value: -(weeks - 1), to: thisWeek) ?? thisWeek
+        var placed: [(date: Date, hour: Int?, column: Int, row: Int, pages: Int, future: Bool)] = []
+        var labels: [ColumnLabel] = []
+        var starts: [MonthStart] = []
+        let columns: Int
+        let rows: Int
+        let rowLabels: [String]
+        let symbols = (0..<7).map { calendar.shortWeekdaySymbols[(calendar.firstWeekday - 1 + $0) % 7] }
 
-        var days: [(date: Date, column: Int, row: Int, pages: Int)] = []
-        var date = start
-        var index = 0
-        while index < weeks * 7 {
-            days.append((date, index / 7, index % 7, date > todayStart ? 0 : pages(date)))
-            index += 1
-            guard let next = calendar.date(byAdding: .day, value: 1, to: date) else { break }
-            date = next
-        }
-        let maximum = days.map(\.pages).max() ?? 0
-        let cells = days.map { day in
-            Cell(
-                id: day.date,
-                column: day.column,
-                row: day.row,
-                pages: day.pages,
-                level: ReadingCalendarLayout.level(pages: day.pages, goal: goal, maximum: maximum),
-                isFuture: day.date > todayStart,
-                isToday: day.date == todayStart
-            )
+        switch period.scale {
+        case .day:
+            columns = 12
+            rows = 2
+            rowLabels = ["AM", "PM"]
+            for hour in 0..<24 {
+                // Statistics aggregate repeated local hours into one bucket.
+                // Keep 24 distinct hour identities even on 23/25-hour days.
+                let future = period.interval.start > todayStart
+                    || (period.contains(today) && hour > calendar.component(.hour, from: today))
+                let count = !future && hourlyPages.indices.contains(hour) ? hourlyPages[hour] : 0
+                placed.append((period.interval.start, hour, hour % 12, hour / 12, count, future))
+            }
+            labels = (0..<12).map { ColumnLabel(id: "hour-\($0)", column: $0, text: $0 == 0 ? "12" : String($0)) }
+        case .week:
+            columns = 7
+            rows = 1
+            rowLabels = [""]
+            for (column, date) in period.days(calendar: calendar).enumerated() {
+                placed.append((date, nil, column, 0, date > todayStart ? 0 : pages(date), date > todayStart))
+                labels.append(ColumnLabel(id: "day-\(column)", column: column, text: symbols[column]))
+            }
+        case .month, .year:
+            let gridStart = calendar.dateInterval(of: .weekOfYear, for: period.interval.start)?.start ?? period.interval.start
+            rows = 7
+            rowLabels = symbols
+            for date in period.days(calendar: calendar) {
+                let offset = calendar.dateComponents([.day], from: gridStart, to: date).day ?? 0
+                placed.append((date, nil, offset / 7, offset % 7, date > todayStart ? 0 : pages(date), date > todayStart))
+                if calendar.component(.day, from: date) == 1 {
+                    starts.append(MonthStart(id: date, column: offset / 7, row: offset % 7))
+                }
+            }
+            columns = (placed.last?.column ?? 0) + 1
+            if period.scale == .month {
+                // Name each week with its first date inside this month.
+                labels = (0..<columns).compactMap { column in
+                    guard let date = placed.first(where: { $0.column == column })?.date else { return nil }
+                    return ColumnLabel(id: "week-\(column)", column: column, text: String(calendar.component(.day, from: date)))
+                }
+                starts = []
+            } else {
+                labels = starts.enumerated().compactMap { index, month in
+                    let preferred = month.row == 0 ? month.column : month.column + 1
+                    let next = index + 1 < starts.count ? starts[index + 1].column : columns
+                    let column = next - preferred >= 2 ? preferred : month.column
+                    return ColumnLabel(id: "month-\(month.id.timeIntervalSince1970)", column: column,
+                                       text: month.id.formatted(.dateTime.month(.abbreviated)))
+                }
+            }
         }
 
-        let starts = days
-            .filter { calendar.component(.day, from: $0.date) == 1 && $0.date <= todayStart }
-            .map { MonthStart(id: $0.date, column: $0.column, row: $0.row) }
-        // A month's name sits over its first full week. The partial month at
-        // the left edge is named only if it has room before the next name.
-        var labels: [MonthLabel] = []
-        let firstColumnMonth = calendar.dateInterval(of: .month, for: start)?.start ?? start
-        // The current month, at the right edge, may start mid-week with a
-        // single full week; its name then sits over the week it starts in.
-        var candidates = [(month: firstColumnMonth, column: 0, fallback: 0)]
-        candidates += starts.map { ($0.id, $0.row == 0 ? $0.column : $0.column + 1, $0.column) }
-        for (index, candidate) in candidates.enumerated() {
-            let isLast = index + 1 == candidates.count
-            let nextColumn = isLast ? weeks : candidates[index + 1].column
-            let room = isLast ? 2 : 3
-            let column = nextColumn - candidate.column >= room ? candidate.column
-                : isLast && nextColumn - candidate.fallback >= room ? candidate.fallback : nil
-            guard let column else { continue }
-            labels.append(MonthLabel(
-                id: candidate.month,
-                column: column,
-                text: candidate.month.formatted(.dateTime.month(.abbreviated))
-            ))
+        let maximum = placed.map(\.pages).max() ?? 0
+        let cells = placed.map { item in
+            Cell(date: item.date, hour: item.hour, column: item.column, row: item.row, pages: item.pages,
+                 level: ReadingCalendarLayout.level(pages: item.pages, goal: period.scale == .day ? 0 : goal, maximum: maximum),
+                 isFuture: item.future,
+                 isToday: item.date == todayStart && (item.hour == nil || item.hour == calendar.component(.hour, from: today)))
         }
-
-        let symbols = calendar.shortWeekdaySymbols
-        let weekdays = (0..<7).map { symbols[(calendar.firstWeekday - 1 + $0) % 7] }
-        let past = cells.filter { !$0.isFuture }
         return ReadingActivityLayout(
-            columns: weeks,
-            cells: cells,
-            monthStarts: starts.filter { $0.column > 0 || $0.row > 0 },
-            monthLabels: labels,
-            weekdays: weekdays,
-            totalPages: past.reduce(0) { $0 + $1.pages },
-            activeDays: past.filter { $0.pages > 0 }.count
+            period: period, columns: columns, rows: rows, cells: cells,
+            monthStarts: starts.filter { $0.column > 0 || $0.row > 0 }, columnLabels: labels, rowLabels: rowLabels,
+            totalPages: period.scale == .day ? pages(period.interval.start) : cells.reduce(0) { $0 + $1.pages },
+            activeCells: cells.filter { !$0.isFuture && $0.pages > 0 }.count, hasHourlyDetail: hasHourlyDetail
         )
     }
 
     func cell(column: Int, row: Int) -> Cell? {
-        let index = column * 7 + row
-        guard (0..<7).contains(row), cells.indices.contains(index) else { return nil }
-        return cells[index]
+        guard (0..<columns).contains(column), (0..<rows).contains(row) else { return nil }
+        return cells.first { $0.column == column && $0.row == row }
     }
 }

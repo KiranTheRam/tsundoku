@@ -238,38 +238,97 @@ struct ReadingHistoryTests {
         #expect(points.reduce(0) { $0 + $1.pages } == 13)
     }
 
-    @Test("The activity map lays out 53 weeks with weekday rows, month names and dividers")
-    func activityLayout() throws {
+    @Test("Activity follows the selected day, week, month and calendar year")
+    func activityPeriods() throws {
         let calendar = Self.calendar()
-        let today = Self.date(2026, 12, 10) // Thursday
+        let today = Self.date(2026, 12, 10)
         let history = ReadingHistory(buckets: [
-            Self.bucket(today, device: "phone", pages: 20),
+            Self.bucket(today, device: "phone", pages: 20, hourly: ["9": 5, "11": 15]),
             Self.bucket(Self.date(2026, 3, 1), device: "phone", pages: 40),
+            Self.bucket(Self.date(2025, 12, 31), device: "phone", pages: 100),
         ], calendar: calendar)
-        let layout = history.activityLayout(today: today, goal: 40)
-        #expect(layout.columns == 53 && layout.cells.count == 53 * 7)
-        #expect(layout.weekdays == ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"])
-        let todayCell = try #require(layout.cells.first { $0.isToday })
-        #expect(todayCell.column == 52 && todayCell.row == 4 && todayCell.level == 2)
-        #expect(layout.cells.filter(\.isFuture).count == 2)
-        #expect(layout.cell(column: 52, row: 4) == todayCell)
-        #expect(layout.totalPages == 60 && layout.activeDays == 2)
+        for scale in ReadingStatsScale.allCases {
+            let period = ReadingPeriod.containing(today, scale: scale, calendar: calendar)
+            let layout = history.activityLayout(for: period, today: today, goal: 40)
+            #expect(layout.period == period)
+            #expect(layout.cells.allSatisfy { period.contains($0.date) })
+            #expect(Set(layout.cells.map(\.id)).count == layout.cells.count)
+            #expect(layout.cell(column: -1, row: 0) == nil)
+            #expect(layout.cell(column: layout.columns, row: 0) == nil)
+            #expect(layout.cell(column: 0, row: layout.rows) == nil)
+            switch scale {
+            case .day:
+                #expect(layout.columns == 12 && layout.rows == 2 && layout.cells.count == 24)
+                #expect(layout.rowLabels == ["AM", "PM"])
+                #expect(layout.cell(column: 9, row: 0)?.pages == 5)
+                #expect(layout.cell(column: 11, row: 0)?.pages == 15)
+                #expect(layout.cell(column: 1, row: 1)?.isFuture == true)
+                #expect(layout.totalPages == 20 && layout.activeCells == 2 && layout.hasHourlyDetail)
+            case .week:
+                #expect(layout.columns == 7 && layout.rows == 1 && layout.cells.count == 7)
+                #expect(layout.columnLabels.map(\.text) == ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"])
+                #expect(layout.cell(column: 4, row: 0)?.pages == 20)
+                #expect(layout.cells.filter(\.isFuture).count == 2)
+                #expect(layout.totalPages == 20 && layout.activeCells == 1)
+            case .month:
+                #expect(layout.columns == 5 && layout.rows == 7 && layout.cells.count == 31)
+                #expect(layout.cell(column: 0, row: 0) == nil) // November 29 is outside December.
+                #expect(layout.totalPages == 20 && layout.activeCells == 1)
+            case .year:
+                #expect(layout.columns == 53 && layout.rows == 7 && layout.cells.count == 365)
+                #expect(layout.rowLabels == ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"])
+                let current = try #require(layout.cells.first { $0.isToday })
+                #expect(current.column == 49 && current.row == 4 && current.level == 2)
+                #expect(layout.totalPages == 60 && layout.activeCells == 2)
+                #expect(layout.columnLabels.count == 12 && layout.monthStarts.count == 12)
+                #expect(layout.cells.filter(\.isFuture).count == 21)
+            }
+        }
+        let march = ReadingPeriod.containing(Self.date(2026, 3, 1), scale: .month, calendar: calendar)
+        let historical = history.activityLayout(for: march, today: today, goal: 40)
+        #expect(historical.totalPages == 40 && historical.cells.allSatisfy { !$0.isFuture })
+    }
 
-        // March 1, 2026 is a Sunday: a straight divider and its name above it.
-        let march = try #require(layout.monthStarts.first { $0.id == Self.date(2026, 3, 1, hour: 0) })
-        #expect(march.row == 0)
-        #expect(layout.monthLabels.contains { $0.id == march.id && $0.column == march.column })
-        // December 1 is a Tuesday: a stepped divider. With only one full week
-        // left, its name sits over the week it starts in.
-        let december = try #require(layout.monthStarts.first { $0.id == Self.date(2026, 12, 1, hour: 0) })
-        #expect(december.row == 2 && december.column == 51)
-        #expect(layout.monthLabels.contains { $0.id == december.id && $0.column == 51 })
-        // June 1 is a Monday: earlier mid-week months name their first full week.
-        let june = try #require(layout.monthStarts.first { $0.id == Self.date(2026, 6, 1, hour: 0) })
-        #expect(june.row == 1)
-        #expect(layout.monthLabels.contains { $0.id == june.id && $0.column == june.column + 1 })
-        let columns = layout.monthLabels.map(\.column)
-        #expect(zip(columns, columns.dropFirst()).allSatisfy { $1 - $0 >= 3 })
+    @Test("Hourly activity keeps manual daily edits separate and aggregates repeated hours once")
+    func hourlyActivity() throws {
+        let calendar = Self.calendar()
+        let today = Self.date(2026, 12, 10)
+        let history = ReadingHistory(buckets: [
+            Self.bucket(today, device: "phone", pages: 20, hourly: ["9": 20]),
+            Self.bucket(today, device: ReadingStatisticsPolicy.adjustmentDeviceID, pages: 7),
+        ], calendar: calendar)
+        let period = ReadingPeriod.containing(today, scale: .day, calendar: calendar)
+        let layout = history.activityLayout(for: period, today: today, goal: 40)
+        #expect(layout.totalPages == 27 && layout.hourlyTotalDiffers)
+        #expect(layout.cells.reduce(0) { $0 + $1.pages } == 20)
+
+        var local = calendar
+        local.timeZone = try #require(TimeZone(identifier: "America/New_York"))
+        let fold = try #require(local.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 12)))
+        let folded = ReadingActivityLayout.make(
+            period: .containing(fold, scale: .day, calendar: local), today: fold, goal: 0, calendar: local,
+            hourlyPages: [0, 13], hasHourlyDetail: true, pages: { _ in 13 }
+        )
+        #expect(folded.cells.count == 24)
+        #expect(folded.cells.filter { $0.hour == 1 }.count == 1)
+        #expect(folded.cells.reduce(0) { $0 + $1.pages } == 13)
+    }
+
+    @Test("Activity respects Monday-first weeks and leap-year month boundaries")
+    func activityCalendarBoundaries() throws {
+        var calendar = Self.calendar()
+        calendar.firstWeekday = 2
+        let today = Self.date(2028, 12, 31)
+        let february = ReadingPeriod.containing(Self.date(2028, 2, 29), scale: .month, calendar: calendar)
+        let month = ReadingActivityLayout.make(period: february, today: today, goal: 0, calendar: calendar) { _ in 1 }
+        #expect(month.cells.count == 29 && month.totalPages == 29)
+        #expect(month.rowLabels.first == "Mon")
+        #expect(month.cell(column: 0, row: 0) == nil) // February starts on Tuesday.
+        let year = ReadingActivityLayout.make(
+            period: .containing(today, scale: .year, calendar: calendar), today: today, goal: 0, calendar: calendar
+        ) { _ in 1 }
+        #expect(year.cells.count == 366 && year.totalPages == 366)
+        #expect(year.columnLabels.count == 12)
     }
 
     @Test("Older widget snapshots decode, and day lookups use the daily totals")
