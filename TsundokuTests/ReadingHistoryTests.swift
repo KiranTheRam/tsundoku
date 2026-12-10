@@ -151,6 +151,123 @@ struct ReadingHistoryTests {
         #expect(ReadingCalendarLayout.level(pages: 26, goal: 0, maximum: 50) == 3)
     }
 
+    @Test("The chart timeline runs from the first reading to the end of this period, with the period before")
+    func timeline() throws {
+        let calendar = Self.calendar()
+        let today = Self.date(2026, 12, 10, hour: 15)
+        let history = ReadingHistory(buckets: [
+            Self.bucket(Self.date(2026, 10, 20), device: "phone", pages: 9, hourly: ["20": 9]),
+            Self.bucket(Self.date(2026, 11, 10), device: "phone", pages: 5),
+            Self.bucket(Self.date(2026, 12, 10), device: "phone", pages: 12, hourly: ["14": 12]),
+        ], calendar: calendar)
+
+        let month = history.timeline(scale: .month, today: today)
+        #expect(month.unit == .day)
+        #expect(month.start == Self.date(2026, 10, 1, hour: 0) && month.end == Self.date(2027, 1, 1, hour: 0))
+        #expect(month.points.count == 31 + 30 + 31)
+        let december10 = try #require(month.point(containing: today, calendar: calendar))
+        #expect(december10.pages == 12 && december10.previous == 5 && !december10.isFuture)
+        #expect(month.points.last?.isFuture == true)
+        #expect(month.points(in: .containing(today, scale: .month, calendar: calendar)).count == 31)
+
+        let week = history.timeline(scale: .week, today: today)
+        #expect(week.start == Self.date(2026, 10, 18, hour: 0)) // the Sunday before the first reading
+        #expect(week.points.count % 7 == 0)
+
+        let year = history.timeline(scale: .year, today: today)
+        #expect(year.unit == .month && year.points.count == 12)
+        #expect(year.points[11].pages == 12 && year.points[10].pages == 5 && year.points[9].pages == 9)
+
+        let day = history.timeline(scale: .day, today: today)
+        #expect(day.unit == .hour)
+        // Day keeps the last 62 days: from October 10 to the end of today.
+        #expect(day.start == Self.date(2026, 10, 20, hour: 0))
+        #expect(day.point(containing: Self.date(2026, 12, 10, hour: 14), calendar: calendar)?.pages == 12)
+        #expect(day.point(containing: Self.date(2026, 10, 21, hour: 20), calendar: calendar)?.previous == 9)
+    }
+
+    @Test("The hourly chart includes historical dates selected outside its initial window")
+    func historicalHourlyTimeline() throws {
+        let calendar = Self.calendar()
+        let today = Self.date(2026, 12, 10)
+        let oldDay = Self.date(2026, 3, 1)
+        let history = ReadingHistory(buckets: [
+            Self.bucket(oldDay, device: "phone", pages: 9, hourly: ["14": 9]),
+        ], calendar: calendar)
+        let initial = history.timeline(scale: .day, today: today)
+        #expect(initial.point(containing: oldDay, calendar: calendar) == nil)
+        let timeline = history.timeline(scale: .day, today: today, including: oldDay)
+        let selected = ReadingPeriod.containing(oldDay, scale: .day, calendar: calendar)
+        #expect(timeline.points(in: selected).count == 24)
+        #expect(timeline.points(in: selected).reduce(0) { $0 + $1.pages } == 9)
+        #expect(timeline.end == initial.end)
+    }
+
+    @Test("Month comparisons leave missing days empty instead of repeating February's last day")
+    func shortMonthComparison() throws {
+        let calendar = Self.calendar()
+        let history = ReadingHistory(buckets: [
+            Self.bucket(Self.date(2026, 2, 28), device: "phone", pages: 17),
+        ], calendar: calendar)
+        let today = Self.date(2026, 3, 31)
+        let timeline = history.timeline(scale: .month, today: today)
+        let march = timeline.points(in: .containing(today, scale: .month, calendar: calendar))
+        #expect(march.reduce(0) { $0 + $1.previous } == 17)
+        #expect(march.suffix(3).allSatisfy { $0.previous == 0 })
+    }
+
+    @Test("A repeated daylight-saving hour shows its aggregated pages only once")
+    func repeatedHourTimeline() throws {
+        var calendar = Self.calendar()
+        calendar.timeZone = try #require(TimeZone(identifier: "America/New_York"))
+        let today = try #require(calendar.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 12)))
+        let start = calendar.startOfDay(for: today)
+        let bucket = ReadingStatisticsBucket(
+            id: ReadingStatisticsPolicy.bucketID(day: start, deviceID: "phone"),
+            day: start, deviceID: "phone", pages: 13, modifiedAt: today, hourlyPages: ["1": 13]
+        )
+        let history = ReadingHistory(buckets: [bucket], calendar: calendar)
+        let timeline = history.timeline(scale: .day, today: today)
+        let points = timeline.points(in: .containing(today, scale: .day, calendar: calendar))
+        #expect(points.count == 25)
+        #expect(points.filter { calendar.component(.hour, from: $0.id) == 1 }.count == 2)
+        #expect(points.reduce(0) { $0 + $1.pages } == 13)
+    }
+
+    @Test("The activity map lays out 53 weeks with weekday rows, month names and dividers")
+    func activityLayout() throws {
+        let calendar = Self.calendar()
+        let today = Self.date(2026, 12, 10) // Thursday
+        let history = ReadingHistory(buckets: [
+            Self.bucket(today, device: "phone", pages: 20),
+            Self.bucket(Self.date(2026, 3, 1), device: "phone", pages: 40),
+        ], calendar: calendar)
+        let layout = history.activityLayout(today: today, goal: 40)
+        #expect(layout.columns == 53 && layout.cells.count == 53 * 7)
+        #expect(layout.weekdays == ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"])
+        let todayCell = try #require(layout.cells.first { $0.isToday })
+        #expect(todayCell.column == 52 && todayCell.row == 4 && todayCell.level == 2)
+        #expect(layout.cells.filter(\.isFuture).count == 2)
+        #expect(layout.cell(column: 52, row: 4) == todayCell)
+        #expect(layout.totalPages == 60 && layout.activeDays == 2)
+
+        // March 1, 2026 is a Sunday: a straight divider and its name above it.
+        let march = try #require(layout.monthStarts.first { $0.id == Self.date(2026, 3, 1, hour: 0) })
+        #expect(march.row == 0)
+        #expect(layout.monthLabels.contains { $0.id == march.id && $0.column == march.column })
+        // December 1 is a Tuesday: a stepped divider. With only one full week
+        // left, its name sits over the week it starts in.
+        let december = try #require(layout.monthStarts.first { $0.id == Self.date(2026, 12, 1, hour: 0) })
+        #expect(december.row == 2 && december.column == 51)
+        #expect(layout.monthLabels.contains { $0.id == december.id && $0.column == 51 })
+        // June 1 is a Monday: earlier mid-week months name their first full week.
+        let june = try #require(layout.monthStarts.first { $0.id == Self.date(2026, 6, 1, hour: 0) })
+        #expect(june.row == 1)
+        #expect(layout.monthLabels.contains { $0.id == june.id && $0.column == june.column + 1 })
+        let columns = layout.monthLabels.map(\.column)
+        #expect(zip(columns, columns.dropFirst()).allSatisfy { $1 - $0 >= 3 })
+    }
+
     @Test("Older widget snapshots decode, and day lookups use the daily totals")
     func widgetStatisticsDecoding() throws {
         let calendar = Self.calendar()

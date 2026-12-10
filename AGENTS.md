@@ -566,10 +566,18 @@ Reader layout invariants:
   Week, Month and Year (months; tapping one opens it) with animated
   Swift Charts bars (a tap shows the bar's total in a callout; in Year a
   second tap opens the month), a calendar heatmap
+  and a separate GitHub-style Activity map (`ReadingActivityLayout`,
+  `ReadingActivityCard`) with weekday labels, month dividers and tap totals.
+  Charts scroll horizontally between periods with sparse date labels and
+  an optional previous-period comparison; arrows and scrolling share the
+  selected period. The hourly timeline normally starts within the last
+  62 days and extends when an older day is selected.
+  The calendar heatmap
   (`ReadingCalendarLayout`, drawn by `ReadingCalendarHeatmap`: a week row,
   an ordinary month calendar, or twelve small month calendars, 4 per row
-  on iPhone and 6 when the card is 560 points wide), streaks, the daily
-  goal ring, period totals, reading time, pages per hour, top series and
+  on iPhone and 6 when the card is 560 points wide) remains alongside it.
+  The page also shows streaks, the daily goal ring, period totals,
+  reading time, pages per hour, top series and
   books, and an editor that sets a day's total or adds/removes pages.
   Tapping a calendar day only selects it for the card below; it never
   changes the period (Ram found the GitHub-style map of build 178, weeks

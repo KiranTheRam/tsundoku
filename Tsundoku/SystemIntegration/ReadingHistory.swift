@@ -155,6 +155,40 @@ struct ReadingChartBar: Identifiable, Equatable, Sendable {
     let isFuture: Bool
 }
 
+struct ReadingTimelinePoint: Identifiable, Equatable, Sendable {
+    /// The start of the bar's hour, day or month.
+    let id: Date
+    let pages: Int
+    let previous: Int
+    let isFuture: Bool
+}
+
+struct ReadingTimeline: Equatable, Sendable {
+    let scale: ReadingStatsScale
+    let unit: Calendar.Component
+    let start: Date
+    let end: Date
+    let points: [ReadingTimelinePoint]
+
+    static func unit(for scale: ReadingStatsScale) -> Calendar.Component {
+        switch scale {
+        case .day: .hour
+        case .week, .month: .day
+        case .year: .month
+        }
+    }
+
+    /// The bar containing a date.
+    func point(containing date: Date, calendar: Calendar) -> ReadingTimelinePoint? {
+        guard let start = calendar.dateInterval(of: unit, for: date)?.start else { return nil }
+        return points.first { $0.id == start }
+    }
+
+    func points(in period: ReadingPeriod) -> [ReadingTimelinePoint] {
+        points.filter { period.contains($0.id) }
+    }
+}
+
 struct ReadingPeriodSummary: Equatable, Sendable {
     var pages = 0
     var seconds = 0
@@ -326,6 +360,67 @@ struct ReadingHistory: Sendable {
                 )
             }
         }
+    }
+
+    /// Every bar of a scrolling chart: hours for Day (the last 62 days),
+    /// days for Week and Month, months for Year, from the first reading to
+    /// the end of the current period. `previous` is the same bar one period
+    /// earlier, for the comparison bars.
+    func timeline(scale: ReadingStatsScale, today: Date, including selectedDate: Date? = nil) -> ReadingTimeline {
+        let current = ReadingPeriod.containing(today, scale: scale, calendar: calendar)
+        var first = firstDay ?? today
+        if scale == .day {
+            first = max(first, calendar.date(byAdding: .day, value: -61, to: calendar.startOfDay(for: today)) ?? first)
+        }
+        // Keep the usual hourly timeline small, but include older dates
+        // reached through the arrows or by changing scale from a past period.
+        if let selectedDate { first = min(first, selectedDate) }
+        let start = ReadingPeriod.containing(min(first, today), scale: scale, calendar: calendar).interval.start
+        let end = current.interval.end
+        let unit = ReadingTimeline.unit(for: scale)
+        var points: [ReadingTimelinePoint] = []
+        var seenHours: [Date: Set<Int>] = [:]
+        var date = start
+        while date < end {
+            var previousDate = calendar.date(byAdding: scale.component, value: -1, to: date)
+            // A short previous month has no counterpart for its missing
+            // days. Calendar arithmetic otherwise repeats its final day.
+            if scale == .month, let previous = previousDate,
+               calendar.component(.day, from: previous) != calendar.component(.day, from: date) {
+                previousDate = nil
+            }
+            // Buckets aggregate both occurrences of a repeated local hour.
+            // Show that total once rather than doubling it at the DST fold.
+            let repeatsHour = scale == .day && !seenHours[calendar.startOfDay(for: date), default: []]
+                .insert(calendar.component(.hour, from: date)).inserted
+            points.append(ReadingTimelinePoint(
+                id: date,
+                pages: repeatsHour ? 0 : pages(in: unit, at: date),
+                previous: repeatsHour ? 0 : previousDate.map { pages(in: unit, at: $0) } ?? 0,
+                isFuture: date > today
+            ))
+            guard let next = calendar.date(byAdding: unit, value: 1, to: date), next > date else { break }
+            date = next
+        }
+        return ReadingTimeline(scale: scale, unit: unit, start: start, end: end, points: points)
+    }
+
+    private func pages(in unit: Calendar.Component, at date: Date) -> Int {
+        switch unit {
+        case .hour:
+            return day(date).hourlyPages[calendar.component(.hour, from: date)]
+        case .month:
+            guard let interval = calendar.dateInterval(of: .month, for: date) else { return 0 }
+            return ReadingPeriod(scale: .month, interval: interval).days(calendar: calendar)
+                .reduce(0) { $0 + pages(on: $1) }
+        default:
+            return pages(on: date)
+        }
+    }
+
+    /// The last year of reading as GitHub draws it: weeks as columns.
+    func activityLayout(today: Date, goal: Int) -> ReadingActivityLayout {
+        ReadingActivityLayout.make(today: today, goal: goal, calendar: calendar) { pages(on: $0) }
     }
 
     private static func hourLabel(_ hour: Int, calendar: Calendar) -> String {

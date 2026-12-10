@@ -34,22 +34,32 @@ struct ReadingStatisticsView: View {
                 periodHeader(period: period, history: history, today: today)
                 summaryGrid(history.summary(for: period, goal: goal, today: today), goal: goal, palette: palette)
                 ReadingStatsChartCard(
-                    bars: history.chartBars(for: period, today: today),
-                    scale: scale,
+                    timeline: history.timeline(scale: scale, today: today, including: anchor),
+                    period: period,
                     goal: goal,
                     selectedDay: selectedDay,
                     missingHourlyDetail: scale == .day && history.day(period.interval.start).pages > 0
                         && !history.day(period.interval.start).hasHourlyDetail,
+                    calendar: calendar,
                     palette: palette,
+                    onSettle: settle(at:),
                     onSelectDay: { day in select(day: day) },
                     onOpenMonth: open(month:)
                 )
+                .id(scale)
+                .transition(.opacity)
                 ReadingStatsCalendarCard(
                     history: history,
                     period: period,
                     goal: goal,
                     today: today,
                     selectedDay: selectedDay,
+                    palette: palette,
+                    onSelect: { day in select(day: day) }
+                )
+                ReadingActivityCard(
+                    layout: history.activityLayout(today: today, goal: goal),
+                    goal: goal,
                     palette: palette,
                     onSelect: { day in select(day: day) }
                 )
@@ -369,6 +379,19 @@ struct ReadingStatisticsView: View {
         }
     }
 
+    /// The chart came to rest: its period becomes the page's period.
+    private func settle(at date: Date) {
+        let period = ReadingPeriod.containing(date, scale: scale, calendar: calendar)
+        let current = ReadingPeriod.containing(anchor, scale: scale, calendar: calendar)
+        guard period != current else { return }
+        withAnimation(Self.animation) {
+            anchor = period.interval.start
+            if !period.contains(selectedDay) {
+                selectedDay = period.contains(.now) ? calendar.startOfDay(for: .now) : period.interval.start
+            }
+        }
+    }
+
     private func open(month: Date) {
         withAnimation(Self.animation) {
             anchor = month
@@ -428,112 +451,200 @@ struct ReadingGoalRing: View {
 
 // MARK: - Chart
 
+/// One continuous timeline of bars that scrolls sideways through the
+/// history, a day, week, month or year at a time. Where it settles sets
+/// the page's period, and the arrows scroll it.
 private struct ReadingStatsChartCard: View {
-    let bars: [ReadingChartBar]
-    let scale: ReadingStatsScale
+    let timeline: ReadingTimeline
+    let period: ReadingPeriod
     let goal: Int
     let selectedDay: Date
     let missingHourlyDetail: Bool
+    let calendar: Calendar
     let palette: ReadingStatsPalette
+    let onSettle: (Date) -> Void
     let onSelectDay: (Date) -> Void
     let onOpenMonth: (Date) -> Void
 
+    @AppStorage("stats.comparePrevious") private var comparesPrevious = false
+    @State private var scrollPosition: Date
     /// The bar whose total the callout shows.
-    @State private var calloutID: Int?
+    @State private var calloutID: Date?
 
+    init(
+        timeline: ReadingTimeline,
+        period: ReadingPeriod,
+        goal: Int,
+        selectedDay: Date,
+        missingHourlyDetail: Bool,
+        calendar: Calendar,
+        palette: ReadingStatsPalette,
+        onSettle: @escaping (Date) -> Void,
+        onSelectDay: @escaping (Date) -> Void,
+        onOpenMonth: @escaping (Date) -> Void
+    ) {
+        self.timeline = timeline
+        self.period = period
+        self.goal = goal
+        self.selectedDay = selectedDay
+        self.missingHourlyDetail = missingHourlyDetail
+        self.calendar = calendar
+        self.palette = palette
+        self.onSettle = onSettle
+        self.onSelectDay = onSelectDay
+        self.onOpenMonth = onOpenMonth
+        _scrollPosition = State(initialValue: period.interval.start)
+    }
+
+    private var scale: ReadingStatsScale { timeline.scale }
     private var showsGoal: Bool { goal > 0 && (scale == .week || scale == .month) }
+    private var visiblePoints: [ReadingTimelinePoint] { timeline.points(in: period) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(caption)
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(caption)
+                    if comparesPrevious {
+                        HStack(spacing: 4) {
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(previousColor)
+                                .frame(width: 10, height: 10)
+                            Text("Last \(scale == .day ? "day" : scale.title.lowercased())")
+                        }
+                    }
+                }
                 .font(.caption)
                 .foregroundStyle(palette.design.secondaryInk)
-            Chart {
-                ForEach(bars) { bar in
-                    BarMark(
-                        x: .value("Period", String(bar.id)),
-                        y: .value("Pages", bar.pages),
-                        width: .ratio(scale == .month ? 0.7 : 0.6)
-                    )
-                    .foregroundStyle(color(for: bar))
-                    .clipShape(.rect(cornerRadius: scale == .month ? 2 : 4))
-                    .annotation(
-                        position: .top,
-                        spacing: 4,
-                        overflowResolution: .init(x: .fit(to: .chart), y: .disabled)
-                    ) {
-                        if bar.id == calloutID {
-                            callout(for: bar)
-                        }
+                Spacer()
+                Toggle(isOn: $comparesPrevious.animation(.smooth)) {
+                    Label("Compare", systemImage: "square.stack")
+                }
+                .toggleStyle(.button)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(palette.accent)
+                .accessibilityHint("Shows the previous period behind the bars")
+                .accessibilityIdentifier("stats.compare")
+            }
+            chart
+                .frame(height: 210)
+                .overlay {
+                    if missingHourlyDetail || visiblePoints.allSatisfy({ $0.pages == 0 }) {
+                        Text(missingHourlyDetail ? "Hourly detail is recorded from this update on." : "No reading")
+                            .font(.caption)
+                            .foregroundStyle(palette.design.secondaryInk)
+                            .padding(8)
+                            .background(palette.design.surface, in: .capsule)
+                            .allowsHitTesting(false)
                     }
                 }
-                if showsGoal {
-                    RuleMark(y: .value("Goal", goal))
-                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                        .foregroundStyle(palette.design.secondaryInk)
-                }
-            }
-            .chartXAxis {
-                AxisMarks(values: labelledIDs) { value in
-                    AxisValueLabel {
-                        if let id = value.as(String.self), let index = Int(id), bars.indices.contains(index) {
-                            Text(bars[index].label).fixedSize()
-                        }
-                    }
-                }
-            }
-            .chartYAxis {
-                AxisMarks(position: .leading) { _ in
-                    AxisGridLine().foregroundStyle(palette.design.hairline)
-                    AxisValueLabel()
-                }
-            }
-            // Headroom so the callout above the tallest bar stays inside.
-            .chartYScale(domain: 0...yMaximum)
-            .chartXScale(domain: bars.map { String($0.id) })
-            .chartOverlay { proxy in
-                GeometryReader { geometry in
-                    Rectangle().fill(.clear).contentShape(.rect)
-                        .onTapGesture { location in
-                            guard let frame = proxy.plotFrame else { return }
-                            let x = location.x - geometry[frame].origin.x
-                            guard let id: String = proxy.value(atX: x), let index = Int(id),
-                                  bars.indices.contains(index), !bars[index].isFuture else {
-                                withAnimation(.snappy) { calloutID = nil }
-                                return
-                            }
-                            tap(bars[index])
-                        }
-                }
-            }
-            .frame(height: 210)
-            .overlay {
-                if missingHourlyDetail || bars.allSatisfy({ $0.pages == 0 }) {
-                    Text(missingHourlyDetail ? "Hourly detail is recorded from this update on." : "No reading")
-                        .font(.caption)
-                        .foregroundStyle(palette.design.secondaryInk)
-                        .padding(8)
-                        .background(palette.design.surface, in: .capsule)
-                }
-            }
-            .accessibilityIdentifier("stats.chart")
+                .accessibilityIdentifier("stats.chart")
         }
         .padding(14)
         .cardSurface()
-        .animation(.smooth(duration: 0.45), value: bars)
         .sensoryFeedback(.selection, trigger: calloutID)
-        // A new period or scale starts without a callout.
-        .onChange(of: bars.first?.start) { _, _ in calloutID = nil }
-        .onChange(of: scale) { _, _ in calloutID = nil }
+        .onChange(of: period.interval.start) { _, start in
+            calloutID = nil
+            if !period.contains(scrollPosition.addingTimeInterval(visibleLength / 2)) {
+                withAnimation(.smooth) { scrollPosition = start }
+            }
+        }
+        // Report where a scroll comes to rest; the chart snaps to whole
+        // periods, so this is a period's start.
+        .task(id: scrollPosition) {
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            onSettle(scrollPosition.addingTimeInterval(visibleLength / 2))
+        }
     }
 
-    private func callout(for bar: ReadingChartBar) -> some View {
+    private var chart: some View {
+        Chart {
+            if comparesPrevious {
+                ForEach(timeline.points) { point in
+                    RectangleMark(
+                        x: .value("Time", point.id, unit: timeline.unit, calendar: calendar),
+                        yStart: .value("Pages", 0),
+                        yEnd: .value("Pages", point.previous),
+                        width: .ratio(0.85)
+                    )
+                    .foregroundStyle(previousColor)
+                    .clipShape(.rect(cornerRadius: 3))
+                }
+            }
+            ForEach(timeline.points) { point in
+                BarMark(
+                    x: .value("Time", point.id, unit: timeline.unit, calendar: calendar),
+                    y: .value("Pages", point.pages),
+                    width: .ratio(comparesPrevious ? 0.5 : 0.6)
+                )
+                .foregroundStyle(color(for: point))
+                .clipShape(.rect(cornerRadius: scale == .month ? 2 : 4))
+                .annotation(
+                    position: .top,
+                    spacing: 4,
+                    overflowResolution: .init(x: .fit(to: .chart), y: .disabled)
+                ) {
+                    if point.id == calloutID {
+                        callout(for: point)
+                    }
+                }
+            }
+            if showsGoal {
+                RuleMark(y: .value("Goal", goal))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    .foregroundStyle(palette.design.secondaryInk)
+            }
+        }
+        .chartScrollableAxes(.horizontal)
+        .chartXVisibleDomain(length: visibleLength)
+        .chartScrollPosition(x: $scrollPosition)
+        .chartScrollTargetBehavior(.valueAligned(matching: alignment, majorAlignment: .matching(alignment)))
+        .chartXScale(domain: timeline.start...timeline.end)
+        .chartXAxis {
+            AxisMarks(values: axisValues) { value in
+                AxisValueLabel(collisionResolution: .greedy) {
+                    if let date = value.as(Date.self) { Text(axisLabel(for: date)).fixedSize() }
+                }
+            }
+        }
+        .chartYAxis {
+            AxisMarks(position: .leading) { _ in
+                AxisGridLine().foregroundStyle(palette.design.hairline)
+                AxisValueLabel()
+            }
+        }
+        // Headroom so the callout above the tallest bar stays inside.
+        .chartYScale(domain: 0...yMaximum)
+        // A chart gesture, unlike an overlay, leaves the chart's own
+        // scrolling working. Its locations are in the plot's coordinates.
+        .chartGesture { proxy in
+            SpatialTapGesture().onEnded { value in
+                guard let date: Date = proxy.value(atX: value.location.x),
+                      let point = timeline.point(containing: date, calendar: calendar),
+                      !point.isFuture else {
+                    withAnimation(.snappy) { calloutID = nil }
+                    return
+                }
+                tap(point)
+            }
+        }
+        .animation(.smooth(duration: 0.45), value: yMaximum)
+    }
+
+    private func callout(for point: ReadingTimelinePoint) -> some View {
         VStack(spacing: 1) {
-            Text(bar.pages == 1 ? "1 page" : "\(bar.pages.formatted()) pages")
+            Text(point.pages == 1 ? "1 page" : "\(point.pages.formatted()) pages")
                 .font(.caption.weight(.bold))
-            Text(bar.detail)
+            Text(detail(for: point.id))
                 .font(.caption2)
                 .foregroundStyle(palette.design.secondaryInk)
+            if comparesPrevious {
+                Text("Before: \(point.previous.formatted())")
+                    .font(.caption2)
+                    .foregroundStyle(palette.design.secondaryInk)
+            }
             if scale == .year {
                 Text("Tap again to open")
                     .font(.caption2)
@@ -550,43 +661,90 @@ private struct ReadingStatsChartCard: View {
         .accessibilityIdentifier("stats.chartCallout")
     }
 
-    private func tap(_ bar: ReadingChartBar) {
-        if scale == .year, calloutID == bar.id {
-            onOpenMonth(bar.start)
+    private func tap(_ point: ReadingTimelinePoint) {
+        if scale == .year, calloutID == point.id {
+            onOpenMonth(point.id)
             return
         }
-        withAnimation(.snappy) { calloutID = bar.id }
-        if let day = bar.day { onSelectDay(day) }
+        withAnimation(.snappy) { calloutID = point.id }
+        if scale == .week || scale == .month { onSelectDay(point.id) }
+    }
+
+    // MARK: Scale details
+
+    private var visibleLength: TimeInterval { period.interval.duration }
+
+    private var alignment: DateComponents {
+        switch scale {
+        case .day: DateComponents(hour: 0)
+        case .week: DateComponents(hour: 0, weekday: calendar.firstWeekday)
+        case .month: DateComponents(day: 1, hour: 0)
+        case .year: DateComponents(month: 1, day: 1, hour: 0)
+        }
+    }
+
+    /// Label positions at the middle of their bars: every sixth hour, every
+    /// day of a week, every seventh day of a month, every month.
+    private var axisValues: [Date] {
+        timeline.points.compactMap { point in
+            let include: Bool = switch scale {
+            case .day: calendar.component(.hour, from: point.id) % 6 == 0
+            case .week, .year: true
+            case .month: (calendar.component(.day, from: point.id) - 1) % 7 == 0
+            }
+            guard include, let interval = calendar.dateInterval(of: timeline.unit, for: point.id) else { return nil }
+            return interval.start.addingTimeInterval(interval.duration / 2)
+        }
+    }
+
+    private func axisLabel(for date: Date) -> String {
+        switch scale {
+        case .day: date.formatted(.dateTime.hour(.defaultDigits(amPM: .abbreviated)))
+        case .week: date.formatted(.dateTime.weekday(.abbreviated))
+        case .month:
+            calendar.component(.day, from: date) == 1
+                ? date.formatted(.dateTime.month(.abbreviated).day())
+                : date.formatted(.dateTime.day())
+        case .year: date.formatted(.dateTime.month(.narrow))
+        }
+    }
+
+    private func detail(for date: Date) -> String {
+        switch scale {
+        case .day: date.formatted(.dateTime.weekday(.abbreviated).hour())
+        case .week, .month: date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        case .year: date.formatted(.dateTime.month(.wide).year())
+        }
     }
 
     private var yMaximum: Int {
-        let tallest = max(bars.map(\.pages).max() ?? 0, showsGoal ? goal : 0, 4)
+        let points = visiblePoints
+        let tallest = max(
+            points.map(\.pages).max() ?? 0,
+            comparesPrevious ? points.map(\.previous).max() ?? 0 : 0,
+            showsGoal ? goal : 0,
+            4
+        )
         return Int((Double(tallest) * 1.3).rounded(.up))
     }
 
     private var caption: String {
-        switch scale {
-        case .day: "Pages by hour · tap a bar for its total"
-        case .week, .month: "Pages by day · tap a bar for its total"
-        case .year: "Pages by month · tap a month for its total"
+        let unit = switch scale {
+        case .day: "days"
+        case .week: "weeks"
+        case .month: "months"
+        case .year: "years"
         }
+        return "Swipe for other \(unit) · tap a bar"
     }
 
-    private var labelledIDs: [String] {
-        let step = switch scale {
-        case .day: 6
-        case .week, .year: 1
-        case .month: 5
-        }
-        return bars.filter { scale == .month ? ($0.id == 0 || ($0.id + 1) % step == 0) : $0.id % step == 0 }
-            .map { String($0.id) }
-    }
+    private var previousColor: Color { palette.design.secondaryInk.opacity(0.22) }
 
-    private func color(for bar: ReadingChartBar) -> Color {
-        if let calloutID { return bar.id == calloutID ? palette.accent : palette.accent.opacity(0.4) }
-        if let day = bar.day, day == selectedDay { return palette.accent }
+    private func color(for point: ReadingTimelinePoint) -> Color {
+        if let calloutID { return point.id == calloutID ? palette.accent : palette.accent.opacity(0.4) }
+        if point.id == selectedDay, scale == .week || scale == .month { return palette.accent }
         if scale == .day || scale == .year { return palette.accent }
-        return palette.accent.opacity(0.55)
+        return palette.accent.opacity(0.6)
     }
 }
 
