@@ -109,8 +109,11 @@ Important UX preferences established through testing:
 
 ## Current state
 
-- Version 1.4. The latest TestFlight build is 174 (2026-12-09), on
-  `ram/library-dropdowns`: builds 164–174 (iCloud key-value reader
+- Version 1.4. The latest TestFlight build is 179 (2026-12-10), on
+  `ram/page-gap-stats-sync`: builds 177–179 (live page gap, the
+  statistics sync fix, the Reading Statistics page, the calendar heatmap
+  and the Reading Calendar widget). Before that, `ram/library-dropdowns`
+  had builds 164–174 (iCloud key-value reader
   settings, the iPad tab bar option, tab root headers with pull to
   refresh, the library menu and Covers per Row). Builds 158–163 (multiple
   Kavita servers, themed widgets, per-device iCloud sync switches) were
