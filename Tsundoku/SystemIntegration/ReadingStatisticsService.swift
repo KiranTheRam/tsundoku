@@ -4,12 +4,38 @@ import Foundation
 import SwiftData
 import WidgetKit
 
+/// One device's reading on one day, or (with `adjustmentDeviceID`) the
+/// manual correction for a day. Each device writes only its own buckets;
+/// the adjustment is shared and the newest edit wins. Fields after
+/// `modifiedAt` were added in build 178 and are absent from older buckets.
 struct ReadingStatisticsBucket: Codable, Equatable, Sendable, Identifiable {
     let id: String
     let day: Date
     let deviceID: String
     var pages: Int
     var modifiedAt: Date
+    /// Seconds spent reading.
+    var seconds: Int?
+    /// Pages by hour of the day ("0" to "23"), on the recording device.
+    var hourlyPages: [String: Int]?
+    /// Pages and time by book, keyed by `ReadingBookTally.key`.
+    var books: [String: ReadingBookTally]?
+
+    var isAdjustment: Bool { deviceID == ReadingStatisticsPolicy.adjustmentDeviceID }
+}
+
+/// Reading on one book during one day.
+struct ReadingBookTally: Codable, Equatable, Sendable {
+    let serverID: String
+    let seriesID: String
+    let bookID: String
+    var seriesTitle: String
+    var bookTitle: String
+    var pages: Int
+    var seconds: Int
+
+    var key: String { "\(serverID):\(bookID)" }
+    var seriesKey: String { "\(serverID):\(seriesID)" }
 }
 
 struct ReadingStatisticsSyncSnapshot: Codable, Equatable, Sendable {
@@ -18,32 +44,56 @@ struct ReadingStatisticsSyncSnapshot: Codable, Equatable, Sendable {
     let modifiedAt: Date
 }
 
+/// The daily reading goal, synchronized through the CloudKit store.
+struct ReadingGoal: Codable, Equatable, Sendable {
+    static let recordID = "readingStatisticsGoal.v1"
+    var pagesPerDay: Int
+}
+
 enum ReadingStatisticsPolicy {
     static let recordPrefix = "readingStatistics.v1."
+    static let adjustmentDeviceID = "adjustment"
+    /// The Keychain mirror only bridges sync delays, so it keeps recent days.
+    static let mirrorRetentionDays = 32
 
     static func bucketID(day: Date, deviceID: String) -> String {
         "\(recordPrefix)\(Int(day.timeIntervalSince1970)).\(deviceID)"
     }
 
+    static func adjustmentID(day: Date) -> String {
+        bucketID(day: day, deviceID: adjustmentDeviceID)
+    }
+
+    /// Which of two copies of the same bucket to keep. A device's bucket only
+    /// grows, so the larger count wins; an adjustment can go either way, so
+    /// the newest edit wins.
+    static func prefers(_ candidate: ReadingStatisticsBucket, over existing: ReadingStatisticsBucket) -> Bool {
+        if candidate.isAdjustment {
+            return candidate.modifiedAt > existing.modifiedAt
+        }
+        if candidate.pages != existing.pages { return candidate.pages > existing.pages }
+        return candidate.modifiedAt > existing.modifiedAt
+    }
+
+    /// Merges copies by ID. `retainingDays` drops older days (used for the
+    /// Keychain mirror); `nil` keeps the whole history.
     static func merge(
         _ lhs: [ReadingStatisticsBucket],
         _ rhs: [ReadingStatisticsBucket],
-        retainingDays: Int = 32,
+        retainingDays: Int? = nil,
         now: Date = .now,
         calendar: Calendar = .current
     ) -> [ReadingStatisticsBucket] {
-        let cutoff = calendar.date(byAdding: .day, value: -retainingDays, to: calendar.startOfDay(for: now))
-            ?? .distantPast
+        let cutoff = retainingDays.flatMap {
+            calendar.date(byAdding: .day, value: -$0, to: calendar.startOfDay(for: now))
+        } ?? .distantPast
         var selected: [String: ReadingStatisticsBucket] = [:]
         for bucket in lhs + rhs where bucket.day >= cutoff {
             guard let existing = selected[bucket.id] else {
                 selected[bucket.id] = bucket
                 continue
             }
-            if bucket.pages > existing.pages ||
-                (bucket.pages == existing.pages && bucket.modifiedAt > existing.modifiedAt) {
-                selected[bucket.id] = bucket
-            }
+            if prefers(bucket, over: existing) { selected[bucket.id] = bucket }
         }
         return selected.values.sorted {
             if $0.day != $1.day { return $0.day > $1.day }
@@ -63,8 +113,40 @@ enum ReadingStatisticsPolicy {
         now: Date
     ) -> ReadingStatisticsBucket {
         let candidates = [stored, inMemory].compactMap { $0 }.filter { $0.id == id }
-        return candidates.max { $0.pages < $1.pages }
-            ?? ReadingStatisticsBucket(id: id, day: day, deviceID: deviceID, pages: 0, modifiedAt: now)
+        let best = candidates.reduce(nil as ReadingStatisticsBucket?) { best, candidate in
+            guard let best else { return candidate }
+            return prefers(candidate, over: best) ? candidate : best
+        }
+        return best ?? ReadingStatisticsBucket(id: id, day: day, deviceID: deviceID, pages: 0, modifiedAt: now)
+    }
+
+    /// Adds settled reading to a device bucket.
+    static func record(
+        pages: Int,
+        seconds: Int,
+        book: ReadingBookTally,
+        hour: Int?,
+        into bucket: inout ReadingStatisticsBucket,
+        at date: Date
+    ) {
+        bucket.pages += max(0, pages)
+        if seconds > 0 { bucket.seconds = (bucket.seconds ?? 0) + seconds }
+        if pages > 0, let hour {
+            var hourly = bucket.hourlyPages ?? [:]
+            hourly[String(hour), default: 0] += pages
+            bucket.hourlyPages = hourly
+        }
+        var books = bucket.books ?? [:]
+        var tally = books[book.key] ?? book
+        if books[book.key] != nil {
+            tally.pages += book.pages
+            tally.seconds += book.seconds
+            tally.seriesTitle = book.seriesTitle
+            tally.bookTitle = book.bookTitle
+        }
+        books[book.key] = tally
+        bucket.books = books
+        bucket.modifiedAt = date
     }
 
     static func statistics(
@@ -72,17 +154,16 @@ enum ReadingStatisticsPolicy {
         now: Date = .now,
         calendar: Calendar = .current
     ) -> ReadingStatistics {
+        let history = ReadingHistory(buckets: buckets, calendar: calendar)
         let today = calendar.startOfDay(for: now)
         let week = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? today
-        let pagesByDay = Dictionary(grouping: buckets, by: { calendar.startOfDay(for: $0.day) })
-            .mapValues { values in values.reduce(0) { $0 + $1.pages } }
         let currentWeek = (0..<7).compactMap { offset -> DailyReadingStatistics? in
             guard let day = calendar.date(byAdding: .day, value: offset, to: week) else { return nil }
             let normalizedDay = calendar.startOfDay(for: day)
-            return DailyReadingStatistics(date: normalizedDay, pages: pagesByDay[normalizedDay] ?? 0)
+            return DailyReadingStatistics(date: normalizedDay, pages: history.pages(on: normalizedDay))
         }
         return ReadingStatistics(
-            pagesToday: buckets.lazy.filter { $0.day >= today }.reduce(0) { $0 + $1.pages },
+            pagesToday: history.pages(on: today),
             pagesThisWeek: currentWeek.reduce(0) { $0 + $1.pages },
             currentWeek: currentWeek
         )
@@ -226,52 +307,194 @@ extension AppState {
     ) {
         let pages = position - previousPosition
         guard pages > 0 else { return }
+        updateOwnReadingBucket(at: date, calendar: calendar) { bucket in
+            ReadingStatisticsPolicy.record(
+                pages: pages,
+                seconds: 0,
+                book: Self.readingTally(book: book, seriesTitle: seriesTitle, pages: pages, seconds: 0),
+                hour: calendar.component(.hour, from: date),
+                into: &bucket,
+                at: date
+            )
+        }
+    }
+
+    /// Counts reading time while a reader reports positions. Gaps longer
+    /// than `ReadingTimeMeter.idleLimit` count only up to the limit.
+    func noteReadingActivity(
+        book: Book,
+        seriesTitle: String,
+        at date: Date = .now,
+        calendar: Calendar = .current
+    ) {
+        if let flush = readingTimeMeter.note(book: book, seriesTitle: seriesTitle, at: date) {
+            recordReadingTime(flush, at: date, calendar: calendar)
+        }
+    }
+
+    /// Saves the reading time counted so far; called when a reader closes or
+    /// the app leaves the foreground.
+    func endReadingSession(at date: Date = .now, calendar: Calendar = .current) {
+        if let flush = readingTimeMeter.end() {
+            recordReadingTime(flush, at: date, calendar: calendar)
+        }
+    }
+
+    private func recordReadingTime(_ flush: ReadingTimeMeter.Flush, at date: Date, calendar: Calendar) {
+        guard flush.seconds > 0 else { return }
+        updateOwnReadingBucket(at: date, calendar: calendar) { bucket in
+            ReadingStatisticsPolicy.record(
+                pages: 0,
+                seconds: flush.seconds,
+                book: Self.readingTally(book: flush.book, seriesTitle: flush.seriesTitle, pages: 0, seconds: flush.seconds),
+                hour: nil,
+                into: &bucket,
+                at: date
+            )
+        }
+    }
+
+    private static func readingTally(book: Book, seriesTitle: String, pages: Int, seconds: Int) -> ReadingBookTally {
+        ReadingBookTally(
+            serverID: book.key.serverID.description,
+            seriesID: book.seriesKey.remoteID,
+            bookID: book.key.remoteID,
+            seriesTitle: seriesTitle,
+            bookTitle: book.displayTitle,
+            pages: pages,
+            seconds: seconds
+        )
+    }
+
+    private func updateOwnReadingBucket(
+        at date: Date,
+        calendar: Calendar,
+        _ update: (inout ReadingStatisticsBucket) -> Void
+    ) {
         let day = calendar.startOfDay(for: date)
         let deviceID = installationDeviceID
         let id = ReadingStatisticsPolicy.bucketID(day: day, deviceID: deviceID)
-        let context = modelContainer.mainContext
-        let descriptor = FetchDescriptor<PreferenceRecord>(predicate: #Predicate { $0.id == id })
         // Builds up to 176 copied other devices' buckets from the Keychain
         // mirror into the CloudKit store, so this device's bucket can arrive
         // back as a duplicate record. Count on from the largest copy and keep
         // one record; adding to a stale copy would lose this device's pages.
-        let records = (try? context.fetch(descriptor)) ?? []
-        let decoded = records.map {
-            ($0, try? JSONDecoder().decode(ReadingStatisticsBucket.self, from: $0.encodedPreferences))
-        }
-        let newest = decoded.max { ($0.1?.pages ?? -1) < ($1.1?.pages ?? -1) }
-        let existingRecord = newest?.0
-        for (record, _) in decoded where record !== existingRecord { context.delete(record) }
+        let (record, stored) = singleStatisticsRecord(id: id)
         var bucket = ReadingStatisticsPolicy.ownBucket(
-            stored: newest?.1,
+            stored: stored,
             inMemory: readingStatisticsBuckets.first { $0.id == id },
             id: id,
             day: day,
             deviceID: deviceID,
             now: date
         )
-        bucket.pages += pages
-        bucket.modifiedAt = date
+        update(&bucket)
+        saveStatisticsBucket(bucket, record: record)
+    }
+
+    /// The preferred copy of a statistics record; deletes the others.
+    private func singleStatisticsRecord(id: String) -> (PreferenceRecord?, ReadingStatisticsBucket?) {
+        let context = modelContainer.mainContext
+        let records = (try? context.fetch(FetchDescriptor<PreferenceRecord>(predicate: #Predicate { $0.id == id }))) ?? []
+        var kept: (PreferenceRecord, ReadingStatisticsBucket?)?
+        for record in records {
+            let bucket = try? JSONDecoder().decode(ReadingStatisticsBucket.self, from: record.encodedPreferences)
+            guard let current = kept else { kept = (record, bucket); continue }
+            let better: Bool
+            switch (bucket, current.1) {
+            case let (candidate?, existing?): better = ReadingStatisticsPolicy.prefers(candidate, over: existing)
+            case (.some, nil): better = true
+            default: better = false
+            }
+            if better {
+                context.delete(current.0)
+                kept = (record, bucket)
+            } else {
+                context.delete(record)
+            }
+        }
+        return (kept?.0, kept?.1)
+    }
+
+    private func saveStatisticsBucket(_ bucket: ReadingStatisticsBucket, record: PreferenceRecord?) {
+        let context = modelContainer.mainContext
         let encoded = (try? JSONEncoder().encode(bucket)) ?? Data()
-        if let existingRecord {
-            existingRecord.encodedPreferences = encoded
-            existingRecord.modifiedAt = date
+        if let record {
+            record.encodedPreferences = encoded
+            record.modifiedAt = bucket.modifiedAt
+        } else {
+            let record = PreferenceRecord(id: bucket.id, encodedValue: encoded)
+            record.modifiedAt = bucket.modifiedAt
+            context.insert(record)
+        }
+        try? context.save()
+        // The bucket just saved is authoritative here, even when an edit
+        // shares the previous edit's timestamp.
+        readingStatisticsBuckets = ReadingStatisticsPolicy.merge(
+            readingStatisticsBuckets.filter { $0.id != bucket.id }, [bucket]
+        )
+        scheduleReadingStatisticsMirror()
+        scheduleSystemIntegrationSnapshot()
+    }
+
+    // MARK: Editing
+
+    /// Makes a day's total `pages`, whatever was recorded. Reading recorded
+    /// on that day later still adds to it.
+    func setReadingTotal(_ pages: Int, on day: Date, at date: Date = .now, calendar: Calendar = .current) {
+        let start = calendar.startOfDay(for: day)
+        let recorded = readingHistory(calendar: calendar).day(start).recordedPages
+        saveReadingAdjustment(max(0, pages) - recorded, on: start, at: date)
+    }
+
+    /// Adds (or with a negative value removes) pages from a day's total,
+    /// never taking it below zero.
+    func adjustReading(by pages: Int, on day: Date, at date: Date = .now, calendar: Calendar = .current) {
+        let start = calendar.startOfDay(for: day)
+        let current = readingHistory(calendar: calendar).day(start)
+        let total = max(0, current.pages + pages)
+        saveReadingAdjustment(total - current.recordedPages, on: start, at: date)
+    }
+
+    /// Removes a day's manual edits, returning it to what was recorded.
+    func resetReadingAdjustment(on day: Date, at date: Date = .now, calendar: Calendar = .current) {
+        saveReadingAdjustment(0, on: calendar.startOfDay(for: day), at: date)
+    }
+
+    private func saveReadingAdjustment(_ pages: Int, on day: Date, at date: Date) {
+        let id = ReadingStatisticsPolicy.adjustmentID(day: day)
+        let (record, _) = singleStatisticsRecord(id: id)
+        let bucket = ReadingStatisticsBucket(
+            id: id,
+            day: day,
+            deviceID: ReadingStatisticsPolicy.adjustmentDeviceID,
+            pages: pages,
+            modifiedAt: date
+        )
+        saveStatisticsBucket(bucket, record: record)
+    }
+
+    // MARK: Goal
+
+    func setReadingGoal(_ pagesPerDay: Int, at date: Date = .now) {
+        let goal = ReadingGoal(pagesPerDay: max(0, pagesPerDay))
+        readingGoal = goal
+        let context = modelContainer.mainContext
+        let id = ReadingGoal.recordID
+        let records = (try? context.fetch(FetchDescriptor<PreferenceRecord>(predicate: #Predicate { $0.id == id }))) ?? []
+        let encoded = (try? JSONEncoder().encode(goal)) ?? Data()
+        if let record = records.max(by: { $0.modifiedAt < $1.modifiedAt }) {
+            records.filter { $0 !== record }.forEach(context.delete)
+            record.encodedPreferences = encoded
+            record.modifiedAt = date
         } else {
             let record = PreferenceRecord(id: id, encodedValue: encoded)
             record.modifiedAt = date
             context.insert(record)
         }
         try? context.save()
-
-        readingStatisticsBuckets = ReadingStatisticsPolicy.merge(
-            readingStatisticsBuckets,
-            [bucket],
-            now: date,
-            calendar: calendar
-        )
-        scheduleReadingStatisticsMirror()
-        scheduleSystemIntegrationSnapshot()
     }
+
+    // MARK: Reading
 
     func readingStatistics(
         now: Date = .now,
@@ -284,6 +507,10 @@ extension AppState {
         )
     }
 
+    func readingHistory(calendar: Calendar = .current) -> ReadingHistory {
+        ReadingHistory(buckets: readingStatisticsBuckets, calendar: calendar)
+    }
+
     func refreshReadingStatisticsBuckets() {
         let records = (try? modelContainer.mainContext.fetch(FetchDescriptor<PreferenceRecord>())) ?? []
         let buckets = records
@@ -291,18 +518,19 @@ extension AppState {
             .compactMap { try? JSONDecoder().decode(ReadingStatisticsBucket.self, from: $0.encodedPreferences) }
         // Statistics are never erased, so keep buckets already read from the
         // Keychain mirror; the store alone holds only what CloudKit imported.
-        readingStatisticsBuckets = ReadingStatisticsPolicy.merge(readingStatisticsBuckets, buckets)
+        let merged = ReadingStatisticsPolicy.merge(readingStatisticsBuckets, buckets)
+        if merged != readingStatisticsBuckets { readingStatisticsBuckets = merged }
+        let goal = records
+            .filter { $0.id == ReadingGoal.recordID }
+            .max { $0.modifiedAt < $1.modifiedAt }
+            .flatMap { try? JSONDecoder().decode(ReadingGoal.self, from: $0.encodedPreferences) }
+        if let goal, goal != readingGoal { readingGoal = goal }
     }
 
     func reconcileReadingStatisticsMirror() async {
         refreshReadingStatisticsBuckets()
         do {
-            let remote: ReadingStatisticsSyncSnapshot? = try await credentials.value(
-                kind: .readingStatistics,
-                account: "default"
-            )
-            .flatMap { $0.data(using: .utf8) }
-            .flatMap { try? JSONDecoder().decode(ReadingStatisticsSyncSnapshot.self, from: $0) }
+            let remote = try await readingStatisticsMirror()
             let merged = ReadingStatisticsPolicy.merge(
                 readingStatisticsBuckets,
                 remote?.buckets ?? []
@@ -311,11 +539,8 @@ extension AppState {
             // mirror is synchronized and durable itself. Builds up to 176
             // wrote them into the CloudKit store, creating duplicates of the
             // owning device's bucket. Each device stores only its own.
-            readingStatisticsBuckets = merged
-            let snapshot = ReadingStatisticsSyncSnapshot(buckets: merged, modifiedAt: .now)
-            if !merged.isEmpty, merged != remote?.buckets {
-                try await saveReadingStatisticsSnapshot(snapshot)
-            }
+            if merged != readingStatisticsBuckets { readingStatisticsBuckets = merged }
+            try await saveReadingStatisticsMirror(merged, replacing: remote)
         } catch {
             // CloudKit-backed preference buckets remain the source of truth.
         }
@@ -411,23 +636,30 @@ extension AppState {
 
     private func saveReadingStatisticsMirror() async {
         do {
-            let remote: ReadingStatisticsSyncSnapshot? = try await credentials.value(
-                kind: .readingStatistics,
-                account: "default"
-            )
-            .flatMap { $0.data(using: .utf8) }
-            .flatMap { try? JSONDecoder().decode(ReadingStatisticsSyncSnapshot.self, from: $0) }
-            let merged = ReadingStatisticsPolicy.merge(
-                remote?.buckets ?? [],
-                readingStatisticsBuckets
-            )
-            let snapshot = ReadingStatisticsSyncSnapshot(buckets: merged, modifiedAt: .now)
-            if !merged.isEmpty, merged != remote?.buckets {
-                try await saveReadingStatisticsSnapshot(snapshot)
-            }
+            let remote = try await readingStatisticsMirror()
+            let merged = ReadingStatisticsPolicy.merge(remote?.buckets ?? [], readingStatisticsBuckets)
+            try await saveReadingStatisticsMirror(merged, replacing: remote)
         } catch {
             // Best effort; foreground reconciliation retries it.
         }
+    }
+
+    private func readingStatisticsMirror() async throws -> ReadingStatisticsSyncSnapshot? {
+        try await credentials.value(kind: .readingStatistics, account: "default")
+            .flatMap { $0.data(using: .utf8) }
+            .flatMap { try? JSONDecoder().decode(ReadingStatisticsSyncSnapshot.self, from: $0) }
+    }
+
+    /// Writes the recent days to the Keychain mirror when they changed.
+    private func saveReadingStatisticsMirror(
+        _ buckets: [ReadingStatisticsBucket],
+        replacing remote: ReadingStatisticsSyncSnapshot?
+    ) async throws {
+        let recent = ReadingStatisticsPolicy.merge(
+            [], buckets, retainingDays: ReadingStatisticsPolicy.mirrorRetentionDays
+        )
+        guard !recent.isEmpty, recent != remote?.buckets else { return }
+        try await saveReadingStatisticsSnapshot(ReadingStatisticsSyncSnapshot(buckets: recent, modifiedAt: .now))
     }
 
     private func saveReadingStatisticsSnapshot(_ snapshot: ReadingStatisticsSyncSnapshot) async throws {

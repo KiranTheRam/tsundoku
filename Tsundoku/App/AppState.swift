@@ -198,6 +198,8 @@ final class AppState {
     /// opens on the Settings defaults.
     @ObservationIgnored var sessionCatalogFilters: [CatalogFilterScreen: CatalogLibraryFilter] = [:]
     var readingStatisticsBuckets: [ReadingStatisticsBucket] = []
+    var readingGoal = ReadingGoal(pagesPerDay: 0)
+    @ObservationIgnored var readingTimeMeter = ReadingTimeMeter()
     var startupError: String?
     var isPresentingConnection = false
 

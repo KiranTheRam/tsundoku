@@ -178,6 +178,7 @@ struct EPUBReaderScreen: View {
                 if !canScrub { scrubSpine = nil }
             }
             .onChange(of: scenePhase) { _, phase in
+                if phase != .active { appState.endReadingSession() }
                 guard phase != .active, !didCloseReader, let unsettledLocation else { return }
                 saveReadingPosition(locator: unsettledLocation.locator, percentage: unsettledLocation.percentage)
             }
@@ -638,6 +639,7 @@ struct EPUBReaderScreen: View {
         guard !didCloseReader else { return }
         didCloseReader = true
         finishCheckpoint(event: .readerExit)
+        appState.endReadingSession()
         if let onClose {
             onClose()
         } else {
@@ -1141,6 +1143,9 @@ struct EPUBReaderScreen: View {
         renderedPageCount = max(1, pageCount)
         if userInitiated, moved, !showsSettings {
             unsettledLocation = (locator, percentage)
+            if scenePhase == .active {
+                appState.noteReadingActivity(book: book, seriesTitle: seriesTitle)
+            }
         }
         if bookmarkLocationChanged {
             refreshBookmarkState(locator: locator)

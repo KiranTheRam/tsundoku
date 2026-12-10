@@ -624,6 +624,7 @@ struct ReaderScreen: View {
         guard !didCloseReader else { return }
         didCloseReader = true
         if isResumePositionReady, progressConflict == nil { finishCheckpoint(event: .readerExit) }
+        appState.endReadingSession()
         if let onClose {
             onClose()
         } else {
@@ -883,9 +884,13 @@ struct ReaderScreen: View {
     private func visiblePageChanged(_ page: Int, hostedBookID: String) {
         guard ReaderBookCallbackGate.accepts(hostedBookID: hostedBookID, currentBookID: book.id) else { return }
         currentPage = page
+        if !showsSettings, !didCloseReader, scenePhase == .active {
+            appState.noteReadingActivity(book: book, seriesTitle: seriesTitle)
+        }
     }
 
     private func saveInterruptedProgress(_ phase: ScenePhase) {
+        if phase != .active { appState.endReadingSession() }
         guard phase != .active, !didCloseReader,
               let unsettledPage, unsettledPage.book == book.key else { return }
         pageSettled(unsettledPage.index, hostedBookID: book.id)
