@@ -570,7 +570,10 @@ Reader layout invariants:
   `ReadingActivityCard`) with weekday labels, month dividers and tap totals.
   Charts scroll horizontally between periods with sparse date labels and
   an optional previous-period comparison; arrows and scrolling share the
-  selected period. The hourly timeline normally starts within the last
+  selected period through a paged `TabView` tagged by period start. Each
+  chart renders only that period's marks; using one continuous chart's
+  date-axis scroll offset made its data disagree with the heading.
+  The hourly timeline normally starts within the last
   62 days and extends when an older day is selected.
   The calendar heatmap
   (`ReadingCalendarLayout`, drawn by `ReadingCalendarHeatmap`: a week row,

@@ -187,6 +187,18 @@ struct ReadingTimeline: Equatable, Sendable {
     func points(in period: ReadingPeriod) -> [ReadingTimelinePoint] {
         points.filter { period.contains($0.id) }
     }
+
+    func periods(calendar: Calendar) -> [ReadingPeriod] {
+        var result: [ReadingPeriod] = []
+        var period = ReadingPeriod.containing(start, scale: scale, calendar: calendar)
+        while period.interval.start < end {
+            result.append(period)
+            let next = period.shifted(by: 1, calendar: calendar)
+            guard next.interval.start > period.interval.start else { break }
+            period = next
+        }
+        return result
+    }
 }
 
 struct ReadingPeriodSummary: Equatable, Sendable {

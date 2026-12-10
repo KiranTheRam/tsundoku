@@ -16,7 +16,7 @@ struct ReadingActivityCard: View {
     private let monthRowHeight: CGFloat = 16
 
     var body: some View {
-        // Squares fill the card on iPad and stay finger-sized on iPhone,
+        // Squares fill the card on iPad and stay readable on iPhone,
         // where the weeks scroll and open on the latest.
         let step = min(18, max(14, (width - labelWidth) / CGFloat(layout.columns)))
         VStack(alignment: .leading, spacing: 10) {
@@ -35,8 +35,10 @@ struct ReadingActivityCard: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     grid(step: step)
                 }
+                .frame(width: max(0, width - labelWidth))
                 .defaultScrollAnchor(.trailing)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             HStack {
                 Text("\(layout.totalPages.formatted()) pages on \(layout.activeDays.formatted()) days")
@@ -103,6 +105,7 @@ struct ReadingActivityCard: View {
             context.stroke(dividers(step: step, gap: gap), with: .color(divider), lineWidth: 1)
         }
         .frame(width: gridWidth, height: monthRowHeight + step * 7)
+        .drawingGroup()
         .overlay {
             if let tooltipDay, let cell = layout.cells.first(where: { $0.id == tooltipDay }) {
                 tooltip(for: cell, step: step, gridWidth: gridWidth)

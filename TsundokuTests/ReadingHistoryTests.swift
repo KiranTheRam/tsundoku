@@ -165,6 +165,9 @@ struct ReadingHistoryTests {
         #expect(month.unit == .day)
         #expect(month.start == Self.date(2026, 10, 1, hour: 0) && month.end == Self.date(2027, 1, 1, hour: 0))
         #expect(month.points.count == 31 + 30 + 31)
+        let months = month.periods(calendar: calendar)
+        #expect(months.map { calendar.component(.month, from: $0.interval.start) } == [10, 11, 12])
+        #expect(months.map { month.points(in: $0).count } == [31, 30, 31])
         let december10 = try #require(month.point(containing: today, calendar: calendar))
         #expect(december10.pages == 12 && december10.previous == 5 && !december10.isFuture)
         #expect(month.points.last?.isFuture == true)
@@ -199,6 +202,7 @@ struct ReadingHistoryTests {
         let timeline = history.timeline(scale: .day, today: today, including: oldDay)
         let selected = ReadingPeriod.containing(oldDay, scale: .day, calendar: calendar)
         #expect(timeline.points(in: selected).count == 24)
+        #expect(timeline.periods(calendar: calendar).contains(selected))
         #expect(timeline.points(in: selected).reduce(0) { $0 + $1.pages } == 9)
         #expect(timeline.end == initial.end)
     }
