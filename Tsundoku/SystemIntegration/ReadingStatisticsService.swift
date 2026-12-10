@@ -51,6 +51,22 @@ enum ReadingStatisticsPolicy {
         }
     }
 
+    /// The starting point for this device's bucket: the larger of the stored
+    /// record and the merged copy (which can include this device's own count
+    /// read back from the Keychain mirror, for example after a duplicate).
+    static func ownBucket(
+        stored: ReadingStatisticsBucket?,
+        inMemory: ReadingStatisticsBucket?,
+        id: String,
+        day: Date,
+        deviceID: String,
+        now: Date
+    ) -> ReadingStatisticsBucket {
+        let candidates = [stored, inMemory].compactMap { $0 }.filter { $0.id == id }
+        return candidates.max { $0.pages < $1.pages }
+            ?? ReadingStatisticsBucket(id: id, day: day, deviceID: deviceID, pages: 0, modifiedAt: now)
+    }
+
     static func statistics(
         from buckets: [ReadingStatisticsBucket],
         now: Date = .now,
@@ -215,15 +231,24 @@ extension AppState {
         let id = ReadingStatisticsPolicy.bucketID(day: day, deviceID: deviceID)
         let context = modelContainer.mainContext
         let descriptor = FetchDescriptor<PreferenceRecord>(predicate: #Predicate { $0.id == id })
-        let existingRecord = try? context.fetch(descriptor).first
-        var bucket = existingRecord.flatMap {
-            try? JSONDecoder().decode(ReadingStatisticsBucket.self, from: $0.encodedPreferences)
-        } ?? ReadingStatisticsBucket(
+        // Builds up to 176 copied other devices' buckets from the Keychain
+        // mirror into the CloudKit store, so this device's bucket can arrive
+        // back as a duplicate record. Count on from the largest copy and keep
+        // one record; adding to a stale copy would lose this device's pages.
+        let records = (try? context.fetch(descriptor)) ?? []
+        let decoded = records.map {
+            ($0, try? JSONDecoder().decode(ReadingStatisticsBucket.self, from: $0.encodedPreferences))
+        }
+        let newest = decoded.max { ($0.1?.pages ?? -1) < ($1.1?.pages ?? -1) }
+        let existingRecord = newest?.0
+        for (record, _) in decoded where record !== existingRecord { context.delete(record) }
+        var bucket = ReadingStatisticsPolicy.ownBucket(
+            stored: newest?.1,
+            inMemory: readingStatisticsBuckets.first { $0.id == id },
             id: id,
             day: day,
             deviceID: deviceID,
-            pages: 0,
-            modifiedAt: date
+            now: date
         )
         bucket.pages += pages
         bucket.modifiedAt = date
@@ -264,7 +289,9 @@ extension AppState {
         let buckets = records
             .filter { $0.id.hasPrefix(ReadingStatisticsPolicy.recordPrefix) }
             .compactMap { try? JSONDecoder().decode(ReadingStatisticsBucket.self, from: $0.encodedPreferences) }
-        readingStatisticsBuckets = ReadingStatisticsPolicy.merge([], buckets)
+        // Statistics are never erased, so keep buckets already read from the
+        // Keychain mirror; the store alone holds only what CloudKit imported.
+        readingStatisticsBuckets = ReadingStatisticsPolicy.merge(readingStatisticsBuckets, buckets)
     }
 
     func reconcileReadingStatisticsMirror() async {
@@ -280,7 +307,11 @@ extension AppState {
                 readingStatisticsBuckets,
                 remote?.buckets ?? []
             )
-            applyReadingStatisticsBuckets(merged)
+            // Other devices' buckets from the mirror stay in memory: the
+            // mirror is synchronized and durable itself. Builds up to 176
+            // wrote them into the CloudKit store, creating duplicates of the
+            // owning device's bucket. Each device stores only its own.
+            readingStatisticsBuckets = merged
             let snapshot = ReadingStatisticsSyncSnapshot(buckets: merged, modifiedAt: .now)
             if !merged.isEmpty, merged != remote?.buckets {
                 try await saveReadingStatisticsSnapshot(snapshot)
@@ -403,31 +434,5 @@ extension AppState {
         let data = try JSONEncoder().encode(snapshot)
         guard let value = String(data: data, encoding: .utf8) else { return }
         try await credentials.save(value, kind: .readingStatistics, account: "default")
-    }
-
-    private func applyReadingStatisticsBuckets(_ buckets: [ReadingStatisticsBucket]) {
-        let context = modelContainer.mainContext
-        let records = (try? context.fetch(FetchDescriptor<PreferenceRecord>())) ?? []
-        var recordsByID = Dictionary(
-            records.map { ($0.id, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        for bucket in buckets {
-            let encoded = (try? JSONEncoder().encode(bucket)) ?? Data()
-            if let record = recordsByID[bucket.id] {
-                let local = try? JSONDecoder().decode(ReadingStatisticsBucket.self, from: record.encodedPreferences)
-                if (local?.pages ?? -1) < bucket.pages {
-                    record.encodedPreferences = encoded
-                    record.modifiedAt = bucket.modifiedAt
-                }
-            } else {
-                let record = PreferenceRecord(id: bucket.id, encodedValue: encoded)
-                record.modifiedAt = bucket.modifiedAt
-                context.insert(record)
-                recordsByID[bucket.id] = record
-            }
-        }
-        try? context.save()
-        readingStatisticsBuckets = buckets
     }
 }

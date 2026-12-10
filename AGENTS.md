@@ -274,6 +274,12 @@ schedules after reinstall/reset. A device with no
 local setup must never seed an empty mirror; only explicit Erase Everywhere may
 write an empty deletion snapshot.
 
+Each device stores only its own reading-statistics bucket in the CloudKit
+store. Other devices' buckets read from the Keychain mirror stay in memory;
+up to build 176 they were written into the store, which made duplicates of
+the owning device's bucket, so `recordReadingAdvance` counts on from the
+largest copy and deletes the rest.
+
 Content-server progress rules:
 
 1. On reader open, fetch both the live book/progress and its manifest. A live
@@ -495,6 +501,12 @@ Reader layout invariants:
 - iOS 26.5 ignores `NSAccentColorName` at runtime, so the app accent (with its
   dark-mode variant) is applied via `.tint(Color(.accent))` at the app root in
   `TsundokuApp.swift`; do not remove it assuming the asset alone suffices.
+- Image-reader settings edited while a book is open apply live
+  (`ReaderCollectionController.updatePreferences`). Mode and spread
+  changes start a new controller through `ReaderScreen`'s `.id`; page gap,
+  wide pages, border crop and keep-cover-single relayout the open one
+  silently around the current position (`ReaderLivePreferencePolicy`), and
+  a vertical gap-only change keeps its cells so the slider does not flash.
 - Page Turn Controls (`ReaderRemoteControls`) bind keys, controller buttons
   and Apple Pencil gestures to reader actions. No presets; bindings are
   device-local and never synced. A bound key replaces the image reader's
