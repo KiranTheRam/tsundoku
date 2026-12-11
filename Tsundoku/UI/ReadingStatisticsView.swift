@@ -28,50 +28,57 @@ struct ReadingStatisticsView: View {
             design: design
         )
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            // The Day/Week/Month/Year picker is a pinned section header so
+            // it stays reachable at the top while the cards below scroll.
+            LazyVStack(alignment: .leading, spacing: 16, pinnedViews: [.sectionHeaders]) {
                 overview(history: history, goal: goal, today: today, palette: palette)
-                scalePicker
-                periodHeader(period: period, history: history, today: today)
-                summaryGrid(history.summary(for: period, goal: goal, today: today), goal: goal, palette: palette)
-                ReadingStatsChartCard(
-                    timeline: history.timeline(scale: scale, today: today, including: anchor),
-                    period: period,
-                    goal: goal,
-                    selectedDay: selectedDay,
-                    missingHourlyDetail: scale == .day && history.day(period.interval.start).pages > 0
-                        && !history.day(period.interval.start).hasHourlyDetail,
-                    calendar: calendar,
-                    palette: palette,
-                    onSettle: settle(at:),
-                    onSelectDay: { day in select(day: day) },
-                    onOpenMonth: open(month:)
-                )
-                .id(scale)
-                .transition(.opacity)
-                ReadingStatsCalendarCard(
-                    history: history,
-                    period: period,
-                    goal: goal,
-                    today: today,
-                    selectedDay: selectedDay,
-                    palette: palette,
-                    onSelect: { day in select(day: day) }
-                )
-                ReadingActivityCard(
-                    layout: history.activityLayout(for: period, today: today, goal: goal),
-                    goal: goal,
-                    palette: palette,
-                    onSelect: { day in select(day: day) }
-                )
-                selectedDayCard(history.day(selectedDay), goal: goal, palette: palette)
-                titlesCard("Top Series", symbol: "books.vertical", titles: history.topSeries(in: period),
-                           periodHasPages: history.summary(for: period, goal: 0, today: today).pages > 0, palette: palette)
-                titlesCard("Top Books", symbol: "book", titles: history.topBooks(in: period),
-                           periodHasPages: history.summary(for: period, goal: 0, today: today).pages > 0, palette: palette)
-                Text("Counts settled forward reading across your devices. Restores, scrubbing and moving backward do not add pages. EPUBs count sections, because rendered pages vary by device and typography. Reading time counts while you turn pages or scroll, up to five minutes between moves. Hours, time and titles are recorded from this update on.")
-                    .font(.footnote)
-                    .foregroundStyle(design.secondaryInk)
-                    .padding(.horizontal, 4)
+                Section {
+                    VStack(alignment: .leading, spacing: 16) {
+                        periodHeader(period: period, history: history, today: today)
+                        summaryGrid(history.summary(for: period, goal: goal, today: today), goal: goal, palette: palette)
+                        ReadingStatsChartCard(
+                            timeline: history.timeline(scale: scale, today: today, including: anchor),
+                            period: period,
+                            goal: goal,
+                            selectedDay: selectedDay,
+                            missingHourlyDetail: scale == .day && history.day(period.interval.start).pages > 0
+                                && !history.day(period.interval.start).hasHourlyDetail,
+                            calendar: calendar,
+                            palette: palette,
+                            onSettle: settle(at:),
+                            onSelectDay: { day in select(day: day) },
+                            onOpenMonth: open(month:)
+                        )
+                        .id(scale)
+                        .transition(.opacity)
+                        ReadingStatsCalendarCard(
+                            history: history,
+                            period: period,
+                            goal: goal,
+                            today: today,
+                            selectedDay: selectedDay,
+                            palette: palette,
+                            onSelect: { day in select(day: day) }
+                        )
+                        ReadingActivityCard(
+                            layout: history.activityLayout(for: period, today: today, goal: goal),
+                            goal: goal,
+                            palette: palette,
+                            onSelect: { day in select(day: day) }
+                        )
+                        selectedDayCard(history.day(selectedDay), goal: goal, palette: palette)
+                        titlesCard("Top Series", symbol: "books.vertical", titles: history.topSeries(in: period),
+                                   periodHasPages: history.summary(for: period, goal: 0, today: today).pages > 0, palette: palette)
+                        titlesCard("Top Books", symbol: "book", titles: history.topBooks(in: period),
+                                   periodHasPages: history.summary(for: period, goal: 0, today: today).pages > 0, palette: palette)
+                        Text("Counts settled forward reading across your devices. Restores, scrubbing and moving backward do not add pages. EPUBs count sections, because rendered pages vary by device and typography. Reading time counts while you turn pages or scroll, up to five minutes between moves. Hours, time and titles are recorded from this update on.")
+                            .font(.footnote)
+                            .foregroundStyle(design.secondaryInk)
+                            .padding(.horizontal, 4)
+                    }
+                } header: {
+                    scalePicker
+                }
             }
             .padding()
             .frame(maxWidth: 760)
@@ -165,6 +172,9 @@ struct ReadingStatisticsView: View {
             ForEach(ReadingStatsScale.allCases) { Text($0.title).tag($0) }
         }
         .pickerStyle(.segmented)
+        .padding(4)
+        .glassEffect(.regular, in: .capsule)
+        .padding(.vertical, 4)
         .accessibilityIdentifier("stats.scale")
     }
 

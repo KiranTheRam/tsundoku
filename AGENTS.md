@@ -564,7 +564,8 @@ Reader layout invariants:
   pages read today and this week across devices. Settings > Reading
   Statistics (`ReadingStatisticsView`) shows the history by Day (hours),
   Week, Month and Year (months; tapping one opens it) with animated
-  Swift Charts bars (a tap shows the bar's total in a callout; in Year a
+  Swift Charts bars (the Day/Week/Month/Year picker is a pinned glass
+  section header, so it stays below the bar while the page scrolls; a tap shows the bar's total in a callout; in Year a
   second tap opens the month), a calendar heatmap
   and a separate GitHub-style Activity map (`ReadingActivityLayout`,
   `ReadingActivityCard`) that follows the selected period: Day shows hourly
