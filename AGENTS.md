@@ -109,10 +109,11 @@ Important UX preferences established through testing:
 
 ## Current state
 
-- Version 1.4. The latest TestFlight build is 181 (2026-12-11), on
-  `ram/page-gap-stats-sync`: builds 177–181 (live page gap, the
+- Version 1.4. The latest TestFlight build is 182 (2026-12-11), on
+  `ram/page-gap-stats-sync`: builds 177–182 (live page gap, the
   statistics sync fix, historical/editable Reading Statistics, the calendar
-  widget, paged charts, period-sensitive Activity heatmaps and review fixes). Before that, `ram/library-dropdowns`
+  widget, paged charts, period-sensitive Activity heatmaps, the pinned
+  period picker and review fixes). Before that, `ram/library-dropdowns`
   had builds 164–174 (iCloud key-value reader
   settings, the iPad tab bar option, tab root headers with pull to
   refresh, the library menu and Covers per Row). Builds 158–163 (multiple
