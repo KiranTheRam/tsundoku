@@ -107,34 +107,33 @@ private struct SmallResumeView: View {
     let item: SystemResumeItem
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             WidgetCover(item: item, cornerRadius: design.cardCornerRadius * 2 / 3)
-                .frame(width: 62)
+                .frame(width: 52)
                 .frame(maxHeight: .infinity)
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(item.titles.primary)
-                    .font(.caption.weight(.semibold))
+                    .font(.subheadline.weight(.semibold))
                     .lineLimit(item.titles.secondary == nil ? 3 : 2)
                     .truncationMode(.tail)
                 if let secondary = item.titles.secondary {
                     Text(secondary)
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(design.secondaryInk)
                         .lineLimit(1)
                 }
-                Text(progressLabel(item))
-                    .font(.caption2)
+                Text(compactProgressLabel(item))
+                    .font(.caption)
                     .foregroundStyle(design.secondaryInk)
                     .lineLimit(1)
                 WidgetProgressBar(value: item.progress)
                 Spacer(minLength: 0)
-                WidgetPlayButton(size: 44)
+                WidgetPlayButton(size: 36)
                     .accessibilityHidden(true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(10)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Resume \(item.titles.primary), \(progressLabel(item))")
     }
@@ -159,7 +158,6 @@ private struct ResumeListView: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(12)
     }
 }
 
@@ -168,15 +166,15 @@ private struct ResumeRow: View {
     let item: SystemResumeItem
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             WidgetCover(item: item, cornerRadius: design.cardCornerRadius / 2, shadowScale: 0.5)
-                .frame(width: 32, height: 48)
+                .frame(width: 36, height: 54)
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.titles.primary)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.headline)
                     .lineLimit(1)
                 Text(item.detailLabel)
-                    .font(.caption2)
+                    .font(.footnote)
                     .foregroundStyle(design.secondaryInk)
                     .lineLimit(1)
                 WidgetProgressBar(value: item.progress)
@@ -423,9 +421,9 @@ private struct ReadingStatisticsWidgetView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: family == .systemSmall ? 6 : 10) {
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .top, spacing: 6) {
                 WidgetHeader(
-                    title: family == .systemSmall ? "This Week" : "Reading This Week",
+                    title: family == .systemSmall ? "Week" : "Reading This Week",
                     systemImage: "chart.bar.fill",
                     compact: family == .systemSmall
                 )
@@ -433,13 +431,13 @@ private struct ReadingStatisticsWidgetView: View {
                 VStack(alignment: .trailing, spacing: 0) {
                     Text(statistics.pagesThisWeek.formatted())
                         .font(.system(
-                            family == .systemSmall ? .headline : .title2,
+                            family == .systemSmall ? .title3 : .title,
                             design: design.displayDesign,
                             weight: design.displayWeight
                         ))
                         .foregroundStyle(design.accent)
                     Text("pages")
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(design.secondaryInk)
                 }
                 .accessibilityElement(children: .ignore)
@@ -447,7 +445,6 @@ private struct ReadingStatisticsWidgetView: View {
             }
             WeeklyBarGraph(days: displayedWeek, compact: family == .systemSmall)
         }
-        .padding(family == .systemSmall ? 10 : 14)
     }
 
     private var displayedWeek: [DailyReadingStatistics] {
@@ -476,19 +473,19 @@ struct WeeklyBarGraph: View {
     var body: some View {
         GeometryReader { geometry in
             let maximum = max(1, days.map(\.pages).max() ?? 0)
-            let availableBarHeight = max(12, geometry.size.height - (compact ? 30 : 38))
+            let availableBarHeight = max(12, geometry.size.height - (compact ? 32 : 42))
             HStack(alignment: .bottom, spacing: compact ? 3 : 8) {
                 ForEach(days) { day in
                     VStack(spacing: compact ? 2 : 4) {
                         Text(day.pages.formatted())
-                            .font(.system(size: compact ? 8 : 11, weight: .semibold, design: .rounded))
+                            .font(.system(size: compact ? 10 : 13, weight: .semibold, design: .rounded))
                             .foregroundStyle(design.secondaryInk)
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
                         bar
                             .frame(height: max(4, availableBarHeight * CGFloat(day.pages) / CGFloat(maximum)))
                         Text(day.date.formatted(.dateTime.weekday(compact ? .narrow : .abbreviated)))
-                            .font(.system(size: compact ? 8 : 11, weight: .medium))
+                            .font(.system(size: compact ? 10 : 13, weight: .medium))
                             .foregroundStyle(design.secondaryInk)
                             .lineLimit(1)
                     }
@@ -567,7 +564,7 @@ struct WidgetHeader: View {
             Text(title)
                 .tracking(compact ? 0 : design.displayTracking)
         }
-        .font(compact ? .caption.weight(.semibold) : .headline.weight(design.displayWeight))
+        .font(compact ? .subheadline.weight(.semibold) : .headline.weight(design.displayWeight))
         .fontDesign(design.displayDesign)
         .lineLimit(1)
     }

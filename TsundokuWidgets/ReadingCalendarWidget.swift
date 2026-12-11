@@ -39,42 +39,43 @@ struct ReadingCalendarWidgetView: View {
     // MARK: Sizes
 
     private var small: some View {
+        // The system's content margins pad every widget; the views add
+        // none of their own so the calendar and text can be larger.
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
-                Text(today.formatted(.dateTime.month(.wide)))
-                    .font(.caption.weight(.semibold))
+                Text(today.formatted(.dateTime.month(.abbreviated)))
+                    .font(.subheadline.weight(.semibold))
                     .fontDesign(design.displayDesign)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 Text("\(Text(pagesToday.formatted()).foregroundStyle(design.accent).bold()) today")
                     .foregroundStyle(design.secondaryInk)
-                    .font(.caption)
+                    .font(.footnote)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .accessibilityLabel("\(pagesToday) pages today")
             }
             heatmap(style: .month)
+                .frame(maxHeight: .infinity)
         }
-        .padding(12)
     }
 
     private var medium: some View {
-        HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 6) {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(today.formatted(.dateTime.month(.wide)))
-                    .font(.caption.weight(.semibold))
+                    .font(.subheadline.weight(.semibold))
                     .fontDesign(design.displayDesign)
                 heatmap(style: .month)
+                    .frame(maxHeight: .infinity)
             }
-            VStack(alignment: .leading, spacing: 8) {
-                WidgetHeader(title: "Reading", systemImage: "calendar", compact: true)
+            VStack(alignment: .leading, spacing: 6) {
                 stat(pagesToday, label: todayLabel)
                 stat(pagesThisWeek, label: "this week")
                 stat(currentStreak, label: currentStreak == 1 ? "day streak" : "days streak")
-                Spacer(minLength: 0)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
-        .padding(14)
     }
 
     private var large: some View {
@@ -84,28 +85,28 @@ struct ReadingCalendarWidgetView: View {
                 Spacer(minLength: 4)
                 streakBadge
             }
-            heatmap(style: .month)
+            heatmap(style: .month, maximumCellSize: 48)
                 .frame(maxHeight: .infinity)
             HStack(alignment: .firstTextBaseline) {
                 Text("This week")
-                    .font(.caption.weight(.semibold))
+                    .font(.subheadline.weight(.semibold))
                 Spacer()
                 Text("\(pagesThisWeek.formatted()) pages · \(pagesToday.formatted()) today")
-                    .font(.caption)
+                    .font(.footnote)
                     .foregroundStyle(design.secondaryInk)
             }
             WeeklyBarGraph(days: week, compact: false)
-                .frame(height: 92)
+                .frame(height: 96)
         }
-        .padding(14)
     }
 
     private var extraLarge: some View {
-        HStack(alignment: .top, spacing: 18) {
+        HStack(alignment: .top, spacing: 20) {
             VStack(alignment: .leading, spacing: 8) {
                 WidgetHeader(title: today.formatted(.dateTime.year()), systemImage: "calendar")
                 heatmap(style: .year(monthsPerRow: 4))
-                ReadingHeatLegend(palette: palette, showsGoalNote: statistics.goal > 0, compact: true)
+                    .frame(maxHeight: .infinity)
+                ReadingHeatLegend(palette: palette, showsGoalNote: statistics.goal > 0)
             }
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 16) {
@@ -114,20 +115,20 @@ struct ReadingCalendarWidgetView: View {
                     stat(currentStreak, label: currentStreak == 1 ? "day streak" : "days streak")
                 }
                 Text("This week")
-                    .font(.caption.weight(.semibold))
+                    .font(.subheadline.weight(.semibold))
                 WeeklyBarGraph(days: week, compact: false)
                     .frame(maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // The year gets the rest of the width.
+            .frame(maxWidth: 300, alignment: .leading)
         }
-        .padding(16)
     }
 
     // MARK: Pieces
 
     private var palette: ReadingHeatPalette { ReadingHeatPalette(accent: design.accent, design: design) }
 
-    private func heatmap(style: ReadingCalendarLayout.Style) -> some View {
+    private func heatmap(style: ReadingCalendarLayout.Style, maximumCellSize: CGFloat = 44) -> some View {
         ReadingCalendarHeatmap(
             layout: ReadingCalendarLayout.make(
                 style: style,
@@ -137,7 +138,8 @@ struct ReadingCalendarWidgetView: View {
                 calendar: calendar,
                 pages: { statistics.pages(on: $0, calendar: calendar) }
             ),
-            palette: palette
+            palette: palette,
+            maximumCellSize: maximumCellSize
         )
         .frame(maxWidth: .infinity)
         .widgetAccentable()
@@ -146,12 +148,12 @@ struct ReadingCalendarWidgetView: View {
     private func stat(_ value: Int, label: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(value.formatted())
-                .font(.system(.title3, design: design.displayDesign, weight: design.displayWeight))
+                .font(.system(.title2, design: design.displayDesign, weight: design.displayWeight))
                 .foregroundStyle(design.accent)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
             Text(label)
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(design.secondaryInk)
                 .lineLimit(1)
         }
@@ -162,7 +164,7 @@ struct ReadingCalendarWidgetView: View {
 
     private var streakBadge: some View {
         Label(currentStreak == 1 ? "1 day" : "\(currentStreak) days", systemImage: "flame.fill")
-            .font(.caption.weight(.semibold))
+            .font(.subheadline.weight(.semibold))
             .foregroundStyle(currentStreak > 0 ? design.accent : design.secondaryInk)
             .accessibilityLabel("\(currentStreak) day streak")
     }

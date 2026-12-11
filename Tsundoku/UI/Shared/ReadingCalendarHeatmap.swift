@@ -47,7 +47,7 @@ struct ReadingCalendarHeatmap: View {
             ZStack(alignment: .topLeading) {
                 ForEach(layout.labels) { label in
                     Text(label.text)
-                        .font(.system(size: max(7, min(13, step * (label.isMonth ? 1.1 : 0.42))),
+                        .font(.system(size: max(9, min(14, step * (label.isMonth ? 1.15 : 0.5))),
                                       weight: label.isMonth ? .semibold : .medium))
                         .foregroundStyle(label.isMonth ? palette.design.ink : palette.design.secondaryInk)
                         .lineLimit(1)
@@ -93,7 +93,7 @@ struct ReadingCalendarHeatmap: View {
             .overlay {
                 if layout.showsDayNumbers, size >= 20 {
                     Text(cell.dayNumber.formatted())
-                        .font(.system(size: size * 0.36, weight: cell.isToday ? .bold : .medium, design: .rounded))
+                        .font(.system(size: size * 0.4, weight: cell.isToday ? .bold : .medium, design: .rounded))
                         .foregroundStyle(palette.number(level: cell.level, isFuture: cell.isFuture))
                 }
             }
@@ -134,7 +134,7 @@ struct ReadingHeatLegend: View {
             ForEach(0..<5) { level in
                 RoundedRectangle(cornerRadius: 2)
                     .fill(palette.fill(level: level))
-                    .frame(width: compact ? 7 : 10, height: compact ? 7 : 10)
+                    .frame(width: compact ? 8 : 11, height: compact ? 8 : 11)
             }
             Text("More")
             if showsGoalNote {
@@ -142,7 +142,7 @@ struct ReadingHeatLegend: View {
                 Text("Full colour: goal met")
             }
         }
-        .font(.system(size: compact ? 9 : 11))
+        .font(.system(size: compact ? 10 : 12))
         .foregroundStyle(palette.design.secondaryInk)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(showsGoalNote ? "Stronger colour means more pages; full colour met the goal" : "Stronger colour means more pages")
