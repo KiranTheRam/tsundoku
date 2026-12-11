@@ -473,8 +473,8 @@ struct ReadingHistoryTests {
     }
 
     @MainActor
-    @Test("A manual total includes automatic advances whose earlier save failed")
-    func manualEditAfterAutomaticFailure() throws {
+    @Test("A manual total includes automatic advances whose earlier save failed", arguments: [false, true])
+    func manualEditAfterAutomaticFailure(recoveredBeforeEdit: Bool) throws {
         enum SaveFailure: Error { case diskFull }
         let suite = "ReadingStatisticsPendingSave.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -489,6 +489,10 @@ struct ReadingHistoryTests {
         #expect(state.readingHistory().pages(on: now) == 10)
         #expect(throws: SaveFailure.self) { try state.setReadingTotal(20, on: now) }
         state.saveReadingStatisticsContext = { try $0.save() }
+        if recoveredBeforeEdit {
+            try container.mainContext.save()
+            #expect(state.readingHistory().pages(on: now) == 10) // Not republished yet.
+        }
         try state.setReadingTotal(20, on: now)
         #expect(state.readingHistory().pages(on: now) == 20)
         try container.mainContext.save()

@@ -487,8 +487,9 @@ extension AppState {
     /// On failure leave them pending and let the editor present the error.
     private func prepareManualStatisticsEdit() throws {
         let context = modelContainer.mainContext
-        guard context.hasChanges else { return }
-        try saveReadingStatisticsContext(context)
+        if context.hasChanges { try saveReadingStatisticsContext(context) }
+        // Another operation may already have saved the retained model change.
+        // Always refresh the baseline, even when this context is now clean.
         refreshReadingStatisticsBuckets()
     }
 
