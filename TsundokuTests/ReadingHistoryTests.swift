@@ -424,16 +424,80 @@ struct ReadingHistoryTests {
         var meter = ReadingTimeMeter()
         let start = Self.date(2026, 12, 10)
         let book = Self.book("a")
-        #expect(meter.note(book: book, seriesTitle: "S", at: start) == nil)
-        #expect(meter.note(book: book, seriesTitle: "S", at: start.addingTimeInterval(20)) == nil)
+        let calendar = Self.calendar()
+        #expect(meter.note(book: book, seriesTitle: "S", at: start, calendar: calendar).isEmpty)
+        #expect(meter.note(book: book, seriesTitle: "S", at: start.addingTimeInterval(20), calendar: calendar).isEmpty)
         // An hour away counts as five minutes and passes the save interval.
-        let flush = meter.note(book: book, seriesTitle: "S", at: start.addingTimeInterval(3620))
-        #expect(flush?.seconds == 320)
-        #expect(meter.note(book: book, seriesTitle: "S", at: start.addingTimeInterval(3650)) == nil)
-        let switched = meter.note(book: Self.book("b"), seriesTitle: "T", at: start.addingTimeInterval(3660))
-        #expect(switched?.seconds == 30)
-        #expect(switched?.book.key.remoteID == "a")
+        let flush = meter.note(book: book, seriesTitle: "S", at: start.addingTimeInterval(3620), calendar: calendar)
+        #expect(flush.map(\.seconds) == [320])
+        #expect(meter.note(book: book, seriesTitle: "S", at: start.addingTimeInterval(3650), calendar: calendar).isEmpty)
+        let switched = meter.note(book: Self.book("b"), seriesTitle: "T", at: start.addingTimeInterval(3660), calendar: calendar)
+        #expect(switched.map(\.seconds) == [30])
+        #expect(switched.first?.book.key.remoteID == "a")
         #expect(meter.end() == nil)
+    }
+
+    @Test("Reading time read before midnight stays on the earlier day")
+    func readingTimeMeterMidnight() {
+        var meter = ReadingTimeMeter()
+        let calendar = Self.calendar()
+        let midnight = Self.date(2026, 12, 11, hour: 0)
+        let book = Self.book("a")
+        _ = meter.note(book: book, seriesTitle: "S", at: midnight.addingTimeInterval(-200), calendar: calendar)
+        _ = meter.note(book: book, seriesTitle: "S", at: midnight.addingTimeInterval(-180), calendar: calendar)
+        // 23:57 to 00:02: three minutes before midnight, two after.
+        let flushes = meter.note(book: book, seriesTitle: "S", at: midnight.addingTimeInterval(120), calendar: calendar)
+        #expect(flushes.map(\.seconds) == [200, 120])
+        #expect(calendar.isDate(flushes[0].date, inSameDayAs: midnight.addingTimeInterval(-1)))
+        #expect(calendar.isDate(flushes[1].date, inSameDayAs: midnight))
+        // Ending later saves the remaining time to the day of the last report.
+        _ = meter.note(book: book, seriesTitle: "S", at: midnight.addingTimeInterval(150), calendar: calendar)
+        let ended = meter.end(at: midnight.addingTimeInterval(86_400))
+        #expect(ended?.seconds == 30)
+        #expect(ended.map { calendar.isDate($0.date, inSameDayAs: midnight) } == true)
+    }
+
+    @Test("Edits of one date made in different time zones keep only the newest")
+    func adjustmentsAcrossTimeZones() {
+        let calendar = Self.calendar()
+        let day = Self.date(2026, 12, 10)
+        let start = calendar.startOfDay(for: day)
+        let recorded = Self.bucket(day, device: "phone", pages: 20)
+        // Two adjustment IDs for Dec 10: UTC midnight and an hour later
+        // (another zone's midnight, still Dec 10 here).
+        let first = ReadingStatisticsBucket(
+            id: ReadingStatisticsPolicy.adjustmentID(day: start), day: start,
+            deviceID: ReadingStatisticsPolicy.adjustmentDeviceID, pages: 10, modifiedAt: Self.date(2026, 12, 10, hour: 13)
+        )
+        let shiftedDay = start.addingTimeInterval(3600)
+        let second = ReadingStatisticsBucket(
+            id: ReadingStatisticsPolicy.adjustmentID(day: shiftedDay), day: shiftedDay,
+            deviceID: ReadingStatisticsPolicy.adjustmentDeviceID, pages: 10, modifiedAt: Self.date(2026, 12, 10, hour: 14)
+        )
+        #expect(first.id != second.id)
+        for order in [[recorded, first, second], [second, first, recorded]] {
+            let history = ReadingHistory(buckets: order, calendar: calendar)
+            #expect(history.pages(on: day) == 30)
+        }
+    }
+
+    @Test("The Keychain mirror drops detail, and detailed copies win ties")
+    func mirrorCopyDropsDetail() {
+        let day = Self.date(2026, 12, 10)
+        var detailed = Self.bucket(day, device: "phone", pages: 12, seconds: 300, hourly: ["12": 12])
+        detailed.books = ["s:b": ReadingBookTally(serverID: "s", seriesID: "x", bookID: "b", seriesTitle: "Series",
+                                                  bookTitle: "Book", pages: 12, seconds: 300)]
+        let mirrored = ReadingStatisticsPolicy.mirrorCopy([detailed])[0]
+        #expect(mirrored.hourlyPages == nil && mirrored.books == nil)
+        #expect(mirrored.pages == 12 && mirrored.seconds == 300)
+        #expect(ReadingStatisticsPolicy.prefers(detailed, over: mirrored))
+        #expect(!ReadingStatisticsPolicy.prefers(mirrored, over: detailed))
+        #expect(ReadingStatisticsPolicy.merge([mirrored], [detailed]).first?.books != nil)
+        #expect(ReadingStatisticsPolicy.merge([detailed], [mirrored]).first?.books != nil)
+        // More pages still win over detail.
+        var ahead = mirrored
+        ahead.pages = 13
+        #expect(ReadingStatisticsPolicy.prefers(ahead, over: detailed))
     }
 
     @MainActor

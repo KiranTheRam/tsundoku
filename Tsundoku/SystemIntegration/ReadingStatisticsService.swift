@@ -22,6 +22,7 @@ struct ReadingStatisticsBucket: Codable, Equatable, Sendable, Identifiable {
     var books: [String: ReadingBookTally]?
 
     var isAdjustment: Bool { deviceID == ReadingStatisticsPolicy.adjustmentDeviceID }
+    var hasDetail: Bool { hourlyPages != nil || books != nil }
 }
 
 /// Reading on one book during one day.
@@ -65,14 +66,33 @@ enum ReadingStatisticsPolicy {
     }
 
     /// Which of two copies of the same bucket to keep. A device's bucket only
-    /// grows, so the larger count wins; an adjustment can go either way, so
-    /// the newest edit wins.
+    /// grows, so the larger count (then the longer reading time) wins, and
+    /// a copy with hourly and per-book detail beats the Keychain mirror's
+    /// copy without it. An adjustment can go either way, so the newest edit
+    /// wins.
     static func prefers(_ candidate: ReadingStatisticsBucket, over existing: ReadingStatisticsBucket) -> Bool {
         if candidate.isAdjustment {
             return candidate.modifiedAt > existing.modifiedAt
         }
         if candidate.pages != existing.pages { return candidate.pages > existing.pages }
+        let candidateSeconds = candidate.seconds ?? 0
+        let existingSeconds = existing.seconds ?? 0
+        if candidateSeconds != existingSeconds { return candidateSeconds > existingSeconds }
+        if candidate.hasDetail != existing.hasDetail { return candidate.hasDetail }
         return candidate.modifiedAt > existing.modifiedAt
+    }
+
+    /// The Keychain mirror's copy of buckets: counts and time without the
+    /// hourly and per-book detail, which would make the single synchronized
+    /// Keychain value grow with every title read. The detail syncs through
+    /// each device's CloudKit record.
+    static func mirrorCopy(_ buckets: [ReadingStatisticsBucket]) -> [ReadingStatisticsBucket] {
+        buckets.map { bucket in
+            var copy = bucket
+            copy.hourlyPages = nil
+            copy.books = nil
+            return copy
+        }
     }
 
     /// Merges copies by ID. `retainingDays` drops older days (used for the
@@ -345,21 +365,22 @@ extension AppState {
         at date: Date = .now,
         calendar: Calendar = .current
     ) {
-        if let flush = readingTimeMeter.note(book: book, seriesTitle: seriesTitle, at: date) {
-            recordReadingTime(flush, at: date, calendar: calendar)
+        for flush in readingTimeMeter.note(book: book, seriesTitle: seriesTitle, at: date, calendar: calendar) {
+            recordReadingTime(flush, calendar: calendar)
         }
     }
 
     /// Saves the reading time counted so far; called when a reader closes or
     /// the app leaves the foreground.
     func endReadingSession(at date: Date = .now, calendar: Calendar = .current) {
-        if let flush = readingTimeMeter.end() {
-            recordReadingTime(flush, at: date, calendar: calendar)
+        if let flush = readingTimeMeter.end(at: date) {
+            recordReadingTime(flush, calendar: calendar)
         }
     }
 
-    private func recordReadingTime(_ flush: ReadingTimeMeter.Flush, at date: Date, calendar: Calendar) {
+    private func recordReadingTime(_ flush: ReadingTimeMeter.Flush, calendar: Calendar) {
         guard flush.seconds > 0 else { return }
+        let date = flush.date
         updateOwnReadingBucket(at: date, calendar: calendar) { bucket in
             ReadingStatisticsPolicy.record(
                 pages: 0,
@@ -709,9 +730,9 @@ extension AppState {
         _ buckets: [ReadingStatisticsBucket],
         replacing remote: ReadingStatisticsSyncSnapshot?
     ) async throws {
-        let recent = ReadingStatisticsPolicy.merge(
+        let recent = ReadingStatisticsPolicy.mirrorCopy(ReadingStatisticsPolicy.merge(
             [], buckets, retainingDays: ReadingStatisticsPolicy.mirrorRetentionDays
-        )
+        ))
         guard !recent.isEmpty, recent != remote?.buckets else { return }
         try await saveReadingStatisticsSnapshot(ReadingStatisticsSyncSnapshot(buckets: recent, modifiedAt: .now))
     }

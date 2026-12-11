@@ -177,6 +177,11 @@ struct EPUBReaderScreen: View {
             .onChange(of: canScrubSections) { _, canScrub in
                 if !canScrub { scrubSpine = nil }
             }
+            .onChange(of: showsSettings) { _, shows in
+                // Time in settings is not reading; the next report after
+                // they close starts a new session.
+                if shows { appState.endReadingSession() }
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { appState.endReadingSession() }
                 guard phase != .active, !didCloseReader, let unsettledLocation else { return }

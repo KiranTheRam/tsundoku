@@ -287,6 +287,11 @@ struct ReaderScreen: View {
     var body: some View {
         readerWithLifecycle
         .readerRemoteControls(isActive: acceptsRemoteControls, perform: performRemoteAction)
+        .onChange(of: showsSettings) { _, shows in
+            // Time in settings is not reading; the next page report after
+            // the sheet closes starts a new session.
+            if shows { appState.endReadingSession() }
+        }
         .sheet(isPresented: $showsSettings, onDismiss: discardSettingsChanges) {
             ReaderSettingsView(
                 preferences: $preferences,

@@ -12,6 +12,9 @@ struct ReadingTimeMeter {
         let book: Book
         let seriesTitle: String
         let seconds: Int
+        /// A moment on the day the time was read, which can be earlier
+        /// than the flush: time read before midnight belongs to that day.
+        let date: Date
     }
 
     private var book: Book?
@@ -19,35 +22,49 @@ struct ReadingTimeMeter {
     private var lastActivity: Date?
     private var pending: TimeInterval = 0
 
-    mutating func note(book: Book, seriesTitle: String, at date: Date) -> Flush? {
+    /// Notes a position report. A gap that crosses midnight saves the part
+    /// before midnight to the earlier day, so this can return two flushes.
+    mutating func note(book: Book, seriesTitle: String, at date: Date, calendar: Calendar = .current) -> [Flush] {
         guard let current = self.book, current.key == book.key else {
-            let flush = take()
+            let flush = take(at: lastActivity ?? date)
             self.book = book
             self.seriesTitle = seriesTitle
             lastActivity = date
-            return flush
+            return flush.map { [$0] } ?? []
         }
+        var flushes: [Flush] = []
         if let lastActivity {
-            pending += min(max(0, date.timeIntervalSince(lastActivity)), Self.idleLimit)
+            let counted = min(max(0, date.timeIntervalSince(lastActivity)), Self.idleLimit)
+            if let midnight = calendar.dateInterval(of: .day, for: lastActivity)?.end, date >= midnight {
+                let beforeMidnight = min(counted, max(0, midnight.timeIntervalSince(lastActivity)))
+                pending += beforeMidnight
+                if let flush = take(at: lastActivity) { flushes.append(flush) }
+                pending += counted - beforeMidnight
+            } else {
+                pending += counted
+            }
         }
         lastActivity = date
         self.seriesTitle = seriesTitle
-        return pending >= Self.flushInterval ? take() : nil
+        if pending >= Self.flushInterval, let flush = take(at: date) { flushes.append(flush) }
+        return flushes
     }
 
-    mutating func end() -> Flush? {
-        let flush = take()
+    /// Ends the session, returning the time not yet saved. It belongs to
+    /// the day of the last report.
+    mutating func end(at date: Date = .now) -> Flush? {
+        let flush = take(at: lastActivity ?? date)
         book = nil
         lastActivity = nil
         pending = 0
         return flush
     }
 
-    private mutating func take() -> Flush? {
+    private mutating func take(at date: Date) -> Flush? {
         guard let book, pending >= 1 else { return nil }
         let seconds = Int(pending)
         pending -= Double(seconds)
-        return Flush(book: book, seriesTitle: seriesTitle, seconds: seconds)
+        return Flush(book: book, seriesTitle: seriesTitle, seconds: seconds, date: date)
     }
 }
 
@@ -244,11 +261,20 @@ struct ReadingHistory: Sendable {
     init(buckets: [ReadingStatisticsBucket], calendar: Calendar = .current) {
         self.calendar = calendar
         var days: [Date: ReadingDay] = [:]
+        // Adjustment IDs come from the editing device's local midnight, so
+        // edits of one date made in different time zones have different
+        // IDs. Each edit is a whole-day correction, so the newest wins
+        // rather than adding them together.
+        var adjustmentEditedAt: [Date: Date] = [:]
         for bucket in buckets {
             let date = calendar.startOfDay(for: bucket.day)
             var day = days[date] ?? ReadingDay(date: date)
             if bucket.isAdjustment {
-                day.adjustment += bucket.pages
+                if let editedAt = adjustmentEditedAt[date], editedAt >= bucket.modifiedAt {
+                    continue
+                }
+                adjustmentEditedAt[date] = bucket.modifiedAt
+                day.adjustment = bucket.pages
             } else {
                 day.recordedPages += bucket.pages
                 day.seconds += bucket.seconds ?? 0

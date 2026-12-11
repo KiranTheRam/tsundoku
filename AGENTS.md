@@ -286,11 +286,17 @@ largest copy and deletes the rest. The whole history stays in memory
 carry optional reading time, hourly pages and per-book tallies (from build
 178). Manual edits are one shared bucket per day with the `adjustment`
 device ID; the newest edit wins, and a day's total is the device sum plus
-the adjustment, never below zero. The daily goal is the
+the adjustment, never below zero. Adjustment IDs use the editing device's
+local midnight, so `ReadingHistory` keeps only the newest adjustment that
+falls on a day (edits from two time zones never add up). The Keychain
+mirror carries counts and seconds only (`mirrorCopy` drops hourly and
+per-book detail, which syncs through CloudKit); with equal pages and
+seconds a detailed copy beats a mirror copy. The daily goal is the
 `readingStatisticsGoal.v1` preference record. Reading time comes from
 `ReadingTimeMeter`: gaps between a reader's position reports count up to
-five minutes, and readers end the session on close or leaving the
-foreground. There are no reading notifications or reminders (Ram's
+five minutes, and readers end the session on close, opening reader
+settings or leaving the foreground. A gap across midnight saves the part
+before midnight to the earlier day. There are no reading notifications or reminders (Ram's
 choice). Debug builds launched with `-sampleReadingStatistics` add a year
 of sample reading in memory, never saved or mirrored, for UI checks.
 
