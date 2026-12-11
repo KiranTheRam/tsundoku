@@ -100,7 +100,11 @@ struct EPUBReaderScreen: View {
     @State private var showsSpineLoadingPill = false
     @State private var bookmarkFeedbackTrigger = 0
     @State private var adjacentBookFeedbackTrigger = 0
-    @State private var lastStatisticsPosition: Int?
+    /// The last settled position counted in reading statistics.
+    @State private var statisticsPosition: EPUBReadingPoint?
+    /// Words in each section of the open book, counted as sections are staged.
+    @State private var sectionWordCounts: [Int: Int] = [:]
+    @State private var sectionWordCountBookID: String?
     @State private var spineLoadSequence = 0
     @State private var preferenceReloadTask: Task<Void, Never>?
     @State private var spinePresentations: [EPUBSpinePresentation] = []
@@ -729,7 +733,7 @@ struct EPUBReaderScreen: View {
                 offlineFallbackPage: book.completed ? spineCount : book.readPage
             )
             currentSpine = location.zeroBasedPage(pageCount: spineCount)
-            lastStatisticsPosition = currentSpine + 1
+            statisticsPosition = EPUBReadingPoint(spine: currentSpine, percentage: nil)
             currentLocator = location.locator
             await loadSpine(locator: currentLocator, using: client)
         } catch is CancellationError {
@@ -820,6 +824,7 @@ struct EPUBReaderScreen: View {
                 $0.id != activeSpinePresentationID
                     && !prefetchedSpinePresentationIDs.values.contains($0.id)
             }
+            countSectionWords(prepared.html, spine: targetSpine, bookID: targetBook.id)
             let presentation = EPUBSpinePresentation(
                 id: requestID,
                 mode: targetPreferences.mode,
@@ -949,6 +954,16 @@ struct EPUBReaderScreen: View {
         }
     }
 
+    /// Counts a section's words once per book for reading statistics.
+    private func countSectionWords(_ html: String, spine: Int, bookID: String) {
+        if sectionWordCountBookID != bookID {
+            sectionWordCounts = [:]
+            sectionWordCountBookID = bookID
+        }
+        guard sectionWordCounts[spine] == nil else { return }
+        sectionWordCounts[spine] = EPUBWordCount.count(html: html)
+    }
+
     private func stagePrefetchedSpinePresentation(
         _ document: EPUBPreparedDocument,
         spine: Int,
@@ -958,6 +973,7 @@ struct EPUBReaderScreen: View {
               pendingSpineTransition?.sourceSpine != spine,
               abs(currentSpine - spine) <= EPUBSpinePrefetchPolicy.renderRadius else { return }
         spinePrefetchPresentationSequence &-= 1
+        countSectionWords(document.html, spine: spine, bookID: book.id)
         let presentation = EPUBSpinePresentation(
             id: spinePrefetchPresentationSequence,
             mode: preferences.mode,
@@ -1074,7 +1090,7 @@ struct EPUBReaderScreen: View {
             transition.renderedPageCount ?? transition.renderedPage ?? 1
         )
         if transition.resetsStatisticsBaseline {
-            lastStatisticsPosition = transition.targetSpine + 1
+            statisticsPosition = EPUBReadingPoint(spine: transition.targetSpine, percentage: nil)
         }
         refreshBookmarkState(locator: transition.locator)
         activeSpinePresentationID = presentationID
@@ -1144,12 +1160,16 @@ struct EPUBReaderScreen: View {
         let moved = bookmarkLocationChanged || currentPercentage != percentage || currentRenderedPage != page
         currentLocator = locator
         currentPercentage = percentage
+        // The restored position (not a reading move) is the statistics baseline.
+        if !userInitiated, statisticsPosition?.spine == currentSpine, statisticsPosition?.percentage == nil {
+            statisticsPosition?.percentage = percentage
+        }
         currentRenderedPage = max(1, min(page, pageCount))
         renderedPageCount = max(1, pageCount)
         if userInitiated, moved, !showsSettings {
             unsettledLocation = (locator, percentage)
             if scenePhase == .active {
-                appState.noteReadingActivity(book: book, seriesTitle: seriesTitle)
+                appState.noteReadingActivity(book: book, seriesTitle: seriesTitle, isText: true)
             }
         }
         if bookmarkLocationChanged {
@@ -1169,16 +1189,18 @@ struct EPUBReaderScreen: View {
     }
 
     private func saveReadingPosition(locator: String?, percentage: Double) {
-        let position = currentSpine + 1
-        if let previous = lastStatisticsPosition {
-            appState.recordReadingAdvance(
+        let position = EPUBReadingPoint(spine: currentSpine, percentage: percentage)
+        if let previous = statisticsPosition {
+            appState.recordBookReading(
                 book: book,
                 seriesTitle: seriesTitle,
-                from: previous,
-                to: position
+                words: EPUBWordProgress.wordsRead(
+                    from: previous, to: position,
+                    sectionWords: sectionWordCountBookID == book.id ? sectionWordCounts : [:]
+                )
             )
         }
-        lastStatisticsPosition = position
+        statisticsPosition = position
         completionState.readingPositionChanged()
         saveCheckpoint(locator: locator, percentage: percentage, event: scenePhase == .active ? .reading : .appSwitch)
     }

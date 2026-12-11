@@ -13,14 +13,17 @@ struct ReadingStatisticsView: View {
     @State private var editingDay: ReadingDayEditTarget?
     @State private var showsGoalEditor = false
     @AppStorage(ReadingHeatmapStyle.storageKey) private var heatmapStyle: ReadingHeatmapStyle = .calendar
+    @AppStorage(ReadingScope.storageKey) private var readingScope: ReadingScope = .all
 
     private let calendar = Calendar.current
     private static let animation = Animation.smooth(duration: 0.45)
 
     var body: some View {
         let today = Date.now
-        let history = appState.readingHistory(calendar: calendar)
-        let goal = appState.readingGoal.pagesPerDay
+        let history = appState.readingHistory(scope: readingScope, calendar: calendar)
+        // The daily goal is for all reading; the split views show their own
+        // counts without it.
+        let goal = readingScope == .all ? appState.readingGoal.pagesPerDay : 0
         let period = ReadingPeriod.containing(anchor, scale: scale, calendar: calendar)
         let theme = appState.appAppearanceSettings.theme
         let design = theme.design(for: colorScheme)
@@ -32,6 +35,7 @@ struct ReadingStatisticsView: View {
             // The Day/Week/Month/Year picker is a pinned section header so
             // it stays reachable at the top while the cards below scroll.
             LazyVStack(alignment: .leading, spacing: 16, pinnedViews: [.sectionHeaders]) {
+                scopePicker
                 overview(history: history, goal: goal, today: today, palette: palette)
                 Section {
                     VStack(alignment: .leading, spacing: 16) {
@@ -83,7 +87,7 @@ struct ReadingStatisticsView: View {
                                    periodHasPages: history.summary(for: period, goal: 0, today: today).pages > 0, palette: palette)
                         titlesCard("Top Books", symbol: "book", titles: history.topBooks(in: period),
                                    periodHasPages: history.summary(for: period, goal: 0, today: today).pages > 0, palette: palette)
-                        Text("Counts settled forward reading across your devices. Restores, scrubbing and moving backward do not add pages. EPUBs count sections, because rendered pages vary by device and typography. Reading time counts while you turn pages or scroll, up to five minutes between moves. Hours, time and titles are recorded from this update on.")
+                        Text("Counts settled forward reading across your devices. Restores, scrubbing and moving backward do not add pages. Books count the words you read; this device shows them as pages of about \(Int(appState.readingWordsPerPage.rounded())) words, its screen with your EPUB reader settings, so other devices can show a different number of pages for the same reading. Book reading before this update was counted by section and stays under Manga & Comics. Reading time counts while you turn pages or scroll, up to five minutes between moves.")
                             .font(.footnote)
                             .foregroundStyle(design.secondaryInk)
                             .padding(.horizontal, 4)
@@ -111,7 +115,7 @@ struct ReadingStatisticsView: View {
             ReadingDayEditor(target: target)
         }
         .sheet(isPresented: $showsGoalEditor) {
-            ReadingGoalEditor(goal: goal)
+            ReadingGoalEditor(goal: appState.readingGoal.pagesPerDay)
         }
         .sensoryFeedback(.selection, trigger: selectedDay)
         .sensoryFeedback(.selection, trigger: scale)
@@ -181,6 +185,18 @@ struct ReadingStatisticsView: View {
             .accessibilityLabel("Reading streak \(streaks.current) days, longest \(streaks.longest) days")
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// All reading, the image reader (manga, comics and PDFs), or EPUBs.
+    private var scopePicker: some View {
+        Picker("Reading", selection: Binding(
+            get: { readingScope },
+            set: { newScope in withAnimation(Self.animation) { readingScope = newScope } }
+        )) {
+            ForEach(ReadingScope.allCases) { Text($0.title).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("stats.scope")
     }
 
     private var scalePicker: some View {
@@ -292,7 +308,7 @@ struct ReadingStatisticsView: View {
                 }
                 Spacer()
                 Button("Edit") {
-                    editingDay = ReadingDayEditTarget(date: day.date)
+                    editingDay = ReadingDayEditTarget(date: day.date, scope: readingScope)
                 }
                 .buttonStyle(.bordered)
                 .tint(palette.accent)
@@ -792,6 +808,9 @@ private struct ReadingStatsCalendarCard: View {
 
 struct ReadingDayEditTarget: Identifiable {
     let date: Date
+    /// The statistics shown when editing began; All edits Manga & Comics
+    /// unless Books is chosen in the editor.
+    var scope: ReadingScope = .all
     var id: Date { date }
 }
 
@@ -811,12 +830,24 @@ private struct ReadingDayEditor: View {
     @State private var removes = false
     @State private var didLoad = false
     @State private var showsSaveError = false
+    @State private var kind: ReadingScope = .images
 
     var body: some View {
-        let day = appState.readingHistory().day(target.date)
+        let day = appState.readingHistory(scope: kind).day(target.date)
         let newTotal = mode == .total ? max(0, total) : max(0, day.pages + (removes ? -amount : amount))
         NavigationStack {
             Form {
+                if target.scope == .all {
+                    Section {
+                        Picker("Reading", selection: $kind) {
+                            Text(ReadingScope.images.title).tag(ReadingScope.images)
+                            Text(ReadingScope.books.title).tag(ReadingScope.books)
+                        }
+                        .pickerStyle(.segmented)
+                        .accessibilityIdentifier("stats.editKind")
+                    }
+                    .themedListRow()
+                }
                 Section {
                     LabeledContent("Recorded", value: day.recordedPages.formatted())
                     if day.isEdited {
@@ -854,13 +885,15 @@ private struct ReadingDayEditor: View {
                     LabeledContent("New Total", value: newTotal.formatted())
                         .contentTransition(.numericText())
                 } footer: {
-                    Text("Your devices keep counting: reading recorded on this day later still adds to the total.")
+                    Text(kind == .books
+                         ? "Book pages are saved as words, so other devices show them at their own page size. Reading recorded on this day later still adds to the total."
+                         : "Your devices keep counting: reading recorded on this day later still adds to the total.")
                 }
                 .themedListRow()
                 if day.isEdited {
                     Section {
                         Button("Reset to Recorded", role: .destructive) {
-                            save { try appState.resetReadingAdjustment(on: target.date) }
+                            save { try appState.resetReadingAdjustment(on: target.date, kind: kind) }
                         }
                     }
                     .themedListRow()
@@ -875,9 +908,9 @@ private struct ReadingDayEditor: View {
                     Button("Save") {
                         save {
                             if mode == .total {
-                                try appState.setReadingTotal(total, on: target.date)
+                                try appState.setReadingTotal(total, on: target.date, kind: kind)
                             } else {
-                                try appState.adjustReading(by: removes ? -amount : amount, on: target.date)
+                                try appState.adjustReading(by: removes ? -amount : amount, on: target.date, kind: kind)
                             }
                         }
                     }
@@ -889,7 +922,12 @@ private struct ReadingDayEditor: View {
             .onAppear {
                 guard !didLoad else { return }
                 didLoad = true
-                total = day.pages
+                kind = target.scope == .books ? .books : .images
+                total = appState.readingHistory(scope: kind).day(target.date).pages
+            }
+            .onChange(of: kind) { _, newKind in
+                total = appState.readingHistory(scope: newKind).day(target.date).pages
+                amount = 0
             }
         }
         .presentationDetents([.medium, .large])

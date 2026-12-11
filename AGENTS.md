@@ -109,8 +109,9 @@ Important UX preferences established through testing:
 
 ## Current state
 
-- Version 1.4. The latest TestFlight build is 183 (2026-12-11), on
-  `ram/page-gap-stats-sync`: builds 177–183 (live page gap, the
+- Version 1.4. The latest TestFlight build is 184 (2026-12-11), on
+  `ram/page-gap-stats-sync`: builds 177–184 (Books/Manga split with EPUB
+  words, live page gap, the
   statistics sync fix, historical/editable Reading Statistics, the calendar
   widget, paged charts, period-sensitive Activity heatmaps, the pinned
   period picker, the calendar/Activity toggle card, larger widgets and
@@ -286,8 +287,21 @@ the owning device's bucket, so `recordReadingAdvance` counts on from the
 largest copy and deletes the rest. The whole history stays in memory
 (`ReadingHistory`); only the Keychain mirror is trimmed to 32 days. Buckets
 carry optional reading time, hourly pages and per-book tallies (from build
-178). Manual edits are one shared bucket per day with the `adjustment`
-device ID; the newest edit wins, and a day's total is the device sum plus
+178). From build 184 `pages` counts only the image reader (manga, comics,
+PDFs); the EPUB reader records `words` (with `hourlyWords`, and
+`bookSeconds` as the EPUB part of `seconds`; EPUB tallies carry `words`).
+Words come from each section's prepared HTML (`EPUBWordCount`) and the
+settled position within it (`EPUBWordProgress`: forward within a section
+or into the next one; jumps and moving back add nothing). Every device
+shows words as pages of its own size (`EPUBPageEstimate`: the screen in
+portrait, one column, with its EPUB reader defaults), so page counts for
+books differ between devices while the words behind them are shared.
+EPUB sections counted in `pages` before build 184 stay under Manga &
+Comics. Reading Statistics has an All / Manga & Comics / Books picker at
+the top (`ReadingScope`, `stats.scope`, device-local); the daily goal
+applies to All only. Manual edits are one shared bucket per day with the
+`adjustment` device ID (`pages` for Manga & Comics, `words` for Books;
+editing one kind keeps the other's); the newest edit wins, and a day's total is the device sum plus
 the adjustment, never below zero. Adjustment IDs use the editing device's
 local midnight, so `ReadingHistory` keeps only the newest adjustment that
 falls on a day (edits from two time zones never add up). The Keychain

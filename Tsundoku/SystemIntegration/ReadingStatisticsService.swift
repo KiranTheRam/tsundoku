@@ -7,22 +7,34 @@ import WidgetKit
 /// One device's reading on one day, or (with `adjustmentDeviceID`) the
 /// manual correction for a day. Each device writes only its own buckets;
 /// the adjustment is shared and the newest edit wins. Fields after
-/// `modifiedAt` were added in build 178 and are absent from older buckets.
+/// `modifiedAt` were added in build 178 and are absent from older buckets;
+/// the word and book-time fields were added in build 184.
+///
+/// `pages` counts the image reader (manga, comics and PDFs). The EPUB reader
+/// records `words` instead, which each device turns into pages with its own
+/// reader settings (`EPUBPageEstimate`). Before build 184 EPUB sections were
+/// counted in `pages`.
 struct ReadingStatisticsBucket: Codable, Equatable, Sendable, Identifiable {
     let id: String
     let day: Date
     let deviceID: String
     var pages: Int
     var modifiedAt: Date
-    /// Seconds spent reading.
+    /// Seconds spent reading, in both readers.
     var seconds: Int?
     /// Pages by hour of the day ("0" to "23"), on the recording device.
     var hourlyPages: [String: Int]?
     /// Pages and time by book, keyed by `ReadingBookTally.key`.
     var books: [String: ReadingBookTally]?
+    /// Words read in the EPUB reader (for an adjustment: the Books edit).
+    var words: Int?
+    /// Words by hour of the day, like `hourlyPages`.
+    var hourlyWords: [String: Int]?
+    /// The part of `seconds` spent in the EPUB reader.
+    var bookSeconds: Int?
 
     var isAdjustment: Bool { deviceID == ReadingStatisticsPolicy.adjustmentDeviceID }
-    var hasDetail: Bool { hourlyPages != nil || books != nil }
+    var hasDetail: Bool { hourlyPages != nil || books != nil || hourlyWords != nil }
 }
 
 /// Reading on one book during one day.
@@ -34,8 +46,12 @@ struct ReadingBookTally: Codable, Equatable, Sendable {
     var bookTitle: String
     var pages: Int
     var seconds: Int
+    /// Words read, for an EPUB; `nil` for the image reader and older tallies.
+    var words: Int? = nil
 
     var key: String { "\(serverID):\(bookID)" }
+    /// EPUB tallies carry words (zero when only time was recorded).
+    var isText: Bool { words != nil }
     var seriesKey: String { "\(serverID):\(seriesID)" }
 }
 
@@ -75,6 +91,7 @@ enum ReadingStatisticsPolicy {
             return candidate.modifiedAt > existing.modifiedAt
         }
         if candidate.pages != existing.pages { return candidate.pages > existing.pages }
+        if (candidate.words ?? 0) != (existing.words ?? 0) { return (candidate.words ?? 0) > (existing.words ?? 0) }
         let candidateSeconds = candidate.seconds ?? 0
         let existingSeconds = existing.seconds ?? 0
         if candidateSeconds != existingSeconds { return candidateSeconds > existingSeconds }
@@ -90,6 +107,7 @@ enum ReadingStatisticsPolicy {
         buckets.map { bucket in
             var copy = bucket
             copy.hourlyPages = nil
+            copy.hourlyWords = nil
             copy.books = nil
             return copy
         }
@@ -140,9 +158,11 @@ enum ReadingStatisticsPolicy {
         return best ?? ReadingStatisticsBucket(id: id, day: day, deviceID: deviceID, pages: 0, modifiedAt: now)
     }
 
-    /// Adds settled reading to a device bucket.
+    /// Adds settled reading to a device bucket: image pages, EPUB words
+    /// (`book.words`), and time (counted as book time for an EPUB tally).
     static func record(
         pages: Int,
+        words: Int = 0,
         seconds: Int,
         book: ReadingBookTally,
         hour: Int?,
@@ -150,17 +170,27 @@ enum ReadingStatisticsPolicy {
         at date: Date
     ) {
         bucket.pages += max(0, pages)
-        if seconds > 0 { bucket.seconds = (bucket.seconds ?? 0) + seconds }
+        if words > 0 { bucket.words = (bucket.words ?? 0) + words }
+        if seconds > 0 {
+            bucket.seconds = (bucket.seconds ?? 0) + seconds
+            if book.isText { bucket.bookSeconds = (bucket.bookSeconds ?? 0) + seconds }
+        }
         if pages > 0, let hour {
             var hourly = bucket.hourlyPages ?? [:]
             hourly[String(hour), default: 0] += pages
             bucket.hourlyPages = hourly
+        }
+        if words > 0, let hour {
+            var hourly = bucket.hourlyWords ?? [:]
+            hourly[String(hour), default: 0] += words
+            bucket.hourlyWords = hourly
         }
         var books = bucket.books ?? [:]
         var tally = books[book.key] ?? book
         if books[book.key] != nil {
             tally.pages += book.pages
             tally.seconds += book.seconds
+            if let words = book.words { tally.words = (tally.words ?? 0) + words }
             tally.seriesTitle = book.seriesTitle
             tally.bookTitle = book.bookTitle
         }
@@ -172,10 +202,11 @@ enum ReadingStatisticsPolicy {
     static func statistics(
         from buckets: [ReadingStatisticsBucket],
         goal: Int = 0,
+        wordsPerPage: Double = EPUBPageEstimate.fallbackWordsPerPage,
         now: Date = .now,
         calendar: Calendar = .current
     ) -> ReadingStatistics {
-        let history = ReadingHistory(buckets: buckets, calendar: calendar)
+        let history = ReadingHistory(buckets: buckets, calendar: calendar, wordsPerPage: wordsPerPage)
         let today = calendar.startOfDay(for: now)
         let week = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? today
         let currentWeek = (0..<7).compactMap { offset -> DailyReadingStatistics? in
@@ -357,15 +388,40 @@ extension AppState {
         }
     }
 
-    /// Counts reading time while a reader reports positions. Gaps longer
-    /// than `ReadingTimeMeter.idleLimit` count only up to the limit.
-    func noteReadingActivity(
+    /// Adds words read in the EPUB reader. Each device shows them as pages
+    /// laid out with its own reader settings.
+    func recordBookReading(
         book: Book,
         seriesTitle: String,
+        words: Int,
         at date: Date = .now,
         calendar: Calendar = .current
     ) {
-        for flush in readingTimeMeter.note(book: book, seriesTitle: seriesTitle, at: date, calendar: calendar) {
+        guard words > 0 else { return }
+        updateOwnReadingBucket(at: date, calendar: calendar) { bucket in
+            ReadingStatisticsPolicy.record(
+                pages: 0,
+                words: words,
+                seconds: 0,
+                book: Self.readingTally(book: book, seriesTitle: seriesTitle, pages: 0, seconds: 0, words: words),
+                hour: calendar.component(.hour, from: date),
+                into: &bucket,
+                at: date
+            )
+        }
+    }
+
+    /// Counts reading time while a reader reports positions. Gaps longer
+    /// than `ReadingTimeMeter.idleLimit` count only up to the limit.
+    /// `isText` marks the EPUB reader, whose time counts under Books.
+    func noteReadingActivity(
+        book: Book,
+        seriesTitle: String,
+        isText: Bool = false,
+        at date: Date = .now,
+        calendar: Calendar = .current
+    ) {
+        for flush in readingTimeMeter.note(book: book, seriesTitle: seriesTitle, isText: isText, at: date, calendar: calendar) {
             recordReadingTime(flush, calendar: calendar)
         }
     }
@@ -385,7 +441,8 @@ extension AppState {
             ReadingStatisticsPolicy.record(
                 pages: 0,
                 seconds: flush.seconds,
-                book: Self.readingTally(book: flush.book, seriesTitle: flush.seriesTitle, pages: 0, seconds: flush.seconds),
+                book: Self.readingTally(book: flush.book, seriesTitle: flush.seriesTitle, pages: 0,
+                                        seconds: flush.seconds, words: flush.isText ? 0 : nil),
                 hour: nil,
                 into: &bucket,
                 at: date
@@ -393,7 +450,7 @@ extension AppState {
         }
     }
 
-    private static func readingTally(book: Book, seriesTitle: String, pages: Int, seconds: Int) -> ReadingBookTally {
+    private static func readingTally(book: Book, seriesTitle: String, pages: Int, seconds: Int, words: Int? = nil) -> ReadingBookTally {
         ReadingBookTally(
             serverID: book.key.serverID.description,
             seriesID: book.seriesKey.remoteID,
@@ -401,7 +458,8 @@ extension AppState {
             seriesTitle: seriesTitle,
             bookTitle: book.displayTitle,
             pages: pages,
-            seconds: seconds
+            seconds: seconds,
+            words: words
         )
     }
 
@@ -478,29 +536,62 @@ extension AppState {
 
     // MARK: Editing
 
-    /// Makes a day's total `pages`, whatever was recorded. Reading recorded
-    /// on that day later still adds to it.
-    func setReadingTotal(_ pages: Int, on day: Date, at date: Date = .now, calendar: Calendar = .current) throws {
+    /// Makes a day's total `pages` of one kind (`.images` or `.books`),
+    /// whatever was recorded. Reading recorded on that day later still adds
+    /// to it. Book pages are stored as words at this device's page size.
+    func setReadingTotal(
+        _ pages: Int, on day: Date, kind: ReadingScope = .images,
+        at date: Date = .now, calendar: Calendar = .current
+    ) throws {
         try prepareManualStatisticsEdit()
         let start = calendar.startOfDay(for: day)
-        let recorded = readingHistory(calendar: calendar).day(start).recordedPages
-        try saveReadingAdjustment(max(0, pages) - recorded, on: start, at: date)
+        let current = readingHistory(scope: kind, calendar: calendar).day(start)
+        try saveReadingAdjustment(kind: kind, total: max(0, pages), current: current, on: start, at: date)
     }
 
-    /// Adds (or with a negative value removes) pages from a day's total,
-    /// never taking it below zero.
-    func adjustReading(by pages: Int, on day: Date, at date: Date = .now, calendar: Calendar = .current) throws {
+    /// Adds (or with a negative value removes) pages of one kind from a
+    /// day's total, never taking it below zero.
+    func adjustReading(
+        by pages: Int, on day: Date, kind: ReadingScope = .images,
+        at date: Date = .now, calendar: Calendar = .current
+    ) throws {
+        try prepareManualStatisticsEdit()
+        let start = calendar.startOfDay(for: day)
+        let current = readingHistory(scope: kind, calendar: calendar).day(start)
+        try saveReadingAdjustment(kind: kind, total: max(0, current.pages + pages), current: current, on: start, at: date)
+    }
+
+    /// Removes a day's manual edits of one kind (or with `.all` both),
+    /// returning it to what was recorded.
+    func resetReadingAdjustment(
+        on day: Date, kind: ReadingScope = .all,
+        at date: Date = .now, calendar: Calendar = .current
+    ) throws {
         try prepareManualStatisticsEdit()
         let start = calendar.startOfDay(for: day)
         let current = readingHistory(calendar: calendar).day(start)
-        let total = max(0, current.pages + pages)
-        try saveReadingAdjustment(total - current.recordedPages, on: start, at: date)
+        try saveReadingAdjustment(
+            pages: kind == .books ? current.imagePageAdjustment : 0,
+            words: kind == .images ? current.wordAdjustment : 0,
+            on: start, at: date
+        )
     }
 
-    /// Removes a day's manual edits, returning it to what was recorded.
-    func resetReadingAdjustment(on day: Date, at date: Date = .now, calendar: Calendar = .current) throws {
-        try prepareManualStatisticsEdit()
-        try saveReadingAdjustment(0, on: calendar.startOfDay(for: day), at: date)
+    /// One adjustment record holds both kinds' edits; editing one keeps the
+    /// other's.
+    private func saveReadingAdjustment(
+        kind: ReadingScope, total: Int, current: ReadingDay, on day: Date, at date: Date
+    ) throws {
+        if kind == .books {
+            let words = Int((Double(total) * readingWordsPerPage).rounded())
+            try saveReadingAdjustment(
+                pages: current.imagePageAdjustment, words: words - current.recordedWords, on: day, at: date
+            )
+        } else {
+            try saveReadingAdjustment(
+                pages: total - current.recordedImagePages, words: current.wordAdjustment, on: day, at: date
+            )
+        }
     }
 
     /// Automatic save failures retain pending model changes. Commit those
@@ -514,14 +605,15 @@ extension AppState {
         refreshReadingStatisticsBuckets()
     }
 
-    private func saveReadingAdjustment(_ pages: Int, on day: Date, at date: Date) throws {
+    private func saveReadingAdjustment(pages: Int, words: Int, on day: Date, at date: Date) throws {
         let id = ReadingStatisticsPolicy.adjustmentID(day: day)
         let bucket = ReadingStatisticsBucket(
             id: id,
             day: day,
             deviceID: ReadingStatisticsPolicy.adjustmentDeviceID,
             pages: pages,
-            modifiedAt: date
+            modifiedAt: date,
+            words: words == 0 ? nil : words
         )
         try persistManualStatistics(id: id, encoded: JSONEncoder().encode(bucket), at: date)
         readingStatisticsBuckets = ReadingStatisticsPolicy.merge(
@@ -573,13 +665,24 @@ extension AppState {
         ReadingStatisticsPolicy.statistics(
             from: readingStatisticsBuckets,
             goal: readingGoal.pagesPerDay,
+            wordsPerPage: readingWordsPerPage,
             now: now,
             calendar: calendar
         )
     }
 
-    func readingHistory(calendar: Calendar = .current) -> ReadingHistory {
-        ReadingHistory(buckets: readingStatisticsBuckets, calendar: calendar)
+    func readingHistory(scope: ReadingScope = .all, calendar: Calendar = .current) -> ReadingHistory {
+        ReadingHistory(
+            buckets: readingStatisticsBuckets, calendar: calendar,
+            scope: scope, wordsPerPage: readingWordsPerPage
+        )
+    }
+
+    /// Words in one EPUB page on this device, from its EPUB reader defaults
+    /// and screen. Unit tests use the fixed fallback.
+    var readingWordsPerPage: Double {
+        guard !Self.isRunningUnitTests else { return EPUBPageEstimate.fallbackWordsPerPage }
+        return EPUBPageEstimate.current(preferences: epubReaderPreferences()).wordsPerPage
     }
 
     func refreshReadingStatisticsBuckets() {
@@ -761,6 +864,21 @@ extension AppState {
             let pages = 5 + (seed * 37) % 90
             let title = titles[seed % titles.count]
             let id = ReadingStatisticsPolicy.bucketID(day: day, deviceID: "sample")
+            // The novel is an EPUB: its reading is words, about 250 a page.
+            if seed % titles.count == 2 {
+                let words = pages * 250
+                return ReadingStatisticsBucket(
+                    id: id, day: day, deviceID: "sample", pages: 0, modifiedAt: day,
+                    seconds: pages * 80,
+                    books: ["sample:2": ReadingBookTally(
+                        serverID: "sample", seriesID: title.0, bookID: "2",
+                        seriesTitle: title.0, bookTitle: title.1, pages: 0, seconds: pages * 80, words: words
+                    )],
+                    words: words,
+                    hourlyWords: [String(21 + seed % 3): words],
+                    bookSeconds: pages * 80
+                )
+            }
             return ReadingStatisticsBucket(
                 id: id, day: day, deviceID: "sample", pages: pages, modifiedAt: day,
                 seconds: pages * 50,

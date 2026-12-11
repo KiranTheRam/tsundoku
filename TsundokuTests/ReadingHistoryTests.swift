@@ -609,4 +609,178 @@ struct ReadingHistoryTests {
         #expect(other.readingHistory().pages(on: now) == 40)
         #expect(other.readingGoal.pagesPerDay == 30)
     }
+
+    // MARK: Books and Manga & Comics
+
+    @Test("Section word counts skip markup, head, style and script, and count CJK characters")
+    func epubWordCount() {
+        let html = """
+        <html><head><title>Ignored title</title><style>body { font: 12px serif }</style></head>
+        <body><p class="a">It was a <em>bright</em> cold day.</p><script>var x = 1;</script>
+        <p>In April, 1984 &mdash; the clocks struck thirteen.</p><p>日本語</p></body></html>
+        """
+        // 6 + 7 words, and 3 CJK characters.
+        #expect(EPUBWordCount.count(html: html) == 16)
+        #expect(EPUBWordCount.count(html: "Plain words without markup") == 4)
+        #expect(EPUBWordCount.count(html: "<body>Don&rsquo;t stop&nbsp;now</body>") == 3)
+    }
+
+    @Test("Words read count forward reading in a section and into the next one only")
+    func epubWordProgress() {
+        let words = [0: 1_000, 1: 2_000, 2: 500]
+        func read(_ from: (Int, Double?), _ to: (Int, Double?)) -> Int {
+            EPUBWordProgress.wordsRead(
+                from: EPUBReadingPoint(spine: from.0, percentage: from.1),
+                to: EPUBReadingPoint(spine: to.0, percentage: to.1), sectionWords: words
+            )
+        }
+        #expect(read((0, 0.2), (0, 0.5)) == 300)
+        #expect(read((0, 0.5), (0, 0.2)) == 0, "backward")
+        #expect(read((0, 0.9), (1, 0.1)) == 300, "100 left in section 0, 200 into section 1")
+        #expect(read((0, 0.5), (2, 0.5)) == 0, "a jump reads nothing")
+        #expect(read((1, nil), (1, 0.4)) == 0, "an unknown restored position is the baseline")
+        #expect(read((1, nil), (2, 0.5)) == 250)
+        #expect(read((3, 0), (3, 1)) == 0, "a section that was never counted")
+    }
+
+    private static func bookBucket(
+        _ day: Date, device: String, pages: Int = 0, words: Int, seconds: Int = 0, bookSeconds: Int = 0,
+        hourlyPages: [String: Int]? = nil, hourlyWords: [String: Int]? = nil
+    ) -> ReadingStatisticsBucket {
+        let start = calendar().startOfDay(for: day)
+        var tallies: [String: ReadingBookTally] = [
+            "s:novel": ReadingBookTally(serverID: "s", seriesID: "n", bookID: "novel", seriesTitle: "Novel",
+                                        bookTitle: "Part 1", pages: 0, seconds: bookSeconds, words: words)
+        ]
+        if pages > 0 {
+            tallies["s:manga"] = ReadingBookTally(serverID: "s", seriesID: "m", bookID: "manga", seriesTitle: "Manga",
+                                                  bookTitle: "Volume 1", pages: pages, seconds: seconds - bookSeconds)
+        }
+        return ReadingStatisticsBucket(
+            id: ReadingStatisticsPolicy.bucketID(day: start, deviceID: device), day: start, deviceID: device,
+            pages: pages, modifiedAt: day, seconds: seconds, hourlyPages: hourlyPages, books: tallies,
+            words: words, hourlyWords: hourlyWords, bookSeconds: bookSeconds
+        )
+    }
+
+    @Test("Scopes split image pages and book words, converted at this device's page size")
+    func scopedHistory() {
+        let calendar = Self.calendar()
+        let day = Self.date(2026, 12, 10)
+        let buckets = [
+            Self.bookBucket(day, device: "phone", pages: 30, words: 1_250, seconds: 900, bookSeconds: 600,
+                            hourlyPages: ["9": 30], hourlyWords: ["9": 500, "21": 750]),
+            Self.bookBucket(day, device: "ipad", words: 1_000, seconds: 300, bookSeconds: 300, hourlyWords: ["22": 1_000]),
+        ]
+        let books = ReadingHistory(buckets: buckets, calendar: calendar, scope: .books, wordsPerPage: 100).day(day)
+        #expect(books.pages == 23, "2,250 words at 100 a page")
+        #expect(books.seconds == 900)
+        #expect(books.hourlyPages.reduce(0, +) == books.pages, "hours add up to the day")
+        #expect(books.hourlyPages[22] == 10)
+        #expect(books.books.allSatisfy { $0.isText })
+        #expect(books.books.map(\.pages).reduce(0, +) == 23)
+        let images = ReadingHistory(buckets: buckets, calendar: calendar, scope: .images, wordsPerPage: 100).day(day)
+        #expect(images.pages == 30 && images.seconds == 300 && images.hourlyPages[9] == 30)
+        #expect(images.books.map(\.bookID) == ["manga"])
+        let all = ReadingHistory(buckets: buckets, calendar: calendar, scope: .all, wordsPerPage: 100).day(day)
+        #expect(all.pages == 53 && all.seconds == 1_200 && all.hourlyPages[9] == 35)
+        // The same words show fewer pages where a page holds more.
+        let tablet = ReadingHistory(buckets: buckets, calendar: calendar, scope: .books, wordsPerPage: 450).day(day)
+        #expect(tablet.pages == 5)
+        // Older buckets without words stay under Manga & Comics.
+        let old = ReadingHistory(buckets: [Self.bucket(day, device: "old", pages: 12)], calendar: calendar, scope: .books)
+        #expect(old.day(day).pages == 0)
+    }
+
+    @Test("Each kind's edit is kept and clamped on its own")
+    func scopedAdjustments() {
+        let calendar = Self.calendar()
+        let day = Self.date(2026, 12, 10)
+        let start = calendar.startOfDay(for: day)
+        let recorded = Self.bookBucket(day, device: "phone", pages: 10, words: 1_000)
+        let adjustment = ReadingStatisticsBucket(
+            id: ReadingStatisticsPolicy.adjustmentID(day: start), day: start,
+            deviceID: ReadingStatisticsPolicy.adjustmentDeviceID, pages: -50, modifiedAt: Self.date(2026, 12, 10, hour: 20),
+            words: 500
+        )
+        func pages(_ scope: ReadingScope) -> Int {
+            ReadingHistory(buckets: [recorded, adjustment], calendar: calendar, scope: scope, wordsPerPage: 100).pages(on: day)
+        }
+        #expect(pages(.images) == 0, "never below zero")
+        #expect(pages(.books) == 15)
+        #expect(pages(.all) == 15, "the image edit cannot remove book pages")
+    }
+
+    @Test("Page size follows the reader settings and the screen")
+    func pageEstimate() {
+        let phone = CGSize(width: 402, height: 874)
+        func words(_ preferences: EPUBReaderPreferences, screen: CGSize = phone) -> Double {
+            EPUBPageEstimate.make(preferences: preferences, screenSize: screen, topInset: 62, bottomInset: 34).wordsPerPage
+        }
+        let standard = words(EPUBReaderPreferences())
+        #expect((100...350).contains(standard), "a phone page at 18 points holds a paperback-like page: \(standard)")
+        #expect(words(EPUBReaderPreferences(fontSize: 24)) < standard)
+        #expect(words(EPUBReaderPreferences(lineHeight: 2)) < standard)
+        #expect(words(EPUBReaderPreferences(horizontalMargin: 48)) < standard)
+        #expect(words(EPUBReaderPreferences(paragraphStyle: .margin)) < standard)
+        #expect(words(EPUBReaderPreferences(characterSpacing: 0.1)) < standard)
+        #expect(words(EPUBReaderPreferences(), screen: CGSize(width: 744, height: 1133)) > standard * 2, "iPad mini")
+        #expect(EPUBPageEstimate.pages(words: 125, wordsPerPage: 250) == 1)
+        #expect(EPUBPageEstimate.apportion([0, 130, 130, 0], wordsPerPage: 100) == [0, 2, 1, 0]
+                || EPUBPageEstimate.apportion([0, 130, 130, 0], wordsPerPage: 100) == [0, 1, 2, 0])
+    }
+
+    @Test("The meter marks EPUB time, which records book seconds")
+    func bookTimeAndMirror() {
+        var meter = ReadingTimeMeter()
+        let start = Self.date(2026, 12, 10)
+        let calendar = Self.calendar()
+        let epub = Self.book("e")
+        _ = meter.note(book: epub, seriesTitle: "N", isText: true, at: start, calendar: calendar)
+        let flush = meter.note(book: epub, seriesTitle: "N", isText: true, at: start.addingTimeInterval(90), calendar: calendar)
+        #expect(flush.first?.isText == true)
+        var bucket = Self.bucket(start, device: "phone", pages: 0)
+        ReadingStatisticsPolicy.record(
+            pages: 0, seconds: 90,
+            book: ReadingBookTally(serverID: "s", seriesID: "n", bookID: "e", seriesTitle: "N", bookTitle: "1",
+                                   pages: 0, seconds: 90, words: 0),
+            hour: nil, into: &bucket, at: start
+        )
+        ReadingStatisticsPolicy.record(
+            pages: 0, words: 400, seconds: 0,
+            book: ReadingBookTally(serverID: "s", seriesID: "n", bookID: "e", seriesTitle: "N", bookTitle: "1",
+                                   pages: 0, seconds: 0, words: 400),
+            hour: 12, into: &bucket, at: start
+        )
+        #expect(bucket.seconds == 90 && bucket.bookSeconds == 90 && bucket.words == 400)
+        #expect(bucket.hourlyWords == ["12": 400] && bucket.books?["s:e"]?.words == 400)
+        let mirrored = ReadingStatisticsPolicy.mirrorCopy([bucket])[0]
+        #expect(mirrored.words == 400 && mirrored.bookSeconds == 90 && mirrored.hourlyWords == nil)
+        var behind = bucket
+        behind.words = 300
+        #expect(ReadingStatisticsPolicy.prefers(bucket, over: behind))
+    }
+
+    @MainActor
+    @Test("Book reading records words, and edits of one kind keep the other's")
+    func bookEditsAndRecording() throws {
+        let suite = "ReadingStatisticsBooks.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState(modelContainer: try AppModelContainer.make(inMemory: true), defaults: defaults)
+        let date = Self.date(2026, 1, 2)
+        let wordsPerPage = state.readingWordsPerPage
+        state.recordBookReading(book: Self.book("e"), seriesTitle: "Novel", words: Int(wordsPerPage * 4), at: date)
+        state.recordReadingAdvance(book: Self.book("m"), seriesTitle: "Manga", from: 1, to: 11, at: date)
+        #expect(state.readingHistory(scope: .books).pages(on: date) == 4)
+        #expect(state.readingHistory(scope: .images).pages(on: date) == 10)
+        try state.setReadingTotal(7, on: date, kind: .books)
+        try state.setReadingTotal(15, on: date, kind: .images)
+        #expect(state.readingHistory(scope: .books).pages(on: date) == 7)
+        #expect(state.readingHistory(scope: .images).pages(on: date) == 15)
+        #expect(state.readingHistory().pages(on: date) == 22)
+        try state.resetReadingAdjustment(on: date, kind: .images)
+        #expect(state.readingHistory(scope: .images).pages(on: date) == 10)
+        #expect(state.readingHistory(scope: .books).pages(on: date) == 7, "resetting one kind keeps the other")
+    }
 }

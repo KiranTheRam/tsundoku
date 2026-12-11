@@ -12,6 +12,8 @@ struct ReadingTimeMeter {
         let book: Book
         let seriesTitle: String
         let seconds: Int
+        /// Time in the EPUB reader, counted under Books.
+        let isText: Bool
         /// A moment on the day the time was read, which can be earlier
         /// than the flush: time read before midnight belongs to that day.
         let date: Date
@@ -19,16 +21,18 @@ struct ReadingTimeMeter {
 
     private var book: Book?
     private var seriesTitle = ""
+    private var isText = false
     private var lastActivity: Date?
     private var pending: TimeInterval = 0
 
     /// Notes a position report. A gap that crosses midnight saves the part
     /// before midnight to the earlier day, so this can return two flushes.
-    mutating func note(book: Book, seriesTitle: String, at date: Date, calendar: Calendar = .current) -> [Flush] {
+    mutating func note(book: Book, seriesTitle: String, isText: Bool = false, at date: Date, calendar: Calendar = .current) -> [Flush] {
         guard let current = self.book, current.key == book.key else {
             let flush = take(at: lastActivity ?? date)
             self.book = book
             self.seriesTitle = seriesTitle
+            self.isText = isText
             lastActivity = date
             return flush.map { [$0] } ?? []
         }
@@ -64,7 +68,7 @@ struct ReadingTimeMeter {
         guard let book, pending >= 1 else { return nil }
         let seconds = Int(pending)
         pending -= Double(seconds)
-        return Flush(book: book, seriesTitle: seriesTitle, seconds: seconds, date: date)
+        return Flush(book: book, seriesTitle: seriesTitle, seconds: seconds, isText: isText, date: date)
     }
 }
 
@@ -77,6 +81,12 @@ struct ReadingDay: Equatable, Sendable {
     var hourlyPages = Array(repeating: 0, count: 24)
     var hasHourlyDetail = false
     var books: [ReadingBookTally] = []
+    /// The unscoped counts behind an edit: image pages and EPUB words, each
+    /// recorded and as adjusted. Editing one kind keeps the other's edit.
+    var recordedImagePages = 0
+    var imagePageAdjustment = 0
+    var recordedWords = 0
+    var wordAdjustment = 0
 
     var pages: Int { max(0, recordedPages + adjustment) }
     var isEdited: Bool { adjustment != 0 }
@@ -253,42 +263,139 @@ struct ReadingStreaks: Equatable, Sendable {
     let longest: Int
 }
 
+/// Which reading the statistics show: everything, the image reader (manga,
+/// comics and PDFs), or the EPUB reader.
+enum ReadingScope: String, CaseIterable, Identifiable, Sendable {
+    case all, images, books
+    static let storageKey = "stats.scope"
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .all: "All"
+        case .images: "Manga & Comics"
+        case .books: "Books"
+        }
+    }
+}
+
 /// Reading by day, built from every device's buckets and the adjustments.
+/// EPUB words become pages with `wordsPerPage`, this device's page size.
 struct ReadingHistory: Sendable {
     let calendar: Calendar
+    let scope: ReadingScope
+    let wordsPerPage: Double
     private let days: [Date: ReadingDay]
 
-    init(buckets: [ReadingStatisticsBucket], calendar: Calendar = .current) {
+    /// One day's raw counts before they are scoped and converted.
+    private struct Raw {
+        var pages = 0
+        var words = 0
+        var hourlyPages = Array(repeating: 0, count: 24)
+        var hourlyWords = Array(repeating: 0, count: 24)
+        var hasHourlyPages = false
+        var hasHourlyWords = false
+        var seconds = 0
+        var bookSeconds = 0
+        var books: [ReadingBookTally] = []
+        var pageAdjustment = 0
+        var wordAdjustment = 0
+        var adjustmentEditedAt: Date?
+    }
+
+    init(
+        buckets: [ReadingStatisticsBucket],
+        calendar: Calendar = .current,
+        scope: ReadingScope = .all,
+        wordsPerPage: Double = EPUBPageEstimate.fallbackWordsPerPage
+    ) {
         self.calendar = calendar
-        var days: [Date: ReadingDay] = [:]
-        // Adjustment IDs come from the editing device's local midnight, so
-        // edits of one date made in different time zones have different
-        // IDs. Each edit is a whole-day correction, so the newest wins
-        // rather than adding them together.
-        var adjustmentEditedAt: [Date: Date] = [:]
+        self.scope = scope
+        self.wordsPerPage = max(1, wordsPerPage)
+        var raw: [Date: Raw] = [:]
         for bucket in buckets {
             let date = calendar.startOfDay(for: bucket.day)
-            var day = days[date] ?? ReadingDay(date: date)
+            var day = raw[date] ?? Raw()
             if bucket.isAdjustment {
-                if let editedAt = adjustmentEditedAt[date], editedAt >= bucket.modifiedAt {
-                    continue
-                }
-                adjustmentEditedAt[date] = bucket.modifiedAt
-                day.adjustment = bucket.pages
+                // Adjustment IDs come from the editing device's local
+                // midnight, so edits of one date made in different time
+                // zones have different IDs. Each edit is a whole-day
+                // correction, so the newest wins rather than adding them.
+                if let editedAt = day.adjustmentEditedAt, editedAt >= bucket.modifiedAt { continue }
+                day.adjustmentEditedAt = bucket.modifiedAt
+                day.pageAdjustment = bucket.pages
+                day.wordAdjustment = bucket.words ?? 0
             } else {
-                day.recordedPages += bucket.pages
+                day.pages += bucket.pages
+                day.words += bucket.words ?? 0
                 day.seconds += bucket.seconds ?? 0
+                day.bookSeconds += bucket.bookSeconds ?? 0
                 if let hourly = bucket.hourlyPages {
-                    day.hasHourlyDetail = true
+                    day.hasHourlyPages = true
                     for (hour, pages) in hourly {
                         if let hour = Int(hour), (0..<24).contains(hour) { day.hourlyPages[hour] += pages }
                     }
                 }
+                if let hourly = bucket.hourlyWords {
+                    day.hasHourlyWords = true
+                    for (hour, words) in hourly {
+                        if let hour = Int(hour), (0..<24).contains(hour) { day.hourlyWords[hour] += words }
+                    }
+                }
                 day.books += bucket.books.map { Array($0.values) } ?? []
             }
-            days[date] = day
+            raw[date] = day
         }
-        self.days = days
+        let wordsPerPage = self.wordsPerPage
+        self.days = raw.reduce(into: [:]) { days, entry in
+            days[entry.key] = Self.day(entry.value, date: entry.key, scope: scope, wordsPerPage: wordsPerPage)
+        }
+    }
+
+    private static func day(_ raw: Raw, date: Date, scope: ReadingScope, wordsPerPage: Double) -> ReadingDay {
+        let bookPages = EPUBPageEstimate.pages(words: raw.words, wordsPerPage: wordsPerPage)
+        // Book pages by hour add up to the day's book pages.
+        let bookHourly = EPUBPageEstimate.apportion(raw.hourlyWords, wordsPerPage: wordsPerPage)
+        let editedBookPages = EPUBPageEstimate.pages(words: raw.words + raw.wordAdjustment, wordsPerPage: wordsPerPage)
+        let books = raw.books.compactMap { tally -> ReadingBookTally? in
+            switch (scope, tally.isText) {
+            case (.images, true), (.books, false): return nil
+            case (_, true):
+                var converted = tally
+                converted.pages = EPUBPageEstimate.pages(words: tally.words ?? 0, wordsPerPage: wordsPerPage)
+                return converted
+            default: return tally
+            }
+        }
+        var day = ReadingDay(date: date)
+        day.books = books
+        let imageTotal = max(0, raw.pages + raw.pageAdjustment)
+        let bookTotal = max(0, editedBookPages)
+        switch scope {
+        case .images:
+            day.recordedPages = raw.pages
+            day.adjustment = imageTotal - raw.pages
+            day.seconds = max(0, raw.seconds - raw.bookSeconds)
+            day.hourlyPages = raw.hourlyPages
+            day.hasHourlyDetail = raw.hasHourlyPages
+        case .books:
+            day.recordedPages = bookPages
+            day.adjustment = bookTotal - bookPages
+            day.seconds = raw.bookSeconds
+            day.hourlyPages = bookHourly
+            day.hasHourlyDetail = raw.hasHourlyWords
+        case .all:
+            // Each kind's edit is clamped on its own before they are added.
+            day.recordedPages = raw.pages + bookPages
+            day.adjustment = imageTotal + bookTotal - day.recordedPages
+            day.seconds = raw.seconds
+            day.hourlyPages = zip(raw.hourlyPages, bookHourly).map(+)
+            day.hasHourlyDetail = raw.hasHourlyPages || raw.hasHourlyWords
+        }
+        day.recordedWords = raw.words
+        day.wordAdjustment = raw.wordAdjustment
+        day.recordedImagePages = raw.pages
+        day.imagePageAdjustment = raw.pageAdjustment
+        return day
     }
 
     func day(_ date: Date) -> ReadingDay {
