@@ -109,11 +109,12 @@ Important UX preferences established through testing:
 
 ## Current state
 
-- Version 1.4. The latest TestFlight build is 182 (2026-12-11), on
-  `ram/page-gap-stats-sync`: builds 177–182 (live page gap, the
+- Version 1.4. The latest TestFlight build is 183 (2026-12-11), on
+  `ram/page-gap-stats-sync`: builds 177–183 (live page gap, the
   statistics sync fix, historical/editable Reading Statistics, the calendar
   widget, paged charts, period-sensitive Activity heatmaps, the pinned
-  period picker and review fixes). Before that, `ram/library-dropdowns`
+  period picker, the calendar/Activity toggle card, larger widgets and
+  review fixes). Before that, `ram/library-dropdowns`
   had builds 164–174 (iCloud key-value reader
   settings, the iPad tab bar option, tab root headers with pull to
   refresh, the library menu and Covers per Row). Builds 158–163 (multiple
@@ -618,6 +619,8 @@ Reader layout invariants:
   beside the week) from `ReadingStatistics.recentDays`, the daily totals
   from the start of last month or this year, whichever is earlier; the
   two calendar files are compiled into the widget extension. The Home Screen widgets
+  rely on the system's content margins and add no outer padding of their
+  own (build 183 removed it to enlarge their content). They
   draw in the app's theme and Light/Dark choice (`ThemedWidget`): the app
   writes `AppAppearanceSettings` to the app group
   (`TsundokuSharedStore.saveAppearance`, from `AppState
