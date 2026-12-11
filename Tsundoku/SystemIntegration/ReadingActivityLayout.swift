@@ -1,5 +1,17 @@
 import Foundation
 
+/// The callout is outside the scrolling content and stays within the
+/// visible viewport, including after scrolling into the middle of a year.
+enum ReadingActivityTooltipGeometry {
+    static func center(column: Int, step: Double, offset: Double, viewportWidth: Double) -> Double? {
+        guard viewportWidth > 0 else { return nil }
+        let center = (Double(column) + 0.5) * step - offset
+        guard center + step / 2 > 0, center - step / 2 < viewportWidth else { return nil }
+        let half = min(132, viewportWidth) / 2
+        return min(max(half, center), viewportWidth - half)
+    }
+}
+
 /// Activity for the selected period: hourly AM/PM rows for Day, seven
 /// columns for Week, and GitHub-style week columns for Month and Year.
 struct ReadingActivityLayout: Equatable, Sendable {

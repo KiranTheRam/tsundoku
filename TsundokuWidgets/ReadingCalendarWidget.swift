@@ -69,7 +69,7 @@ struct ReadingCalendarWidgetView: View {
                 WidgetHeader(title: "Reading", systemImage: "calendar", compact: true)
                 stat(pagesToday, label: todayLabel)
                 stat(pagesThisWeek, label: "this week")
-                stat(statistics.currentStreak, label: statistics.currentStreak == 1 ? "day streak" : "days streak")
+                stat(currentStreak, label: currentStreak == 1 ? "day streak" : "days streak")
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -111,7 +111,7 @@ struct ReadingCalendarWidgetView: View {
                 HStack(alignment: .top, spacing: 16) {
                     stat(pagesToday, label: todayLabel)
                     stat(pagesThisWeek, label: "this week")
-                    stat(statistics.currentStreak, label: statistics.currentStreak == 1 ? "day streak" : "days streak")
+                    stat(currentStreak, label: currentStreak == 1 ? "day streak" : "days streak")
                 }
                 Text("This week")
                     .font(.caption.weight(.semibold))
@@ -158,11 +158,13 @@ struct ReadingCalendarWidgetView: View {
         .accessibilityElement(children: .combine)
     }
 
+    private var currentStreak: Int { statistics.activeStreak(on: today, calendar: calendar) }
+
     private var streakBadge: some View {
-        Label(statistics.currentStreak == 1 ? "1 day" : "\(statistics.currentStreak) days", systemImage: "flame.fill")
+        Label(currentStreak == 1 ? "1 day" : "\(currentStreak) days", systemImage: "flame.fill")
             .font(.caption.weight(.semibold))
-            .foregroundStyle(statistics.currentStreak > 0 ? design.accent : design.secondaryInk)
-            .accessibilityLabel("\(statistics.currentStreak) day streak")
+            .foregroundStyle(currentStreak > 0 ? design.accent : design.secondaryInk)
+            .accessibilityLabel("\(currentStreak) day streak")
     }
 
     private var todayLabel: String {

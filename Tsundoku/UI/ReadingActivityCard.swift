@@ -10,6 +10,7 @@ struct ReadingActivityCard: View {
 
     @State private var tooltipID: String?
     @State private var width: CGFloat = 0
+    @State private var scrollOffset: CGFloat = 0
 
     private var labelWidth: CGFloat { layout.period.scale == .week ? 0 : 30 }
     private let monthRowHeight: CGFloat = 16
@@ -41,6 +42,17 @@ struct ReadingActivityCard: View {
                     grid(step: step)
                 }
                 .frame(width: max(0, width - labelWidth))
+                .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    geometry.contentOffset.x + geometry.contentInsets.leading
+                } action: { _, value in scrollOffset = value }
+                .overlay(alignment: .topLeading) {
+                    if let tooltipID, let cell = layout.cells.first(where: { $0.id == tooltipID }),
+                       let center = ReadingActivityTooltipGeometry.center(
+                           column: cell.column, step: Double(step), offset: Double(scrollOffset),
+                           viewportWidth: Double(max(0, width - labelWidth))) {
+                        tooltip(for: cell, step: step, viewportWidth: max(0, width - labelWidth), center: CGFloat(center))
+                    }
+                }
                 .defaultScrollAnchor(layout.period.scale == .year ? .trailing : .leading)
                 .defaultScrollAnchor(.leading, for: .alignment)
                 .id("\(layout.period.scale.rawValue):\(layout.period.interval.start.timeIntervalSince1970)")
@@ -136,11 +148,6 @@ struct ReadingActivityCard: View {
         }
         .frame(width: gridWidth, height: monthRowHeight + step * CGFloat(layout.rows))
         .drawingGroup()
-        .overlay {
-            if let tooltipID, let cell = layout.cells.first(where: { $0.id == tooltipID }) {
-                tooltip(for: cell, step: step, gridWidth: gridWidth)
-            }
-        }
         // Short hour/week grids need room below their cells so the scroll
         // view does not clip the tap callout.
         .padding(.bottom, layout.rows < 3 ? 52 : 0)
@@ -184,10 +191,8 @@ struct ReadingActivityCard: View {
         }
     }
 
-    private func tooltip(for cell: ReadingActivityLayout.Cell, step: CGFloat, gridWidth: CGFloat) -> some View {
-        let tooltipWidth: CGFloat = 132
-        let centre = step * (CGFloat(cell.column) + 0.5)
-        let x = min(max(0, centre - tooltipWidth / 2), gridWidth - tooltipWidth)
+    private func tooltip(for cell: ReadingActivityLayout.Cell, step: CGFloat, viewportWidth: CGFloat, center: CGFloat) -> some View {
+        let tooltipWidth = min(132, viewportWidth)
         // Below the square in the top rows, above it otherwise.
         let below = cell.row < 3
         let y = monthRowHeight + step * CGFloat(cell.row) + (below ? step + 4 : -48)
@@ -207,9 +212,10 @@ struct ReadingActivityCard: View {
         .background(palette.design.elevatedSurface, in: .rect(cornerRadius: 8))
         .overlay { RoundedRectangle(cornerRadius: 8).stroke(palette.design.hairline) }
         .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
-        .position(x: x + tooltipWidth / 2, y: y + 22)
+        .position(x: center, y: y + 22)
         .transition(.scale(scale: 0.85).combined(with: .opacity))
         .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
         .accessibilityIdentifier("stats.activityTooltip")
     }
 }

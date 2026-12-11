@@ -573,6 +573,15 @@ Reader layout invariants:
   calendar year. Hour cells show recorded reading; manual day edits remain
   in the daily total with an explanatory caption. Selecting a cell leaves
   the period unchanged, and changing periods clears the callout.
+  Activity callouts sit outside the horizontal scrolling content and clamp
+  to its visible viewport. Full goal colour is reserved for reaching the
+  daily goal. Widget streaks retain their full stored length but expire
+  after a missed day even when the app has not published another snapshot.
+  Manual statistics/goal saves first flush prior automatic advances before
+  calculating an edit, then use an isolated SwiftData context, publish only
+  after a successful save, and keep their editor open with an error when
+  persistence fails. Automatic reading counters retain pending model
+  changes for a later save instead of publishing an unsuccessful write.
   Charts scroll horizontally between periods with sparse date labels and
   an optional previous-period comparison; arrows and scrolling share the
   selected period through a paged `TabView` tagged by period start. Each

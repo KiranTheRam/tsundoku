@@ -284,6 +284,17 @@ struct ReadingStatistics: Codable, Equatable, Sendable {
         return days.first { calendar.isDate($0.date, inSameDayAs: start) }?.pages ?? 0
     }
 
+    /// Keep the stored length (which can exceed the calendar's retained
+    /// history), but expire it after a missed day even without a new snapshot.
+    func activeStreak(on day: Date, calendar: Calendar) -> Int {
+        guard currentStreak > 0,
+              let yesterday = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: day)) else { return 0 }
+        let days = recentDays.isEmpty ? currentWeek : recentDays
+        guard let last = days.filter({ $0.pages > 0 }).map({ calendar.startOfDay(for: $0.date) }).max(),
+              last == calendar.startOfDay(for: day) || last == yesterday else { return 0 }
+        return currentStreak
+    }
+
     static let zero = ReadingStatistics(pagesToday: 0, pagesThisWeek: 0)
 }
 

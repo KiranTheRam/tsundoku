@@ -444,7 +444,8 @@ extension AppState {
             record.modifiedAt = bucket.modifiedAt
             context.insert(record)
         }
-        try? context.save()
+        do { try saveReadingStatisticsContext(context) }
+        catch { return } // Keep the pending model change for the next automatic save.
         // The bucket just saved is authoritative here, even when an edit
         // shares the previous edit's timestamp.
         readingStatisticsBuckets = ReadingStatisticsPolicy.merge(
@@ -458,29 +459,41 @@ extension AppState {
 
     /// Makes a day's total `pages`, whatever was recorded. Reading recorded
     /// on that day later still adds to it.
-    func setReadingTotal(_ pages: Int, on day: Date, at date: Date = .now, calendar: Calendar = .current) {
+    func setReadingTotal(_ pages: Int, on day: Date, at date: Date = .now, calendar: Calendar = .current) throws {
+        try prepareManualStatisticsEdit()
         let start = calendar.startOfDay(for: day)
         let recorded = readingHistory(calendar: calendar).day(start).recordedPages
-        saveReadingAdjustment(max(0, pages) - recorded, on: start, at: date)
+        try saveReadingAdjustment(max(0, pages) - recorded, on: start, at: date)
     }
 
     /// Adds (or with a negative value removes) pages from a day's total,
     /// never taking it below zero.
-    func adjustReading(by pages: Int, on day: Date, at date: Date = .now, calendar: Calendar = .current) {
+    func adjustReading(by pages: Int, on day: Date, at date: Date = .now, calendar: Calendar = .current) throws {
+        try prepareManualStatisticsEdit()
         let start = calendar.startOfDay(for: day)
         let current = readingHistory(calendar: calendar).day(start)
         let total = max(0, current.pages + pages)
-        saveReadingAdjustment(total - current.recordedPages, on: start, at: date)
+        try saveReadingAdjustment(total - current.recordedPages, on: start, at: date)
     }
 
     /// Removes a day's manual edits, returning it to what was recorded.
-    func resetReadingAdjustment(on day: Date, at date: Date = .now, calendar: Calendar = .current) {
-        saveReadingAdjustment(0, on: calendar.startOfDay(for: day), at: date)
+    func resetReadingAdjustment(on day: Date, at date: Date = .now, calendar: Calendar = .current) throws {
+        try prepareManualStatisticsEdit()
+        try saveReadingAdjustment(0, on: calendar.startOfDay(for: day), at: date)
     }
 
-    private func saveReadingAdjustment(_ pages: Int, on day: Date, at date: Date) {
+    /// Automatic save failures retain pending model changes. Commit those
+    /// first so an explicit total is based on every prior reading advance.
+    /// On failure leave them pending and let the editor present the error.
+    private func prepareManualStatisticsEdit() throws {
+        let context = modelContainer.mainContext
+        guard context.hasChanges else { return }
+        try saveReadingStatisticsContext(context)
+        refreshReadingStatisticsBuckets()
+    }
+
+    private func saveReadingAdjustment(_ pages: Int, on day: Date, at date: Date) throws {
         let id = ReadingStatisticsPolicy.adjustmentID(day: day)
-        let (record, _) = singleStatisticsRecord(id: id)
         let bucket = ReadingStatisticsBucket(
             id: id,
             day: day,
@@ -488,28 +501,44 @@ extension AppState {
             pages: pages,
             modifiedAt: date
         )
-        saveStatisticsBucket(bucket, record: record)
+        try persistManualStatistics(id: id, encoded: JSONEncoder().encode(bucket), at: date)
+        readingStatisticsBuckets = ReadingStatisticsPolicy.merge(
+            readingStatisticsBuckets.filter { $0.id != id }, [bucket]
+        )
+        scheduleReadingStatisticsMirror()
+        scheduleSystemIntegrationSnapshot()
+    }
+
+    /// Isolate manual edits so a failed save can roll back safely without
+    /// discarding unrelated pending changes in the app's main context.
+    private func persistManualStatistics(id: String, encoded: Data, at date: Date) throws {
+        let context = ModelContext(modelContainer)
+        context.autosaveEnabled = false
+        do {
+            let records = try context.fetch(FetchDescriptor<PreferenceRecord>(predicate: #Predicate { $0.id == id }))
+            if let record = records.max(by: { $0.modifiedAt < $1.modifiedAt }) {
+                records.filter { $0 !== record }.forEach(context.delete)
+                record.encodedPreferences = encoded
+                record.modifiedAt = date
+            } else {
+                let record = PreferenceRecord(id: id, encodedValue: encoded)
+                record.modifiedAt = date
+                context.insert(record)
+            }
+            try saveReadingStatisticsContext(context)
+        } catch {
+            context.rollback()
+            throw error
+        }
     }
 
     // MARK: Goal
 
-    func setReadingGoal(_ pagesPerDay: Int, at date: Date = .now) {
+    func setReadingGoal(_ pagesPerDay: Int, at date: Date = .now) throws {
+        try prepareManualStatisticsEdit()
         let goal = ReadingGoal(pagesPerDay: max(0, pagesPerDay))
+        try persistManualStatistics(id: ReadingGoal.recordID, encoded: JSONEncoder().encode(goal), at: date)
         readingGoal = goal
-        let context = modelContainer.mainContext
-        let id = ReadingGoal.recordID
-        let records = (try? context.fetch(FetchDescriptor<PreferenceRecord>(predicate: #Predicate { $0.id == id }))) ?? []
-        let encoded = (try? JSONEncoder().encode(goal)) ?? Data()
-        if let record = records.max(by: { $0.modifiedAt < $1.modifiedAt }) {
-            records.filter { $0 !== record }.forEach(context.delete)
-            record.encodedPreferences = encoded
-            record.modifiedAt = date
-        } else {
-            let record = PreferenceRecord(id: id, encodedValue: encoded)
-            record.modifiedAt = date
-            context.insert(record)
-        }
-        try? context.save()
         scheduleSystemIntegrationSnapshot()
     }
 
@@ -532,7 +561,10 @@ extension AppState {
     }
 
     func refreshReadingStatisticsBuckets() {
-        let records = (try? modelContainer.mainContext.fetch(FetchDescriptor<PreferenceRecord>())) ?? []
+        // Manual edits use an isolated context; read durable records rather
+        // than potentially cached models from the main context.
+        let context = ModelContext(modelContainer)
+        let records = (try? context.fetch(FetchDescriptor<PreferenceRecord>())) ?? []
         let buckets = records
             .filter { $0.id.hasPrefix(ReadingStatisticsPolicy.recordPrefix) }
             .compactMap { try? JSONDecoder().decode(ReadingStatisticsBucket.self, from: $0.encodedPreferences) }

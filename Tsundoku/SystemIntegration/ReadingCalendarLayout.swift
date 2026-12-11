@@ -165,6 +165,7 @@ struct ReadingCalendarLayout: Equatable, Sendable {
         guard pages > 0 else { return 0 }
         let scale = goal > 0 ? goal : max(1, maximum)
         let fraction = Double(pages) / Double(scale)
-        return min(4, max(1, Int((fraction * 4).rounded(.up))))
+        if goal > 0, pages >= goal { return 4 }
+        return min(goal > 0 ? 3 : 4, max(1, Int((fraction * 4).rounded(.up))))
     }
 }

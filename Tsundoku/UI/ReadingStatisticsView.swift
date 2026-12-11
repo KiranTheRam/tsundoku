@@ -783,6 +783,7 @@ private struct ReadingDayEditor: View {
     @State private var amount = 0
     @State private var removes = false
     @State private var didLoad = false
+    @State private var showsSaveError = false
 
     var body: some View {
         let day = appState.readingHistory().day(target.date)
@@ -832,8 +833,7 @@ private struct ReadingDayEditor: View {
                 if day.isEdited {
                     Section {
                         Button("Reset to Recorded", role: .destructive) {
-                            appState.resetReadingAdjustment(on: target.date)
-                            dismiss()
+                            save { try appState.resetReadingAdjustment(on: target.date) }
                         }
                     }
                     .themedListRow()
@@ -846,12 +846,13 @@ private struct ReadingDayEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        if mode == .total {
-                            appState.setReadingTotal(total, on: target.date)
-                        } else {
-                            appState.adjustReading(by: removes ? -amount : amount, on: target.date)
+                        save {
+                            if mode == .total {
+                                try appState.setReadingTotal(total, on: target.date)
+                            } else {
+                                try appState.adjustReading(by: removes ? -amount : amount, on: target.date)
+                            }
                         }
-                        dismiss()
                     }
                     .disabled(newTotal == day.pages)
                     .accessibilityIdentifier("stats.editSave")
@@ -865,6 +866,16 @@ private struct ReadingDayEditor: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .alert("Couldn’t Save Reading Statistics", isPresented: $showsSaveError) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text("Your changes were not saved. Check available storage and try again.")
+        }
+    }
+
+    private func save(_ operation: () throws -> Void) {
+        do { try operation(); dismiss() }
+        catch { showsSaveError = true }
     }
 }
 
@@ -873,6 +884,7 @@ private struct ReadingGoalEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var enabled: Bool
     @State private var pages: Int
+    @State private var showsSaveError = false
 
     init(goal: Int) {
         _enabled = State(initialValue: goal > 0)
@@ -904,13 +916,20 @@ private struct ReadingGoalEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        appState.setReadingGoal(enabled ? pages : 0)
-                        dismiss()
+                        do {
+                            try appState.setReadingGoal(enabled ? pages : 0)
+                            dismiss()
+                        } catch { showsSaveError = true }
                     }
                     .accessibilityIdentifier("stats.goalSave")
                 }
             }
         }
         .presentationDetents([.medium])
+        .alert("Couldn’t Save Daily Goal", isPresented: $showsSaveError) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text("Your changes were not saved. Check available storage and try again.")
+        }
     }
 }

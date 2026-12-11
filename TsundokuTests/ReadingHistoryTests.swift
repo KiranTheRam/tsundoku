@@ -151,6 +151,54 @@ struct ReadingHistoryTests {
         #expect(ReadingCalendarLayout.level(pages: 26, goal: 0, maximum: 50) == 3)
     }
 
+    @Test("Full heatmap colour is reserved for meeting the daily goal")
+    func goalColourThreshold() {
+        for pages in 1..<20 {
+            #expect(ReadingCalendarLayout.level(pages: pages, goal: 20, maximum: 100) < 4)
+        }
+        for pages in [20, 21, 100] {
+            #expect(ReadingCalendarLayout.level(pages: pages, goal: 20, maximum: 100) == 4)
+        }
+        #expect(ReadingCalendarLayout.level(pages: 16, goal: 0, maximum: 20) == 4)
+        #expect(ReadingCalendarLayout.level(pages: 0, goal: 20, maximum: 100) == 0)
+    }
+
+    @Test("Activity tooltips stay inside either viewport edge after scrolling")
+    func activityTooltipViewport() throws {
+        #expect(ReadingActivityTooltipGeometry.center(column: 31, step: 14, offset: 430, viewportWidth: 320) == 66)
+        #expect(ReadingActivityTooltipGeometry.center(column: 30, step: 14, offset: 430, viewportWidth: 320) == 66)
+        #expect(ReadingActivityTooltipGeometry.center(column: 52, step: 14, offset: 430, viewportWidth: 320) == 254)
+        #expect(ReadingActivityTooltipGeometry.center(column: 40, step: 14, offset: 430, viewportWidth: 320) == 137)
+        #expect(ReadingActivityTooltipGeometry.center(column: 0, step: 14, offset: 430, viewportWidth: 320) == nil)
+        #expect(ReadingActivityTooltipGeometry.center(column: 0, step: 14, offset: 0, viewportWidth: 100) == 50)
+        #expect(ReadingActivityTooltipGeometry.center(column: 0, step: 14, offset: 0, viewportWidth: 0) == nil)
+    }
+
+    @Test("Widget streaks expire after a missed day without truncating long streaks")
+    func widgetStreakExpiry() throws {
+        let calendar = Self.calendar()
+        let last = Self.date(2026, 12, 31)
+        let snapshot = ReadingStatistics(pagesToday: 4, pagesThisWeek: 4,
+            recentDays: [DailyReadingStatistics(date: calendar.startOfDay(for: last), pages: 4)],
+            currentStreak: 500, longestStreak: 500)
+        #expect(snapshot.activeStreak(on: last, calendar: calendar) == 500)
+        #expect(snapshot.activeStreak(on: Self.date(2027, 1, 1), calendar: calendar) == 500)
+        #expect(snapshot.activeStreak(on: Self.date(2027, 1, 2), calendar: calendar) == 0)
+        let legacy = ReadingStatistics(pagesToday: 4, pagesThisWeek: 4,
+            currentWeek: [DailyReadingStatistics(date: last, pages: 4)], currentStreak: 5)
+        #expect(legacy.activeStreak(on: Self.date(2027, 1, 2), calendar: calendar) == 0)
+        let decoded = try JSONDecoder().decode(ReadingStatistics.self, from: JSONEncoder().encode(snapshot))
+        #expect(decoded.activeStreak(on: Self.date(2027, 1, 1), calendar: calendar) == 500)
+        var local = calendar
+        local.timeZone = try #require(TimeZone(identifier: "America/New_York"))
+        let sunday = try #require(local.date(from: DateComponents(year: 2026, month: 11, day: 1)))
+        let saturday = try #require(local.date(byAdding: .day, value: -1, to: sunday))
+        let fold = ReadingStatistics(pagesToday: 1, pagesThisWeek: 1,
+            recentDays: [DailyReadingStatistics(date: saturday, pages: 1)], currentStreak: 8)
+        #expect(fold.activeStreak(on: sunday, calendar: local) == 8)
+        #expect(fold.activeStreak(on: try #require(local.date(byAdding: .day, value: 1, to: sunday)), calendar: local) == 0)
+    }
+
     @Test("The chart timeline runs from the first reading to the end of this period, with the period before")
     func timeline() throws {
         let calendar = Self.calendar()
@@ -389,6 +437,68 @@ struct ReadingHistoryTests {
     }
 
     @MainActor
+    @Test("Failed manual statistics saves roll back, retain the old state and allow retry")
+    func manualSaveFailure() throws {
+        enum SaveFailure: Error { case diskFull }
+        let suite = "ReadingStatisticsSaveFailure.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let container = try AppModelContainer.make(inMemory: true)
+        let state = AppState(modelContainer: container, defaults: defaults)
+        let date = Self.date(2026, 1, 2) // Outside the Keychain mirror's retention window.
+        try state.setReadingTotal(25, on: date)
+        try state.setReadingGoal(20)
+        state.saveReadingStatisticsContext = { _ in throw SaveFailure.diskFull }
+        #expect(throws: SaveFailure.self) { try state.setReadingTotal(40, on: date) }
+        #expect(throws: SaveFailure.self) { try state.adjustReading(by: 7, on: date) }
+        #expect(throws: SaveFailure.self) { try state.resetReadingAdjustment(on: date) }
+        #expect(throws: SaveFailure.self) { try state.setReadingGoal(50) }
+        #expect(throws: SaveFailure.self) { try state.setReadingTotal(10, on: date.addingTimeInterval(86400)) }
+        #expect(state.readingHistory().pages(on: date) == 25)
+        #expect(state.readingGoal.pagesPerDay == 20)
+        let unrelated = PreferenceRecord(id: "unrelated.pending", encodedValue: Data())
+        container.mainContext.insert(unrelated)
+        #expect(throws: SaveFailure.self) { try state.setReadingTotal(42, on: date) }
+        #expect(container.mainContext.insertedModelsArray.contains { $0 === unrelated })
+        let records = try ModelContext(container).fetch(FetchDescriptor<PreferenceRecord>())
+        #expect(records.filter { $0.id.hasPrefix(ReadingStatisticsPolicy.recordPrefix) }.count == 1)
+        state.refreshReadingStatisticsBuckets()
+        #expect(state.readingHistory().pages(on: date) == 25 && state.readingGoal.pagesPerDay == 20)
+        state.saveReadingStatisticsContext = { try $0.save() }
+        try state.setReadingTotal(40, on: date)
+        try state.setReadingGoal(50)
+        #expect(state.readingHistory().pages(on: date) == 40 && state.readingGoal.pagesPerDay == 50)
+        state.refreshReadingStatisticsBuckets()
+        #expect(state.readingHistory().pages(on: date) == 40 && state.readingGoal.pagesPerDay == 50)
+    }
+
+    @MainActor
+    @Test("A manual total includes automatic advances whose earlier save failed")
+    func manualEditAfterAutomaticFailure() throws {
+        enum SaveFailure: Error { case diskFull }
+        let suite = "ReadingStatisticsPendingSave.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let container = try AppModelContainer.make(inMemory: true)
+        let state = AppState(modelContainer: container, defaults: defaults)
+        let book = Self.book()
+        let now = Date.now
+        state.recordReadingAdvance(book: book, seriesTitle: "S", from: 1, to: 11, at: now)
+        state.saveReadingStatisticsContext = { _ in throw SaveFailure.diskFull }
+        state.recordReadingAdvance(book: book, seriesTitle: "S", from: 11, to: 16, at: now)
+        #expect(state.readingHistory().pages(on: now) == 10)
+        #expect(throws: SaveFailure.self) { try state.setReadingTotal(20, on: now) }
+        state.saveReadingStatisticsContext = { try $0.save() }
+        try state.setReadingTotal(20, on: now)
+        #expect(state.readingHistory().pages(on: now) == 20)
+        try container.mainContext.save()
+        state.refreshReadingStatisticsBuckets()
+        #expect(state.readingHistory().pages(on: now) == 20)
+        state.recordReadingAdvance(book: book, seriesTitle: "S", from: 16, to: 18, at: now)
+        #expect(state.readingHistory().pages(on: now) == 22)
+    }
+
+    @MainActor
     @Test("Recording keeps titles, hours and time; edits set or change a day's total")
     func recordingAndEditing() throws {
         let suiteName = "ReadingHistoryTests.\(UUID().uuidString)"
@@ -409,23 +519,23 @@ struct ReadingHistoryTests {
         #expect(day.hourlyPages[calendar.component(.hour, from: now)] == 10)
         #expect(day.books.reduce(0) { $0 + $1.pages } == 10)
 
-        state.setReadingTotal(25, on: now)
+        try state.setReadingTotal(25, on: now)
         #expect(state.readingHistory().pages(on: now) == 25)
-        state.adjustReading(by: -30, on: now)
+        try state.adjustReading(by: -30, on: now)
         #expect(state.readingHistory().pages(on: now) == 0)
-        state.adjustReading(by: 7, on: now)
+        try state.adjustReading(by: 7, on: now)
         day = state.readingHistory().day(now)
         #expect(day.pages == 7 && day.recordedPages == 10 && day.adjustment == -3)
         // Reading after an edit still adds to the day.
         state.recordReadingAdvance(book: book, seriesTitle: "Series", from: 11, to: 13, at: now)
         #expect(state.readingHistory().pages(on: now) == 9)
         #expect(state.readingStatistics().pagesToday == 9)
-        state.resetReadingAdjustment(on: now)
+        try state.resetReadingAdjustment(on: now)
         #expect(state.readingHistory().pages(on: now) == 12)
 
         // Another device (sharing the store) sees the edits and the goal.
-        state.setReadingTotal(40, on: now)
-        state.setReadingGoal(30)
+        try state.setReadingTotal(40, on: now)
+        try state.setReadingGoal(30)
         let other = AppState(modelContainer: container, defaults: try #require(UserDefaults(suiteName: suiteName + ".other")))
         defer { UserDefaults(suiteName: suiteName + ".other")?.removePersistentDomain(forName: suiteName + ".other") }
         #expect(other.readingHistory().pages(on: now) == 40)
