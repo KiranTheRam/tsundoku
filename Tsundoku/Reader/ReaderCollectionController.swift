@@ -8,7 +8,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     private let book: Book
     private let client: ServerClient?
     private let loader: PageLoader
-    private let preferences: ReaderPreferences
+    private var preferences: ReaderPreferences
     private let initialPage: Int
     private var lastNavigationRequestID: Int
     private var lastPageTurnRequestID: Int?
@@ -87,6 +87,50 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
             collectionView.addGestureRecognizer(longPress)
             liveTextLongPress = longPress
         }
+    }
+
+    /// Applies settings edited while this controller is on screen. Mode and
+    /// spread changes start a new controller (see `ReaderScreen`'s `.id`);
+    /// everything else that shapes pages is laid out again here, silently and
+    /// around the current position, like a rotation.
+    func updatePreferences(_ newValue: ReaderPreferences) {
+        let old = preferences
+        guard newValue != old else { return }
+        preferences = newValue
+        guard ReaderLivePreferencePolicy.requiresRelayout(from: old, to: newValue) else { return }
+        if let layout = collectionViewLayout as? UICollectionViewFlowLayout {
+            layout.minimumLineSpacing = newValue.mode == .verticalContinuous ? newValue.pageGap : 0
+        }
+        guard isViewLoaded, hasPositionedInitially else { return }
+        if newValue.mode == .verticalContinuous,
+           ReaderLivePreferencePolicy.onlyGapChanged(from: old, to: newValue) {
+            applyGapChange()
+            return
+        }
+        // A zero size makes the next layout pass rebuild units, reload the
+        // cells and restore the anchor without reporting a reading event.
+        laidOutSize = .zero
+        view.setNeedsLayout()
+    }
+
+    /// Vertical pages are one segment per cell, so a new gap only moves
+    /// cells: keep them (no reload flash) and hold the reading line on the
+    /// same point of the same page.
+    private func applyGapChange() {
+        let anchor = positionAnchor
+        isRestoringLayout = true
+        defer { isRestoringLayout = false }
+        collectionView.collectionViewLayout.invalidateLayout()
+        collectionView.layoutIfNeeded()
+        guard let anchor,
+              let index = units.firstIndex(where: { $0.segments.contains(anchor.segment) }),
+              let frame = collectionView.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame
+        else { return }
+        let line = ReaderVisiblePageReference.point(bounds: collectionView.bounds,
+            contentOffset: .zero, mode: preferences.mode).y
+        let offset = frame.minY + anchor.fraction * frame.height - line
+        collectionView.contentOffset.y = min(max(0, offset),
+            max(0, collectionView.contentSize.height - collectionView.bounds.height))
     }
 
     func setLiveTextActive(_ active: Bool) {
@@ -602,6 +646,24 @@ enum ReaderTapNavigation {
 
     static func commands(excluding boundUsages: Set<Int>) -> [Command] {
         all.filter { !boundUsages.contains($0.usage) }
+    }
+}
+
+/// Which edited image-reader settings must lay the open reader out again.
+enum ReaderLivePreferencePolicy {
+    static func requiresRelayout(from old: ReaderPreferences, to new: ReaderPreferences) -> Bool {
+        old.pageGap != new.pageGap
+            || old.widePagePolicy != new.widePagePolicy
+            || old.cropPolicy != new.cropPolicy
+            || old.keepsCoverSingle != new.keepsCoverSingle
+    }
+
+    static func onlyGapChanged(from old: ReaderPreferences, to new: ReaderPreferences) -> Bool {
+        var adjusted = old
+        adjusted.pageGap = new.pageGap
+        adjusted.brightness = new.brightness
+        adjusted.showsStatusBar = new.showsStatusBar
+        return old.pageGap != new.pageGap && adjusted == new
     }
 }
 

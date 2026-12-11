@@ -109,8 +109,14 @@ Important UX preferences established through testing:
 
 ## Current state
 
-- Version 1.4. The latest TestFlight build is 174 (2026-12-09), on
-  `ram/library-dropdowns`: builds 164–174 (iCloud key-value reader
+- Version 1.4. The latest TestFlight build is 184 (2026-12-11), on
+  `ram/page-gap-stats-sync`: builds 177–184 (Books/Manga split with EPUB
+  words, live page gap, the
+  statistics sync fix, historical/editable Reading Statistics, the calendar
+  widget, paged charts, period-sensitive Activity heatmaps, the pinned
+  period picker, the calendar/Activity toggle card, larger widgets and
+  review fixes). Before that, `ram/library-dropdowns`
+  had builds 164–174 (iCloud key-value reader
   settings, the iPad tab bar option, tab root headers with pull to
   refresh, the library menu and Covers per Row). Builds 158–163 (multiple
   Kavita servers, themed widgets, per-device iCloud sync switches) were
@@ -273,6 +279,42 @@ These mirrors bridge cases where CloudKit and Keychain import on different
 schedules after reinstall/reset. A device with no
 local setup must never seed an empty mirror; only explicit Erase Everywhere may
 write an empty deletion snapshot.
+
+Each device stores only its own reading-statistics bucket in the CloudKit
+store. Other devices' buckets read from the Keychain mirror stay in memory;
+up to build 176 they were written into the store, which made duplicates of
+the owning device's bucket, so `recordReadingAdvance` counts on from the
+largest copy and deletes the rest. The whole history stays in memory
+(`ReadingHistory`); only the Keychain mirror is trimmed to 32 days. Buckets
+carry optional reading time, hourly pages and per-book tallies (from build
+178). From build 184 `pages` counts only the image reader (manga, comics,
+PDFs); the EPUB reader records `words` (with `hourlyWords`, and
+`bookSeconds` as the EPUB part of `seconds`; EPUB tallies carry `words`).
+Words come from each section's prepared HTML (`EPUBWordCount`) and the
+settled position within it (`EPUBWordProgress`: forward within a section
+or into the next one; jumps and moving back add nothing). Every device
+shows words as pages of its own size (`EPUBPageEstimate`: the screen in
+portrait, one column, with its EPUB reader defaults), so page counts for
+books differ between devices while the words behind them are shared.
+EPUB sections counted in `pages` before build 184 stay under Manga &
+Comics. Reading Statistics has an All / Manga & Comics / Books picker at
+the top (`ReadingScope`, `stats.scope`, device-local); the daily goal
+applies to All only. Manual edits are one shared bucket per day with the
+`adjustment` device ID (`pages` for Manga & Comics, `words` for Books;
+editing one kind keeps the other's); the newest edit wins, and a day's total is the device sum plus
+the adjustment, never below zero. Adjustment IDs use the editing device's
+local midnight, so `ReadingHistory` keeps only the newest adjustment that
+falls on a day (edits from two time zones never add up). The Keychain
+mirror carries counts and seconds only (`mirrorCopy` drops hourly and
+per-book detail, which syncs through CloudKit); with equal pages and
+seconds a detailed copy beats a mirror copy. The daily goal is the
+`readingStatisticsGoal.v1` preference record. Reading time comes from
+`ReadingTimeMeter`: gaps between a reader's position reports count up to
+five minutes, and readers end the session on close, opening reader
+settings or leaving the foreground. A gap across midnight saves the part
+before midnight to the earlier day. There are no reading notifications or reminders (Ram's
+choice). Debug builds launched with `-sampleReadingStatistics` add a year
+of sample reading in memory, never saved or mirrored, for UI checks.
 
 Content-server progress rules:
 
@@ -495,6 +537,12 @@ Reader layout invariants:
 - iOS 26.5 ignores `NSAccentColorName` at runtime, so the app accent (with its
   dark-mode variant) is applied via `.tint(Color(.accent))` at the app root in
   `TsundokuApp.swift`; do not remove it assuming the asset alone suffices.
+- Image-reader settings edited while a book is open apply live
+  (`ReaderCollectionController.updatePreferences`). Mode and spread
+  changes start a new controller through `ReaderScreen`'s `.id`; page gap,
+  wide pages, border crop and keep-cover-single relayout the open one
+  silently around the current position (`ReaderLivePreferencePolicy`), and
+  a vertical gap-only change keeps its cells so the slider does not flash.
 - Page Turn Controls (`ReaderRemoteControls`) bind keys, controller buttons
   and Apple Pencil gestures to reader actions. No presets; bindings are
   device-local and never synced. A bound key replaces the image reader's
@@ -534,8 +582,59 @@ Reader layout invariants:
   over the stored rail at once. Before
   Home has published a rail the widgets fall back to local reading
   history. An item without a known book has an empty `bookID`, shows "In
-  progress" and opens the series page. Reading Statistics widgets and Settings show
-  pages read today and this week across devices. The Home Screen widgets
+  progress" and opens the series page. Reading Statistics widgets show
+  pages read today and this week across devices. Settings > Reading
+  Statistics (`ReadingStatisticsView`) shows the history by Day (hours),
+  Week, Month and Year (months; tapping one opens it) with animated
+  Swift Charts bars (the Day/Week/Month/Year picker is a pinned glass
+  section header, so it stays below the bar while the page scrolls; a tap shows the bar's total in a callout; in Year a
+  second tap opens the month), a calendar heatmap
+  and a GitHub-style Activity map (`ReadingActivityLayout`,
+  `ReadingActivityCard`) sharing one card: a two-icon toggle at the card's
+  top right (`ReadingHeatmapStyleToggle`, stored device-locally as
+  `stats.heatmapStyle`, default calendar) swaps them. Activity follows the
+  selected period: Day shows hourly
+  AM/PM rows, Week shows seven days, and Month/Year use week columns with
+  weekday labels, month dividers and tap totals. Year covers the selected
+  calendar year. Hour cells show recorded reading; manual day edits remain
+  in the daily total with an explanatory caption. Selecting a cell leaves
+  the period unchanged, and changing periods clears the callout.
+  Activity callouts sit outside the horizontal scrolling content and clamp
+  to its visible viewport. Full goal colour is reserved for reaching the
+  daily goal. Widget streaks retain their full stored length but expire
+  after a missed day even when the app has not published another snapshot.
+  Manual statistics/goal saves first flush prior automatic advances before
+  calculating an edit, then use an isolated SwiftData context, publish only
+  after a successful save, and keep their editor open with an error when
+  persistence fails. Automatic reading counters retain pending model
+  changes for a later save instead of publishing an unsuccessful write.
+  Charts scroll horizontally between periods with sparse date labels and
+  an optional previous-period comparison; arrows and scrolling share the
+  selected period through a paged `TabView` tagged by period start. Each
+  chart renders only that period's marks; using one continuous chart's
+  date-axis scroll offset made its data disagree with the heading.
+  The hourly timeline normally starts within the last
+  62 days and extends when an older day is selected.
+  The calendar heatmap
+  (`ReadingCalendarLayout`, drawn by `ReadingCalendarHeatmap`: a week row,
+  an ordinary month calendar, or twelve small month calendars, 4 per row
+  on iPhone and 6 when the card is 560 points wide) remains alongside it.
+  The page also shows streaks, the daily goal ring, period totals,
+  reading time, pages per hour, top series and
+  books, and an editor that sets a day's total or adds/removes pages.
+  Tapping a calendar day only selects it for the card below; it never
+  changes the period (Ram found the GitHub-style map of build 178, weeks
+  as columns, hard to read, and its taps moved it). The grid is one tap
+  target that picks the nearest day, because year squares are about 9
+  points on iPhone. Say "stronger colour", not "darker": dark themes
+  brighten busy days. It uses the theme's Settings accent. The Reading
+  Calendar widget (`ReadingCalendarWidget`, all four system sizes) shows
+  this month (large adds this week's bars; extra large shows the year
+  beside the week) from `ReadingStatistics.recentDays`, the daily totals
+  from the start of last month or this year, whichever is earlier; the
+  two calendar files are compiled into the widget extension. The Home Screen widgets
+  rely on the system's content margins and add no outer padding of their
+  own (build 183 removed it to enlarge their content). They
   draw in the app's theme and Light/Dark choice (`ThemedWidget`): the app
   writes `AppAppearanceSettings` to the app group
   (`TsundokuSharedStore.saveAppearance`, from `AppState

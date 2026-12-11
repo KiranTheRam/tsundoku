@@ -197,6 +197,57 @@ struct SystemIntegrationTests {
         #expect(state.readingStatistics().currentWeek.reduce(0) { $0 + $1.pages } == 7)
     }
 
+    @MainActor
+    @Test("A duplicate of this device's bucket never loses its pages")
+    func duplicateOwnBucketCountsOnFromTheLargest() throws {
+        let suiteName = "SystemIntegrationTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let container = try AppModelContainer.make(inMemory: true)
+        let state = AppState(modelContainer: container, defaults: defaults)
+        let context = container.mainContext
+        let day = Calendar.current.startOfDay(for: .now)
+        let deviceID = state.installationDeviceID
+        let id = ReadingStatisticsPolicy.bucketID(day: day, deviceID: deviceID)
+        // An older build on another device copied this device's bucket from
+        // the Keychain mirror into the CloudKit store; it arrives stale.
+        for pages in [12, 50] {
+            let bucket = ReadingStatisticsBucket(id: id, day: day, deviceID: deviceID, pages: pages, modifiedAt: .now)
+            context.insert(PreferenceRecord(id: id, encodedValue: try JSONEncoder().encode(bucket)))
+        }
+        try context.save()
+        state.refreshReadingStatisticsBuckets()
+        #expect(state.readingStatistics().pagesToday == 50)
+
+        let serverID = ServerID()
+        let book = Book(
+            key: BookKey(serverID: serverID, remoteID: "book"),
+            seriesKey: SeriesKey(serverID: serverID, remoteID: "series"),
+            title: "Volume 1", number: "1", numberSort: 1, sizeBytes: 0, fileHash: "hash",
+            mediaType: "application/zip", pageCount: 100, readPage: nil, completed: false,
+            readProgressModifiedAt: nil, lastModified: nil
+        )
+        state.recordReadingAdvance(book: book, seriesTitle: "Series", from: 1, to: 6)
+        #expect(state.readingStatistics().pagesToday == 55)
+
+        let records = try context.fetch(FetchDescriptor<PreferenceRecord>(predicate: #Predicate { $0.id == id }))
+        #expect(records.count == 1)
+        let stored = try JSONDecoder().decode(ReadingStatisticsBucket.self, from: try #require(records.first).encodedPreferences)
+        #expect(stored.pages == 55)
+    }
+
+    @Test("This device counts on from the larger of its stored and mirrored bucket")
+    func ownBucketBaseline() {
+        let day = Date(timeIntervalSince1970: 1_000_000)
+        let id = ReadingStatisticsPolicy.bucketID(day: day, deviceID: "phone")
+        let stored = ReadingStatisticsBucket(id: id, day: day, deviceID: "phone", pages: 4, modifiedAt: day)
+        let mirrored = ReadingStatisticsBucket(id: id, day: day, deviceID: "phone", pages: 9, modifiedAt: day)
+        let other = ReadingStatisticsBucket(id: "other", day: day, deviceID: "tablet", pages: 99, modifiedAt: day)
+        #expect(ReadingStatisticsPolicy.ownBucket(stored: stored, inMemory: mirrored, id: id, day: day, deviceID: "phone", now: day).pages == 9)
+        #expect(ReadingStatisticsPolicy.ownBucket(stored: stored, inMemory: other, id: id, day: day, deviceID: "phone", now: day).pages == 4)
+        #expect(ReadingStatisticsPolicy.ownBucket(stored: nil, inMemory: nil, id: id, day: day, deviceID: "phone", now: day).pages == 0)
+    }
+
     @Test("Recent books merge by book and retain the newest checkpoint")
     func recentBookMerge() {
         let older = HomeBookActivity(

@@ -55,6 +55,7 @@ struct ReaderHost: UIViewControllerRepresentable {
         controller.onLiveTextRequested = onLiveTextRequested
         controller.onBoundaryPull = onBoundaryPull
         controller.setLiveTextActive(liveTextActive)
+        controller.updatePreferences(preferences)
         controller.handleNavigationRequest(
             id: navigationRequestID,
             page: initialPage,

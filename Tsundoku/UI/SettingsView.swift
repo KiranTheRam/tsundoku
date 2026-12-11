@@ -281,14 +281,20 @@ struct SettingsView: View {
 
     private var statisticsSection: some View {
         Section("Reading Statistics") {
-            LabeledContent("Pages today", value: appState.readingStatistics().pagesToday.formatted())
-            LabeledContent("Pages this week", value: appState.readingStatistics().pagesThisWeek.formatted())
-            DisclosureGroup("How Reading Is Counted") {
-                Text("Counts settled forward reading across your devices. Restores, scrubbing, and moving backward do not add pages. EPUBs use sections because rendered pages vary by device and typography.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+            NavigationLink {
+                ReadingStatisticsView()
+            } label: {
+                let statistics = appState.readingStatistics()
+                let goal = appState.readingGoal.pagesPerDay
+                LabeledContent {
+                    Text(goal > 0
+                         ? "\(statistics.pagesToday.formatted()) of \(goal.formatted())"
+                         : "\(statistics.pagesToday.formatted()) today")
+                } label: {
+                    Label("Reading Statistics", systemImage: "chart.bar.xaxis")
+                }
             }
-            .accessibilityIdentifier("settings.readingStatisticsInfo")
+            .accessibilityIdentifier("settings.readingStatistics")
         }
         .themedListRow()
     }

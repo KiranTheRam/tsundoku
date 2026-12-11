@@ -4,6 +4,31 @@ import Testing
 @testable import Tsundoku
 
 struct ReaderPreferencesTests {
+    @Test func editedPageShapingSettingsRelayoutTheOpenReader() {
+        let base = ReaderPreferences(mode: .verticalContinuous)
+        var gap = base; gap.pageGap = 20
+        var wide = base; wide.widePagePolicy = .split
+        var crop = base; crop.cropPolicy = .automatic
+        var cover = base; cover.keepsCoverSingle.toggle()
+        var brightness = base; brightness.brightness = 0.5
+        var statusBar = base; statusBar.showsStatusBar.toggle()
+
+        for changed in [gap, wide, crop, cover] {
+            #expect(ReaderLivePreferencePolicy.requiresRelayout(from: base, to: changed))
+        }
+        for changed in [base, brightness, statusBar] {
+            #expect(!ReaderLivePreferencePolicy.requiresRelayout(from: base, to: changed))
+        }
+
+        // A gap change alone keeps the cells; anything else reloads them.
+        #expect(ReaderLivePreferencePolicy.onlyGapChanged(from: base, to: gap))
+        var gapAndBrightness = gap; gapAndBrightness.brightness = 0.4
+        #expect(ReaderLivePreferencePolicy.onlyGapChanged(from: base, to: gapAndBrightness))
+        var gapAndCrop = gap; gapAndCrop.cropPolicy = .automatic
+        #expect(!ReaderLivePreferencePolicy.onlyGapChanged(from: base, to: gapAndCrop))
+        #expect(!ReaderLivePreferencePolicy.onlyGapChanged(from: base, to: brightness))
+    }
+
     @Test func saveScopePromptNamesTheSeriesAndTheDefaultsItWouldChange() {
         let message = ReaderSettingsSaveScopePrompt.message(seriesTitle: "One Piece", defaultsTitle: "Manga & Comics defaults")
         #expect(message.contains("\u{201C}One Piece\u{201D}"))

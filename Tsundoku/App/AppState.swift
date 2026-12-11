@@ -198,6 +198,19 @@ final class AppState {
     /// opens on the Settings defaults.
     @ObservationIgnored var sessionCatalogFilters: [CatalogFilterScreen: CatalogLibraryFilter] = [:]
     var readingStatisticsBuckets: [ReadingStatisticsBucket] = []
+    var readingGoal = ReadingGoal(pagesPerDay: 0)
+    @ObservationIgnored var readingTimeMeter = ReadingTimeMeter()
+    /// Injectable save boundary for statistics persistence and failure tests.
+    @ObservationIgnored var saveReadingStatisticsContext: (ModelContext) throws -> Void = { context in
+        #if DEBUG
+        // UI checks exercise a real failed-save path without filling the disk.
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-sampleReadingStatistics"), arguments.contains("-failReadingStatisticsSaves") {
+            throw CocoaError(.fileWriteOutOfSpace)
+        }
+        #endif
+        try context.save()
+    }
     var startupError: String?
     var isPresentingConnection = false
 
