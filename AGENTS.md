@@ -574,8 +574,11 @@ Reader layout invariants:
   Swift Charts bars (the Day/Week/Month/Year picker is a pinned glass
   section header, so it stays below the bar while the page scrolls; a tap shows the bar's total in a callout; in Year a
   second tap opens the month), a calendar heatmap
-  and a separate GitHub-style Activity map (`ReadingActivityLayout`,
-  `ReadingActivityCard`) that follows the selected period: Day shows hourly
+  and a GitHub-style Activity map (`ReadingActivityLayout`,
+  `ReadingActivityCard`) sharing one card: a two-icon toggle at the card's
+  top right (`ReadingHeatmapStyleToggle`, stored device-locally as
+  `stats.heatmapStyle`, default calendar) swaps them. Activity follows the
+  selected period: Day shows hourly
   AM/PM rows, Week shows seven days, and Month/Year use week columns with
   weekday labels, month dividers and tap totals. Year covers the selected
   calendar year. Hour cells show recorded reading; manual day edits remain

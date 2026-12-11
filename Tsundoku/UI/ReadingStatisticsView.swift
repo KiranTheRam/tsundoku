@@ -12,6 +12,7 @@ struct ReadingStatisticsView: View {
     @State private var selectedDay = Calendar.current.startOfDay(for: .now)
     @State private var editingDay: ReadingDayEditTarget?
     @State private var showsGoalEditor = false
+    @AppStorage(ReadingHeatmapStyle.storageKey) private var heatmapStyle: ReadingHeatmapStyle = .calendar
 
     private let calendar = Calendar.current
     private static let animation = Animation.smooth(duration: 0.45)
@@ -51,21 +52,32 @@ struct ReadingStatisticsView: View {
                         )
                         .id(scale)
                         .transition(.opacity)
-                        ReadingStatsCalendarCard(
-                            history: history,
-                            period: period,
-                            goal: goal,
-                            today: today,
-                            selectedDay: selectedDay,
-                            palette: palette,
-                            onSelect: { day in select(day: day) }
-                        )
-                        ReadingActivityCard(
-                            layout: history.activityLayout(for: period, today: today, goal: goal),
-                            goal: goal,
-                            palette: palette,
-                            onSelect: { day in select(day: day) }
-                        )
+                        // One card: the toggle in its header swaps the
+                        // calendar and the Activity map.
+                        Group {
+                            switch heatmapStyle {
+                            case .calendar:
+                                ReadingStatsCalendarCard(
+                                    history: history,
+                                    period: period,
+                                    goal: goal,
+                                    today: today,
+                                    selectedDay: selectedDay,
+                                    palette: palette,
+                                    style: animatedHeatmapStyle,
+                                    onSelect: { day in select(day: day) }
+                                )
+                            case .activity:
+                                ReadingActivityCard(
+                                    layout: history.activityLayout(for: period, today: today, goal: goal),
+                                    goal: goal,
+                                    palette: palette,
+                                    style: animatedHeatmapStyle,
+                                    onSelect: { day in select(day: day) }
+                                )
+                            }
+                        }
+                        .transition(.opacity)
                         selectedDayCard(history.day(selectedDay), goal: goal, palette: palette)
                         titlesCard("Top Series", symbol: "books.vertical", titles: history.topSeries(in: period),
                                    periodHasPages: history.summary(for: period, goal: 0, today: today).pages > 0, palette: palette)
@@ -103,6 +115,13 @@ struct ReadingStatisticsView: View {
         }
         .sensoryFeedback(.selection, trigger: selectedDay)
         .sensoryFeedback(.selection, trigger: scale)
+    }
+
+    private var animatedHeatmapStyle: Binding<ReadingHeatmapStyle> {
+        Binding(
+            get: { heatmapStyle },
+            set: { newStyle in withAnimation(Self.animation) { heatmapStyle = newStyle } }
+        )
     }
 
     // MARK: Sections
@@ -731,6 +750,7 @@ private struct ReadingStatsCalendarCard: View {
     let today: Date
     let selectedDay: Date
     let palette: ReadingStatsPalette
+    @Binding var style: ReadingHeatmapStyle
     let onSelect: (Date) -> Void
 
     @State private var width: CGFloat = 0
@@ -743,15 +763,12 @@ private struct ReadingStatsCalendarCard: View {
             HStack(alignment: .firstTextBaseline) {
                 Label("Reading Calendar", systemImage: "calendar").displayHeader().font(.headline)
                 Spacer()
-                if period.scale == .day {
-                    Text(period.interval.start.formatted(.dateTime.month(.wide)))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(palette.design.secondaryInk)
-                }
+                ReadingHeatmapStyleToggle(style: $style)
             }
-            Text(layout.isYear
-                 ? "Each square is a day; the stronger the colour, the more pages. Tap a day to see it below."
-                 : "The stronger the colour, the more pages. Tap a day to see it below.")
+            Text((period.scale == .day ? period.interval.start.formatted(.dateTime.month(.wide)) + ". " : "")
+                 + (layout.isYear
+                    ? "Each square is a day; the stronger the colour, the more pages. Tap a day to see it below."
+                    : "The stronger the colour, the more pages. Tap a day to see it below."))
                 .font(.caption)
                 .foregroundStyle(palette.design.secondaryInk)
             ReadingCalendarHeatmap(

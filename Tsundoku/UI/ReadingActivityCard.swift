@@ -1,11 +1,41 @@
 import SwiftUI
 
+/// Which day map the statistics page shows in its one heatmap card. The
+/// Reading Calendar and Activity map are alternative views of the same
+/// reading, switched by the toggle at the top right of the card.
+enum ReadingHeatmapStyle: String, CaseIterable, Identifiable {
+    case calendar, activity
+    static let storageKey = "stats.heatmapStyle"
+    var id: String { rawValue }
+    var title: String { self == .calendar ? "Reading Calendar" : "Activity" }
+    var symbol: String { self == .calendar ? "calendar" : "square.grid.3x3.fill" }
+}
+
+/// The compact Calendar/Activity switch in the heatmap card's header.
+struct ReadingHeatmapStyleToggle: View {
+    @Binding var style: ReadingHeatmapStyle
+
+    var body: some View {
+        Picker("View", selection: $style) {
+            ForEach(ReadingHeatmapStyle.allCases) { option in
+                Image(systemName: option.symbol)
+                    .accessibilityLabel(option.title)
+                    .tag(option)
+            }
+        }
+        .pickerStyle(.segmented)
+        .fixedSize()
+        .accessibilityIdentifier("stats.heatmapStyle")
+    }
+}
+
 /// Follows the statistics picker and period navigation. Day shows hours,
 /// Week shows days, and Month/Year use GitHub-style week columns.
 struct ReadingActivityCard: View {
     let layout: ReadingActivityLayout
     let goal: Int
     let palette: ReadingStatsPalette
+    @Binding var style: ReadingHeatmapStyle
     let onSelect: (Date) -> Void
 
     @State private var tooltipID: String?
@@ -29,9 +59,7 @@ struct ReadingActivityCard: View {
             HStack(alignment: .firstTextBaseline) {
                 Label("Activity", systemImage: "square.grid.3x3.fill").displayHeader().font(.headline)
                 Spacer()
-                Text(layout.period.title(today: .now, calendar: .current))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.design.secondaryInk)
+                ReadingHeatmapStyleToggle(style: $style)
             }
             Text(explanation)
                 .font(.caption)
