@@ -173,6 +173,7 @@ struct SettingsView: View {
             }
             .accessibilityHint("Sets how many covers each row shows in the Library and Downloads")
             .accessibilityIdentifier("settings.gridColumns")
+            .themedMenuPicker()
 
             Toggle(isOn: $keepsTabBarExpanded) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -246,6 +247,7 @@ struct SettingsView: View {
                     }
                 }
                 .accessibilityIdentifier("settings.defaultServer")
+                .themedMenuPicker()
             }
             Picker("Default library", selection: libraryPreference(downloads: false)) {
                 Text("All Libraries").tag(Self.allLibraries)
@@ -255,6 +257,7 @@ struct SettingsView: View {
             }
             .disabled(librarySettingsProfile == nil)
             .accessibilityIdentifier("settings.defaultLibrary")
+            .themedMenuPicker()
 
             Picker("Downloads library", selection: libraryPreference(downloads: true)) {
                 Text("All Libraries").tag(Self.allLibraries)
@@ -264,6 +267,7 @@ struct SettingsView: View {
             }
             .disabled(librarySettingsProfile == nil)
             .accessibilityIdentifier("settings.defaultDownloadsLibrary")
+            .themedMenuPicker()
 
             if let libraryLoadError, libraries.isEmpty {
                 Label(libraryLoadError, systemImage: "exclamationmark.triangle")
@@ -309,6 +313,7 @@ struct SettingsView: View {
                 ForEach(DownloadQueuePolicy.limits, id: \.self) { Text("\($0)").tag($0) }
             }
             .accessibilityIdentifier("settings.parallelDownloads")
+            .themedMenuPicker()
             Text("Books beyond this limit wait in Downloads as queued. Changing the limit updates the current queue.")
                 .font(.footnote).foregroundStyle(.secondary)
             Button {

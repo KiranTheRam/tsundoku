@@ -241,6 +241,20 @@ private struct ThemedListRowModifier: ViewModifier {
     }
 }
 
+private struct ThemedMenuPickerModifier: ViewModifier {
+    @Environment(AppState.self) private var appState
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content.id(ThemedMenuPickerIdentity(theme: appState.appAppearanceSettings.theme, colorScheme: colorScheme))
+    }
+}
+
+struct ThemedMenuPickerIdentity: Hashable {
+    let theme: AppThemeID
+    let colorScheme: ColorScheme
+}
+
 private struct CardSurfaceModifier: ViewModifier {
     @Environment(AppState.self) private var appState
     @Environment(\.colorScheme) private var colorScheme
@@ -354,6 +368,14 @@ extension View {
 
     func themedListRow() -> some View {
         modifier(ThemedListRowModifier())
+    }
+
+    /// Rebuilds a menu-style `Picker` when the theme or light/dark
+    /// appearance changes. SwiftUI hosts it in a UIKit button that keeps the
+    /// tint it was created with, so without this its value stays in the
+    /// previous theme's accent after a theme switch.
+    func themedMenuPicker() -> some View {
+        modifier(ThemedMenuPickerModifier())
     }
 
     func cardSurface(cornerRadius: CGFloat? = nil) -> some View {
