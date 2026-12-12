@@ -108,7 +108,12 @@ Important UX preferences established through testing:
   later build goes to its default place in a stored layout. Hidden sections
   still load (Continue Reading feeds the widgets). The Reading Stats section
   (`HomeReadingStatsCard`, all reading) shows today against the goal, the
-  streak and this week's bars, and opens Reading Statistics.
+  streak and this week's bars, and opens Reading Statistics. Reading
+  Calendar (this month) and Activity (`HomeReadingHeatmapCards.swift`: a
+  GitHub-style map of as many recent weeks as fit, ending with this week)
+  are optional sections added in build 187, off by default
+  (`HomeSection.hiddenByDefault`, also for layouts stored before them);
+  both open Reading Statistics.
 - A Continue Reading card shows the book its play button opens (cover and
   title, `CardTitles`): this device's last unfinished book, else Kavita's
   continue point (`ContinueReadingBookPolicy`, `ContinueReadingRefreshPolicy`).
@@ -133,9 +138,10 @@ Important UX preferences established through testing:
 
 ## Current state
 
-- Version 1.4. The latest TestFlight build is 186 (2026-12-12), on
+- Version 1.4. The latest TestFlight build is 187 (2026-12-12), on
   `ram/home-layout` (customizable Home with a Reading Stats section in
-  185; Continue Reading ordered by most recent reading from any app in 186),
+  185; Continue Reading ordered by most recent reading from any app in 186;
+  Home Reading Calendar and Activity sections and widgets in 187),
   branched from build 184 on
   `ram/page-gap-stats-sync`: builds 177–184 (Books/Manga split with EPUB
   words, live page gap, the
@@ -649,6 +655,8 @@ Reader layout invariants:
   The page also shows streaks, the daily goal ring, period totals,
   reading time, pages per hour, top series and
   books, and an editor that sets a day's total or adds/removes pages.
+  The page has no explanatory footnote at the bottom (removed in build
+  187 at Ram's request).
   Tapping a calendar day only selects it for the card below; it never
   changes the period (Ram found the GitHub-style map of build 178, weeks
   as columns, hard to read, and its taps moved it). The grid is one tap
@@ -658,8 +666,16 @@ Reader layout invariants:
   Calendar widget (`ReadingCalendarWidget`, all four system sizes) shows
   this month (large adds this week's bars; extra large shows the year
   beside the week) from `ReadingStatistics.recentDays`, the daily totals
-  from the start of last month or this year, whichever is earlier; the
-  two calendar files are compiled into the widget extension. The Home Screen widgets
+  from the start of last month, this year or the last 53 weeks,
+  whichever is earliest. The Activity widget (`ReadingActivityWidget`, all
+  four sizes) draws the same recent-weeks map as Home's Activity card
+  (`ReadingActivityRecentGrid`, `ReadingActivityLayout.recentWeeks`), as
+  many weeks as fit each size and a year in extra large. The Reading Stats
+  widget (kind `reading-statistics`, so placed widgets carry over) matches
+  Home's Reading Stats card: goal ring, today, streak and the week. The
+  calendar files, `ReadingPeriod.swift`, `ReadingActivityLayout.swift` and
+  `ReadingActivityGrid.swift` are compiled into the widget extension, so
+  they must not use `AppState`. The Home Screen widgets
   rely on the system's content margins and add no outer padding of their
   own (build 183 removed it to enlarge their content). They
   draw in the app's theme and Light/Dark choice (`ThemedWidget`): the app

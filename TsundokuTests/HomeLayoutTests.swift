@@ -6,7 +6,10 @@ struct HomeLayoutTests {
     @Test func emptyOrUnreadableStorageIsTheDefault() {
         #expect(HomeLayoutConfiguration(storage: "") == .default)
         #expect(HomeLayoutConfiguration(storage: "not json") == .default)
-        #expect(HomeLayoutConfiguration.default.visibleSections == HomeSection.allCases)
+        #expect(HomeLayoutConfiguration.default.visibleSections
+            == HomeSection.allCases.filter { !HomeSection.hiddenByDefault.contains($0) })
+        #expect(!HomeLayoutConfiguration.default.isVisible(.readingCalendar))
+        #expect(!HomeLayoutConfiguration.default.isVisible(.readingActivity))
         #expect(HomeLayoutConfiguration.default.storage == "")
     }
 
@@ -57,9 +60,23 @@ struct HomeLayoutTests {
         let json = #"{"order":["continueReading","pinned","downloads","wantToRead","recentlyUpdated","recentHistory"],"hidden":[]}"#
         let layout = HomeLayoutConfiguration(storage: json)
         #expect(layout.order == [
-            .continueReading, .readingStats, .pinned, .downloads, .wantToRead, .recentlyUpdated, .recentHistory,
+            .continueReading, .readingStats, .readingCalendar, .readingActivity,
+            .pinned, .downloads, .wantToRead, .recentlyUpdated, .recentHistory,
         ])
         #expect(layout.isVisible(.readingStats))
+        #expect(!layout.isVisible(.readingCalendar))
+        #expect(!layout.isVisible(.readingActivity))
+    }
+
+    @Test func calendarAndActivityJoinABuild185LayoutSwitchedOff() {
+        // Saved by build 185: Reading Stats moved first, Downloads hidden.
+        let json = #"{"order":["readingStats","pinned","continueReading","downloads","wantToRead","recentlyUpdated","recentHistory"],"hidden":["downloads"]}"#
+        var layout = HomeLayoutConfiguration(storage: json)
+        #expect(layout.order.prefix(4) == [.readingStats, .readingCalendar, .readingActivity, .pinned])
+        #expect(layout.visibleSections == [.readingStats, .pinned, .continueReading, .wantToRead, .recentlyUpdated, .recentHistory])
+        // Once added in the editor they stay added.
+        layout.setVisible(true, .readingActivity)
+        #expect(HomeLayoutConfiguration(storage: layout.storage).isVisible(.readingActivity))
     }
 
     @Test func dragTargetsTheNearestSlot() {

@@ -102,6 +102,9 @@ targets:
       - path: Tsundoku/UI/Shared/ThemePalette.swift
       - path: Tsundoku/SystemIntegration/ReadingCalendarLayout.swift
       - path: Tsundoku/UI/Shared/ReadingCalendarHeatmap.swift
+      - path: Tsundoku/SystemIntegration/ReadingPeriod.swift
+      - path: Tsundoku/SystemIntegration/ReadingActivityLayout.swift
+      - path: Tsundoku/UI/Shared/ReadingActivityGrid.swift
     configFiles:
       Debug: Config/Debug.xcconfig
       Release: Config/Release.xcconfig

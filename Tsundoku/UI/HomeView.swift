@@ -164,6 +164,16 @@ struct HomeView: View {
                 sectionHeader(section.title, symbol: section.symbol)
                 HomeReadingStatsCard()
             }
+        case .readingCalendar:
+            VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
+                sectionHeader(section.title, symbol: section.symbol)
+                HomeReadingCalendarCard()
+            }
+        case .readingActivity:
+            VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
+                sectionHeader(section.title, symbol: section.symbol)
+                HomeReadingActivityCard()
+            }
         case .downloads:
             if !downloads.groups.isEmpty {
                 HomeDownloadsRail(groups: downloads.groups)
@@ -224,12 +234,12 @@ struct HomeView: View {
         }
     }
 
-    /// Whether a section would show anything now (the stats card always does).
+    /// Whether a section would show anything now (the stats cards always do).
     private func hasContent(_ section: HomeSection, downloads: HomeDownloadIndex) -> Bool {
         switch section {
         case .pinned: !pinnedSeries.isEmpty
         case .continueReading: !continueReading.isEmpty
-        case .readingStats: true
+        case .readingStats, .readingCalendar, .readingActivity: true
         case .downloads: !downloads.groups.isEmpty
         case .wantToRead: !wantToRead.isEmpty
         case .recentlyUpdated: !recentlyUpdated.isEmpty || isLoadingUpdates || updateError != nil
@@ -250,13 +260,13 @@ struct HomeView: View {
             }
             .frame(maxWidth: .infinity, minHeight: 400)
             .transition(.opacity)
-        } else if !visible.contains(where: { $0 != .readingStats && hasContent($0, downloads: downloads) }) {
+        } else if !visible.contains(where: { !$0.isReadingStatistics && hasContent($0, downloads: downloads) }) {
             ContentUnavailableView(
                 "Your reading home",
                 systemImage: "books.vertical",
                 description: Text("Connect a content server and start reading to fill this page.")
             )
-            .frame(maxWidth: .infinity, minHeight: visible.contains(.readingStats) ? 260 : 400)
+            .frame(maxWidth: .infinity, minHeight: visible.contains(where: \.isReadingStatistics) ? 260 : 400)
             .transition(.opacity)
         }
     }
@@ -274,7 +284,7 @@ struct HomeView: View {
         case .recentHistory:
             let count = min(history.count, 8)
             return count == 0 ? "Empty right now" : count == 1 ? "1 book" : "\(count) books"
-        case .recentlyUpdated, .readingStats: return nil
+        case .recentlyUpdated, .readingStats, .readingCalendar, .readingActivity: return nil
         }
     }
 

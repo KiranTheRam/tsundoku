@@ -214,12 +214,14 @@ enum ReadingStatisticsPolicy {
             let normalizedDay = calendar.startOfDay(for: day)
             return DailyReadingStatistics(date: normalizedDay, pages: history.pages(on: normalizedDay))
         }
-        // The widgets show up to this year and last month as calendars.
+        // The widgets show up to this year and last month as calendars, and
+        // up to a year of weeks in the Activity widget.
         let lastMonth = calendar.date(byAdding: .month, value: -1, to: today)
             .flatMap { calendar.dateInterval(of: .month, for: $0)?.start } ?? today
         let yearStart = calendar.dateInterval(of: .year, for: today)?.start ?? today
+        let activityStart = calendar.date(byAdding: .weekOfYear, value: -(ReadingStatistics.activityWeeks + 1), to: week) ?? today
         var recentDays: [DailyReadingStatistics] = []
-        var day = min(lastMonth, yearStart)
+        var day = min(lastMonth, yearStart, activityStart)
         while day <= today {
             let pages = history.pages(on: day)
             if pages > 0 { recentDays.append(DailyReadingStatistics(date: day, pages: pages)) }

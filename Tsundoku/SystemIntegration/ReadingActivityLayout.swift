@@ -139,6 +139,27 @@ struct ReadingActivityLayout: Equatable, Sendable {
         )
     }
 
+    /// The last `weeks` weeks through this one, drawn like a GitHub
+    /// profile: week columns, weekday rows, month names and dividers. Home's
+    /// Activity card and the Activity widget fit as many weeks as their
+    /// width allows.
+    static func recentWeeks(
+        _ weeks: Int,
+        today: Date,
+        goal: Int,
+        calendar: Calendar,
+        pages: (Date) -> Int
+    ) -> ReadingActivityLayout {
+        let thisWeek = calendar.dateInterval(of: .weekOfYear, for: today)
+            ?? DateInterval(start: calendar.startOfDay(for: today), duration: 7 * 86_400)
+        let start = calendar.date(byAdding: .weekOfYear, value: -(max(1, weeks) - 1), to: thisWeek.start)
+            ?? thisWeek.start
+        // The year scale lays out week columns with month labels; the
+        // interval, not the calendar year, decides which days it covers.
+        let period = ReadingPeriod(scale: .year, interval: DateInterval(start: start, end: thisWeek.end))
+        return make(period: period, today: today, goal: goal, calendar: calendar, pages: pages)
+    }
+
     func cell(column: Int, row: Int) -> Cell? {
         guard (0..<columns).contains(column), (0..<rows).contains(row) else { return nil }
         return cells.first { $0.column == column && $0.row == row }

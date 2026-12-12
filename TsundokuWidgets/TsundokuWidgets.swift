@@ -332,11 +332,11 @@ struct ReadingStatisticsWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: TsundokuWidgetProvider()) { entry in
             ThemedWidget(appearance: entry.appearance) {
-                ReadingStatisticsWidgetView(statistics: entry.snapshot.statistics)
+                ReadingStatisticsWidgetView(statistics: entry.snapshot.statistics, today: entry.date)
             }
         }
-        .configurationDisplayName("Reading Statistics")
-        .description("See pages read today and this week across your devices.")
+        .configurationDisplayName("Reading Stats")
+        .description("See today against your goal, your streak and this week across your devices.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
@@ -414,54 +414,201 @@ struct DownloadLiveActivity: Widget {
     }
 }
 
+/// Home's Reading Stats card as a widget: today against the daily goal, the
+/// current streak, and this week's days.
 private struct ReadingStatisticsWidgetView: View {
     @Environment(\.widgetFamily) private var family
     @Environment(\.widgetDesign) private var design
     let statistics: ReadingStatistics
+    let today: Date
+
+    private let calendar = Calendar.autoupdatingCurrent
 
     var body: some View {
-        VStack(alignment: .leading, spacing: family == .systemSmall ? 6 : 10) {
-            HStack(alignment: .top, spacing: 6) {
-                WidgetHeader(
-                    title: family == .systemSmall ? "Week" : "Reading This Week",
-                    systemImage: "chart.bar.fill",
-                    compact: family == .systemSmall
-                )
-                Spacer(minLength: 0)
-                VStack(alignment: .trailing, spacing: 0) {
-                    Text(statistics.pagesThisWeek.formatted())
-                        .font(.system(
-                            family == .systemSmall ? .title3 : .title,
-                            design: design.displayDesign,
-                            weight: design.displayWeight
-                        ))
+        switch family {
+        case .systemSmall: small
+        case .systemLarge: large
+        default: medium
+        }
+    }
+
+    private var small: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            todayRow(ringSize: 42)
+            streakRow
+            Spacer(minLength: 0)
+            weekTotal
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var medium: some View {
+        HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                todayRow(ringSize: 44)
+                streakRow
+                weekTotal
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            WidgetWeekCapsules(days: week, goal: statistics.goal, today: today)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var large: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            WidgetHeader(title: "Reading Stats", systemImage: "chart.bar.fill")
+            HStack(alignment: .center) {
+                todayRow(ringSize: 52)
+                Spacer(minLength: 8)
+                VStack(alignment: .trailing, spacing: 6) {
+                    streakRow
+                    weekTotal
+                }
+            }
+            WeeklyBarGraph(days: week, compact: false)
+                .frame(maxHeight: .infinity)
+        }
+    }
+
+    // MARK: Pieces
+
+    private func todayRow(ringSize: CGFloat) -> some View {
+        HStack(spacing: 10) {
+            WidgetGoalRing(progress: statistics.goal > 0 ? Double(pagesToday) / Double(statistics.goal) : 0)
+                .frame(width: ringSize, height: ringSize)
+                .overlay {
+                    Image(systemName: statistics.goal > 0 && pagesToday >= statistics.goal ? "checkmark" : "book.pages")
+                        .font(.system(size: ringSize * 0.3, weight: .semibold))
                         .foregroundStyle(design.accent)
-                    Text("pages")
-                        .font(.caption)
-                        .foregroundStyle(design.secondaryInk)
+                        .widgetAccentable()
+                }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(pagesToday.formatted())
+                    .font(.system(.title2, design: design.displayDesign, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Text(statistics.goal > 0 ? "of \(statistics.goal.formatted()) today" : "pages today")
+                    .font(.caption)
+                    .foregroundStyle(design.secondaryInk)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(statistics.goal > 0
+            ? "\(pagesToday) of \(statistics.goal) pages today"
+            : "\(pagesToday) pages today")
+    }
+
+    private var streakRow: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "flame.fill")
+                .foregroundStyle(currentStreak > 0 ? design.accent : design.tertiaryInk)
+                .widgetAccentable()
+            Text(currentStreak == 1 ? "1-day streak" : "\(currentStreak.formatted())-day streak")
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .font(.subheadline.weight(.semibold))
+    }
+
+    private var weekTotal: some View {
+        Text("\(pagesThisWeek.formatted()) pages this week")
+            .font(.caption)
+            .foregroundStyle(design.secondaryInk)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+    }
+
+    private var currentStreak: Int { statistics.activeStreak(on: today, calendar: calendar) }
+
+    /// Today's pages from the daily totals, so a snapshot written before
+    /// midnight does not carry yesterday's count into today.
+    private var pagesToday: Int {
+        statistics.recentDays.isEmpty && statistics.currentWeek.isEmpty
+            ? statistics.pagesToday
+            : statistics.pages(on: today, calendar: calendar)
+    }
+
+    private var pagesThisWeek: Int {
+        statistics.recentDays.isEmpty && statistics.currentWeek.isEmpty
+            ? statistics.pagesThisWeek
+            : week.reduce(0) { $0 + $1.pages }
+    }
+
+    /// This week's days, read from the daily totals so a snapshot from last
+    /// week shows an empty new week rather than last week's bars.
+    private var week: [DailyReadingStatistics] {
+        let start = calendar.dateInterval(of: .weekOfYear, for: today)?.start ?? calendar.startOfDay(for: today)
+        let todayStart = calendar.startOfDay(for: today)
+        return (0..<7).compactMap { offset in
+            calendar.date(byAdding: .day, value: offset, to: start).map {
+                DailyReadingStatistics(date: $0, pages: $0 > todayStart ? 0 : statistics.pages(on: $0, calendar: calendar))
+            }
+        }
+    }
+}
+
+/// The goal ring from Home's Reading Stats card.
+private struct WidgetGoalRing: View {
+    @Environment(\.widgetDesign) private var design
+    let progress: Double
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(design.progressTrack, lineWidth: 5)
+            Circle()
+                .trim(from: 0, to: min(1, max(0, progress)))
+                .stroke(design.accent, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .widgetAccentable()
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The week's capsule bars from Home's Reading Stats card: today in full
+/// colour, scaled to the tallest day or the goal.
+private struct WidgetWeekCapsules: View {
+    @Environment(\.widgetDesign) private var design
+    let days: [DailyReadingStatistics]
+    let goal: Int
+    let today: Date
+
+    private let calendar = Calendar.autoupdatingCurrent
+
+    var body: some View {
+        let scale = Double(max(days.map(\.pages).max() ?? 0, goal, 1))
+        let todayStart = calendar.startOfDay(for: today)
+        HStack(alignment: .bottom, spacing: 5) {
+            ForEach(days) { day in
+                let isToday = calendar.isDate(day.date, inSameDayAs: today)
+                let fraction = day.pages > 0 ? max(0.08, Double(day.pages) / scale) : 0
+                VStack(spacing: 4) {
+                    GeometryReader { proxy in
+                        VStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            Capsule()
+                                .fill(isToday ? design.accent : design.accent.opacity(0.45))
+                                .frame(height: day.pages > 0 ? max(4, proxy.size.height * fraction) : 0)
+                                .widgetAccentable()
+                        }
+                        .frame(maxWidth: .infinity)
+                        .background(alignment: .bottom) {
+                            Capsule().fill(design.progressTrack.opacity(day.date > todayStart ? 0.4 : 1))
+                        }
+                    }
+                    Text(day.date.formatted(.dateTime.weekday(.narrow)))
+                        .font(.caption2.weight(isToday ? .bold : .regular))
+                        .foregroundStyle(isToday ? design.ink : design.secondaryInk)
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(statistics.pagesThisWeek) pages this week")
-            }
-            WeeklyBarGraph(days: displayedWeek, compact: family == .systemSmall)
-        }
-    }
-
-    private var displayedWeek: [DailyReadingStatistics] {
-        guard statistics.currentWeek.count == 7 else {
-            let calendar = Calendar.autoupdatingCurrent
-            let start = calendar.dateInterval(of: .weekOfYear, for: entryDate)?.start
-                ?? calendar.startOfDay(for: entryDate)
-            return (0..<7).compactMap { offset in
-                calendar.date(byAdding: .day, value: offset, to: start).map {
-                    DailyReadingStatistics(date: $0, pages: 0)
-                }
+                .accessibilityLabel(day.date.formatted(.dateTime.weekday(.wide)))
+                .accessibilityValue("\(day.pages) pages")
             }
         }
-        return statistics.currentWeek.sorted { $0.date < $1.date }
     }
-
-    private var entryDate: Date { .now }
 }
 
 struct WeeklyBarGraph: View {
@@ -666,6 +813,7 @@ struct TsundokuWidgetBundle: WidgetBundle {
         ContinueReadingControl()
         ReadingStatisticsWidget()
         ReadingCalendarWidget()
+        ReadingActivityWidget()
         DownloadLiveActivity()
     }
 }

@@ -5,6 +5,8 @@ enum HomeSection: String, CaseIterable, Codable, Identifiable, Sendable {
     case pinned
     case continueReading
     case readingStats
+    case readingCalendar
+    case readingActivity
     case downloads
     case wantToRead
     case recentlyUpdated
@@ -17,6 +19,8 @@ enum HomeSection: String, CaseIterable, Codable, Identifiable, Sendable {
         case .pinned: "Pinned"
         case .continueReading: "Continue Reading"
         case .readingStats: "Reading Stats"
+        case .readingCalendar: "Reading Calendar"
+        case .readingActivity: "Activity"
         case .downloads: "Downloads"
         case .wantToRead: "Want to Read"
         case .recentlyUpdated: "Recently Updated"
@@ -29,6 +33,8 @@ enum HomeSection: String, CaseIterable, Codable, Identifiable, Sendable {
         case .pinned: "pin.fill"
         case .continueReading: "play.circle.fill"
         case .readingStats: "chart.bar.fill"
+        case .readingCalendar: "calendar"
+        case .readingActivity: "square.grid.3x3.fill"
         case .downloads: "arrow.down.circle.fill"
         case .wantToRead: "star.fill"
         case .recentlyUpdated: "sparkles"
@@ -42,12 +48,20 @@ enum HomeSection: String, CaseIterable, Codable, Identifiable, Sendable {
         case .pinned: "Series you pinned"
         case .continueReading: "Books in progress"
         case .readingStats: "Today, your streak and this week"
+        case .readingCalendar: "This month's reading, day by day"
+        case .readingActivity: "Your recent weeks of reading"
         case .downloads: "Series on this device"
         case .wantToRead: "Your Kavita Want to Read list"
         case .recentlyUpdated: "New in your default libraries"
         case .recentHistory: "The last books you opened here"
         }
     }
+
+    /// The reading statistics cards, which always have something to show.
+    var isReadingStatistics: Bool { [.readingStats, .readingCalendar, .readingActivity].contains(self) }
+
+    /// Sections Home starts without; they are added in the Home editor.
+    static let hiddenByDefault: Set<HomeSection> = [.readingCalendar, .readingActivity]
 }
 
 /// Which Home sections show, and in what order. Stored on this device only
@@ -60,7 +74,7 @@ struct HomeLayoutConfiguration: Codable, Equatable, Sendable {
     private(set) var order: [HomeSection]
     private(set) var hidden: Set<HomeSection>
 
-    static let `default` = HomeLayoutConfiguration(order: HomeSection.allCases, hidden: [])
+    static let `default` = HomeLayoutConfiguration(order: HomeSection.allCases, hidden: HomeSection.hiddenByDefault)
 
     init(order: [HomeSection], hidden: Set<HomeSection>) {
         self.order = order
@@ -102,10 +116,12 @@ struct HomeLayoutConfiguration: Codable, Equatable, Sendable {
             order: stored.order.compactMap(HomeSection.init(rawValue:)),
             hidden: Set(stored.hidden.compactMap(HomeSection.init(rawValue:)))
         )
-        // Sections the stored layout predates go to their default place.
+        // Sections the stored layout predates go to their default place,
+        // switched off if Home starts without them.
         let known = Set(stored.order)
         for section in HomeSection.allCases where !known.contains(section.rawValue) {
             insertAtDefaultPosition(section)
+            if HomeSection.hiddenByDefault.contains(section) { hidden.insert(section) }
         }
     }
 

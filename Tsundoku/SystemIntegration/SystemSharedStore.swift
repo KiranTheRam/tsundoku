@@ -236,10 +236,12 @@ struct ReadingStatistics: Codable, Equatable, Sendable {
     let pagesToday: Int
     let pagesThisWeek: Int
     let currentWeek: [DailyReadingStatistics]
-    /// Daily totals from the start of last month or this year, whichever is
-    /// earlier, to today: enough for the calendar widgets. Empty before
-    /// build 179.
+    /// Days with reading, from the start of last month, this year or the
+    /// last `activityWeeks` weeks (whichever is earliest) to today: enough
+    /// for the calendar and Activity widgets. Empty before build 179.
     let recentDays: [DailyReadingStatistics]
+    /// The most weeks the Activity widget shows.
+    static let activityWeeks = 53
     let goal: Int
     let currentStreak: Int
     let longestStreak: Int

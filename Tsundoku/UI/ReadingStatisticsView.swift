@@ -87,10 +87,6 @@ struct ReadingStatisticsView: View {
                                    periodHasPages: history.summary(for: period, goal: 0, today: today).pages > 0, palette: palette)
                         titlesCard("Top Books", symbol: "book", titles: history.topBooks(in: period),
                                    periodHasPages: history.summary(for: period, goal: 0, today: today).pages > 0, palette: palette)
-                        Text("Counts settled forward reading across your devices. Restores, scrubbing and moving backward do not add pages. Books count the words you read; this device shows them as pages of about \(Int(appState.readingWordsPerPage.rounded())) words, its screen with your EPUB reader settings, so other devices can show a different number of pages for the same reading. Book reading before this update was counted by section and stays under Manga & Comics. Reading time counts while you turn pages or scroll, up to five minutes between moves.")
-                            .font(.footnote)
-                            .foregroundStyle(design.secondaryInk)
-                            .padding(.horizontal, 4)
                     }
                 } header: {
                     scalePicker
