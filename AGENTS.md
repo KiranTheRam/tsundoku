@@ -97,6 +97,18 @@ Important UX preferences established through testing:
 - Home: section headers sit `HomeLayout.headerSpacing` (16) above their rows;
   sections are 28 apart. Downloads is a Home row. Continue Reading marks
   downloaded content with a badge below the unread count (`HomeDownloadIndex`).
+- Home's sections (`HomeSection`) are user-ordered and can be switched off
+  (`HomeLayoutConfiguration`, stored device-locally as `home.layout.v1`;
+  an empty value is the default order). The Edit/Done glass button in the
+  Home header turns the page into `HomeLayoutEditor` in place: one row per
+  section with a switch, dragged by its grip or anywhere after a short
+  press. Rows keep one fixed view order and only their offsets follow the
+  layout, and drags use global coordinates; reordering the views or using
+  local coordinates cancels the drag after one slot. A section added in a
+  later build goes to its default place in a stored layout. Hidden sections
+  still load (Continue Reading feeds the widgets). The Reading Stats section
+  (`HomeReadingStatsCard`, all reading) shows today against the goal, the
+  streak and this week's bars, and opens Reading Statistics.
 - A Continue Reading card shows the book its play button opens (cover and
   title, `CardTitles`): this device's last unfinished book, else Kavita's
   continue point (`ContinueReadingBookPolicy`, `ContinueReadingRefreshPolicy`).
@@ -550,7 +562,7 @@ Reader layout invariants:
   presses only while nothing covers the page.
 - Haptics use `.sensoryFeedback` only for manual mark read/unread outcomes
   (`ManualSyncFeedback` predicate, unit tested), bookmark toggles, scrubbing,
-  book boundaries, and download completion. The mark-feedback trigger lives
+  book boundaries, download completion, and lifting/reordering Home sections. The mark-feedback trigger lives
   only in `RootView` because it stays installed beneath the reader covers;
   duplicating it in the readers would double-fire.
 - EPUB within-book section turns keep the outgoing page visible with a delayed

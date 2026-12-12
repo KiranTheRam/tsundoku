@@ -21,6 +21,9 @@ struct HomeView: View {
     @State private var wantToReadError: String?
     @State private var isLoadingUpdates = false
     @State private var updateError: String?
+    @AppStorage(HomeLayoutConfiguration.storageKey) private var layoutStorage = ""
+    @State private var isEditingLayout = false
+    @State private var isDraggingSection = false
 
     private var history: [HistoryRecord] {
         let ids = appState.catalogServerIDs
@@ -39,91 +42,33 @@ struct HomeView: View {
         )
         let railBooks = ContinueReadingBookPolicy.displayedBooks(preferredIDs: preferredIDs, resolved: resumeBooks)
         let resumeBookIDs = preferredIDs.merging(railBooks.mapValues(\.key.remoteID)) { preferred, _ in preferred }
+        let layout = homeLayout
+        let visible = layout.visibleSections
         ScrollView {
-            TabRootHeader("Home")
+            TabRootHeader("Home") { editButton }
             LazyVStack(alignment: .leading, spacing: HomeLayout.sectionSpacing) {
-                if !pinnedSeries.isEmpty {
-                    HomeSeriesRail(
-                        title: "Pinned",
-                        symbol: "pin.fill",
-                        series: pinnedSeries,
-                        removal: HomeRailRemoval(title: "Unpin", systemImage: "pin.slash") { item in
-                            appState.setPinned(false, series: item)
-                        }
+                if isEditingLayout {
+                    HomeLayoutEditor(
+                        layout: layoutBinding,
+                        isDragging: $isDraggingSection,
+                        detail: { sectionDetail($0, downloads: downloads) }
                     )
-                }
-
-                if !continueReading.isEmpty {
-                    HomeSeriesRail(
-                        title: "Continue Reading",
-                        symbol: "play.circle.fill",
-                        series: continueReading,
-                        resumeBookIDs: resumeBookIDs,
-                        resumeBooks: railBooks,
-                        isDownloaded: { downloads.isDownloaded($0, resumeBookID: resumeBookIDs[$0.key]) }
-                    )
-                }
-
-                if !downloads.groups.isEmpty {
-                    HomeDownloadsRail(groups: downloads.groups)
-                }
-
-                if !wantToRead.isEmpty {
-                    HomeSeriesRail(
-                        title: "Want to Read",
-                        symbol: "star.fill",
-                        series: wantToRead,
-                        removal: HomeRailRemoval(title: "Remove from Want to Read", systemImage: "star.slash") { item in
-                            Task { await removeFromWantToRead(item) }
-                        }
-                    )
-                }
-
-                if !recentlyUpdated.isEmpty {
-                    HomeSeriesRail(title: "Recently Updated", symbol: "sparkles", series: recentlyUpdated)
-                } else if isLoadingUpdates {
-                    VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
-                        sectionHeader("Recently Updated", symbol: "sparkles")
-                        SeriesRailSkeleton()
+                    .frame(maxWidth: 680)
+                    .frame(maxWidth: .infinity)
+                    .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+                } else {
+                    ForEach(visible) { section in
+                        sectionView(
+                            section, downloads: downloads, resumeBookIDs: resumeBookIDs, railBooks: railBooks
+                        )
+                        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
                     }
-                } else if let updateError {
-                    LoadFailureView(title: "Recent updates unavailable", message: updateError) {
-                        Task { await loadRecentlyUpdated() }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 180)
+                    emptyState(visible: visible, downloads: downloads)
                 }
-
-                if !history.isEmpty {
-                    VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
-                        sectionHeader("Recent History", symbol: "clock.arrow.circlepath")
-                        VStack(spacing: 10) {
-                            ForEach(history.prefix(8)) { entry in
-                                HStack {
-                                    Image(systemName: "book.pages").frame(width: 36).foregroundStyle(.tint)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(entry.seriesTitle).font(.headline).lineLimit(1)
-                                        Text("\(entry.bookTitle) · Page \(entry.page)").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                                    }
-                                    Spacer()
-                                    Text(entry.readAt, style: .relative).font(.caption).foregroundStyle(.secondary)
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 10)
-                                .cardSurface()
-                                .accessibilityElement(children: .combine)
-                            }
-                        }
-                        .padding(.horizontal)
-                    }
-                }
-
-                if pinnedSeries.isEmpty && continueReading.isEmpty && wantToRead.isEmpty && recentlyUpdated.isEmpty
-                    && downloads.groups.isEmpty && history.isEmpty && !isLoadingUpdates && updateError == nil {
-                    ContentUnavailableView("Your reading home", systemImage: "books.vertical", description: Text("Connect a content server and start reading to fill this page."))
-                        .frame(maxWidth: .infinity, minHeight: 400)
-                }
-            }.padding(.bottom)
+            }
+            .padding(.bottom)
         }
+        .scrollDisabled(isDraggingSection)
         .pullToRefresh { await refreshFromServer() }
         .tabRootCompactTitle("Home")
         .appThemeBackground()
@@ -137,6 +82,7 @@ struct HomeView: View {
                 resumesReading: true
             )
         }
+        .navigationDestination(for: HomeReadingStatisticsRoute.self) { _ in ReadingStatisticsView() }
         .task(id: pinnedSeriesTaskID) { await loadPinnedSeries() }
         .task(id: homeLoadTaskID) { await loadRecentlyUpdated() }
         .task(id: continueReadingTaskID) { await loadContinueReading() }
@@ -154,6 +100,182 @@ struct HomeView: View {
 
     private func sectionHeader(_ title: String, symbol: String) -> some View {
         Label(title, systemImage: symbol).displayHeader().padding(.horizontal)
+    }
+
+    // MARK: Layout
+
+    private var homeLayout: HomeLayoutConfiguration { HomeLayoutConfiguration(storage: layoutStorage) }
+
+    private var layoutBinding: Binding<HomeLayoutConfiguration> {
+        Binding(get: { homeLayout }, set: { layoutStorage = $0.storage })
+    }
+
+    @ViewBuilder private var editButton: some View {
+        if isEditingLayout {
+            Button("Done") { setEditing(false) }
+                .font(.body.weight(.semibold))
+                .buttonStyle(.glassProminent)
+                .accessibilityIdentifier("home.edit")
+        } else {
+            Button("Edit") { setEditing(true) }
+                .font(.body.weight(.semibold))
+                .buttonStyle(.glass)
+                .accessibilityLabel("Edit Home")
+                .accessibilityIdentifier("home.edit")
+        }
+    }
+
+    private func setEditing(_ editing: Bool) {
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { isEditingLayout = editing }
+    }
+
+    @ViewBuilder
+    private func sectionView(
+        _ section: HomeSection,
+        downloads: HomeDownloadIndex,
+        resumeBookIDs: [SeriesKey: String],
+        railBooks: [SeriesKey: Book]
+    ) -> some View {
+        switch section {
+        case .pinned:
+            if !pinnedSeries.isEmpty {
+                HomeSeriesRail(
+                    title: section.title,
+                    symbol: section.symbol,
+                    series: pinnedSeries,
+                    removal: HomeRailRemoval(title: "Unpin", systemImage: "pin.slash") { item in
+                        appState.setPinned(false, series: item)
+                    }
+                )
+            }
+        case .continueReading:
+            if !continueReading.isEmpty {
+                HomeSeriesRail(
+                    title: section.title,
+                    symbol: section.symbol,
+                    series: continueReading,
+                    resumeBookIDs: resumeBookIDs,
+                    resumeBooks: railBooks,
+                    isDownloaded: { downloads.isDownloaded($0, resumeBookID: resumeBookIDs[$0.key]) }
+                )
+            }
+        case .readingStats:
+            VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
+                sectionHeader(section.title, symbol: section.symbol)
+                HomeReadingStatsCard()
+            }
+        case .downloads:
+            if !downloads.groups.isEmpty {
+                HomeDownloadsRail(groups: downloads.groups)
+            }
+        case .wantToRead:
+            if !wantToRead.isEmpty {
+                HomeSeriesRail(
+                    title: section.title,
+                    symbol: section.symbol,
+                    series: wantToRead,
+                    removal: HomeRailRemoval(title: "Remove from Want to Read", systemImage: "star.slash") { item in
+                        Task { await removeFromWantToRead(item) }
+                    }
+                )
+            }
+        case .recentlyUpdated:
+            if !recentlyUpdated.isEmpty {
+                HomeSeriesRail(title: section.title, symbol: section.symbol, series: recentlyUpdated)
+            } else if isLoadingUpdates {
+                VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
+                    sectionHeader(section.title, symbol: section.symbol)
+                    SeriesRailSkeleton()
+                }
+            } else if let updateError {
+                LoadFailureView(title: "Recent updates unavailable", message: updateError) {
+                    Task { await loadRecentlyUpdated() }
+                }
+                .frame(maxWidth: .infinity, minHeight: 180)
+            }
+        case .recentHistory:
+            if !history.isEmpty {
+                recentHistory
+            }
+        }
+    }
+
+    private var recentHistory: some View {
+        VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
+            sectionHeader(HomeSection.recentHistory.title, symbol: HomeSection.recentHistory.symbol)
+            VStack(spacing: 10) {
+                ForEach(history.prefix(8)) { entry in
+                    HStack {
+                        Image(systemName: "book.pages").frame(width: 36).foregroundStyle(.tint)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.seriesTitle).font(.headline).lineLimit(1)
+                            Text("\(entry.bookTitle) · Page \(entry.page)").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer()
+                        Text(entry.readAt, style: .relative).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .cardSurface()
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .padding(.horizontal)
+        }
+    }
+
+    /// Whether a section would show anything now (the stats card always does).
+    private func hasContent(_ section: HomeSection, downloads: HomeDownloadIndex) -> Bool {
+        switch section {
+        case .pinned: !pinnedSeries.isEmpty
+        case .continueReading: !continueReading.isEmpty
+        case .readingStats: true
+        case .downloads: !downloads.groups.isEmpty
+        case .wantToRead: !wantToRead.isEmpty
+        case .recentlyUpdated: !recentlyUpdated.isEmpty || isLoadingUpdates || updateError != nil
+        case .recentHistory: !history.isEmpty
+        }
+    }
+
+    @ViewBuilder
+    private func emptyState(visible: [HomeSection], downloads: HomeDownloadIndex) -> some View {
+        if visible.isEmpty {
+            ContentUnavailableView {
+                Label("Nothing on Home", systemImage: "rectangle.stack")
+            } description: {
+                Text("Every section is switched off.")
+            } actions: {
+                Button("Edit Home") { setEditing(true) }
+                .buttonStyle(.glass)
+            }
+            .frame(maxWidth: .infinity, minHeight: 400)
+            .transition(.opacity)
+        } else if !visible.contains(where: { $0 != .readingStats && hasContent($0, downloads: downloads) }) {
+            ContentUnavailableView(
+                "Your reading home",
+                systemImage: "books.vertical",
+                description: Text("Connect a content server and start reading to fill this page.")
+            )
+            .frame(maxWidth: .infinity, minHeight: visible.contains(.readingStats) ? 260 : 400)
+            .transition(.opacity)
+        }
+    }
+
+    /// The editor's second line for a section: how much it holds now.
+    private func sectionDetail(_ section: HomeSection, downloads: HomeDownloadIndex) -> String? {
+        func series(_ count: Int) -> String {
+            count == 0 ? "Empty right now" : "\(count.formatted()) series"
+        }
+        switch section {
+        case .pinned: return series(pinnedSeries.count)
+        case .continueReading: return series(continueReading.count)
+        case .downloads: return series(downloads.groups.count)
+        case .wantToRead: return series(wantToRead.count)
+        case .recentHistory:
+            let count = min(history.count, 8)
+            return count == 0 ? "Empty right now" : count == 1 ? "1 book" : "\(count) books"
+        case .recentlyUpdated, .readingStats: return nil
+        }
     }
 
     /// Reading on this device and the synced recent activity.
