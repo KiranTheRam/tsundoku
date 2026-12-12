@@ -138,10 +138,11 @@ Important UX preferences established through testing:
 
 ## Current state
 
-- Version 1.4. The latest TestFlight build is 187 (2026-12-12), on
+- Version 1.4. The latest TestFlight build is 188 (2026-12-12), on
   `ram/home-layout` (customizable Home with a Reading Stats section in
   185; Continue Reading ordered by most recent reading from any app in 186;
-  Home Reading Calendar and Activity sections and widgets in 187),
+  Home Reading Calendar and Activity sections and widgets in 187;
+  Settings menu pickers following a theme switch in 188),
   branched from build 184 on
   `ram/page-gap-stats-sync`: builds 177–184 (Books/Manga split with EPUB
   words, live page gap, the
@@ -570,6 +571,10 @@ Reader layout invariants:
 - iOS 26.5 ignores `NSAccentColorName` at runtime, so the app accent (with its
   dark-mode variant) is applied via `.tint(Color(.accent))` at the app root in
   `TsundokuApp.swift`; do not remove it assuming the asset alone suffices.
+- A menu-style `Picker` keeps the tint it was created with (SwiftUI hosts it
+  in a UIKit button), so one that can be on screen while the theme changes
+  needs `.themedMenuPicker()`; Settings' pickers use it. Segmented pickers,
+  toggles and `Color.accentColor` follow the theme tint on their own.
 - Image-reader settings edited while a book is open apply live
   (`ReaderCollectionController.updatePreferences`). Mode and spread
   changes start a new controller through `ReaderScreen`'s `.id`; page gap,
