@@ -133,8 +133,9 @@ Important UX preferences established through testing:
 
 ## Current state
 
-- Version 1.4. The latest TestFlight build is 185 (2026-12-11), on
-  `ram/home-layout` (customizable Home with a Reading Stats section),
+- Version 1.4. The latest TestFlight build is 186 (2026-12-12), on
+  `ram/home-layout` (customizable Home with a Reading Stats section in
+  185; Continue Reading ordered by most recent reading from any app in 186),
   branched from build 184 on
   `ram/page-gap-stats-sync`: builds 177–184 (Books/Manga split with EPUB
   words, live page gap, the
