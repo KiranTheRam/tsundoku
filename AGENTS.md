@@ -114,6 +114,18 @@ Important UX preferences established through testing:
   continue point (`ContinueReadingBookPolicy`, `ContinueReadingRefreshPolicy`).
   Cover progress bars (`ReadingProgressPolicy`) read 100% only when complete.
   A series of one book shows that book (`SingleBookPresentation`).
+- Continue Reading (Home and the widgets) lists the most recently read
+  series first (`HomeSyncPolicy.recentFirst`). A series' time is the newer
+  of Tsundoku's own reading from any device and Kavita's `LatestReadDate`
+  (`Series.lastReadAt`), which includes KOReader and the web reader.
+  Kavita sends that date on the server's clock with no zone;
+  `KavitaServerClock` converts it with the server's offset, learned once
+  per client from the chapter at a series' continue point
+  (`api/Series/chapter` carries both `lastReadingProgress` clocks;
+  `continue-point` leaves them empty). Without the offset the date is
+  unknown and the series follows the dated ones. The rail re-sorts on
+  every refresh; cards no longer hold their places. The widget moves a
+  series read since Home last published to the front.
 - Test primarily on the newest iPhone simulator (iPhone 18 once its iOS 27.2
   runtime is installed; iPhone 17 Pro until then) and an iPad mini. The iPhone
   Duo serves only a small share of users, so it is a secondary check, never the

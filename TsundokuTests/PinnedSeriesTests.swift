@@ -129,19 +129,51 @@ struct PinnedSeriesTests {
         #expect(SeriesCatalogOrdering.sorted([berserk, ancient]).map(\.key.remoteID) == ["ancient", "berserk"])
     }
 
-    @Test func continueReadingRefreshKeepsVisibleCardsStable() {
+    @Test func continueReadingListsTheMostRecentlyReadSeriesFirst() {
         let serverID = ServerID()
-        let alpha = series(id: "alpha", title: "Alpha", serverID: serverID)
-        let onePiece = series(id: "one-piece", title: "One Piece", serverID: serverID)
-        let refreshedAlpha = series(id: "alpha", title: "Alpha Updated", serverID: serverID)
+        let other = ServerID()
+        func at(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: seconds) }
+        // Read in Tsundoku long ago, and on KOReader (server time) recently.
+        let oldLocal = series(id: "old-local", title: "Old Local", serverID: serverID, lastReadAt: at(100))
+        let koreader = series(id: "koreader", title: "KOReader", serverID: serverID, lastReadAt: at(500))
+        // Kavita's time is stale, but Tsundoku read it most recently.
+        let justRead = series(id: "just-read", title: "Just Read", serverID: other, lastReadAt: at(50))
+        let undated = series(id: "undated", title: "Undated", serverID: serverID)
+        let undatedSecond = series(id: "undated-2", title: "Undated 2", serverID: other)
+        let activities = [
+            HomeSeriesActivity(serverID: serverID.description, seriesID: "old-local", seriesTitle: "", readAt: at(10)),
+            HomeSeriesActivity(serverID: other.description, seriesID: "just-read", seriesTitle: "", readAt: at(900)),
+            HomeSeriesActivity(serverID: other.description, seriesID: "just-read", seriesTitle: "", readAt: at(20))
+        ]
 
-        let refreshed = HomeSyncPolicy.stableRefresh(
-            previous: [alpha],
-            refreshed: [onePiece, refreshedAlpha]
+        let ordered = HomeSyncPolicy.recentFirst(
+            [undated, oldLocal, undatedSecond, koreader, justRead, koreader],
+            activities: activities
         )
 
-        #expect(refreshed.map(\.key.remoteID) == ["alpha", "one-piece"])
-        #expect(refreshed.first?.title == "Alpha Updated")
+        #expect(ordered.map(\.key.remoteID) == ["just-read", "koreader", "old-local", "undated", "undated-2"])
+        #expect(HomeSyncPolicy.recentFirst([undated, oldLocal, koreader], activities: [], limit: 2)
+            .map(\.key.remoteID) == ["koreader", "old-local"])
+    }
+
+    @Test func refreshedSeriesKeepTheirLastReadTimeWhenTheFreshCopyLacksIt() {
+        let serverID = ServerID()
+        let read = Date(timeIntervalSince1970: 1_000)
+        let cached = series(id: "s", title: "S", serverID: serverID, lastReadAt: read)
+        let fresh = series(id: "s", title: "S", serverID: serverID)
+        #expect(HomeSyncPolicy.preserveDetails(in: fresh, from: cached).lastReadAt == read)
+        let newer = series(id: "s", title: "S", serverID: serverID, lastReadAt: read.addingTimeInterval(60))
+        #expect(HomeSyncPolicy.preserveDetails(in: newer, from: cached).lastReadAt == read.addingTimeInterval(60))
+    }
+
+    @Test func seriesLastReadTimeSurvivesTheCatalogCache() throws {
+        let value = series(id: "s", title: "S", serverID: ServerID(), lastReadAt: Date(timeIntervalSince1970: 1_234))
+        let decoded = try JSONDecoder().decode(Series.self, from: JSONEncoder().encode(value))
+        #expect(decoded.lastReadAt == value.lastReadAt)
+        var payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as! [String: Any]
+        payload.removeValue(forKey: "lastReadAt")
+        let older = try JSONDecoder().decode(Series.self, from: JSONSerialization.data(withJSONObject: payload))
+        #expect(older.lastReadAt == nil)
     }
 
     @Test func libraryAlphabetIndexesFirstMatchesAndFindsNearbyLetters() {
@@ -447,7 +479,7 @@ struct PinnedSeriesTests {
         #expect(state.recentBookActivities.first?.pageCount == 3)
     }
 
-    private func series(id: String, title: String, serverID: ServerID) -> Series {
+    private func series(id: String, title: String, serverID: ServerID, lastReadAt: Date? = nil) -> Series {
         Series(
             key: SeriesKey(serverID: serverID, remoteID: id),
             libraryID: "library",
@@ -460,7 +492,8 @@ struct PinnedSeriesTests {
             booksCount: 1,
             booksReadCount: 0,
             booksInProgressCount: 0,
-            lastModified: nil
+            lastModified: nil,
+            lastReadAt: lastReadAt
         )
     }
 

@@ -2313,17 +2313,36 @@ enum HomeSyncPolicy {
         return Array((locallyActive + providerActive).filter { seen.insert($0.id).inserted }.prefix(limit))
     }
 
-    /// Refreshes values and membership without moving cards that are already
-    /// visible. Newly discovered entries append in provider order; a fresh view
-    /// starts directly in the provider order cached alongside them.
-    static func stableRefresh(previous: [Series], refreshed: [Series]) -> [Series] {
-        let refreshedByID = Dictionary(refreshed.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var seen = Set<String>()
-        let retained = previous.compactMap { value -> Series? in
-            guard let updated = refreshedByID[value.id], seen.insert(value.id).inserted else { return nil }
-            return updated
+    /// Continue Reading, most recently read first. A series' time is the
+    /// newer of Tsundoku's own reading (`activities`, from every device) and
+    /// the server's last progress from any client (`Series.lastReadAt`, which
+    /// includes KOReader and the web reader). Series with no known time follow
+    /// the dated ones in their given order.
+    static func recentFirst(
+        _ series: [Series],
+        activities: [HomeSeriesActivity],
+        limit: Int = 20
+    ) -> [Series] {
+        var localReadAt: [String: Date] = [:]
+        for activity in activities where (localReadAt[activity.id] ?? .distantPast) < activity.readAt {
+            localReadAt[activity.id] = activity.readAt
         }
-        return retained + refreshed.filter { seen.insert($0.id).inserted }
+        var seen = Set<String>()
+        let unique = series.filter { seen.insert($0.id).inserted }
+        let dated = unique.enumerated().map { offset, value -> (offset: Int, series: Series, readAt: Date?) in
+            let local = localReadAt["\(value.key.serverID.description):\(value.key.remoteID)"]
+            let readAt = [local, value.lastReadAt].compactMap { $0 }.max()
+            return (offset, value, readAt)
+        }
+        let sorted = dated.sorted { lhs, rhs in
+            switch (lhs.readAt, rhs.readAt) {
+            case let (left?, right?) where left != right: left > right
+            case (.some, nil): true
+            case (nil, .some): false
+            default: lhs.offset < rhs.offset
+            }
+        }
+        return Array(sorted.map(\.series).prefix(limit))
     }
 
     /// Catalog and batch endpoints carry fresh identity and aggregate progress
@@ -2351,7 +2370,8 @@ enum HomeSyncPolicy {
             lastModified: fresh.lastModified ?? cached.lastModified,
             libraryContentType: fresh.libraryContentType ?? cached.libraryContentType,
             pageCount: fresh.pageCount ?? cached.pageCount,
-            pagesRead: fresh.pageCount == nil ? cached.pagesRead : fresh.pagesRead
+            pagesRead: fresh.pageCount == nil ? cached.pagesRead : fresh.pagesRead,
+            lastReadAt: fresh.lastReadAt ?? cached.lastReadAt
         )
     }
 

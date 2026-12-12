@@ -73,8 +73,9 @@ enum WidgetContinueReadingPolicy {
     }
 
     /// The rail with this device's reading since it was resolved: a newer
-    /// position replaces a series' item, and a series started since then
-    /// leads the list, as it leads Home's rail.
+    /// position replaces a series' item, and every series read since then,
+    /// whether already listed or newly started, leads the list newest first,
+    /// as it leads Home's rail.
     static func overlay(
         _ rail: WidgetContinueReadingRail,
         activities: [HomeBookActivity],
@@ -82,24 +83,30 @@ enum WidgetContinueReadingPolicy {
     ) -> [SystemResumeItem] {
         let newestBySeries = newestActivities(activities, unfinishedOnly: false)
         let railSeries = Set(rail.items.map(\.seriesEntityID))
-        let items = rail.items.map { item -> SystemResumeItem in
+        var recent: [SystemResumeItem] = []
+        var rest: [SystemResumeItem] = []
+        for item in rail.items {
             guard let local = newestBySeries[item.seriesEntityID],
-                  local.readAt > item.readAt, !isFinished(local) else { return item }
+                  local.readAt > item.readAt, !isFinished(local) else {
+                rest.append(item)
+                continue
+            }
             // The same book keeps its number and the server's completion.
             let sameBook = local.bookID == item.bookID
-            return Self.item(
+            let updated = Self.item(
                 from: local,
                 title: item.seriesTitle,
                 bookNumber: sameBook ? item.bookNumber : nil,
                 completed: sameBook && item.completed == false ? false : nil
             )
+            if local.readAt > rail.resolvedAt { recent.append(updated) } else { rest.append(updated) }
         }
         let started = newestBySeries.values
             .filter { !railSeries.contains("\($0.serverID):series:\($0.seriesID)") }
             .filter { $0.readAt > rail.resolvedAt && !isFinished($0) }
-            .sorted { $0.readAt > $1.readAt }
             .map { item(from: $0, title: $0.seriesTitle) }
-        return Array((started + items).filter { configuredServerIDs.contains($0.serverID) }.prefix(limit))
+        let leading = (started + recent).sorted { $0.readAt > $1.readAt }
+        return Array((leading + rest).filter { configuredServerIDs.contains($0.serverID) }.prefix(limit))
     }
 
     private static func newestActivities(

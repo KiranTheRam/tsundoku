@@ -165,6 +165,68 @@ final class KavitaTests: XCTestCase {
         XCTAssertEqual(sort["isAscending"] as? Bool, false)
     }
 
+    func testInProgressSeriesConvertsLatestReadDateWithTheServersClock() async throws {
+        // The server runs five hours behind UTC; its LatestReadDate has no zone.
+        KavitaMockURLProtocol.handler = { request in
+            switch request.url?.path {
+            case "/api/Series/all-v2":
+                return KavitaMockURLProtocol.response(
+                    request,
+                    body: #"[{"id":19,"name":"SAO","pages":400,"pagesRead":120,"libraryId":2,"latestReadDate":"2026-12-12T09:30:00.12345"},{"id":20,"name":"Unread","pages":10,"pagesRead":1,"libraryId":2,"latestReadDate":"0001-01-01T00:00:00"}]"#
+                )
+            case "/api/Reader/continue-point":
+                // As on a live server: the continue point carries no progress times.
+                return KavitaMockURLProtocol.response(
+                    request,
+                    body: #"{"id":5,"lastReadingProgress":"0001-01-01T00:00:00","lastReadingProgressUtc":"0001-01-01T00:00:00"}"#
+                )
+            case "/api/Series/chapter":
+                return KavitaMockURLProtocol.response(
+                    request,
+                    body: #"{"id":5,"lastReadingProgress":"2026-12-12T09:30:00.1234567","lastReadingProgressUtc":"2026-12-12T14:30:00.1234582"}"#
+                )
+            case "/api/Library/libraries":
+                return KavitaMockURLProtocol.response(request, body: #"[{"id":2,"name":"Books","type":2}]"#)
+            default:
+                return KavitaMockURLProtocol.response(request, status: 404, body: "{}")
+            }
+        }
+
+        let result = try await makeClient().inProgressSeries(pageSize: 20)
+
+        let expected = try XCTUnwrap(APIWireDateParser.iso8601("2026-12-12T14:30:00.123Z"))
+        let lastReadAt = try XCTUnwrap(result.content.first?.lastReadAt)
+        XCTAssertEqual(lastReadAt.timeIntervalSince1970, expected.timeIntervalSince1970, accuracy: 0.01)
+        XCTAssertNil(result.content.last?.lastReadAt)
+    }
+
+    func testServerClockParsesKavitaTimesAndOffsets() throws {
+        let naive = try XCTUnwrap(KavitaServerClock.parse("2026-12-12T09:30:00"))
+        XCTAssertFalse(naive.hasZone)
+        XCTAssertEqual(
+            try XCTUnwrap(KavitaServerClock.parse("2026-12-12T09:30:00.5")).date.timeIntervalSince(naive.date), 0.5, accuracy: 0.001
+        )
+        XCTAssertTrue(try XCTUnwrap(KavitaServerClock.parse("2026-12-12T09:30:00Z")).hasZone)
+        XCTAssertNil(KavitaServerClock.parse("0001-01-01T00:00:00"))
+        XCTAssertNil(KavitaServerClock.parse("not a date"))
+
+        // A few milliseconds between the two clock reads still give a quarter-hour offset.
+        XCTAssertEqual(KavitaServerClock.offset(serverLocal: "2026-12-12T15:30:00.010", utc: "2026-12-12T10:00:00.000Z"), 5.5 * 3600)
+        XCTAssertEqual(KavitaServerClock.offset(serverLocal: "2026-12-12T10:00:00", utc: "2026-12-12T10:00:00"), 0)
+        XCTAssertNil(KavitaServerClock.offset(serverLocal: "0001-01-01T00:00:00", utc: "0001-01-01T00:00:00Z"))
+        XCTAssertNil(KavitaServerClock.offset(serverLocal: "2026-12-12T10:07:00", utc: "2026-12-12T10:00:00Z"))
+
+        XCTAssertNil(KavitaServerClock.instant(serverLocal: "2026-12-12T09:30:00", offset: nil))
+        XCTAssertEqual(
+            KavitaServerClock.instant(serverLocal: "2026-12-12T09:30:00", offset: -5 * 3600),
+            KavitaServerClock.parse("2026-12-12T14:30:00Z")?.date
+        )
+        XCTAssertEqual(
+            KavitaServerClock.instant(serverLocal: "2026-12-12T14:30:00Z", offset: nil),
+            KavitaServerClock.parse("2026-12-12T14:30:00Z")?.date
+        )
+    }
+
     func testHomeSeriesBatchUsesOneCatalogRequestAndPreservesRequestedOrder() async throws {
         KavitaMockURLProtocol.handler = { request in
             switch request.url?.path {

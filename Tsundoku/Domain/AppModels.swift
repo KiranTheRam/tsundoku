@@ -154,6 +154,9 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
     let pageCount: Int?
     /// Pages read across every book, on the same scale as `pageCount`.
     let pagesRead: Int?
+    /// When the user last moved a position in this series on the content
+    /// server, from any client (Kavita's `LatestReadDate`). Nil when unknown.
+    let lastReadAt: Date?
 
     var id: String { key.id }
     var unreadCount: Int { max(0, booksCount - booksReadCount) }
@@ -186,7 +189,8 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
         creators: [String] = [],
         isHidden: Bool = false,
         pageCount: Int? = nil,
-        pagesRead: Int? = nil
+        pagesRead: Int? = nil,
+        lastReadAt: Date? = nil
     ) {
         self.key = key
         self.libraryID = libraryID
@@ -208,12 +212,13 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
         self.isHidden = isHidden
         self.pageCount = pageCount
         self.pagesRead = pagesRead
+        self.lastReadAt = lastReadAt
     }
 
     private enum CodingKeys: String, CodingKey {
         case key, libraryID, title, catalogSortTitle, summary, status, readingDirection, genres, tags
         case booksCount, booksReadCount, booksInProgressCount, lastModified, libraryContentType
-        case alternateTitles, publicationYear, creators, isHidden, pageCount, pagesRead
+        case alternateTitles, publicationYear, creators, isHidden, pageCount, pagesRead, lastReadAt
     }
 
     init(from decoder: Decoder) throws {
@@ -238,6 +243,7 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
         isHidden = try values.decodeIfPresent(Bool.self, forKey: .isHidden) ?? false
         pageCount = try values.decodeIfPresent(Int.self, forKey: .pageCount)
         pagesRead = try values.decodeIfPresent(Int.self, forKey: .pagesRead)
+        lastReadAt = try values.decodeIfPresent(Date.self, forKey: .lastReadAt)
     }
 }
 

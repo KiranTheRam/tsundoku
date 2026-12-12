@@ -61,6 +61,12 @@ private struct KavitaContinuePointDTO: Decodable, Sendable {
     let id: Int
 }
 
+/// The two clocks of a chapter's progress time (`KavitaServerClock`).
+private struct KavitaProgressClockDTO: Decodable, Sendable {
+    let lastReadingProgress: String?
+    let lastReadingProgressUtc: String?
+}
+
 actor KavitaClient {
     static let minimumVersion = KavitaVersion("0.9.0.2")!
 
@@ -71,6 +77,11 @@ actor KavitaClient {
     private let session: URLSession
     private let decoder = JSONDecoder.kavita
     private var libraryTypes: [Int: Int] = [:]
+    /// The server clock's offset from UTC, learned once per client
+    /// (`calibrateServerClock`). Nil until known.
+    private var serverUTCOffset: TimeInterval?
+    private var hasCalibratedServerClock = false
+    private var serverClockAttempts = 0
 
     init(
         profile: ServerProfile,
@@ -161,7 +172,7 @@ actor KavitaClient {
         try await ensureLibraryTypes()
         let pagination = pagination(from: response.response, fallbackPage: page, itemCount: values.count, pageSize: pageSize)
         return PageResult(
-            content: values.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId]) },
+            content: values.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId], serverUTCOffset: serverUTCOffset) },
             page: max(0, pagination.currentPage - 1),
             totalPages: pagination.totalPages,
             totalElements: pagination.totalItems,
@@ -187,7 +198,7 @@ actor KavitaClient {
         let filtered = values.filter { libraryID == nil || String($0.libraryId) == libraryID }
         let pagination = pagination(from: response.response, fallbackPage: page, itemCount: filtered.count, pageSize: pageSize)
         return PageResult(
-            content: filtered.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId]) },
+            content: filtered.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId], serverUTCOffset: serverUTCOffset) },
             page: max(0, pagination.currentPage - 1),
             totalPages: pagination.totalPages,
             totalElements: pagination.totalItems,
@@ -221,6 +232,7 @@ actor KavitaClient {
         )
         let values = try decoder.decode([KavitaSeriesDTO].self, from: response.data)
         try await ensureLibraryTypes()
+        await calibrateServerClock(using: values)
         let pagination = pagination(
             from: response.response,
             fallbackPage: page,
@@ -228,7 +240,7 @@ actor KavitaClient {
             pageSize: pageSize
         )
         return PageResult(
-            content: values.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId]) },
+            content: values.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId], serverUTCOffset: serverUTCOffset) },
             page: max(0, pagination.currentPage - 1),
             totalPages: pagination.totalPages,
             totalElements: pagination.totalItems,
@@ -245,7 +257,7 @@ actor KavitaClient {
         let metadata = try decoder.decode(KavitaSeriesMetadataDTO.self, from: metadataResponse.data)
         let detail = try decoder.decode(KavitaSeriesDetailDTO.self, from: detailResponse.data)
         try await ensureLibraryTypes()
-        return value.domain(serverID: profile.id, libraryType: libraryTypes[value.libraryId], metadata: metadata, detail: detail)
+        return value.domain(serverID: profile.id, libraryType: libraryTypes[value.libraryId], metadata: metadata, detail: detail, serverUTCOffset: serverUTCOffset)
     }
 
     /// Home rails only need catalog-level series state. Kavita can return all
@@ -256,10 +268,11 @@ actor KavitaClient {
         guard !requestedIDs.isEmpty else { return [] }
         let values = try await seriesByIDs(requestedIDs)
         try await ensureLibraryTypes()
+        await calibrateServerClock(using: values)
         let valuesByID = Dictionary(values.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return requestedIDs.compactMap { id in
             guard let value = valuesByID[id] else { return nil }
-            return value.domain(serverID: profile.id, libraryType: libraryTypes[value.libraryId])
+            return value.domain(serverID: profile.id, libraryType: libraryTypes[value.libraryId], serverUTCOffset: serverUTCOffset)
         }
     }
 
@@ -290,7 +303,7 @@ actor KavitaClient {
         let detail = try decoder.decode(KavitaSeriesDetailDTO.self, from: detailResponse.data)
         try await ensureLibraryTypes()
         return (
-            value.domain(serverID: profile.id, libraryType: libraryTypes[value.libraryId], metadata: metadata, detail: detail),
+            value.domain(serverID: profile.id, libraryType: libraryTypes[value.libraryId], metadata: metadata, detail: detail, serverUTCOffset: serverUTCOffset),
             books(from: detail, series: value)
         )
     }
@@ -649,7 +662,7 @@ actor KavitaClient {
         try await ensureLibraryTypes()
         let pagination = pagination(from: response.response, fallbackPage: page, itemCount: values.count, pageSize: pageSize)
         return PageResult(
-            content: values.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId]) },
+            content: values.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId], serverUTCOffset: serverUTCOffset) },
             page: max(0, pagination.currentPage - 1),
             totalPages: pagination.totalPages,
             totalElements: pagination.totalItems,
@@ -694,7 +707,7 @@ actor KavitaClient {
         try await ensureLibraryTypes()
         let pagination = pagination(from: response.response, fallbackPage: page, itemCount: values.count, pageSize: pageSize)
         return PageResult(
-            content: values.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId]) },
+            content: values.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId], serverUTCOffset: serverUTCOffset) },
             page: max(0, pagination.currentPage - 1), totalPages: pagination.totalPages,
             totalElements: pagination.totalItems, isLast: pagination.currentPage >= pagination.totalPages
         )
@@ -819,8 +832,44 @@ actor KavitaClient {
         let ids = (group.series ?? []).map(\.seriesId).filter { seen.insert($0).inserted }
         let values = try await seriesByIDs(Array(ids.prefix(pageSize)))
         try await ensureLibraryTypes()
-        let content = values.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId]) }
+        let content = values.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId], serverUTCOffset: serverUTCOffset) }
         return PageResult(content: content, page: 0, totalPages: 1, totalElements: content.count, isLast: true)
+    }
+
+    /// Learns the server clock's offset from UTC the first time series with
+    /// reading arrive, so their `LatestReadDate` can be compared with times
+    /// from this device. The chapter at the continue point of a series being
+    /// read carries its progress time on both clocks (`continue-point` itself
+    /// leaves them empty). A failed attempt tries the next
+    /// series; with none left the offset stays unknown until the next list,
+    /// for at most three lists.
+    private func calibrateServerClock(using values: [KavitaSeriesDTO]) async {
+        guard !hasCalibratedServerClock else { return }
+        let candidates = values.filter {
+            guard let date = $0.latestReadDate else { return false }
+            return KavitaServerClock.parse(date) != nil
+        }
+        guard !candidates.isEmpty, serverClockAttempts < 3 else { return }
+        serverClockAttempts += 1
+        if candidates.contains(where: { KavitaServerClock.parse($0.latestReadDate ?? "")?.hasZone == true }) {
+            hasCalibratedServerClock = true
+            return
+        }
+        for candidate in candidates.prefix(3) {
+            guard let pointResponse = try? await request(
+                path: "api/Reader/continue-point",
+                queryItems: [.init(name: "seriesId", value: String(candidate.id))]
+            ), let point = try? decoder.decode(KavitaContinuePointDTO.self, from: pointResponse.data),
+               let response = try? await request(
+                path: "api/Series/chapter",
+                queryItems: [.init(name: "chapterId", value: String(point.id))]
+            ), let clock = try? decoder.decode(KavitaProgressClockDTO.self, from: response.data),
+               let local = clock.lastReadingProgress, let utc = clock.lastReadingProgressUtc,
+               let offset = KavitaServerClock.offset(serverLocal: local, utc: utc) else { continue }
+            serverUTCOffset = offset
+            hasCalibratedServerClock = true
+            return
+        }
     }
 
     private func seriesByIDs(_ ids: [Int]) async throws -> [KavitaSeriesDTO] {

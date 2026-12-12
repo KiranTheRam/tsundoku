@@ -463,25 +463,18 @@ struct HomeView: View {
             byServer[id] = HomeSyncPolicy.mergeSeries(locallyActive: localValues, providerActive: ordered)
         }
 
+        // Most recently read first, across servers and reading apps. Series
+        // without a known time keep each server's order, taking turns.
         func mixedRail() -> [Series] {
             let queues = catalogIDs.map { byServer[$0, default: []] }
             let length = queues.map(\.count).max() ?? 0
             let values = (0..<length).flatMap { offset in
                 queues.compactMap { $0.indices.contains(offset) ? $0[offset] : nil }
             }
-            let indexed = Dictionary(uniqueKeysWithValues: values.map { ($0.key, $0) })
-            let activitySeries = activities.compactMap { entry -> Series? in
-                guard let id = ServerID(string: entry.serverID) else { return nil }
-                return indexed[SeriesKey(serverID: id, remoteID: entry.seriesID)]
-            }
-            return HomeSyncPolicy.mergeSeries(locallyActive: activitySeries, providerActive: values)
+            return HomeSyncPolicy.recentFirst(values, activities: activities)
         }
 
-        // Preserve the visible order while refreshing catalog metadata.
-        let selectedIDs = Set(catalogIDs)
-        continueReading = HomeSyncPolicy.stableRefresh(
-            previous: continueReading.filter { selectedIDs.contains($0.key.serverID) }, refreshed: mixedRail()
-        )
+        continueReading = mixedRail()
         let responses = await ServerCatalog.fetch(appState.catalogClients) { client in
             async let localValues = client.series(ids: activityIDs[client.profile.id.description, default: []])
             async let serverValues = try? client.inProgressSeries(pageSize: 20).content
@@ -510,7 +503,7 @@ struct HomeView: View {
             }
             cache(fetchedLocal + (remote ?? []))
         }
-        continueReading = HomeSyncPolicy.stableRefresh(previous: continueReading, refreshed: mixedRail())
+        continueReading = mixedRail()
         // The widgets are published with each series' book by `loadResumeBooks`.
     }
 
