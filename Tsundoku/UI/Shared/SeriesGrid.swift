@@ -3,12 +3,13 @@ import SwiftUI
 struct SeriesGrid: View {
     let series: [Series]
     let onLoadMore: (() -> Void)?
+    var authorLabels: [SeriesKey: String] = [:]
     @AppStorage(SeriesGridColumns.storageKey) private var columns = SeriesGridColumns.defaultCount
 
     var body: some View {
         LazyVGrid(columns: SeriesGridColumns.items(stored: columns), alignment: .leading, spacing: 22) {
             ForEach(series) { item in
-                NavigationLink(value: item) { SeriesCard(series: item) }
+                NavigationLink(value: item) { SeriesCard(series: item, authorLabel: authorLabels[item.key]) }
                     .buttonStyle(PressableCardButtonStyle())
                     .id(item.id)
                     .onAppear {
@@ -52,6 +53,7 @@ struct SeriesCard: View {
     @Environment(AppState.self) private var appState
     @Environment(\.colorScheme) private var colorScheme
     let series: Series
+    var authorLabel: String? = nil
     /// Marks content that can be read from this device. It sits in the top
     /// trailing corner, directly below the unread count when there is one.
     var showsDownloadBadge = false
@@ -115,6 +117,9 @@ struct SeriesCard: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                }
+                if let authorLabel {
+                    Text(authorLabel).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
                 if let server {
                     Text(server.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)

@@ -67,8 +67,8 @@ Important UX preferences established through testing:
   on an expanded iPad tab bar, where its field needs it. Pushed screens
   keep the system navigation bar.
 - Below the title, Library has one row: the library menu on the leading
-  side, a Filter menu next to it in Series, and the
-  Series/Collections/Readlists menu on the trailing side,
+  side, a Sort By menu next to it in Series, and the
+  Series/Authors/Genres/Collections/Readlists menu on the trailing side,
   both `CatalogMenuLabel` capsules. Downloads' row has the library menu
   and, trailing, a subtle caption of the storage used. Neither row has a
   band of colour behind it (Ram removed it); the rows sit on the page
@@ -94,7 +94,12 @@ Important UX preferences established through testing:
   "Default library" and "Downloads library" settings. A download's
   library is its book's `remoteContext.libraryID`, or its series' cached
   library for older downloads stored without one.
-- Library > Filter groups series by Author or Genre. Kavita metadata
+- Library > Series > Sort By offers Title (default) and Author Last Name.
+  The latter orders the flat grid and alphabet index by the first credited
+  writer, then title, with uncredited series last. The sort is device-local.
+  Kavita omits credits from the series list, so author sort loads all pages
+  and caches writer lookups for a day. Pull to refresh bypasses that cache.
+  Library > Authors and Genres are folder views. Kavita metadata
   supplies the folders. All Libraries merges normalized names, keeping
   membership IDs per server. Opening a folder uses the corresponding
   writer or genre filter alongside the selected library in Series/all-v2.

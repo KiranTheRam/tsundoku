@@ -174,6 +174,15 @@ actor KavitaClient {
         }
     }
 
+    func firstWriter(seriesID: String) async throws -> String? {
+        let response = try await request(
+            path: "api/Series/metadata", queryItems: [.init(name: "seriesId", value: seriesID)],
+            cachePolicy: .reloadIgnoringLocalCacheData
+        )
+        let metadata = try decoder.decode(KavitaSeriesMetadataDTO.self, from: response.data)
+        return metadata.writers?.lazy.compactMap { $0.name?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }.first
+    }
+
     func portraitData(personID: Int) async throws -> Data {
         try await request(
             path: "api/Image/person-cover",

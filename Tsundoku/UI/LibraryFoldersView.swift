@@ -30,7 +30,7 @@ private final class FolderResults<Item: Codable & Sendable> {
     private var request = UUID()
 
     func load(servers: [ServerID], clients: [ServerClient], key: String,
-              fetch: @escaping @Sendable (ServerClient) async throws -> [Item]) async {
+              fetch: @escaping @Sendable (ServerClient, [Item]) async throws -> [Item]) async {
         let token = UUID()
         request = token
         loading = true
@@ -44,7 +44,10 @@ private final class FolderResults<Item: Codable & Sendable> {
             servers.compactMap { server in values[server].map { (server, $0) } }
         }
         sources = ordered()
-        let responses = await ServerCatalog.fetch(clients.filter { servers.contains($0.profile.id) }, operation: fetch)
+        let cached = values
+        let responses = await ServerCatalog.fetch(clients.filter { servers.contains($0.profile.id) }) { client in
+            try await fetch(client, cached[client.profile.id] ?? [])
+        }
         guard !Task.isCancelled, token == request else { return }
         failed = responses.count < servers.count || servers.isEmpty
         for response in responses {
@@ -92,14 +95,14 @@ struct LibraryFoldersView: View {
         }
         .padding()
         .preference(key: LibraryCatalogIndexes.self, value: [
-            .series: LibraryAlphabet.targets(in: folders, title: \.name, id: \.id)
+            (grouping == .author ? .authors : .genres): LibraryAlphabet.targets(in: folders, title: \.name, id: \.id)
         ])
         .navigationDestination(for: LibraryFolder.self) { FolderSeriesView(folder: $0) }
         .task(id: "\(appState.catalogConnectionID):\(refreshRevision)") {
             let library = filter.libraryID?.remoteID
             let servers = appState.catalogProfiles.map(\.id).filter { filter.serverID == nil || $0 == filter.serverID }
             await results.load(servers: servers, clients: appState.catalogClients,
-                               key: "\(grouping.rawValue):\(library ?? "all")") { client in
+                               key: "\(grouping.rawValue):\(library ?? "all")") { client, _ in
                 try await client.folderEntries(by: grouping, libraryID: library)
             }
         }
@@ -177,8 +180,56 @@ private struct FolderSeriesView: View {
     private func load() async {
         let servers = appState.catalogProfiles.map(\.id).filter { folder.members[$0] != nil }
         await results.load(servers: servers, clients: appState.catalogClients,
-                           key: "\(folder.grouping.rawValue):\(folder.libraryID ?? "all"):\(folder.id)") { client in
+                           key: "\(folder.grouping.rawValue):\(folder.libraryID ?? "all"):\(folder.id)") { client, _ in
             try await client.series(in: folder)
+        }
+    }
+}
+
+enum LibrarySeriesSort: String { case title, author }
+
+struct AuthorSortedSeriesView: View {
+    @Environment(AppState.self) private var appState
+    let filter: CatalogLibraryFilter
+    let refreshRevision: Int
+    @State private var lastRefresh: Int?
+    @State private var results = FolderResults<AuthorCatalogItem>()
+    @State private var items: [AuthorCatalogItem] = []
+
+    var body: some View {
+        VStack {
+            if results.failed || items.contains(where: { $0.fetchedAt == nil }) {
+                Text("Some series or authors are unavailable. Pull down to retry.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if results.loading {
+                ProgressView("Sorting by author…").padding()
+            }
+            if !items.isEmpty {
+                SeriesGrid(series: items.map(\.series), onLoadMore: nil,
+                           authorLabels: Dictionary(uniqueKeysWithValues: items.map {
+                               ($0.series.key, $0.displayName)
+                           }))
+            } else if !results.loading && !results.failed {
+                ContentUnavailableView("No series", systemImage: "books.vertical")
+            }
+        }
+        .padding()
+        .preference(key: LibraryCatalogIndexes.self, value: [
+            .series: LibraryAlphabet.targets(in: items, title: \.sortName, id: \.series.id)
+        ])
+        .task(id: "\(appState.catalogConnectionID):\(refreshRevision)") {
+            let refresh = lastRefresh != nil && lastRefresh != refreshRevision
+            lastRefresh = refreshRevision
+            let library = filter.libraryID?.remoteID
+            let servers = appState.catalogProfiles.map(\.id).filter { filter.serverID == nil || $0 == filter.serverID }
+            await results.load(servers: servers, clients: appState.catalogClients,
+                               key: "author-sort:\(library ?? "all")") { client, cached in
+                try await client.authorCatalog(libraryID: library, cached: cached, refresh: refresh)
+            }
+        }
+        .onChange(of: results.revision, initial: true) {
+            items = AuthorCatalogItem.sorted(results.sources.flatMap { $0.1 })
         }
     }
 }

@@ -279,3 +279,80 @@ private enum OfflineResumeLookup {
         }
     }
 }
+
+/// Kavita's paged series listing omits writers. A nil fetch date distinguishes
+/// a failed lookup from a confirmed empty byline.
+struct AuthorCatalogItem: Codable, Sendable {
+    let series: Series
+    let writer: String?
+    let fetchedAt: Date?
+
+    // Some imported comic credits append a numeric person ID in brackets.
+    static func displayName(_ name: String) -> String {
+        name.replacingOccurrences(of: #"\s+\[\d+\]$"#, with: "", options: .regularExpression)
+    }
+
+    var displayName: String { writer.map(Self.displayName) ?? "Unknown author" }
+    var sortName: String { writer == nil ? "" : Self.sortName(displayName) }
+
+    static func sortName(_ name: String) -> String {
+        var parts = name.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard parts.count > 1 else { return parts.first ?? "" }
+        let suffixes = ["jr", "sr", "ii", "iii", "iv", "v"]
+        let suffix = (parts.last ?? "").lowercased().trimmingCharacters(in: .punctuationCharacters)
+        if suffixes.contains(suffix) { parts.removeLast() }
+        let value = parts.joined(separator: " ").trimmingCharacters(in: .punctuationCharacters)
+        if value.contains(",") { return value.replacingOccurrences(of: ",", with: "") }
+        let last = parts.removeLast().trimmingCharacters(in: .punctuationCharacters)
+        return ([last] + parts).joined(separator: " ")
+    }
+
+    static func sorted(_ items: [Self]) -> [Self] {
+        items.map { ($0, $0.sortName) }.sorted { a, b in
+            if a.1.isEmpty != b.1.isEmpty { return b.1.isEmpty }
+            let comparison = a.1.localizedStandardCompare(b.1)
+            if comparison != .orderedSame { return comparison == .orderedAscending }
+            return SeriesCatalogOrdering.areInIncreasingOrder(a.0.series, b.0.series)
+        }.map(\.0)
+    }
+}
+
+extension ServerClient {
+    func authorCatalog(libraryID: String?, cached: [AuthorCatalogItem], refresh: Bool) async throws -> [AuthorCatalogItem] {
+        let series = try await CatalogPagination.loadAll { page in
+            try await client.series(page: page, pageSize: 100, libraryID: libraryID)
+        }
+        let previous = Dictionary(cached.map { ($0.series.key, $0) }, uniquingKeysWith: { first, _ in first })
+        let cutoff = Date().addingTimeInterval(-86400)
+        var items: [AuthorCatalogItem] = []
+        var seen = Set<SeriesKey>()
+        // Keep at most four metadata requests active per server.
+        try await withThrowingTaskGroup(of: AuthorCatalogItem.self) { group in
+            var active = 0
+            for value in series where seen.insert(value.key).inserted {
+                try Task.checkCancellation()
+                let old = previous[value.key]
+                if !refresh, let date = old?.fetchedAt, date > cutoff, old?.series.lastModified == value.lastModified {
+                    items.append(.init(series: value, writer: old?.writer, fetchedAt: date))
+                    continue
+                }
+                if active == 4 {
+                    if let item = try await group.next() { items.append(item) }
+                    active -= 1
+                }
+                group.addTask {
+                    do {
+                        let writer = try await client.firstWriter(seriesID: value.key.remoteID)
+                        return .init(series: value, writer: writer, fetchedAt: Date())
+                    } catch {
+                        try Task.checkCancellation()
+                        return .init(series: value, writer: old?.writer, fetchedAt: nil)
+                    }
+                }
+                active += 1
+            }
+            for try await item in group { items.append(item) }
+        }
+        return items
+    }
+}

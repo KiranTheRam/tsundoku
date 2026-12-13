@@ -2,12 +2,21 @@ import SwiftData
 import SwiftUI
 
 enum LibraryCatalogScope: String, CaseIterable, Identifiable {
-    case series, collections, readLists
+    case series, authors, genres, collections, readLists
+    var grouping: LibraryGrouping? {
+        switch self {
+        case .authors: .author
+        case .genres: .genre
+        default: nil
+        }
+    }
     var id: String { rawValue }
     var title: String { self == .readLists ? "Readlists" : rawValue.capitalized }
     var systemImage: String {
         switch self {
         case .series: "square.grid.2x2"
+        case .authors: "person.2"
+        case .genres: "tag"
         case .collections: "rectangle.stack"
         case .readLists: "list.bullet"
         }
@@ -18,7 +27,8 @@ struct LibraryView: View {
 
     @Environment(AppState.self) private var appState
     @State private var filter: CatalogLibraryFilter = .all
-    @State private var grouping: LibraryGrouping?
+    @AppStorage("library.seriesSort") private var sort: LibrarySeriesSort = .title
+    private var usesTitlePages: Bool { scope == .series && sort == .title }
     @State private var items: [Series] = []
     @State private var nextPages: [ServerID: Int] = [:]
     @State private var isLast = false
@@ -41,7 +51,7 @@ struct LibraryView: View {
     }
 
     var body: some View {
-        let index = scope == .series && grouping == nil ? seriesIndex : catalogIndexes[scope, default: [:]]
+        let index = usesTitlePages ? seriesIndex : catalogIndexes[scope, default: [:]]
         let showsIndex = !index.isEmpty
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: !showsIndex) {
@@ -65,7 +75,7 @@ struct LibraryView: View {
                         pendingLetter: pendingIndexLetter,
                         availableLetters: Set(index.keys)
                     ) { letter in
-                        if scope == .series && grouping == nil {
+                        if usesTitlePages {
                             pendingIndexLetter = letter
                             resolveSeriesIndexJump()
                         } else if let id = LibraryAlphabet.target(for: letter, in: index) {
@@ -97,9 +107,9 @@ struct LibraryView: View {
             ))
         }
         .task(id: appState.catalogConnectionID) { await loadLibraries() }
-        .task(id: catalogTaskID) { if scope == .series && grouping == nil { await reload() } }
+        .task(id: catalogTaskID) { if usesTitlePages { await reload() } }
         .onPreferenceChange(LibraryCatalogIndexes.self) { catalogIndexes = $0 }
-        .onChange(of: grouping) { invalidateLoad() }
+        .onChange(of: sort) { invalidateLoad() }
         .onChange(of: scope) {
             pendingIndexLetter = nil
             pageTask?.cancel()
@@ -110,35 +120,34 @@ struct LibraryView: View {
         }
     }
 
-    private var groupingMenu: some View {
+    private var sortMenu: some View {
         Menu {
-            Picker("Group series by", selection: $grouping) {
-                Text("None").tag(nil as LibraryGrouping?)
-                Text("Author").tag(LibraryGrouping.author)
-                Text("Genre").tag(LibraryGrouping.genre)
+            Picker("Sort By", selection: $sort) {
+                Text("Title").tag(LibrarySeriesSort.title)
+                Text("Author Last Name").tag(LibrarySeriesSort.author)
             }
             .pickerStyle(.inline)
         } label: {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 5) {
-                    Text(grouping?.title ?? "Filter").font(.subheadline.weight(.semibold))
+                    Text("Sort By").font(.subheadline.weight(.semibold))
                     Image(systemName: "chevron.down").font(.caption2.bold())
                 }
                 .padding(.horizontal, 10)
                 .fixedSize()
-                Image(systemName: grouping == nil ? "line.3.horizontal.decrease" :
-                        grouping == .author ? "person.fill" : "tag.fill")
+                Image(systemName: "arrow.up.arrow.down")
                     .frame(width: 40)
             }
             .frame(minHeight: 36)
-            .foregroundStyle(grouping == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.tint))
+            .foregroundStyle(sort == .title ? AnyShapeStyle(.primary) : AnyShapeStyle(.tint))
             .background(Color.secondary.opacity(0.12), in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Filter")
-        .accessibilityValue(grouping?.title ?? "None")
-        .accessibilityIdentifier("library.filter")
+        .layoutPriority(2)
+        .accessibilityLabel("Sort By")
+        .accessibilityValue(sort == .title ? "Title" : "Author Last Name")
+        .accessibilityIdentifier("library.sort")
     }
 
     private var scopeMenu: some View {
@@ -175,7 +184,7 @@ struct LibraryView: View {
                         identifier: "library.libraryMenu",
                         select: { if $0 != filter { selectFilter($0) } }
                     )
-                    if scope == .series { groupingMenu }
+                    if scope == .series { sortMenu }
                 }
                 Spacer(minLength: 0)
                 scopeMenu.fixedSize()
@@ -198,9 +207,12 @@ struct LibraryView: View {
             CollectionsCatalogView(refreshRevision: catalogRefreshRevision)
         } else if scope == .readLists {
             ReadListsCatalogView(refreshRevision: catalogRefreshRevision)
-        } else if let grouping {
+        } else if let grouping = scope.grouping {
             LibraryFoldersView(grouping: grouping, filter: filter, refreshRevision: catalogRefreshRevision)
                 .id("\(grouping):\(filter)")
+        } else if sort == .author {
+            AuthorSortedSeriesView(filter: filter, refreshRevision: catalogRefreshRevision)
+                .id(filter)
         } else if isLoading && items.isEmpty {
             SeriesGridSkeleton().padding()
         } else if let errorMessage, items.isEmpty {
@@ -221,11 +233,11 @@ struct LibraryView: View {
     private var libraries: [CatalogLibrary] { appState.catalogLibraries }
 
     private var isServerWideScope: Bool {
-        scope != .series && !appState.catalogClients.isEmpty
+        (scope == .collections || scope == .readLists) && !appState.catalogClients.isEmpty
     }
 
     private var catalogTaskID: String {
-        "\(appState.catalogConnectionID):\(configuredCatalog != nil):\(scope.rawValue):\(grouping?.rawValue ?? 0):\(String(describing: filter))"
+        "\(appState.catalogConnectionID):\(configuredCatalog != nil):\(scope.rawValue):\(sort.rawValue):\(String(describing: filter))"
     }
 
     private func loadLibraries() async {
@@ -251,12 +263,12 @@ struct LibraryView: View {
         defer { isRefreshingFromServer = false }
         await appState.refreshPosterArtwork()
         await loadLibraries()
-        if scope == .series && grouping == nil { await reload() }
+        if usesTitlePages { await reload() }
         else { catalogRefreshRevision &+= 1 }
     }
 
     private func loadMore() {
-        guard !isLoading, !isLast, scope == .series, pageTask == nil else { return }
+        guard !isLoading, !isLast, usesTitlePages, pageTask == nil else { return }
         pageTask = Task {
             let loaded = await loadPage(replacing: false)
             pageTask = nil
@@ -321,7 +333,7 @@ struct LibraryView: View {
     }
 
     private func resolveSeriesIndexJump(canLoadMore: Bool = true) {
-        guard scope == .series, !isLoading, let letter = pendingIndexLetter else { return }
+        guard usesTitlePages, !isLoading, let letter = pendingIndexLetter else { return }
         if let id = seriesIndex[letter] {
             indexJump = LibraryIndexJump(id: id)
         } else if canLoadMore, !isLast, !appState.catalogClients.isEmpty {

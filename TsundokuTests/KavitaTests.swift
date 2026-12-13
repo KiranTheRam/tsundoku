@@ -106,6 +106,36 @@ final class KavitaTests: XCTestCase {
         }
     }
 
+    func testAuthorCatalogFetchesAllPagesAndCachesMissingWriters() async throws {
+        KavitaMockURLProtocol.handler = { request in
+            switch request.url?.path {
+            case "/api/Series/all-v2":
+                let page = request.url?.query?.contains("PageNumber=2") == true ? 2 : 1
+                return KavitaMockURLProtocol.response(request, headers: [
+                    "Pagination": #"{"currentPage":\#(page),"totalPages":2,"totalItems":2,"itemsPerPage":1}"#
+                ], body: #"[{"id":\#(page),"name":"Book \#(page)","pages":20,"pagesRead":4,"libraryId":2}]"#)
+            case "/api/Library/libraries":
+                return KavitaMockURLProtocol.response(request, body: #"[{"id":2,"name":"Books","type":0}]"#)
+            case "/api/Series/metadata":
+                let writers = request.url?.query == "seriesId=2" ? #"[{"name":" "},{"name":"Mary Shelley"},{"name":"Other"}]"# : "[]"
+                return KavitaMockURLProtocol.response(request, body: #"{"publicationStatus":0,"writers":\#(writers)}"#)
+            default: throw URLError(.badURL)
+            }
+        }
+        let kavita = makeClient()
+        let server = ServerClient(kavita: kavita, profile: await kavita.profile)
+        let items = try await server.authorCatalog(libraryID: "2", cached: [], refresh: false)
+        let sorted = AuthorCatalogItem.sorted(items)
+        XCTAssertEqual(sorted.map(\.writer), ["Mary Shelley", nil])
+        XCTAssertEqual(sorted.map(\.series.title), ["Book 2", "Book 1"])
+        XCTAssertTrue(sorted.allSatisfy { $0.fetchedAt != nil })
+        func lookups() -> Int { KavitaMockURLProtocol.requests.filter { $0.url?.path == "/api/Series/metadata" }.count }
+        _ = try await server.authorCatalog(libraryID: "2", cached: items, refresh: false)
+        XCTAssertEqual(lookups(), 2)
+        _ = try await server.authorCatalog(libraryID: "2", cached: items, refresh: true)
+        XCTAssertEqual(lookups(), 4)
+    }
+
     func testScopedFolderMetadataAndSeriesRequests() async throws {
         KavitaMockURLProtocol.handler = { request in
             let body = switch request.url?.path {
