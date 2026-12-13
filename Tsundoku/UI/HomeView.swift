@@ -107,7 +107,7 @@ struct HomeView: View {
     private var homeLayout: HomeLayoutConfiguration { HomeLayoutConfiguration(storage: layoutStorage) }
 
     private var layoutBinding: Binding<HomeLayoutConfiguration> {
-        Binding(get: { homeLayout }, set: { layoutStorage = $0.storage })
+        Binding(get: { homeLayout }, set: { appState.saveHomeLayout($0.storage) })
     }
 
     @ViewBuilder private var editButton: some View {

@@ -179,6 +179,10 @@ final class AppState {
     private(set) var syncsCatalogSelection = true
     private(set) var syncsAppAppearance = true
     private(set) var syncsReaderSettings = false
+    private(set) var syncsHomeLayout = true
+    /// When this device last finished exchanging data with iCloud (Sync Now
+    /// or the automatic foreground check). Device-local.
+    private(set) var lastCloudSyncAt: Date?
     /// Increases when reader settings arrive from another device, so an open
     /// reader can adopt them.
     private(set) var readerSettingsRevision = 0
@@ -227,6 +231,8 @@ final class AppState {
         self.readerSettingsCloud = readerSettingsCloud ?? (Self.isRunningUnitTests ? nil : NSUbiquitousKeyValueStore.default)
         syncsCatalogSelection = defaults.object(forKey: Self.catalogSelectionSyncKey) as? Bool ?? true
         syncsAppAppearance = defaults.object(forKey: Self.appAppearanceSyncKey) as? Bool ?? true
+        syncsHomeLayout = defaults.object(forKey: Self.homeLayoutSyncKey) as? Bool ?? true
+        lastCloudSyncAt = defaults.object(forKey: Self.lastCloudSyncKey) as? Date
         catalogSelection = defaults.stringArray(forKey: Self.catalogSelectionKey)
             .map { Set($0.compactMap(ServerID.init(string:))) }
         posters = PosterCache()
@@ -678,7 +684,8 @@ final class AppState {
             } else if !statisticsReady {
                 cloudSyncMessage = "Couldn’t update the reading statistics backup. Check iCloud Keychain and try again."
             } else {
-                cloudSyncMessage = "Sync requested. iCloud may take a few minutes to deliver changes."
+                recordCloudSync()
+                cloudSyncMessage = "Synced. Changes from your other devices can take a few minutes to arrive, even after you leave this page."
             }
         } catch {
             cloudSyncMessage = "Couldn’t save changes on this device. Try again."
@@ -699,6 +706,7 @@ final class AppState {
             setupSyncStatus = .noSetupFound
         }
         await reconcileHomeStateMirror()
+        refreshHomeLayout()
         let statisticsReady = await reconcileReadingStatisticsMirror(force: manual)
         refreshPinnedSeries()
         refreshReaderSettings()
@@ -720,7 +728,7 @@ final class AppState {
             if delay != .zero { try? await Task.sleep(for: delay) }
             guard !Task.isCancelled else { return }
 
-            _ = await reconcileICloudData(manual: false)
+            if await reconcileICloudData(manual: false), cloudSyncStatus == .available { recordCloudSync() }
             await trackers.refreshConnections(force: false)
             await trackers.retryPending()
 
@@ -831,6 +839,8 @@ final class AppState {
         readerSettingsSyncTask = nil
         syncsCatalogSelection = true
         syncsAppAppearance = true
+        syncsHomeLayout = true
+        lastCloudSyncAt = nil
         syncsReaderSettings = false
         saveLocalReaderSettings([:])
         try DownloadPaths.removeAll()
@@ -1188,6 +1198,56 @@ final class AppState {
         scheduleAppAppearanceMirror()
     }
 
+    // MARK: Home layout sync
+
+    func setHomeLayoutSync(_ enabled: Bool) {
+        guard syncsHomeLayout != enabled else { return }
+        syncsHomeLayout = enabled
+        defaults.set(enabled, forKey: Self.homeLayoutSyncKey)
+        if enabled {
+            _ = readerSettingsCloud?.synchronize()
+            refreshHomeLayout()
+        }
+    }
+
+    /// Saves Home's layout (`HomeLayoutConfiguration.storage`) with its
+    /// change time and shares it when Home Layout sync is on.
+    func saveHomeLayout(_ storage: String) {
+        guard defaults.string(forKey: HomeLayoutConfiguration.storageKey) ?? "" != storage else { return }
+        defaults.set(storage, forKey: HomeLayoutConfiguration.storageKey)
+        defaults.set(Date.now, forKey: Self.homeLayoutModifiedAtKey)
+        refreshHomeLayout()
+    }
+
+    /// Adopts a newer shared layout or shares a newer local one.
+    func refreshHomeLayout(publish: Bool = true) {
+        guard syncsHomeLayout, let cloud = readerSettingsCloud else { return }
+        let local = (defaults.object(forKey: Self.homeLayoutModifiedAtKey) as? Date).map {
+            HomeLayoutSyncPolicy.Snapshot(
+                storage: defaults.string(forKey: HomeLayoutConfiguration.storageKey) ?? "", modifiedAt: $0
+            )
+        }
+        let shared = HomeLayoutSyncPolicy.decode(cloud.data(forKey: HomeLayoutSyncPolicy.cloudKey))
+        switch HomeLayoutSyncPolicy.resolve(local: local, cloud: shared) {
+        case .none:
+            break
+        case .adopt(let snapshot):
+            // Home reads the layout through @AppStorage, so it updates at once.
+            defaults.set(snapshot.storage, forKey: HomeLayoutConfiguration.storageKey)
+            defaults.set(snapshot.modifiedAt, forKey: Self.homeLayoutModifiedAtKey)
+        case .publish(let snapshot):
+            guard publish, let data = HomeLayoutSyncPolicy.encode(snapshot) else { return }
+            cloud.set(data, forKey: HomeLayoutSyncPolicy.cloudKey)
+            _ = cloud.synchronize()
+        }
+    }
+
+    private func recordCloudSync() {
+        let now = Date.now
+        lastCloudSyncAt = now
+        defaults.set(now, forKey: Self.lastCloudSyncKey)
+    }
+
     func refreshAppAppearanceSettings() {
         defer { publishWidgetAppearance() }
         let local = localAppAppearanceSnapshot()
@@ -1369,14 +1429,16 @@ final class AppState {
     }
 
     func resumeReaderSettingsSync() {
-        if syncsReaderSettings { _ = readerSettingsCloud?.synchronize() }
+        if syncsReaderSettings || syncsHomeLayout { _ = readerSettingsCloud?.synchronize() }
         refreshReaderSettings()
+        refreshHomeLayout()
     }
 
     func readerSettingsCloudDidChange(_ notification: Notification) {
         let reason = notification.userInfo?[NSUbiquitousKeyValueStoreChangeReasonKey] as? Int
         if reason != NSUbiquitousKeyValueStoreQuotaViolationChange {
             reconcileRecentStatistics(publish: false)
+            refreshHomeLayout(publish: reason != NSUbiquitousKeyValueStoreInitialSyncChange)
         }
         guard syncsReaderSettings, reason != NSUbiquitousKeyValueStoreQuotaViolationChange else { return }
         refreshReaderSettings(publishKeyValueStore: reason != NSUbiquitousKeyValueStoreInitialSyncChange)
@@ -1792,6 +1854,9 @@ final class AppState {
 
     private var appAppearanceSettingsRecordID: String { "appAppearance.global.v1" }
     private static let appAppearanceSyncKey = "appAppearance.iCloudEnabled"
+    private static let homeLayoutSyncKey = "homeLayout.iCloudEnabled"
+    private static let homeLayoutModifiedAtKey = "home.layout.v1.modifiedAt"
+    private static let lastCloudSyncKey = "iCloudSync.lastSyncedAt"
     private var appAppearanceSettingsDataKey: String { "appAppearance.global.v1.data" }
     private var appAppearanceSettingsModifiedAtKey: String { "appAppearance.global.v1.modifiedAt" }
     private var pinnedSeriesRecordID: String { "pinnedSeries.global.v1" }

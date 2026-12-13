@@ -22,15 +22,22 @@ also distributes builds to an external TestFlight group, so do not export with
 Important UX preferences established through testing:
 
 - Preserve reader settings across app updates and launches.
-- Settings has three per-device iCloud sync switches. Reader Settings starts
+- Settings has four per-device iCloud sync switches. Reader Settings starts
   off and covers Manga & Comics and EPUB defaults, per-series overrides,
   and EPUB presets. The reader uses iCloud key-value storage and keeps the
-  existing CloudKit records for compatibility. Appearance and Enabled
-  Servers start on. Reading statistics combine daily totals from all devices.
+  existing CloudKit records for compatibility. Appearance, Home Layout and
+  Enabled Servers start on. Home Layout (`HomeLayoutSyncPolicy`, key-value
+  key `homeLayout.v1`) shares the Home sections' order and visibility; the
+  newest edit wins, and a device that never edited its layout adopts the
+  shared one without publishing the default. Reading statistics combine daily totals from all devices.
   Settings > iCloud Sync > Sync Now runs the foreground reconciliation
   immediately, republishes recent totals and requests iCloud delivery.
-  The reader settings timestamp describes settings only. CloudKit and
-  Keychain delivery still depend on the system.
+  The status shows "Last synced" from `lastCloudSyncAt` (a successful
+  Sync Now or automatic foreground check) or reader settings moving,
+  whichever is newer; before build 192 it showed only reader settings, so
+  Sync Now left it stale. Sync Now runs in an unstructured task and
+  finishes after the page closes. CloudKit and Keychain delivery still
+  depend on the system.
 - A normal cold launch opens Home. Returning to the running app keeps the
   reader open. Reading progress persists independently of the presentation.
 - Reader page content stays neutral; reader chrome must remain dark and legible
@@ -94,7 +101,7 @@ Important UX preferences established through testing:
   "Default library" and "Downloads library" settings. A download's
   library is its book's `remoteContext.libraryID`, or its series' cached
   library for older downloads stored without one.
-- Library > Series > Sort By offers Title (default) and Author Last Name.
+- Library > Series > Sort By offers Title (default) and Author (by surname).
   The latter orders the flat grid and alphabet index by the first credited
   writer, then title, with uncredited series last. The sort is device-local.
   Kavita omits credits from the series list, so author sort loads all pages
@@ -125,8 +132,10 @@ Important UX preferences established through testing:
   sections are 28 apart. Downloads is a Home row. Continue Reading marks
   downloaded content with a badge below the unread count (`HomeDownloadIndex`).
 - Home's sections (`HomeSection`) are user-ordered and can be switched off
-  (`HomeLayoutConfiguration`, stored device-locally as `home.layout.v1`;
-  an empty value is the default order). The Edit/Done glass button in the
+  (`HomeLayoutConfiguration`, stored as `home.layout.v1`, with its change
+  time in `home.layout.v1.modifiedAt`, synced while Home Layout sync is on;
+  an empty value is the default order). Edits go through
+  `AppState.saveHomeLayout`. The Edit/Done glass button in the
   Home header turns the page into `HomeLayoutEditor` in place: one row per
   section with a switch, dragged by its grip or anywhere after a short
   press. Rows keep one fixed view order and only their offsets follow the
@@ -165,13 +174,14 @@ Important UX preferences established through testing:
 
 ## Current state
 
-- Version 1.4. The latest TestFlight build is 191 (2026-12-13), on
+- Version 1.4. The latest TestFlight build is 192 (2026-12-13), on
   `ram/home-layout` (customizable Home with a Reading Stats section in
   185; Continue Reading ordered by most recent reading from any app in 186;
   Home Reading Calendar and Activity sections and widgets in 187;
   Settings menu pickers following a theme switch in 188, chart alignment,
   Sync Now and Library folders in 189, surname sorting and catalog menu in 190; animated sort, article-free
-  title order and author search in 191),
+  title order and author search in 191; Home layout sync and the
+  last-synced time in 192),
   branched from build 184 on
   `ram/page-gap-stats-sync`: builds 177–184 (Books/Manga split with EPUB
   words, live page gap, the

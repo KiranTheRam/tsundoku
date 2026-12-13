@@ -153,7 +153,7 @@ struct LibraryView: View {
         Menu {
             Picker("Sort By", selection: sortSelection) {
                 Text("Title").tag(LibrarySeriesSort.title)
-                Text("Author Last Name").tag(LibrarySeriesSort.author)
+                Text("Author").tag(LibrarySeriesSort.author)
             }
             .pickerStyle(.inline)
         } label: {
@@ -175,7 +175,7 @@ struct LibraryView: View {
         .buttonStyle(.plain)
         .layoutPriority(2)
         .accessibilityLabel("Sort By")
-        .accessibilityValue(sort == .title ? "Title" : "Author Last Name")
+        .accessibilityValue(sort == .title ? "Title" : "Author")
         .accessibilityIdentifier("library.sort")
     }
 

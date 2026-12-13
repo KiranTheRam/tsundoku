@@ -64,8 +64,9 @@ enum HomeSection: String, CaseIterable, Codable, Identifiable, Sendable {
     static let hiddenByDefault: Set<HomeSection> = [.readingCalendar, .readingActivity]
 }
 
-/// Which Home sections show, and in what order. Stored on this device only
-/// (`storageKey`), so an iPhone and an iPad can differ.
+/// Which Home sections show, and in what order. Stored on this device
+/// (`storageKey`) and shared between devices while Settings > iCloud Sync >
+/// Home Layout is on (`HomeLayoutSyncPolicy`).
 struct HomeLayoutConfiguration: Codable, Equatable, Sendable {
     static let storageKey = "home.layout.v1"
 

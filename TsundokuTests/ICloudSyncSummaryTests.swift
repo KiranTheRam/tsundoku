@@ -15,20 +15,20 @@ struct ICloudSyncSummaryTests {
         ICloudSyncSummary(cloud: cloud, setup: setup, problemCount: problems, isOn: isOn, lastSyncedAt: lastSyncedAt)
     }
 
-    @Test func healthyStateShowsWhenSettingsLastMoved() {
+    @Test func healthyStateShowsWhenThisDeviceLastSynced() {
         let value = summary(lastSyncedAt: now.addingTimeInterval(-30))
         #expect(value.title == "iCloud available")
         #expect(value.tone == .ok)
-        #expect(value.rowSubtitle(relativeTo: now) == "Reader settings synced just now")
-        #expect(value.cardDetail(relativeTo: now) == "Reader settings synced just now")
+        #expect(value.rowSubtitle(relativeTo: now) == "Synced just now")
+        #expect(value.cardDetail(relativeTo: now) == "Last synced just now")
         #expect(summary().rowSubtitle(relativeTo: now) == "On")
         #expect(summary().cardDetail(relativeTo: now) == nil)
     }
 
-    @Test func offOnThisDeviceSaysSo() {
+    @Test func statisticsAndSetupStillSyncWithEveryOptionOff() {
         let value = summary(isOn: false, lastSyncedAt: now)
-        #expect(value.rowSubtitle(relativeTo: now) == "Statistics and setup")
-        #expect(value.cardDetail(relativeTo: now) == "Optional settings sync is off")
+        #expect(value.rowSubtitle(relativeTo: now) == "Synced just now")
+        #expect(value.cardDetail(relativeTo: now) == "Last synced just now")
     }
 
     @Test func accountProblemsComeBeforeEverythingElse() {
