@@ -6,6 +6,8 @@ struct SearchView: View {
     let requestedQuery: String?
     @State private var query = ""
     @State private var results: [Series] = []
+    /// The matching author of series found through their writer.
+    @State private var authorLabels: [SeriesKey: String] = [:]
     @State private var isSearching = false
     @State private var isSearchPresented = false
     @State private var errorMessage: String?
@@ -32,7 +34,7 @@ struct SearchView: View {
                 TabRootHeader("Search")
             }
             if query.isEmpty {
-                ContentUnavailableView("Search Tsundoku", systemImage: "magnifyingglass", description: Text("Search titles and metadata across your selected servers."))
+                ContentUnavailableView("Search Tsundoku", systemImage: "magnifyingglass", description: Text("Search titles and authors across your selected servers."))
                     .frame(minHeight: 400)
             } else if isSearching {
                 SeriesGridSkeleton().padding()
@@ -44,7 +46,7 @@ struct SearchView: View {
             } else if results.isEmpty {
                 ContentUnavailableView.search(text: query).frame(minHeight: 400)
             } else {
-                SeriesGrid(series: results, onLoadMore: nil).padding()
+                SeriesGrid(series: results, onLoadMore: nil, authorLabels: authorLabels).padding()
             }
         }
         .tabRootCompactTitle("Search", isEnabled: searchFieldIsInTabBar)
@@ -98,29 +100,33 @@ struct SearchView: View {
             }
         }
         let responses = await ServerCatalog.fetch(clients) {
-            try await $0.series(pageSize: 100, search: searchQuery).content
+            try await $0.searchCatalog(searchQuery)
         }
         guard !Task.isCancelled, activeSearchID == searchID, searchTaskID == taskID else { return }
-        var fetched: [Series] = []
+        var fetched: [CatalogSearchResult] = []
         var failure: String?
-        var succeeded = false
         for response in responses {
             switch response.result {
-            case .success(let series):
-                succeeded = true
-                fetched += series
+            case .success(let result):
+                fetched.append(result)
             case .failure(let error):
                 failure = error.localizedDescription
             }
         }
-        results = clients.count == 1 ? fetched : SeriesCatalogOrdering.sorted(fetched)
-        errorMessage = succeeded ? nil : failure
-        appState.cacheSeriesForSystemIntegration(fetched)
+        let items = CatalogSearchRanking.merged(fetched, query: searchQuery)
+        results = items.map(\.series)
+        authorLabels = Dictionary(
+            items.compactMap { item in item.author.map { (item.series.key, AuthorCatalogItem.displayName($0)) } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        errorMessage = fetched.isEmpty ? failure : nil
+        appState.cacheSeriesForSystemIntegration(results)
     }
 
     private func resetSearch() {
         activeSearchID = nil
         results = []
+        authorLabels = [:]
         isSearching = false
         errorMessage = nil
     }

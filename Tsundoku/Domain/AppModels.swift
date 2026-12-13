@@ -286,21 +286,29 @@ enum ReadingProgressPolicy {
 
 enum SeriesCatalogOrdering {
     static func sorted(_ values: [Series]) -> [Series] {
-        values.sorted(by: areInIncreasingOrder)
+        // Each title is computed once rather than in every comparison.
+        values.map { ($0, effectiveTitle(for: $0)) }
+            .sorted { areInIncreasingOrder($0.0, $0.1, $1.0, $1.1) }
+            .map(\.0)
     }
 
     static func areInIncreasingOrder(_ lhs: Series, _ rhs: Series) -> Bool {
-        let left = effectiveTitle(for: lhs)
-        let right = effectiveTitle(for: rhs)
+        areInIncreasingOrder(lhs, effectiveTitle(for: lhs), rhs, effectiveTitle(for: rhs))
+    }
+
+    private static func areInIncreasingOrder(_ lhs: Series, _ left: String, _ rhs: Series, _ right: String) -> Bool {
         let order = left.localizedStandardCompare(right)
         if order != .orderedSame { return order == .orderedAscending }
         return lhs.id < rhs.id
     }
 
+    /// The title the catalog sorts by: Kavita's sort name when it has one,
+    /// else the title, either way without a leading "The", "A" or "An"
+    /// (Kavita's sort names keep them).
     static func effectiveTitle(for series: Series) -> String {
         if let catalogSortTitle = series.catalogSortTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
            !catalogSortTitle.isEmpty {
-            return catalogSortTitle
+            return effectiveTitle(catalogSortTitle)
         }
         return effectiveTitle(series.title)
     }
@@ -309,7 +317,8 @@ enum SeriesCatalogOrdering {
     static func effectiveTitle(_ value: String) -> String {
         let title = value.trimmingCharacters(in: .whitespacesAndNewlines)
         for article in ["the ", "an ", "a "] where title.lowercased().hasPrefix(article) {
-            return String(title.dropFirst(article.count))
+            let rest = title.dropFirst(article.count).trimmingCharacters(in: .whitespaces)
+            return rest.isEmpty ? title : rest
         }
         return title
     }

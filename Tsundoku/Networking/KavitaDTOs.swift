@@ -650,7 +650,57 @@ struct KavitaReadingListItemDTO: Decodable, Sendable {
 
 struct KavitaSearchGroupDTO: Decodable, Sendable {
     struct Result: Decodable, Sendable { let seriesId: Int }
+    /// A person whose name or alias matches (Kavita leaves `roles` empty).
+    struct Person: Decodable, Sendable {
+        let id: Int
+        let name: String
+        let aliases: [String]
+
+        private enum CodingKeys: String, CodingKey { case id, name, aliases }
+
+        init(id: Int, name: String, aliases: [String] = []) {
+            self.id = id
+            self.name = name
+            self.aliases = aliases
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(Int.self, forKey: .id)
+            name = try container.decode(String.self, forKey: .name)
+            aliases = ((try? container.decodeIfPresent([Alias].self, forKey: .aliases)) ?? []).compactMap(\.alias)
+        }
+
+        private struct Alias: Decodable {
+            let alias: String?
+            init(from decoder: Decoder) throws {
+                if let value = try? decoder.singleValueContainer().decode(String.self) {
+                    alias = value
+                } else {
+                    alias = try? decoder.container(keyedBy: AliasKey.self).decodeIfPresent(String.self, forKey: .alias)
+                }
+            }
+            private enum AliasKey: String, CodingKey { case alias }
+        }
+    }
+
     let series: [Result]?
+    let persons: [Person]
+
+    private enum CodingKeys: String, CodingKey { case series, persons }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        series = try container.decodeIfPresent([Result].self, forKey: .series)
+        // People only add results; a shape this build does not expect must
+        // not break the title search.
+        persons = ((try? container.decodeIfPresent([LossyPerson].self, forKey: .persons)) ?? []).compactMap(\.value)
+    }
+
+    private struct LossyPerson: Decodable {
+        let value: Person?
+        init(from decoder: Decoder) throws { value = try? Person(from: decoder) }
+    }
 }
 
 struct KavitaGroupedSeriesDTO: Decodable, Sendable {

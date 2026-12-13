@@ -873,6 +873,10 @@ actor KavitaClient {
     }
 
     private func searchSeries(_ query: String, pageSize: Int) async throws -> PageResult<Series> {
+        try await searchSeries(group: searchGroup(query), pageSize: pageSize)
+    }
+
+    private func searchGroup(_ query: String) async throws -> KavitaSearchGroupDTO {
         let response = try await request(
             path: "api/Search/search",
             queryItems: [
@@ -880,10 +884,41 @@ actor KavitaClient {
                 .init(name: "includeChapterAndFiles", value: "false")
             ]
         )
-        let group = try decoder.decode(
-            KavitaSearchGroupDTO.self,
-            from: response.data
+        return try decoder.decode(KavitaSearchGroupDTO.self, from: response.data)
+    }
+
+    /// Series whose titles match, and the series written by people whose
+    /// names match (`CatalogSearchRanking.authors` picks up to `authorLimit`).
+    func searchCatalog(_ query: String, pageSize: Int, authorLimit: Int = 4) async throws -> CatalogSearchResult {
+        let group = try await searchGroup(query)
+        let titles = try await searchSeries(group: group, pageSize: pageSize).content
+        let people = CatalogSearchRanking.authors(
+            group.persons.map { CatalogSearchRanking.Person(id: $0.id, name: $0.name, aliases: $0.aliases) },
+            matching: query, limit: authorLimit
         )
+        let serverID = profile.id
+        let authors = await withTaskGroup(of: (Int, CatalogSearchResult.Author?).self) { tasks in
+            for (index, person) in people.enumerated() {
+                tasks.addTask {
+                    let folder = LibraryFolder(
+                        id: "search:\(person.id)", name: person.name, grouping: .author,
+                        libraryID: nil, members: [serverID: [person.id]]
+                    )
+                    // An author lookup that fails leaves the title results.
+                    guard let page = try? await self.series(page: 0, pageSize: pageSize, folder: folder) else {
+                        return (index, nil)
+                    }
+                    return (index, .init(name: person.name, series: page.content))
+                }
+            }
+            var found: [(Int, CatalogSearchResult.Author)] = []
+            for await (index, author) in tasks { if let author { found.append((index, author)) } }
+            return found.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+        return CatalogSearchResult(titles: titles, authors: authors)
+    }
+
+    private func searchSeries(group: KavitaSearchGroupDTO, pageSize: Int) async throws -> PageResult<Series> {
         var seen = Set<Int>()
         let ids = (group.series ?? []).map(\.seriesId).filter { seen.insert($0).inserted }
         let values = try await seriesByIDs(Array(ids.prefix(pageSize)))

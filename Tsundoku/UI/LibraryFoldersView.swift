@@ -20,7 +20,7 @@ private actor FolderCache {
 }
 
 @MainActor @Observable
-private final class FolderResults<Item: Codable & Sendable> {
+final class FolderResults<Item: Codable & Sendable> {
     var sources: [(ServerID, [Item])] = [] {
         didSet { revision &+= 1 }
     }
@@ -187,49 +187,3 @@ private struct FolderSeriesView: View {
 }
 
 enum LibrarySeriesSort: String { case title, author }
-
-struct AuthorSortedSeriesView: View {
-    @Environment(AppState.self) private var appState
-    let filter: CatalogLibraryFilter
-    let refreshRevision: Int
-    @State private var lastRefresh: Int?
-    @State private var results = FolderResults<AuthorCatalogItem>()
-    @State private var items: [AuthorCatalogItem] = []
-
-    var body: some View {
-        VStack {
-            if results.failed || items.contains(where: { $0.fetchedAt == nil }) {
-                Text("Some series or authors are unavailable. Pull down to retry.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            if results.loading {
-                ProgressView("Sorting by author…").padding()
-            }
-            if !items.isEmpty {
-                SeriesGrid(series: items.map(\.series), onLoadMore: nil,
-                           authorLabels: Dictionary(uniqueKeysWithValues: items.map {
-                               ($0.series.key, $0.displayName)
-                           }))
-            } else if !results.loading && !results.failed {
-                ContentUnavailableView("No series", systemImage: "books.vertical")
-            }
-        }
-        .padding()
-        .preference(key: LibraryCatalogIndexes.self, value: [
-            .series: LibraryAlphabet.targets(in: items, title: \.sortName, id: \.series.id)
-        ])
-        .task(id: "\(appState.catalogConnectionID):\(refreshRevision)") {
-            let refresh = lastRefresh != nil && lastRefresh != refreshRevision
-            lastRefresh = refreshRevision
-            let library = filter.libraryID?.remoteID
-            let servers = appState.catalogProfiles.map(\.id).filter { filter.serverID == nil || $0 == filter.serverID }
-            await results.load(servers: servers, clients: appState.catalogClients,
-                               key: "author-sort:\(library ?? "all")") { client, cached in
-                try await client.authorCatalog(libraryID: library, cached: cached, refresh: refresh)
-            }
-        }
-        .onChange(of: results.revision, initial: true) {
-            items = AuthorCatalogItem.sorted(results.sources.flatMap { $0.1 })
-        }
-    }
-}

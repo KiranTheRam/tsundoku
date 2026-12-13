@@ -4,11 +4,21 @@ struct SeriesGrid: View {
     let series: [Series]
     let onLoadMore: (() -> Void)?
     var authorLabels: [SeriesKey: String] = [:]
+    /// Bumping a series' epoch gives its card a new identity, so a reorder
+    /// fades it out and in instead of sliding it (`LibrarySortAnimation`).
+    var identityEpochs: [SeriesKey: Int] = [:]
     @AppStorage(SeriesGridColumns.storageKey) private var columns = SeriesGridColumns.defaultCount
+
+    private struct Entry: Identifiable {
+        let series: Series
+        let epoch: Int
+        var id: String { epoch == 0 ? series.id : "\(series.id)#\(epoch)" }
+    }
 
     var body: some View {
         LazyVGrid(columns: SeriesGridColumns.items(stored: columns), alignment: .leading, spacing: 22) {
-            ForEach(series) { item in
+            ForEach(series.map { Entry(series: $0, epoch: identityEpochs[$0.key, default: 0]) }) { entry in
+                let item = entry.series
                 NavigationLink(value: item) { SeriesCard(series: item, authorLabel: authorLabels[item.key]) }
                     .buttonStyle(PressableCardButtonStyle())
                     .id(item.id)

@@ -99,6 +99,19 @@ Important UX preferences established through testing:
   writer, then title, with uncredited series last. The sort is device-local.
   Kavita omits credits from the series list, so author sort loads all pages
   and caches writer lookups for a day. Pull to refresh bypasses that cache.
+  Title order ignores a leading "The", "A" or "An", including in Kavita's
+  sort names (`SeriesCatalogOrdering.effectiveTitle`); Kavita's pages keep
+  the article, so Library > Series loads every page in both sorts. Both
+  sorts share one `SeriesGrid`, so changing the sort animates
+  (`LibrarySortAnimation`): covers moving up to three rows glide, and
+  farther ones get a new identity (`identityEpochs`) and fade, because
+  sliding covers across hundreds of rows left the screen blank mid-way.
+- Search also matches authors: Kavita's search returns matching people
+  (`persons`, with empty `roles` and loose matching, so "oda" finds
+  "Ellis O. Day"). `CatalogSearchRanking` keeps up to four whose name or
+  alias contains the query, loads their series through the writer filter,
+  and mixes them with title matches by match strength (exact, prefix, word
+  prefix, contains); author matches show the author on the card.
   Library > Authors and Genres are folder views. Kavita metadata
   supplies the folders. All Libraries merges normalized names, keeping
   membership IDs per server. Opening a folder uses the corresponding
@@ -152,12 +165,13 @@ Important UX preferences established through testing:
 
 ## Current state
 
-- Version 1.4. The latest TestFlight build is 190 (2026-12-13), on
+- Version 1.4. The latest TestFlight build is 191 (2026-12-13), on
   `ram/home-layout` (customizable Home with a Reading Stats section in
   185; Continue Reading ordered by most recent reading from any app in 186;
   Home Reading Calendar and Activity sections and widgets in 187;
   Settings menu pickers following a theme switch in 188, chart alignment,
-  Sync Now and Library folders in 189, surname sorting and catalog menu in 190),
+  Sync Now and Library folders in 189, surname sorting and catalog menu in 190; animated sort, article-free
+  title order and author search in 191),
   branched from build 184 on
   `ram/page-gap-stats-sync`: builds 177–184 (Books/Manga split with EPUB
   words, live page gap, the
