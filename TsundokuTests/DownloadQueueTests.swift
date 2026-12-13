@@ -73,8 +73,12 @@ final class DownloadQueueTests: XCTestCase {
         fixture.manager.setParallelDownloadLimit(3)
         try await eventually { Set(fixture.coordinator.descriptors.map(\.bookID)).count == 3 }
         fixture.manager.setParallelDownloadLimit(1)
-        try await eventually { try fixture.records().filter { $0.state == .queued }.count == 2 }
-        XCTAssertEqual(Set(fixture.coordinator.running.map(\.bookID)), ["1"])
+        // The scheduler saves queue state before awaiting coordinator.tasks()
+        // and suspending excess transfers. Wait for both effects.
+        try await eventually {
+            try fixture.records().filter { $0.state == .queued }.count == 2
+                && Set(fixture.coordinator.running.map(\.bookID)) == ["1"]
+        }
         fixture.manager.setParallelDownloadLimit(6)
         try await eventually { Set(fixture.coordinator.running.map(\.bookID)).count == 3 }
         await fixture.stop()
