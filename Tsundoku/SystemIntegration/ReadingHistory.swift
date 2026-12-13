@@ -128,6 +128,20 @@ struct ReadingTimeline: Equatable, Sendable {
         }
     }
 
+    /// Label positions at the middle of their bars: every sixth hour, every
+    /// day of a week, every seventh day of a month, every month.
+    func axisValues(points: [ReadingTimelinePoint], calendar: Calendar) -> [Date] {
+        points.compactMap { point in
+            let include: Bool = switch scale {
+            case .day: calendar.component(.hour, from: point.id) % 6 == 0
+            case .week, .year: true
+            case .month: (calendar.component(.day, from: point.id) - 1) % 7 == 0
+            }
+            guard include, let interval = calendar.dateInterval(of: unit, for: point.id) else { return nil }
+            return interval.start.addingTimeInterval(interval.duration / 2)
+        }
+    }
+
     /// The bar containing a date.
     func point(containing date: Date, calendar: Calendar) -> ReadingTimelinePoint? {
         guard let start = calendar.dateInterval(of: unit, for: date)?.start else { return nil }

@@ -199,6 +199,31 @@ struct ReadingHistoryTests {
         #expect(fold.activeStreak(on: try #require(local.date(byAdding: .day, value: 1, to: sunday)), calendar: local) == 0)
     }
 
+    @Test("Every axis tick lands at the midpoint of the bar selected by tapping it")
+    func axisMidpoints() throws {
+        var calendar = Self.calendar()
+        calendar.timeZone = try #require(TimeZone(identifier: "America/New_York"))
+        let today = Self.date(2026, 3, 8)
+        let history = ReadingHistory(buckets: [], calendar: calendar)
+        for scale in ReadingStatsScale.allCases {
+            let timeline = history.timeline(scale: scale, today: today)
+            let points = timeline.points(in: .containing(today, scale: scale, calendar: calendar))
+            let ticks = timeline.axisValues(points: points, calendar: calendar)
+            let expected = switch scale {
+            case .day: 4
+            case .week: 7
+            case .month: 5
+            case .year: 12
+            }
+            #expect(ticks.count == expected)
+            for tick in ticks {
+                let point = try #require(timeline.point(containing: tick, calendar: calendar))
+                let interval = try #require(calendar.dateInterval(of: timeline.unit, for: point.id))
+                #expect(tick.timeIntervalSince(point.id) == interval.duration / 2)
+            }
+        }
+    }
+
     @Test("The chart timeline runs from the first reading to the end of this period, with the period before")
     func timeline() throws {
         let calendar = Self.calendar()

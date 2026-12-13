@@ -34,6 +34,20 @@ struct ServerClient: Sendable {
         try await client.libraries()
     }
 
+    func folderEntries(by grouping: LibraryGrouping, libraryID: String?) async throws -> [LibraryFolderEntry] {
+        try await client.folderEntries(by: grouping, libraryID: libraryID)
+    }
+
+    func portraitData(personID: Int) async throws -> Data {
+        try await client.portraitData(personID: personID)
+    }
+
+    func series(in folder: LibraryFolder) async throws -> [Series] {
+        try await CatalogPagination.loadAll { page in
+            try await client.series(page: page, pageSize: 100, libraryID: folder.libraryID, folder: folder)
+        }
+    }
+
     func collectionSeries(collectionID: String, page: Int = 0, pageSize: Int = 100) async throws -> PageResult<Series> {
         try await client.collectionSeries(collectionID: collectionID, page: page, pageSize: pageSize)
     }

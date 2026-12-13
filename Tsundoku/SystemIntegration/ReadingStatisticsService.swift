@@ -706,8 +706,33 @@ extension AppState {
         if let goal, goal != readingGoal { readingGoal = goal }
     }
 
-    func reconcileReadingStatisticsMirror() async {
+    /// Keep a compact second path for recent totals when Keychain delivery
+    /// stalls. Never mirror book titles or hourly detail, or seed an empty store.
+    @discardableResult
+    func reconcileRecentStatistics(publish: Bool, force: Bool = false) -> Bool {
+        guard !Self.usesSampleStatistics, let store = readerSettingsCloud else { return true }
+        let key = "readingStatistics.recent.v1"
+        let data = store.data(forKey: key)
+        let remote = data.flatMap { try? PropertyListDecoder().decode([ReadingStatisticsBucket].self, from: $0) }
+        guard data == nil || remote != nil else { return false }
+        let merged = ReadingStatisticsPolicy.merge(readingStatisticsBuckets, remote ?? [])
+        if merged != readingStatisticsBuckets { readingStatisticsBuckets = merged }
+        guard publish else { return true }
+        let recent = ReadingStatisticsPolicy.mirrorCopy(ReadingStatisticsPolicy.merge(
+            [], merged, retainingDays: ReadingStatisticsPolicy.mirrorRetentionDays
+        ))
+        guard !recent.isEmpty, force || recent != remote else { return true }
+        // Reserve space for the existing 950 KB reader settings allowance.
+        guard let encoded = try? PropertyListEncoder().encode(recent), encoded.count <= 64_000 else { return false }
+        store.set(encoded, forKey: key)
+        return true
+    }
+
+    @discardableResult
+    func reconcileReadingStatisticsMirror(force: Bool = false) async -> Bool {
         refreshReadingStatisticsBuckets()
+        reconcileRecentStatistics(publish: false)
+        defer { refreshSystemIntegrationSnapshot() }
         do {
             let remote = try await readingStatisticsMirror()
             let merged = ReadingStatisticsPolicy.merge(
@@ -719,12 +744,13 @@ extension AppState {
             // wrote them into the CloudKit store, creating duplicates of the
             // owning device's bucket. Each device stores only its own.
             if merged != readingStatisticsBuckets { readingStatisticsBuckets = merged }
-            guard !Self.usesSampleStatistics else { return }
-            try await saveReadingStatisticsMirror(merged, replacing: remote)
+            guard !Self.usesSampleStatistics else { return true }
+            try await saveReadingStatisticsMirror(merged, replacing: remote, force: force)
         } catch {
-            // CloudKit-backed preference buckets remain the source of truth.
+            reconcileRecentStatistics(publish: true, force: force)
+            return false
         }
-        refreshSystemIntegrationSnapshot()
+        return reconcileRecentStatistics(publish: true, force: force)
     }
 
     func refreshSystemIntegrationSnapshot(reindexSeries: Bool = false) {
@@ -815,6 +841,7 @@ extension AppState {
     }
 
     private func saveReadingStatisticsMirror() async {
+        reconcileRecentStatistics(publish: true)
         do {
             let remote = try await readingStatisticsMirror()
             let merged = ReadingStatisticsPolicy.merge(remote?.buckets ?? [], readingStatisticsBuckets)
@@ -833,12 +860,13 @@ extension AppState {
     /// Writes the recent days to the Keychain mirror when they changed.
     private func saveReadingStatisticsMirror(
         _ buckets: [ReadingStatisticsBucket],
-        replacing remote: ReadingStatisticsSyncSnapshot?
+        replacing remote: ReadingStatisticsSyncSnapshot?,
+        force: Bool = false
     ) async throws {
         let recent = ReadingStatisticsPolicy.mirrorCopy(ReadingStatisticsPolicy.merge(
             [], buckets, retainingDays: ReadingStatisticsPolicy.mirrorRetentionDays
         ))
-        guard !recent.isEmpty, recent != remote?.buckets else { return }
+        guard !recent.isEmpty, force || recent != remote?.buckets else { return }
         try await saveReadingStatisticsSnapshot(ReadingStatisticsSyncSnapshot(buckets: recent, modifiedAt: .now))
     }
 

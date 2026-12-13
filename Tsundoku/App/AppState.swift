@@ -46,7 +46,7 @@ final class AppState {
     let posters: PosterCache
 
     private let defaults: UserDefaults
-    private let readerSettingsCloud: (any ReaderSettingsCloudStoring)?
+    let readerSettingsCloud: (any ReaderSettingsCloudStoring)?
     @ObservationIgnored private var activationRequestID = UUID()
     @ObservationIgnored private var setupReconciliationTask: Task<Void, Never>?
     @ObservationIgnored private var appAppearanceMirrorTask: Task<Void, Never>?
@@ -655,6 +655,59 @@ final class AppState {
         setupReconciliationTask = nil
     }
 
+    private(set) var requestingCloudSync = false
+    private(set) var cloudSyncMessage: String?
+
+    func requestCloudSync() async {
+        guard !requestingCloudSync else { return }
+        requestingCloudSync = true
+        cloudSyncMessage = nil
+        defer { requestingCloudSync = false }
+        await refreshCloudSyncStatus()
+        guard cloudSyncStatus == .available else {
+            cloudSyncMessage = "Check your iCloud account and try again."
+            return
+        }
+        do {
+            try modelContainer.mainContext.save()
+            _ = readerSettingsCloud?.synchronize()
+            let statisticsReady = await reconcileICloudData(manual: true)
+            try modelContainer.mainContext.save()
+            if readerSettingsCloud?.synchronize() != true {
+                cloudSyncMessage = "iCloud key-value storage is unavailable. Try again later."
+            } else if !statisticsReady {
+                cloudSyncMessage = "Couldn’t update the reading statistics backup. Check iCloud Keychain and try again."
+            } else {
+                cloudSyncMessage = "Sync requested. iCloud may take a few minutes to deliver changes."
+            }
+        } catch {
+            cloudSyncMessage = "Couldn’t save changes on this device. Try again."
+        }
+    }
+
+    /// Shared with the foreground poll. Manual sync never retries provider mutations.
+    private func reconcileICloudData(manual: Bool) async -> Bool {
+        await reconcileAppAppearanceMirror()
+        await reconcileServerSetupMirror()
+        refreshCatalogSelection()
+        loadProfiles(activateClient: false)
+        if activeProfile == nil {
+            // A clean installation is a valid completed result, not an
+            // indefinitely loading state. Keep the reconciliation task
+            // polling below so a delayed CloudKit or Keychain import can
+            // still be adopted automatically.
+            setupSyncStatus = .noSetupFound
+        }
+        await reconcileHomeStateMirror()
+        let statisticsReady = await reconcileReadingStatisticsMirror(force: manual)
+        refreshPinnedSeries()
+        refreshReaderSettings()
+        trackers.refreshConfiguration()
+        await trackers.reconcileKeychainConfiguration()
+        await trackers.reconcileKeychainLinks()
+        return statisticsReady
+    }
+
     private func reconcileSyncedSetup() async {
         setupSyncStatus = .checking
         await refreshCloudSyncStatus()
@@ -667,24 +720,7 @@ final class AppState {
             if delay != .zero { try? await Task.sleep(for: delay) }
             guard !Task.isCancelled else { return }
 
-            await reconcileAppAppearanceMirror()
-            await reconcileServerSetupMirror()
-            refreshCatalogSelection()
-            loadProfiles(activateClient: false)
-            if activeProfile == nil {
-                // A clean installation is a valid completed result, not an
-                // indefinitely loading state. Keep the reconciliation task
-                // polling below so a delayed CloudKit or Keychain import can
-                // still be adopted automatically.
-                setupSyncStatus = .noSetupFound
-            }
-            await reconcileHomeStateMirror()
-            await reconcileReadingStatisticsMirror()
-            refreshPinnedSeries()
-            refreshReaderSettings()
-            trackers.refreshConfiguration()
-            await trackers.reconcileKeychainConfiguration()
-            await trackers.reconcileKeychainLinks()
+            _ = await reconcileICloudData(manual: false)
             await trackers.refreshConnections(force: false)
             await trackers.retryPending()
 
@@ -1339,6 +1375,9 @@ final class AppState {
 
     func readerSettingsCloudDidChange(_ notification: Notification) {
         let reason = notification.userInfo?[NSUbiquitousKeyValueStoreChangeReasonKey] as? Int
+        if reason != NSUbiquitousKeyValueStoreQuotaViolationChange {
+            reconcileRecentStatistics(publish: false)
+        }
         guard syncsReaderSettings, reason != NSUbiquitousKeyValueStoreQuotaViolationChange else { return }
         refreshReaderSettings(publishKeyValueStore: reason != NSUbiquitousKeyValueStoreInitialSyncChange)
     }

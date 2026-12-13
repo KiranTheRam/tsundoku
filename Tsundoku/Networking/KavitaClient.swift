@@ -141,16 +141,63 @@ actor KavitaClient {
         return values.map(\.domain)
     }
 
+    private struct MetadataEntry: Decodable {
+        let id: Int
+        let name: String?
+        let title: String?
+        let coverImage: String?
+        let hasCoverImage: Bool?
+    }
+
+    func folderEntries(by grouping: LibraryGrouping, libraryID: String?) async throws -> [LibraryFolderEntry] {
+        let scope = libraryID.map { [URLQueryItem(name: "libraryIds", value: $0)] } ?? []
+        if grouping == .genre {
+            let response = try await request(path: "api/Metadata/genres", queryItems: scope)
+            return try decoder.decode([MetadataEntry].self, from: response.data).compactMap { item in
+                item.title.map { LibraryFolderEntry(id: item.id, name: $0, hasPortrait: false) }
+            }
+        }
+        // The role endpoint knows writers (3) but ignores libraryIds.
+        // The scoped people endpoint includes every credit, often without roles.
+        let response = try await request(path: "api/Metadata/people-by-role", queryItems: [.init(name: "role", value: "3")])
+        var people = try decoder.decode([MetadataEntry].self, from: response.data)
+        if libraryID != nil {
+            let scoped = try await request(path: "api/Metadata/people", queryItems: scope)
+            let ids = Set(try decoder.decode([MetadataEntry].self, from: scoped.data).map(\.id))
+            people.removeAll { !ids.contains($0.id) }
+        }
+        return people.compactMap { person in
+            person.name.map {
+                LibraryFolderEntry(id: person.id, name: $0,
+                                   hasPortrait: person.hasCoverImage ?? (person.coverImage?.isEmpty == false))
+            }
+        }
+    }
+
+    func portraitData(personID: Int) async throws -> Data {
+        try await request(
+            path: "api/Image/person-cover",
+            queryItems: [.init(name: "personId", value: String(personID)), .init(name: "apiKey", value: authKey)],
+            accept: "image/*", cachePolicy: .reloadIgnoringLocalCacheData
+        ).data
+    }
+
     func series(
         page: Int = 0,
         pageSize: Int = 40,
         libraryID: String? = nil,
-        search: String? = nil
+        search: String? = nil,
+        folder: LibraryFolder? = nil
     ) async throws -> PageResult<Series> {
         if let search, !search.isEmpty { return try await searchSeries(search, pageSize: pageSize) }
         var statements: [[String: Any]] = []
         if let libraryID {
             statements.append(["comparison": 0, "field": 19, "value": libraryID])
+        }
+        if let folder {
+            guard let ids = folder.members[profile.id], !ids.isEmpty else { throw ServerClientError.mismatchedServer }
+            statements.append(["comparison": 0, "field": folder.grouping.rawValue,
+                               "value": ids.sorted().map(String.init).joined(separator: ",")])
         }
         let body: [String: Any] = [
             "statements": statements,

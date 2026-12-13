@@ -45,22 +45,22 @@ struct ICloudSyncSummary: Equatable {
             return (problemCount == 1 ? "1 sync problem" : "\(problemCount) sync problems", .warning)
         }
         if setup == .checking || setup == .waitingForCredentials { return ("Syncing…", .working) }
-        return ("Up to date", .ok)
+        return ("iCloud available", .ok)
     }
 
-    /// The Settings row's subtitle, such as "On · Synced 2 minutes ago".
+    /// The Settings row's subtitle, such as "Reader settings synced 2 minutes ago".
     func rowSubtitle(relativeTo now: Date = .now) -> String {
         guard tone == .ok else { return title }
-        guard isOn else { return "Off" }
+        guard isOn else { return "Statistics and setup" }
         guard let lastSyncedAt else { return "On" }
-        return "On · Synced \(Self.relative(lastSyncedAt, now: now))"
+        return "Reader settings synced \(Self.relative(lastSyncedAt, now: now))"
     }
 
-    /// The status card's second line, such as "Last synced 2 minutes ago".
+    /// The status card's second line, such as "Reader settings synced 2 minutes ago".
     func cardDetail(relativeTo now: Date = .now) -> String? {
         guard tone == .ok else { return nil }
-        guard isOn else { return "Sync is off on this device" }
-        return lastSyncedAt.map { "Last synced \(Self.relative($0, now: now))" }
+        guard isOn else { return "Optional settings sync is off" }
+        return lastSyncedAt.map { "Reader settings synced \(Self.relative($0, now: now))" }
     }
 
     private static func relative(_ date: Date, now: Date) -> String {
@@ -220,6 +220,25 @@ struct ICloudSyncSettingsView: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("iCloudSync.status")
             }
+            Button {
+                Task {
+                    await appState.requestCloudSync()
+                    reloadDetails()
+                }
+            } label: {
+                HStack {
+                    Label("Sync Now", systemImage: "arrow.triangle.2.circlepath.icloud")
+                    Spacer()
+                    if appState.requestingCloudSync { ProgressView() }
+                }
+            }
+            .disabled(appState.requestingCloudSync || isErasing)
+            .accessibilityIdentifier("iCloudSync.syncNow")
+            if let message = appState.cloudSyncMessage {
+                Text(message).font(.footnote).foregroundStyle(.secondary)
+            }
+        } footer: {
+            Text("Reading statistics and setup sync automatically. Sync Now also checks the options enabled below.")
         }
         .themedListRow()
     }
@@ -288,7 +307,7 @@ struct ICloudSyncSettingsView: View {
             Button("Erase Synced Setup Everywhere", systemImage: "icloud.slash", role: .destructive) {
                 confirmsErase = true
             }
-            .disabled(isErasing)
+            .disabled(isErasing || appState.requestingCloudSync)
             .accessibilityIdentifier("settings.eraseSyncedSetup")
 
             if isErasing {

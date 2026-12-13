@@ -27,6 +27,10 @@ Important UX preferences established through testing:
   and EPUB presets. The reader uses iCloud key-value storage and keeps the
   existing CloudKit records for compatibility. Appearance and Enabled
   Servers start on. Reading statistics combine daily totals from all devices.
+  Settings > iCloud Sync > Sync Now runs the foreground reconciliation
+  immediately, republishes recent totals and requests iCloud delivery.
+  The reader settings timestamp describes settings only. CloudKit and
+  Keychain delivery still depend on the system.
 - A normal cold launch opens Home. Returning to the running app keeps the
   reader open. Reading progress persists independently of the presentation.
 - Reader page content stays neutral; reader chrome must remain dark and legible
@@ -63,7 +67,8 @@ Important UX preferences established through testing:
   on an expanded iPad tab bar, where its field needs it. Pushed screens
   keep the system navigation bar.
 - Below the title, Library has one row: the library menu on the leading
-  side and the Series/Collections/Readlists menu on the trailing side,
+  side, a Filter menu next to it in Series, and the
+  Series/Collections/Readlists menu on the trailing side,
   both `CatalogMenuLabel` capsules. Downloads' row has the library menu
   and, trailing, a subtle caption of the storage used. Neither row has a
   band of colour behind it (Ram removed it); the rows sit on the page
@@ -89,6 +94,10 @@ Important UX preferences established through testing:
   "Default library" and "Downloads library" settings. A download's
   library is its book's `remoteContext.libraryID`, or its series' cached
   library for older downloads stored without one.
+- Library > Filter groups series by Author or Genre. Kavita metadata
+  supplies the folders. All Libraries merges normalized names, keeping
+  membership IDs per server. Opening a folder uses the corresponding
+  writer or genre filter alongside the selected library in Series/all-v2.
 - Settings > Appearance > Covers per Row (`SeriesGridColumns`,
   `catalog.gridColumns`, device-local) sets the column count of every
   `SeriesGrid` (Library, Downloads, Search, collections, readlists and
@@ -338,8 +347,9 @@ applies to All only. Manual edits are one shared bucket per day with the
 editing one kind keeps the other's); the newest edit wins, and a day's total is the device sum plus
 the adjustment, never below zero. Adjustment IDs use the editing device's
 local midnight, so `ReadingHistory` keeps only the newest adjustment that
-falls on a day (edits from two time zones never add up). The Keychain
-mirror carries counts and seconds only (`mirrorCopy` drops hourly and
+falls on a day (edits from two time zones never add up). The Keychain mirror and the
+iCloud key-value copy (readingStatistics.recent.v1) carry recent counts
+and seconds only (`mirrorCopy` drops hourly and
 per-book detail, which syncs through CloudKit); with equal pages and
 seconds a detailed copy beats a mirror copy. The daily goal is the
 `readingStatisticsGoal.v1` preference record. Reading time comes from

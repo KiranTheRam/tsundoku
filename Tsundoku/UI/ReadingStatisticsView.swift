@@ -612,10 +612,15 @@ private struct ReadingStatsChartCard: View {
                     .foregroundStyle(palette.design.secondaryInk)
             }
         }
-        .chartXScale(domain: page.interval.start...page.interval.end)
+        .chartXScale(
+            domain: page.interval.start...page.interval.end,
+            range: .plotDimension(startPadding: scale == .day ? 16 : 0)
+        )
         .chartXAxis {
-            AxisMarks(values: axisValues(points: points)) { value in
-                AxisValueLabel(collisionResolution: .greedy) {
+            AxisMarks(values: timeline.axisValues(points: points, calendar: calendar)) { value in
+                // These dates are already interval midpoints. Prevent Charts
+                // from centering between ticks or shifting individual labels.
+                AxisValueLabel(centered: false, anchor: .top, collisionResolution: .greedy, offsetsMarks: false) {
                     if let date = value.as(Date.self) { Text(axisLabel(for: date)).fixedSize() }
                 }
             }
@@ -689,28 +694,12 @@ private struct ReadingStatsChartCard: View {
 
     // MARK: Scale details
 
-    /// Label positions at the middle of their bars: every sixth hour, every
-    /// day of a week, every seventh day of a month, every month.
-    private func axisValues(points: [ReadingTimelinePoint]) -> [Date] {
-        points.compactMap { point in
-            let include: Bool = switch scale {
-            case .day: calendar.component(.hour, from: point.id) % 6 == 0
-            case .week, .year: true
-            case .month: (calendar.component(.day, from: point.id) - 1) % 7 == 0
-            }
-            guard include, let interval = calendar.dateInterval(of: timeline.unit, for: point.id) else { return nil }
-            return interval.start.addingTimeInterval(interval.duration / 2)
-        }
-    }
-
     private func axisLabel(for date: Date) -> String {
         switch scale {
         case .day: date.formatted(.dateTime.hour(.defaultDigits(amPM: .abbreviated)))
         case .week: date.formatted(.dateTime.weekday(.abbreviated))
         case .month:
-            calendar.component(.day, from: date) == 1
-                ? date.formatted(.dateTime.month(.abbreviated).day())
-                : date.formatted(.dateTime.day())
+            date.formatted(.dateTime.day())
         case .year: date.formatted(.dateTime.month(.narrow))
         }
     }

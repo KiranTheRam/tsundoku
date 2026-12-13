@@ -89,6 +89,49 @@ final class KavitaTests: XCTestCase {
         XCTAssertTrue(KavitaProgressPolicy.isComplete(rawPage: 10, pageCount: 10))
     }
 
+    func testFoldersMergeNamesButKeepServerLocalIDsAndPortraits() throws {
+        let first = ServerID(), second = ServerID()
+        let sources: [(ServerID, [LibraryFolderEntry])] = [
+            (first, [.init(id: 2, name: " A  Writer ", hasPortrait: false),
+                     .init(id: 3, name: "A Writer", hasPortrait: true)]),
+            (second, [.init(id: 2, name: "Someone Else", hasPortrait: false),
+                      .init(id: 9, name: "a writer", hasPortrait: true)])
+        ]
+        for grouping in [LibraryGrouping.author, .genre] {
+            let folders = LibraryFolder.merge(sources, by: grouping, libraryID: nil)
+            XCTAssertEqual(folders.map(\.name), ["A Writer", "Someone Else"])
+            let folder = try XCTUnwrap(folders.first)
+            XCTAssertEqual(folder.members, [first: [2, 3], second: [9]])
+            XCTAssertEqual(folder.portraits.map(\.person), grouping == .author ? [3, 9] : [])
+        }
+    }
+
+    func testScopedFolderMetadataAndSeriesRequests() async throws {
+        KavitaMockURLProtocol.handler = { request in
+            let body = switch request.url?.path {
+            case "/api/Metadata/people-by-role": #"[{"id":4,"name":"Writer","coverImage":"portrait.jpg"},{"id":5,"name":"Other"}]"#
+            case "/api/Metadata/people": #"[{"id":4},{"id":6}]"#
+            case "/api/Metadata/genres": #"[{"id":7,"title":"Mystery"}]"#
+            case "/api/Library/libraries": #"[{"id":2,"name":"Books","type":0}]"#
+            default: "[]"
+            }
+            return KavitaMockURLProtocol.response(request, body: body)
+        }
+        let client = makeClient()
+        for grouping in [LibraryGrouping.author, .genre] {
+            let entries = try await client.folderEntries(by: grouping, libraryID: "2")
+            XCTAssertEqual(entries.map(\.name), grouping == .author ? ["Writer"] : ["Mystery"])
+            XCTAssertEqual(entries.first?.hasPortrait, grouping == .author)
+            let folders = LibraryFolder.merge([(await client.profile.id, entries)], by: grouping, libraryID: "2")
+            _ = try await client.series(libraryID: "2", folder: XCTUnwrap(folders.first))
+            let body = try XCTUnwrap(KavitaMockURLProtocol.requestBodies["/api/Series/all-v2"])
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            let statements = try XCTUnwrap(object["statements"] as? [[String: Any]])
+            XCTAssertEqual(statements.compactMap { $0["field"] as? Int }, [19, grouping.rawValue])
+            XCTAssertEqual(statements.compactMap { $0["value"] as? String }, ["2", grouping == .author ? "4" : "7"])
+        }
+    }
+
     func testSeriesPaginationFilterAndHeaders() async throws {
         KavitaMockURLProtocol.handler = { request in
             switch request.url?.path {
