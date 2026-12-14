@@ -214,6 +214,11 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
+        // A running window would immediately refill the purged caches.
+        // Visible cells retain their own waiters. Resume on the next turn.
+        preloadTask?.cancel()
+        preloadTask = nil
+        preloadSchedulingState = ReaderPreloadSchedulingState()
         Task { await loader.purgeMemory() }
     }
 

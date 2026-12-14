@@ -529,9 +529,17 @@ extension AppState {
         catch { return } // Keep the pending model change for the next automatic save.
         // The bucket just saved is authoritative here, even when an edit
         // shares the previous edit's timestamp.
-        readingStatisticsBuckets = ReadingStatisticsPolicy.merge(
-            readingStatisticsBuckets.filter { $0.id != bucket.id }, [bucket]
-        )
+        // A page turn normally changes today's existing bucket. Its sort
+        // fields are fixed, so only a new day/device needs a full merge.
+        if let index = readingStatisticsBuckets.firstIndex(where: { $0.id == bucket.id }),
+           readingStatisticsBuckets[index].day == bucket.day,
+           readingStatisticsBuckets[index].deviceID == bucket.deviceID {
+            readingStatisticsBuckets[index] = bucket
+        } else {
+            readingStatisticsBuckets = ReadingStatisticsPolicy.merge(
+                readingStatisticsBuckets.filter { $0.id != bucket.id }, [bucket]
+            )
+        }
         scheduleReadingStatisticsMirror()
         scheduleSystemIntegrationSnapshot()
     }

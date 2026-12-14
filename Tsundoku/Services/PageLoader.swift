@@ -202,6 +202,7 @@ actor PageLoader {
             progress: progress
         )
 
+        try Task.checkCancellation()
         // `data` is actor-reentrant. A visible cell and its prefetch can both
         // arrive here after awaiting the same transfer, so check the cache
         // again and share one expensive full-resolution decode when necessary.
@@ -243,6 +244,7 @@ actor PageLoader {
         let cacheKey = "thumbnail:\(resourceID)" as NSString
         if let cached = thumbnails.object(forKey: cacheKey) { return cached }
 
+        let requestGeneration = memoryGeneration
         let thumbnailFile = thumbnailCacheURL(for: resourceID)
         let source: Data?
         if let local = localPageData(for: book, page: page, resourceID: resourceID) {
@@ -263,7 +265,7 @@ actor PageLoader {
         let image = await Task.detached(priority: .utility) {
             ImageProcessor.thumbnail(from: source, maxPixelSize: PageThumbnailPolicy.maxPixelSize)
         }.value
-        if let image, let cgImage = image.cgImage {
+        if requestGeneration == memoryGeneration, let image, let cgImage = image.cgImage {
             thumbnails.setObject(image, forKey: cacheKey, cost: cgImage.bytesPerRow * cgImage.height)
         }
         return image
