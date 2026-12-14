@@ -120,6 +120,7 @@ enum DownloadProgressPolicy {
 /// Progress from finished transfers that has not been written yet.
 struct PendingDownloadProgress {
     let key: BookKey
+    var inventoryID: UUID?
     var addedPages = 0
     var sizeDelta: Int64 = 0
     /// The newest EPUB manifest, whose counts replace the record's.
@@ -441,7 +442,7 @@ final class DownloadManager {
     @ObservationIgnored private var liveActivityUpdateTask: Task<Void, Never>?
     @ObservationIgnored private var pendingProgress: [String: PendingDownloadProgress] = [:]
     @ObservationIgnored private var progressFlushTask: Task<Void, Never>?
-    @ObservationIgnored private var spinePreparations: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var packagePreparations: [UUID: Task<Void, Never>] = [:]
     let transferSpeeds = DownloadTransferSpeeds()
     private(set) var activeCountByServer: [String: Int] = [:]
     var activeCount: Int { activeCountByServer.values.reduce(0, +) }
@@ -511,7 +512,7 @@ final class DownloadManager {
         transferSpeeds.reset()
         _ = coordinator.takeReceivedBytes()
         isResetting = true
-        for task in Array(spinePreparations.values) { await task.value }
+        for task in Array(packagePreparations.values) { await task.value }
         let preparations = Array(preparationTasks.values)
         preparations.forEach { $0.cancel() }
         let scheduling = schedulingTask
@@ -761,9 +762,10 @@ final class DownloadManager {
         try manifest.write(to: package.appending(path: "manifest.json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         // Counting the files on disk includes pages still pending.
         pendingProgress.removeValue(forKey: id)
-        let completedPages = DownloadPaths.storedPageCount(for: book.key, pageCount: pages.count)
+        let inventory = DownloadPaths.inventory(in: package, pageCount: pages.count)
+        let completedPages = inventory.pages
         record.completedPages = completedPages
-        record.sizeBytes = DownloadPaths.packageSize(for: book.key)
+        record.sizeBytes = inventory.bytes
         record.state = !pages.isEmpty && completedPages == pages.count ? .complete : DownloadCompletionPolicy.incompleteState(current: record.state)
         try context.save()
 
@@ -938,11 +940,11 @@ final class DownloadManager {
         // replacement transfers have been submitted, including independent
         // package preparation for newly freed slots.
         repeat {
-            for task in Array(spinePreparations.values) { await task.value }
+            for task in Array(packagePreparations.values) { await task.value }
             await progressFlushTask?.value
             await schedulingTask?.value
             for task in Array(preparationTasks.values) { await task.value }
-        } while !spinePreparations.isEmpty || progressFlushTask != nil
+        } while !packagePreparations.isEmpty || progressFlushTask != nil
             || schedulingTask != nil || !preparationTasks.isEmpty
     }
 
@@ -1013,7 +1015,8 @@ final class DownloadManager {
             let boundary = DownloadProgressPolicy.reachesPackageBoundary(
                 completed: record.completedPages, pending: pending, pageCount: record.pageCount
             )
-            recordProgress(key: key, addedPages: 1, sizeDelta: max(0, bytes), writeNow: !coalescing || boundary)
+            recordProgress(key: key, addedPages: 1, sizeDelta: max(0, bytes), writeNow: !coalescing || boundary,
+                           scanPages: coalescing && boundary ? record.pageCount : nil)
         } catch {
             updateRecord(descriptor: descriptor, error: error.localizedDescription)
         }
@@ -1032,7 +1035,7 @@ final class DownloadManager {
         }
         let baseURL = client.profile.baseURL
         let id = UUID()
-        spinePreparations[id] = Task { [weak self] in
+        packagePreparations[id] = Task { [weak self] in
             let prepared = await Task.detached(priority: .utility) {
                 defer { try? FileManager.default.removeItem(at: temporaryURL) }
                 return Result {
@@ -1044,7 +1047,7 @@ final class DownloadManager {
                 }
             }.value
             guard let self else { return }
-            spinePreparations.removeValue(forKey: id)
+            packagePreparations.removeValue(forKey: id)
             storeEPUBSpine(prepared, descriptor: descriptor, key: key, coalescing: coalescing)
         }
     }
@@ -1078,7 +1081,8 @@ final class DownloadManager {
                 key: key,
                 sizeDelta: fileSize(at: destination) - previousBytes,
                 manifest: manifest,
-                writeNow: !coalescing || manifest.isComplete
+                writeNow: !coalescing || manifest.isComplete,
+                scanPages: coalescing && manifest.isComplete ? 0 : nil
             )
         } catch {
             updateRecord(descriptor: descriptor, error: error.localizedDescription)
@@ -1108,7 +1112,8 @@ final class DownloadManager {
                 key: key,
                 sizeDelta: fileSize(at: destination) - previousBytes,
                 manifest: manifest,
-                writeNow: !coalescing || manifest.isComplete
+                writeNow: !coalescing || manifest.isComplete,
+                scanPages: coalescing && manifest.isComplete ? 0 : nil
             )
         } catch {
             updateRecord(descriptor: descriptor, error: error.localizedDescription)
@@ -1237,14 +1242,30 @@ final class DownloadManager {
         addedPages: Int = 0,
         sizeDelta: Int64,
         manifest: EPUBPackageManifest? = nil,
-        writeNow: Bool
+        writeNow: Bool,
+        scanPages: Int? = nil
     ) {
         var entry = pendingProgress[key.id] ?? PendingDownloadProgress(key: key)
         entry.addedPages += addedPages
         entry.sizeDelta += sizeDelta
         if let manifest { entry.manifest = manifest }
+        let scanID = scanPages.map { _ in UUID() }
+        entry.inventoryID = scanID
         pendingProgress[key.id] = entry
-        if writeNow {
+        if let scanPages, let scanID {
+            // A newer callback supersedes this inventory. Keep the pending
+            // deltas until the latest scan finishes and the session can exit.
+            let directory = DownloadPaths.book(key)
+            packagePreparations[scanID] = Task { [weak self] in
+                let inventory = await Task.detached(priority: .utility) {
+                    DownloadPaths.inventory(in: directory, pageCount: scanPages)
+                }.value
+                guard let self else { return }
+                packagePreparations[scanID] = nil
+                guard pendingProgress[key.id]?.inventoryID == scanID, !isResetting else { return }
+                applyPendingProgress(scanID: scanID, inventory: inventory)
+            }
+        } else if writeNow {
             flushProgressNow()
         } else if progressFlushTask == nil {
             progressFlushTask = Task { [weak self] in
@@ -1262,19 +1283,20 @@ final class DownloadManager {
         applyPendingProgress()
     }
 
-    private func applyPendingProgress() {
+    private func applyPendingProgress(scanID: UUID? = nil, inventory: (pages: Int, bytes: Int64)? = nil) {
         guard !pendingProgress.isEmpty, !isResetting else { return }
-        let entries = pendingProgress
-        pendingProgress.removeAll()
+        let entries = pendingProgress.filter { $0.value.inventoryID == scanID }
+        guard !entries.isEmpty else { return }
+        for id in entries.keys { pendingProgress[id] = nil }
         var stateChanged = false
         for (id, entry) in entries {
             let fetch = FetchDescriptor<DownloadRecord>(predicate: #Predicate { $0.id == id })
             guard let record = try? container.mainContext.fetch(fetch).first else { continue }
             let previous = record.state
             if let manifest = entry.manifest {
-                applyEPUBProgress(record, key: entry.key, manifest: manifest, sizeDelta: entry.sizeDelta)
+                applyEPUBProgress(record, key: entry.key, manifest: manifest, sizeDelta: entry.sizeDelta, measuredSize: inventory?.bytes)
             } else {
-                applyImageProgress(record, key: entry.key, addedPages: entry.addedPages, addedBytes: entry.sizeDelta)
+                applyImageProgress(record, key: entry.key, addedPages: entry.addedPages, addedBytes: entry.sizeDelta, inventory: inventory)
             }
             record.updatedAt = .now
             if record.state != previous { stateChanged = true }
@@ -1286,7 +1308,8 @@ final class DownloadManager {
         if stateChanged { schedule() }
     }
 
-    private func applyImageProgress(_ record: DownloadRecord, key: BookKey, addedPages: Int, addedBytes: Int64) {
+    private func applyImageProgress(_ record: DownloadRecord, key: BookKey, addedPages: Int, addedBytes: Int64,
+                                    inventory: (pages: Int, bytes: Int64)?) {
         record.completedPages = DownloadThroughputPolicy.completedPageCount(
             current: record.completedPages,
             adding: addedPages,
@@ -1299,8 +1322,9 @@ final class DownloadManager {
         if record.completedPages >= max(0, record.pageCount - 1) {
             // Reconcile only at the package boundary. This preserves crash
             // recovery without bringing back a full scan after every page.
-            record.completedPages = DownloadPaths.storedPageCount(for: key, pageCount: record.pageCount)
-            record.sizeBytes = DownloadPaths.packageSize(for: key)
+            let measured = inventory ?? DownloadPaths.inventory(in: DownloadPaths.book(key), pageCount: record.pageCount)
+            record.completedPages = measured.pages
+            record.sizeBytes = measured.bytes
         }
         if record.completedPages == record.pageCount {
             record.state = .complete
@@ -1317,6 +1341,7 @@ final class DownloadManager {
         key: BookKey,
         manifest: EPUBPackageManifest,
         sizeDelta: Int64,
+        measuredSize: Int64? = nil,
         reconcilePackageSize: Bool = false
     ) {
         record.pageCount = manifest.spineCount + manifest.resourceFiles.count
@@ -1324,7 +1349,7 @@ final class DownloadManager {
         if reconcilePackageSize || manifest.isComplete {
             // Reconcile once when resuming and once at the package boundary so
             // manifest growth and crash recovery remain exact.
-            record.sizeBytes = DownloadPaths.packageSize(for: key)
+            record.sizeBytes = measuredSize ?? DownloadPaths.packageSize(for: key)
         } else {
             record.sizeBytes = max(0, record.sizeBytes + sizeDelta)
         }

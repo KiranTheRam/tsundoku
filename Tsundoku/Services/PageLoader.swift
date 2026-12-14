@@ -725,19 +725,31 @@ enum DownloadPaths {
     }
 
     static func packageSize(for key: BookKey) -> Int64 {
+        inventory(in: book(key), pageCount: 0).bytes
+    }
+
+    /// Count only canonical image page files in this package. EPUB resources,
+    /// manifests and stale page numbers still contribute to disk usage.
+    static func inventory(in directory: URL, pageCount: Int) -> (pages: Int, bytes: Int64) {
         let properties: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
         guard let enumerator = FileManager.default.enumerator(
-            at: book(key),
+            at: directory,
             includingPropertiesForKeys: properties,
             options: [.skipsHiddenFiles]
-        ) else { return 0 }
+        ) else { return (0, 0) }
         var total: Int64 = 0
+        var pages = 0
         for case let url as URL in enumerator {
             guard let values = try? url.resourceValues(forKeys: Set(properties)),
                   values.isRegularFile == true else { continue }
             total += Int64(values.fileSize ?? 0)
+            if pageCount > 0, enumerator.level == 1, url.pathExtension == "page",
+               let index = Int(url.deletingPathExtension().lastPathComponent),
+               (0..<pageCount).contains(index), url.lastPathComponent == String(format: "%06d.page", index) {
+                pages += 1
+            }
         }
-        return total
+        return (pages, total)
     }
 
     static func removeAll() throws {
