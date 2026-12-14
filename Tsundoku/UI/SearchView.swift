@@ -1,38 +1,34 @@
 import SwiftUI
 
+/// Direct tab visits focus the current query. Only a new system search
+/// request may replace what the user has typed.
+struct SearchActivation: Equatable {
+    private(set) var id = 0
+    private(set) var requestedQuery: String?
+
+    mutating func activate(query: String? = nil) {
+        id &+= 1
+        requestedQuery = query
+    }
+}
+
 struct SearchView: View {
     @Environment(AppState.self) private var appState
-    let activationID: Int
-    let requestedQuery: String?
+    let activation: SearchActivation
+    let isSelected: Bool
+    @State private var handledActivation: Int?
     @State private var query = ""
     @State private var results: [Series] = []
     /// The matching author of series found through their writer.
     @State private var authorLabels: [SeriesKey: String] = [:]
     @State private var isSearching = false
-    @State private var isSearchPresented = false
     @State private var errorMessage: String?
     @State private var activeSearchID: UUID?
     @FocusState private var isSearchFocused: Bool
 
-    init(activationID: Int = 0, requestedQuery: String? = nil) {
-        self.activationID = activationID
-        self.requestedQuery = requestedQuery
-    }
-
-    @AppStorage(AppTabLayout.keepsTabBarExpandedKey) private var keepsTabBarExpanded = AppTabLayout.keepsExpandedByDefault
-
-    private var searchFieldIsInTabBar: Bool {
-        AppTabLayout.searchRole(
-            usesPadTabLayout: AppTabLayout.usesPadTabLayout(userInterfaceIdiom: UIDevice.current.userInterfaceIdiom),
-            keepsExpanded: keepsTabBarExpanded
-        ) != nil
-    }
-
     var body: some View {
         ScrollView {
-            if searchFieldIsInTabBar {
-                TabRootHeader("Search")
-            }
+            TabRootHeader("Search")
             if query.isEmpty {
                 ContentUnavailableView("Search Tsundoku", systemImage: "magnifyingglass", description: Text("Search titles and authors across your selected servers."))
                     .frame(minHeight: 400)
@@ -49,25 +45,40 @@ struct SearchView: View {
                 SeriesGrid(series: results, onLoadMore: nil, authorLabels: authorLabels).padding()
             }
         }
-        .tabRootCompactTitle("Search", isEnabled: searchFieldIsInTabBar)
+        .scrollDismissesKeyboard(.interactively)
+        .tabRootCompactTitle("Search")
         .appThemeBackground()
-        .navigationTitle("Search")
-        // The search field sits in the tab bar when Search has the search
-        // role; otherwise (an expanded iPad bar) it needs the navigation bar.
-        .toolbar(searchFieldIsInTabBar ? .hidden : .automatic, for: .navigationBar)
-        .searchable(
-            text: $query,
-            isPresented: $isSearchPresented,
-            placement: .navigationBarDrawer(displayMode: .always),
-            prompt: "Search your library"
-        )
-        .searchFocused($isSearchFocused)
-        .task(id: activationID) {
-            if let requestedQuery { query = requestedQuery }
+        .tabRootNavigation("Search")
+        // Keep a tappable field even when the system doesn't expand its
+        // Search tab or when the keyboard has been dismissed.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            HStack(spacing: 8) {
+                searchField
+                if isSearchFocused {
+                    Button { isSearchFocused = false } label: {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                            .frame(width: 50, height: 50)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .accessibilityLabel("Dismiss keyboard")
+                    .accessibilityIdentifier("search.dismissKeyboard")
+                }
+            }
+            .frame(maxWidth: 680)
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+        }
+        .task(id: isSelected ? activation.id : nil) {
+            guard isSelected, handledActivation != activation.id else { return }
+            if let requested = activation.requestedQuery { query = requested }
             await Task.yield()
-            isSearchPresented = true
+            guard !Task.isCancelled else { return }
+            handledActivation = activation.id
             isSearchFocused = true
         }
+        .onDisappear { isSearchFocused = false }
         .task(id: searchTaskID) {
             guard !query.isEmpty, !appState.catalogClients.isEmpty else {
                 resetSearch()
@@ -80,6 +91,41 @@ struct SearchView: View {
             guard !Task.isCancelled else { return }
             await search()
         }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("Search your library", text: $query,
+                      prompt: Text("Search your library").foregroundColor(Color(uiColor: .secondaryLabel)))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+                .onTapGesture { isSearchFocused = true }
+                .focused($isSearchFocused)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .onSubmit { isSearchFocused = false }
+                .accessibilityIdentifier("search.field")
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                    isSearchFocused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, query.isEmpty ? 16 : 2)
+        .frame(minHeight: 50)
+        .glassEffect(.regular, in: .capsule)
     }
 
     private var searchTaskID: String { "\(appState.catalogConnectionID):\(query)" }
