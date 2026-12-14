@@ -13,6 +13,7 @@ actor PosterCache {
     private let directory: URL
     private var inFlight: [String: Flight<Data>] = [:]
     private var imageInFlight: [String: Flight<UIImage?>] = [:]
+    private var replacements: [String: Flight<UIImage?>] = [:]
     private var widgetReloadTask: Task<Void, Never>?
     private var generation = 0
 
@@ -117,8 +118,33 @@ actor PosterCache {
         return data
     }
 
+    /// A pull refresh revalidates visible covers only. Keep serving the
+    /// previous copy until the replacement is decoded and safely on disk.
+    func revalidate(_ key: String, load: @escaping @Sendable () async throws -> Data) async throws -> UIImage? {
+        if let flight = replacements[key] { return try await flight.task.value }
+        let requestedGeneration = generation
+        let flight = Flight(task: Task { [self] () throws -> UIImage? in
+            let bytes = try await load()
+            try Task.checkCancellation()
+            let image = await Task.detached(priority: .utility) {
+                ImageProcessor.thumbnail(from: bytes, maxPixelSize: 640)
+            }.value
+            guard requestedGeneration == generation, let image, let bitmap = image.cgImage else { return nil }
+            try bytes.write(to: fileURL(for: key), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            memory.setObject(bytes as NSData, forKey: key as NSString, cost: bytes.count)
+            images.setObject(image, forKey: key as NSString, cost: bitmap.bytesPerRow * bitmap.height)
+            scheduleWidgetReload()
+            return image
+        })
+        replacements[key] = flight
+        defer { if replacements[key]?.id == flight.id { replacements[key] = nil } }
+        return try await flight.task.value
+    }
+
     func removeAll() {
         generation &+= 1
+        for flight in replacements.values { flight.task.cancel() }
+        replacements.removeAll()
         for flight in inFlight.values { flight.task.cancel() }
         for flight in imageInFlight.values { flight.task.cancel() }
         inFlight.removeAll()

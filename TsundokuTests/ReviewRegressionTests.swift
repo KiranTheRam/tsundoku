@@ -163,6 +163,11 @@ struct ReviewRegressionTests {
         let first = try #require(await cache.image(for: "cover") { bytes })
         let second = try #require(await cache.image(for: "cover") { throw URLError(.notConnectedToInternet) })
         #expect(first === second)
+        await #expect(throws: URLError.self) {
+            _ = try await cache.revalidate("cover") { throw URLError(.notConnectedToInternet) }
+        }
+        let invalid = try await cache.revalidate("cover") { Data("invalid".utf8) }
+        #expect(invalid == nil)
         let reopened = PosterCache(directory: root)
         let offline = try #require(await reopened.image(for: "cover") { throw URLError(.notConnectedToInternet) })
         #expect(offline.size == first.size)

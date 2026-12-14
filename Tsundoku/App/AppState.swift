@@ -167,6 +167,9 @@ final class AppState {
         }
     }
     private(set) var posterCacheRevision = 0
+    private(set) var posterRefreshRevision = 0
+
+    func refreshVisiblePosters() { posterRefreshRevision &+= 1 }
     private(set) var cloudSyncStatus: CloudSyncStatus = .checking
     private(set) var setupSyncStatus: SetupSyncStatus = .checking
     private(set) var pinnedSeriesKeys: [SeriesKey] = []

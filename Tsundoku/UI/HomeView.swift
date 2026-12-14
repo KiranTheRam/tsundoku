@@ -377,7 +377,7 @@ struct HomeView: View {
     }
 
     private func refreshFromServer() async {
-        await appState.refreshPosterArtwork()
+        appState.refreshVisiblePosters()
         async let pins: Void = loadPinnedSeries()
         async let updates: Void = loadRecentlyUpdated()
         async let resume: Void = loadContinueReading()

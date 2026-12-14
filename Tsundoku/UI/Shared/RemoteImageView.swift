@@ -5,6 +5,7 @@ struct RemotePosterView: View {
     let series: Series
     var contentMode: ContentMode = .fill
     @State private var image: UIImage?
+    @State private var refreshKey: String?
 
     var body: some View {
         ZStack {
@@ -24,6 +25,19 @@ struct RemotePosterView: View {
             guard !Task.isCancelled else { return }
             image = decoded
         }
+        .onChange(of: appState.posterRefreshRevision) {
+            if image != nil { refreshKey = series.id }
+        }
+        .task(id: "\(series.id):\(refreshKey ?? ""):\(appState.posterCacheRevision)") {
+            guard let refreshKey, refreshKey == series.id else { return }
+            defer { if !Task.isCancelled { self.refreshKey = nil } }
+            guard let client = appState.client(for: series.key.serverID) else { return }
+            if let replacement = try? await appState.posters.revalidate(refreshKey, load: {
+                try await client.posterData(for: series)
+            }), !Task.isCancelled {
+                image = replacement
+            }
+        }
         .accessibilityLabel("Cover for \(series.title)")
     }
 }
@@ -35,6 +49,7 @@ struct RemoteBookPosterView: View {
     let book: Book
     let series: Series
     @State private var image: UIImage?
+    @State private var refreshKey: String?
 
     var body: some View {
         ZStack {
@@ -52,6 +67,19 @@ struct RemoteBookPosterView: View {
             )
             guard !Task.isCancelled else { return }
             image = decoded
+        }
+        .onChange(of: appState.posterRefreshRevision) {
+            if image != nil { refreshKey = PosterCache.bookKey(book) }
+        }
+        .task(id: "\(PosterCache.bookKey(book)):\(refreshKey ?? ""):\(appState.posterCacheRevision)") {
+            guard let refreshKey, refreshKey == PosterCache.bookKey(book) else { return }
+            defer { if !Task.isCancelled { self.refreshKey = nil } }
+            guard let client = appState.client(for: book.key.serverID) else { return }
+            if let replacement = try? await appState.posters.revalidate(refreshKey, load: {
+                try await client.bookPosterData(for: book)
+            }), !Task.isCancelled {
+                image = replacement
+            }
         }
         .accessibilityLabel("Cover for \(book.displayTitle)")
     }

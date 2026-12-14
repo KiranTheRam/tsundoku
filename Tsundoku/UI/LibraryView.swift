@@ -372,7 +372,7 @@ struct LibraryView: View {
         guard !isRefreshingFromServer else { return }
         isRefreshingFromServer = true
         defer { isRefreshingFromServer = false }
-        await appState.refreshPosterArtwork()
+        appState.refreshVisiblePosters()
         await loadLibraries()
         if !usesTitlePages || sortsByAuthor { catalogRefreshRevision &+= 1 }
         if usesTitlePages { await reload() }
