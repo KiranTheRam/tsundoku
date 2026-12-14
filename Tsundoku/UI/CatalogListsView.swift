@@ -283,7 +283,7 @@ private struct ReadListDetailView: View {
         .themedScrollContent()
         .navigationTitle(readList.name)
         .task(id: loadTaskID) { await reloadBooks() }
-        .refreshable { await reloadBooks() }
+        .pullToRefresh { await reloadBooks() }
         .onChange(of: appState.readerDismissalRevision) {
             Task { await reloadBooks() }
         }

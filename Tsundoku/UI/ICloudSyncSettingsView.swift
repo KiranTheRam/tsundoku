@@ -172,7 +172,7 @@ struct ICloudSyncSettingsView: View {
         .navigationTitle("iCloud Sync")
         .navigationBarTitleDisplayMode(.inline)
         .task { await refresh() }
-        .refreshable { await refresh() }
+        .pullToRefresh { await refresh() }
         .onChange(of: appState.readerSettingsRevision) { _, _ in reloadDetails() }
         .confirmationDialog(
             "Send this device’s reader settings to all your devices?",

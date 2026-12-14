@@ -532,7 +532,7 @@ private struct StatusBarScrim: View {
     }
 }
 
-/// Pull to refresh for tab root screens. SwiftUI's `refreshable` puts its
+/// Shared pull distance for tab roots and pushed screens. SwiftUI's `refreshable` puts its
 /// spinner in the navigation bar on these screens, so it stops working once
 /// `tabRootNavigation(_:)` hides the bar. Pulling past the threshold and
 /// letting go refreshes; easing back first cancels. The spinner holds space
@@ -592,7 +592,7 @@ struct PullToRefreshModifier: ViewModifier {
 }
 
 enum PullToRefreshPolicy {
-    static let threshold: CGFloat = 80
+    static let threshold: CGFloat = 120
     static let refreshingInset: CGFloat = 44
 
     /// How far the content is pulled down past its resting position.

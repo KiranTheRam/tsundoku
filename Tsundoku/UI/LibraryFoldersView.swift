@@ -174,7 +174,7 @@ private struct FolderSeriesView: View {
         .appThemeBackground()
         .navigationTitle(folder.name)
         .task(id: appState.catalogConnectionID) { await load() }
-        .refreshable { await load() }
+        .pullToRefresh { await load() }
     }
 
     private func load() async {

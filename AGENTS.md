@@ -61,18 +61,20 @@ Important UX preferences established through testing:
   (for example Home to Settings). That is the system's iOS 26 animation:
   recordings for build 168 showed the same lift into Downloads and an idle
   main thread, so it is not caused by the destination screen.
-- Tab root screens (Home, Library, Downloads, Settings, and Search when its
-  field is in the tab bar) hide the navigation bar and draw their own large
+- Tab root screens (Home, Library, Downloads, Settings, and Search)
+  hide the navigation bar and draw their own large
   title row (`TabRootHeader`, applied with `tabRootNavigation(_:)`), so no
   empty bar row sits above the title. Controls sit at the trailing end,
   level with the title: Downloads' Select/Done. `StatusBarScrim` fades content under the status
   bar in place of the bar's scroll edge. Once the large title scrolls away,
   `tabRootCompactTitle(_:)` shows a small centred title at the top, as the
-  system bar did. SwiftUI's `refreshable` spinner
-  lives in the hidden bar, so these screens use `pullToRefresh(_:)`
-  (`PullToRefreshPolicy`) on their scroll view. Search keeps the system bar
-  on an expanded iPad tab bar, where its field needs it. Pushed screens
-  keep the system navigation bar.
+  system bar did. Pushed screens keep the system navigation bar.
+  All refresh gestures (Home, Library, folder series, readlist books and
+  iCloud Sync) use `pullToRefresh(_:)` with the same 120-point overscroll
+  threshold at release (`PullToRefreshPolicy`). Reader pulls are independent.
+  Search owns a persistent field above the keyboard or tab bar on both
+  devices, independent of the tab role. Each Search tab activation focuses
+  the existing query. Only a new system search request replaces the text.
 - Below the title, Library has one row: the library menu on the leading
   side, a Sort By menu next to it in Series, and the
   Series/Authors/Genres/Collections/Readlists menu on the trailing side,
