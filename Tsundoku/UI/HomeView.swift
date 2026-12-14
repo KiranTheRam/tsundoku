@@ -6,6 +6,7 @@ struct HomeView: View {
     @Query(sort: \HistoryRecord.readAt, order: .reverse) private var storedHistory: [HistoryRecord]
     @Query(filter: #Predicate<DownloadRecord> { $0.stateRaw == "complete" })
     private var storedDownloads: [DownloadRecord]
+    @State private var catalogCache = HomeCatalogCache()
     @State private var pinnedSeries: [Series] = []
     @State private var recentlyUpdated: [Series] = []
     @State private var continueReading: [Series] = []
@@ -348,9 +349,10 @@ struct HomeView: View {
         let defaults = Dictionary(uniqueKeysWithValues: appState.catalogProfiles.compactMap { profile in
             appState.defaultLibraryID(for: profile.id).map { (profile.id, $0) }
         })
-        var byServer = Dictionary(uniqueKeysWithValues: appState.catalogProfiles.map { profile in
-            (profile.id, cachedSeries(serverID: profile.id, libraryID: defaults[profile.id]))
-        })
+        let servers = appState.catalogProfiles.map(\.id)
+        let snapshot = await catalogCache.snapshot(servers: servers, container: appState.modelContainer)
+        var byServer = await snapshot.recent(defaults: defaults)
+        guard !Task.isCancelled, connection == appState.catalogConnectionID else { return }
         func sortedUpdates() -> [Series] {
             Array(byServer.values.flatMap { $0 }.sorted {
                 let left = $0.lastModified ?? .distantPast
@@ -460,19 +462,20 @@ struct HomeView: View {
         )
         let activityIDs = Dictionary(grouping: activities, by: \.serverID).mapValues { $0.map(\.seriesID) }
         let downloads = HomeDownloadIndex(records: completedDownloads)
-        var cached: [SeriesKey: Series] = [:]
+        let snapshot = await catalogCache.snapshot(servers: catalogIDs, container: appState.modelContainer)
+        guard !Task.isCancelled, connection == appState.catalogConnectionID else { return }
+        let cached = snapshot.series
         var byServer: [ServerID: [Series]] = [:]
         for id in catalogIDs {
-            let items = cachedSeries(serverID: id, libraryID: nil)
-            for item in items { cached[item.key] = item }
-            let localValues = HomeSyncPolicy.resolveSeries(
-                ids: activityIDs[id.description, default: []],
-                from: items + downloads.standInSeries(serverID: id)
-            )
-            let inProgress = items.filter { $0.booksInProgressCount > 0 }
+            let downloaded = downloads.standInSeries(serverID: id)
+            let localValues = activityIDs[id.description, default: []].compactMap { remoteID in
+                cached[SeriesKey(serverID: id, remoteID: remoteID)] ?? downloaded.first { $0.key.remoteID == remoteID }
+            }
+            let inProgress = snapshot.inProgress[id, default: []]
             let orderedIDs = appState.cachedInProgressSeriesIDs(for: id)
+            let known = Set(orderedIDs)
             let ordered = HomeSyncPolicy.resolveSeries(ids: orderedIDs, from: inProgress)
-                + SeriesCatalogOrdering.sorted(inProgress.filter { !orderedIDs.contains($0.key.remoteID) })
+                + inProgress.filter { !known.contains($0.key.remoteID) }
             byServer[id] = HomeSyncPolicy.mergeSeries(locallyActive: localValues, providerActive: ordered)
         }
 
@@ -544,10 +547,13 @@ struct HomeView: View {
             ),
             now: Date()
         )
-        // Decoding cached books is main-thread work, so only for series about
-        // to be fetched or with no book shown yet; the rest keep their book.
         let neededSet = Set(needed)
-        let candidates = cachedBooks(for: rail.filter { neededSet.contains($0) || resumeBooks[$0] == nil })
+        let candidates = await HomeCatalogCache.books(
+            for: rail.filter { neededSet.contains($0) || resumeBooks[$0] == nil },
+            preferred: ContinueReadingBookPolicy.effectivePreferredIDs(preferred, finished: finishedPreferredIDs),
+            container: appState.modelContainer
+        )
+        guard !Task.isCancelled, revision == manualResumeRefresh else { return }
 
         var finished = finishedPreferredIDs.filter { preferred[$0.key] == $0.value }
         // The cache's word counts until the server has answered for that book.
@@ -562,7 +568,7 @@ struct HomeView: View {
             preferredIDs: ContinueReadingBookPolicy.effectivePreferredIDs(preferred, finished: finished),
             from: candidates
         )
-        // Books fetched recently stay; series about to be fetched show the cache.
+        // Keep already resolved books visible during a failed refresh.
         var shown = resumeBooks.filter { seriesByKey[$0.key] != nil }
         shown.merge(cached) { kept, _ in kept }
         resumeBooks = shown.mapValues { ContinueReadingBookPolicy.withLocalProgress($0, activities: activities) }
@@ -618,38 +624,8 @@ struct HomeView: View {
         )
     }
 
-    private func cachedBooks(for keys: [SeriesKey]) -> [Book] {
-        Dictionary(grouping: keys, by: \.serverID).flatMap { serverID, keys -> [Book] in
-            let serverID = serverID.description
-            let seriesIDs = keys.map(\.remoteID)
-            let descriptor = FetchDescriptor<CachedBookRecord>(predicate: #Predicate {
-                $0.serverID == serverID && seriesIDs.contains($0.seriesID)
-            })
-            return ((try? appState.modelContainer.mainContext.fetch(descriptor)) ?? [])
-                .compactMap { try? JSONDecoder().decode(Book.self, from: $0.payload) }
-        }
-    }
-
     private func cache(_ seriesValues: [Series]) {
         appState.cacheSeriesForSystemIntegration(seriesValues)
-    }
-
-    private func cachedSeries(serverID: ServerID, libraryID: String?) -> [Series] {
-        let serverID = serverID.description
-        let records: [CachedSeriesRecord]
-        if let libraryID {
-            let descriptor = FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate {
-                $0.serverID == serverID && $0.libraryID == libraryID
-            })
-            records = (try? appState.modelContainer.mainContext.fetch(descriptor)) ?? []
-        } else {
-            let descriptor = FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate {
-                $0.serverID == serverID
-            })
-            records = (try? appState.modelContainer.mainContext.fetch(descriptor)) ?? []
-        }
-        return records
-            .compactMap { try? JSONDecoder().decode(Series.self, from: $0.payload) }
     }
 
     private func cachedSeries(serverID: ServerID, remoteIDs: [String]) -> [Series] {
@@ -975,5 +951,78 @@ private struct HomeDownloadsRail: View {
             .scrollIndicators(.hidden)
             .accessibilityIdentifier("home.downloads")
         }
+    }
+}
+
+/// Concurrent Home sections share one decode. Release the snapshot when
+/// those reads finish so future visits see newly committed records.
+actor HomeCatalogCache {
+    struct Snapshot: Sendable {
+        let series: [SeriesKey: Series]
+        let inProgress: [ServerID: [Series]]
+
+        @concurrent func recent(defaults: [ServerID: String]) async -> [ServerID: [Series]] {
+            let matching = series.values.filter { item in
+                defaults[item.key.serverID].map { $0 == item.libraryID } ?? true
+            }
+            return Dictionary(grouping: matching, by: \.key.serverID).mapValues { items in
+                Array(items.sorted {
+                    let left = $0.lastModified ?? .distantPast
+                    let right = $1.lastModified ?? .distantPast
+                    return left == right ? $0.id < $1.id : left > right
+                }.prefix(24))
+            }
+        }
+    }
+
+    private var reads: [[ServerID]: Task<Snapshot, Never>] = [:]
+
+    func snapshot(servers: [ServerID], container: ModelContainer) async -> Snapshot {
+        if let task = reads[servers] { return await task.value }
+        let task = Task.detached(priority: .userInitiated) {
+            let context = ModelContext(container)
+            let ids = servers.map(\.description)
+            let query = FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate { ids.contains($0.serverID) })
+            let decoder = JSONDecoder()
+            var series: [SeriesKey: Series] = [:]
+            for row in (try? context.fetch(query)) ?? [] {
+                if let value = try? decoder.decode(Series.self, from: row.payload) { series[value.key] = value }
+            }
+            let active = series.values.filter { $0.booksInProgressCount > 0 }
+            return Snapshot(series: series, inProgress: Dictionary(grouping: active, by: \.key.serverID)
+                .mapValues(SeriesCatalogOrdering.sorted))
+        }
+        reads[servers] = task
+        defer { reads[servers] = nil }
+        return await task.value
+    }
+
+    @concurrent static func books(for keys: [SeriesKey], preferred: [SeriesKey: String],
+                                 container: ModelContainer) async -> [Book] {
+        let context = ModelContext(container)
+        let decoder = JSONDecoder()
+        var result: [Book] = []
+        for (server, group) in Dictionary(grouping: keys, by: \.serverID) {
+            let serverID = server.description
+            let exact = group.compactMap { preferred[$0] }
+            var fallback = group.filter { preferred[$0] == nil }.map(\.remoteID)
+            if !exact.isEmpty {
+                let query = FetchDescriptor<CachedBookRecord>(predicate: #Predicate {
+                    $0.serverID == serverID && exact.contains($0.remoteID)
+                })
+                for row in (try? context.fetch(query)) ?? [] {
+                    guard let book = try? decoder.decode(Book.self, from: row.payload) else { continue }
+                    if book.completed { fallback.append(book.seriesKey.remoteID) }
+                    else { result.append(book) }
+                }
+            }
+            guard !fallback.isEmpty else { continue }
+            let seriesIDs = fallback
+            let query = FetchDescriptor<CachedBookRecord>(predicate: #Predicate {
+                $0.serverID == serverID && seriesIDs.contains($0.seriesID)
+            })
+            result += ((try? context.fetch(query)) ?? []).compactMap { try? decoder.decode(Book.self, from: $0.payload) }
+        }
+        return result
     }
 }

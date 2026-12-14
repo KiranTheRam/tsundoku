@@ -6,6 +6,19 @@ import Testing
 struct SeriesSelectionTests {
     private let serverID = ServerID()
 
+    @MainActor @Test func cachedResumeReadsOnlyPreferredUnlessComplete() async throws {
+        let container = try AppModelContainer.make(inMemory: true)
+        let first = book("1", sort: 1, page: 3)
+        let second = book("2", sort: 2, completed: true)
+        let series = first.seriesKey
+        for value in [first, second] { container.mainContext.insert(CachedBookRecord(book: value)) }
+        try container.mainContext.save()
+        let exact = await HomeCatalogCache.books(for: [series], preferred: [series: "1"], container: container)
+        #expect(exact.map(\.key) == [first.key])
+        let fallback = await HomeCatalogCache.books(for: [series], preferred: [series: "2"], container: container)
+        #expect(Set(fallback.map(\.key)) == [first.key, second.key])
+    }
+
     @MainActor @Test func resumeRequiresMatchingCompletePackage() throws {
         let container = try AppModelContainer.make(inMemory: true)
         let context = container.mainContext
