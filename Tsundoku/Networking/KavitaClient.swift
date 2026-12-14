@@ -252,7 +252,7 @@ actor KavitaClient {
         let values = try await seriesByIDs(ids)
         try await ensureLibraryTypes()
         let filtered = values.filter { libraryID == nil || String($0.libraryId) == libraryID }
-        let pagination = pagination(from: response.response, fallbackPage: page, itemCount: filtered.count, pageSize: pageSize)
+        let pagination = pagination(from: response.response, fallbackPage: page, itemCount: grouped.count, pageSize: pageSize)
         return PageResult(
             content: filtered.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId], serverUTCOffset: serverUTCOffset) },
             page: max(0, pagination.currentPage - 1),

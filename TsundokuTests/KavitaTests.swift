@@ -300,6 +300,28 @@ final class KavitaTests: XCTestCase {
         )
     }
 
+    func testRecentUpdatesContinuesAfterEmptyFilteredPage() async throws {
+        KavitaMockURLProtocol.handler = { request in
+            switch request.url?.lastPathComponent {
+            case "recently-updated-series":
+                let page = request.url?.query?.contains("PageNumber=2") == true ? 2 : 1
+                return KavitaMockURLProtocol.response(request,
+                    headers: ["Pagination": #"{"currentPage":\#(page),"totalPages":2,"totalItems":2,"itemsPerPage":1}"#],
+                    body: #"[{"seriesId":\#(page)}]"#)
+            case "series-by-ids":
+                let id = KavitaMockURLProtocol.requests.filter { $0.url?.lastPathComponent == "series-by-ids" }.count
+                return KavitaMockURLProtocol.response(request,
+                    body: #"[{"id":\#(id),"name":"Fixture","pages":1,"pagesRead":0,"libraryId":\#(id)}]"#)
+            default:
+                return KavitaMockURLProtocol.response(request, body: #"[{"id":2,"name":"Books","type":2}]"#)
+            }
+        }
+        let backend = makeClient()
+        let client = ServerClient(kavita: backend, profile: await backend.profile)
+        let values = try await client.recentUpdates(limit: 1, libraryID: "2")
+        XCTAssertEqual(values.map(\.key.remoteID), ["2"])
+    }
+
     func testHomeSeriesBatchUsesOneCatalogRequestAndPreservesRequestedOrder() async throws {
         KavitaMockURLProtocol.handler = { request in
             switch request.url?.path {

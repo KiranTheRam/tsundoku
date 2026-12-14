@@ -70,6 +70,23 @@ struct ServerClient: Sendable {
         try await client.updatedSeries(page: page, pageSize: pageSize, libraryID: libraryID)
     }
 
+    /// Recently Updated is paginated across the server before library filtering.
+    func recentUpdates(limit: Int, libraryID: String?) async throws -> [Series] {
+        guard limit > 0 else { return [] }
+        var matches: [Series] = []
+        var seen = Set<SeriesKey>()
+        var page = 0
+        repeat {
+            try Task.checkCancellation()
+            let result = try await updatedSeries(page: page, pageSize: libraryID == nil ? limit : max(100, limit),
+                                                 libraryID: libraryID)
+            matches += result.content.filter { seen.insert($0.key).inserted }
+            if result.isLast || result.page < page { break }
+            page = result.page + 1
+        } while matches.count < limit
+        return Array(matches.sorted { ($0.lastModified ?? .distantPast) > ($1.lastModified ?? .distantPast) }.prefix(limit))
+    }
+
     func inProgressSeries(page: Int = 0, pageSize: Int = 20, libraryID: String? = nil) async throws -> PageResult<Series> {
         try await client.inProgressSeries(page: page, pageSize: pageSize, libraryID: libraryID)
     }

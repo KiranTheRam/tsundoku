@@ -359,7 +359,7 @@ struct HomeView: View {
         isLoadingUpdates = recentlyUpdated.isEmpty && !appState.catalogClients.isEmpty
         updateError = nil
         let responses = await ServerCatalog.fetch(appState.catalogClients) {
-            try await $0.updatedSeries(pageSize: 24, libraryID: defaults[$0.profile.id]).content
+            try await $0.recentUpdates(limit: 24, libraryID: defaults[$0.profile.id])
         }
         guard !Task.isCancelled, appState.catalogConnectionID == connection else { return }
         for response in responses {
