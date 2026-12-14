@@ -889,13 +889,16 @@ actor KavitaClient {
 
     /// Series whose titles match, and the series written by people whose
     /// names match (`CatalogSearchRanking.authors` picks up to `authorLimit`).
-    func searchCatalog(_ query: String, pageSize: Int, authorLimit: Int = 4) async throws -> CatalogSearchResult {
+    func searchCatalog(_ query: String, pageSize: Int, authorLimit: Int = 4,
+                       onTitles: (@Sendable ([Series]) async -> Void)? = nil) async throws -> CatalogSearchResult {
         let group = try await searchGroup(query)
         let titles = try await searchSeries(group: group, pageSize: pageSize).content
         let people = CatalogSearchRanking.authors(
             group.persons.map { CatalogSearchRanking.Person(id: $0.id, name: $0.name, aliases: $0.aliases) },
             matching: query, limit: authorLimit
         )
+        try Task.checkCancellation()
+        if !people.isEmpty && !titles.isEmpty { await onTitles?(titles) }
         let serverID = profile.id
         let authors = await withTaskGroup(of: (Int, CatalogSearchResult.Author?).self) { tasks in
             for (index, person) in people.enumerated() {

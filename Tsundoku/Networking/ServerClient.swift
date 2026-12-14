@@ -62,8 +62,9 @@ struct ServerClient: Sendable {
     }
 
     /// Title matches and the series of matching authors.
-    func searchCatalog(_ query: String, pageSize: Int = 100) async throws -> CatalogSearchResult {
-        try await client.searchCatalog(query, pageSize: pageSize)
+    func searchCatalog(_ query: String, pageSize: Int = 100,
+                       onTitles: (@Sendable ([Series]) async -> Void)? = nil) async throws -> CatalogSearchResult {
+        try await client.searchCatalog(query, pageSize: pageSize, onTitles: onTitles)
     }
 
     func updatedSeries(page: Int = 0, pageSize: Int = 24, libraryID: String? = nil) async throws -> PageResult<Series> {

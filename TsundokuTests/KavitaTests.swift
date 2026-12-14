@@ -304,6 +304,32 @@ final class KavitaTests: XCTestCase {
         )
     }
 
+    func testSearchPublishesTitlesBeforeWriterRequests() async throws {
+        KavitaMockURLProtocol.handler = { request in
+            switch request.url?.lastPathComponent {
+            case "search":
+                return KavitaMockURLProtocol.response(request, body:
+                    #"{"series":[{"seriesId":1}],"persons":[{"id":7,"name":"Mary Shelley"}]}"#)
+            case "series-by-ids":
+                return KavitaMockURLProtocol.response(request, body:
+                    #"[{"id":1,"name":"Mary","pages":8,"pagesRead":0,"libraryId":2}]"#)
+            case "all-v2":
+                return KavitaMockURLProtocol.response(request, body:
+                    #"[{"id":2,"name":"Frankenstein","pages":8,"pagesRead":0,"libraryId":2}]"#)
+            default:
+                return KavitaMockURLProtocol.response(request, body: #"[{"id":2,"name":"Books","type":2}]"#)
+            }
+        }
+        let early = expectation(description: "First title")
+        let result = try await makeClient().searchCatalog("Mary", pageSize: 100) { titles in
+            XCTAssertEqual(titles.map(\.title), ["Mary"])
+            XCTAssertFalse(KavitaMockURLProtocol.requests.contains { $0.url?.lastPathComponent == "all-v2" })
+            early.fulfill()
+        }
+        await fulfillment(of: [early], timeout: 1)
+        XCTAssertEqual(result.authors.first?.series.first?.title, "Frankenstein")
+    }
+
     func testRecentUpdatesContinuesAfterEmptyFilteredPage() async throws {
         KavitaMockURLProtocol.handler = { request in
             switch request.url?.lastPathComponent {

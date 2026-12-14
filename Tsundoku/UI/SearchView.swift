@@ -99,28 +99,43 @@ struct SearchView: View {
                 isSearching = false
             }
         }
-        let responses = await ServerCatalog.fetch(clients) {
-            try await $0.searchCatalog(searchQuery)
+        var partial: [ServerID: CatalogSearchResult] = [:]
+        let receive: @MainActor @Sendable (ServerID, CatalogSearchResult) -> Void = { id, response in
+            guard !Task.isCancelled, activeSearchID == searchID, searchTaskID == taskID else { return }
+            partial[id] = response
+            // Preserve configured server order even when a later server answers first.
+            let fetched = clients.compactMap { partial[$0.profile.id] }
+            let items = CatalogSearchRanking.merged(fetched, query: searchQuery)
+            guard !items.isEmpty else { return }
+            display(items)
+            isSearching = false
         }
-        guard !Task.isCancelled, activeSearchID == searchID, searchTaskID == taskID else { return }
-        var fetched: [CatalogSearchResult] = []
-        var failure: String?
-        for response in responses {
-            switch response.result {
-            case .success(let result):
-                fetched.append(result)
-            case .failure(let error):
-                failure = error.localizedDescription
+        let responses = await ServerCatalog.fetch(clients, onResponse: { response in
+            if case .success(let value) = response.result { receive(response.serverID, value) }
+        }) { client in
+            try await client.searchCatalog(searchQuery) { titles in
+                await receive(client.profile.id, CatalogSearchResult(titles: titles, authors: []))
             }
         }
-        let items = CatalogSearchRanking.merged(fetched, query: searchQuery)
+        guard !Task.isCancelled, activeSearchID == searchID, searchTaskID == taskID else { return }
+        if isSearching {
+            display([])
+            if partial.isEmpty {
+                errorMessage = responses.compactMap { response -> String? in
+                    if case .failure(let error) = response.result { return error.localizedDescription }
+                    return nil
+                }.first
+            }
+        }
+        appState.cacheSeriesForSystemIntegration(results)
+    }
+
+    private func display(_ items: [CatalogSearchRanking.Item]) {
         results = items.map(\.series)
         authorLabels = Dictionary(
             items.compactMap { item in item.author.map { (item.series.key, AuthorCatalogItem.displayName($0)) } },
             uniquingKeysWith: { first, _ in first }
         )
-        errorMessage = fetched.isEmpty ? failure : nil
-        appState.cacheSeriesForSystemIntegration(results)
     }
 
     private func resetSearch() {

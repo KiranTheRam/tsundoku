@@ -353,7 +353,7 @@ struct HomeView: View {
         let snapshot = await catalogCache.snapshot(servers: servers, container: appState.modelContainer)
         var byServer = await snapshot.recent(defaults: defaults)
         guard !Task.isCancelled, connection == appState.catalogConnectionID else { return }
-        func sortedUpdates() -> [Series] {
+        let sortedUpdates: @MainActor @Sendable () -> [Series] = {
             Array(byServer.values.flatMap { $0 }.sorted {
                 let left = $0.lastModified ?? .distantPast
                 let right = $1.lastModified ?? .distantPast
@@ -363,19 +363,21 @@ struct HomeView: View {
         recentlyUpdated = sortedUpdates()
         isLoadingUpdates = recentlyUpdated.isEmpty && !appState.catalogClients.isEmpty
         updateError = nil
-        let responses = await ServerCatalog.fetch(appState.catalogClients) {
-            try await $0.recentUpdates(limit: 24, libraryID: defaults[$0.profile.id])
-        }
-        guard !Task.isCancelled, appState.catalogConnectionID == connection else { return }
-        for response in responses {
+        _ = await ServerCatalog.fetch(appState.catalogClients, onResponse: { response in
+            guard !Task.isCancelled, appState.catalogConnectionID == connection else { return }
             switch response.result {
             case .success(let values):
                 byServer[response.serverID] = values
                 cache(values)
+                recentlyUpdated = sortedUpdates()
+                if !recentlyUpdated.isEmpty { isLoadingUpdates = false }
             case .failure(let error):
-                updateError = error.localizedDescription
+                if recentlyUpdated.isEmpty { updateError = error.localizedDescription }
             }
+        }) { client in
+            try await client.recentUpdates(limit: 24, libraryID: defaults[client.profile.id])
         }
+        guard !Task.isCancelled, appState.catalogConnectionID == connection else { return }
         recentlyUpdated = sortedUpdates()
         if !recentlyUpdated.isEmpty { updateError = nil }
         isLoadingUpdates = false
@@ -481,7 +483,7 @@ struct HomeView: View {
 
         // Most recently read first, across servers and reading apps. Series
         // without a known time keep each server's order, taking turns.
-        func mixedRail() -> [Series] {
+        let mixedRail: @MainActor @Sendable () -> [Series] = {
             let queues = catalogIDs.map { byServer[$0, default: []] }
             let length = queues.map(\.count).max() ?? 0
             let values = (0..<length).flatMap { offset in
@@ -491,14 +493,9 @@ struct HomeView: View {
         }
 
         continueReading = mixedRail()
-        let responses = await ServerCatalog.fetch(appState.catalogClients) { client in
-            async let localValues = client.series(ids: activityIDs[client.profile.id.description, default: []])
-            async let serverValues = try? client.inProgressSeries(pageSize: 20).content
-            return await ResumeResponse(local: localValues, remote: serverValues)
-        }
-        guard !Task.isCancelled, appState.catalogConnectionID == connection else { return }
-        for response in responses {
-            guard let values = try? response.result.get() else { continue }
+        _ = await ServerCatalog.fetch(appState.catalogClients, onResponse: { (response: ServerCatalog.Response<ResumeResponse>) in
+            guard !Task.isCancelled, appState.catalogConnectionID == connection,
+                  let values = try? response.result.get() else { return }
             let fetchedLocal = values.local.map { HomeSyncPolicy.preserveDetails(in: $0, from: cached[$0.key]) }
             let remote = values.remote?.filter { $0.booksInProgressCount > 0 }
                 .map { HomeSyncPolicy.preserveDetails(in: $0, from: cached[$0.key]) }
@@ -518,8 +515,13 @@ struct HomeView: View {
                 byServer[response.serverID] = resolved.filter { !removed.contains($0.id) }
             }
             cache(fetchedLocal + (remote ?? []))
+            continueReading = mixedRail()
+        }) { client in
+            async let localValues = client.series(ids: activityIDs[client.profile.id.description, default: []])
+            async let serverValues = try? client.inProgressSeries(pageSize: 20).content
+            return await ResumeResponse(local: localValues, remote: serverValues)
         }
-        continueReading = mixedRail()
+        guard !Task.isCancelled, appState.catalogConnectionID == connection else { return }
         if forceBookRefresh { manualResumeRefresh &+= 1 }
         // The widgets are published with each series' book by `loadResumeBooks`.
     }
