@@ -142,7 +142,10 @@ struct HomeLayoutConfiguration: Codable, Equatable, Sendable {
     }
 
     var storage: String {
-        guard !isDefault, let data = try? JSONEncoder().encode(self) else { return "" }
+        // AppStorage compares the serialized value to detect actual edits.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        guard !isDefault, let data = try? encoder.encode(self) else { return "" }
         return String(decoding: data, as: UTF8.self)
     }
 
