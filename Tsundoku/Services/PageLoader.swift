@@ -13,6 +13,37 @@ enum PageLoadPriority: Sendable {
     var attemptTimeout: Duration { self == .visible ? .seconds(30) : .seconds(90) }
 }
 
+/// A visible cell may join a transfer that started as a prefetch. Keep
+/// the bytes already received and promote both the task and retry policy.
+final class PageTransferPriority: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: PageLoadPriority
+    private weak var task: URLSessionTask?
+    private let promotion = AsyncStream<Void>.makeStream()
+
+    init(_ priority: PageLoadPriority) { current = priority }
+    var value: PageLoadPriority { lock.withLock { current } }
+
+    func attach(_ task: URLSessionTask) {
+        lock.withLock {
+            self.task = task
+            task.priority = current.urlSessionPriority
+        }
+    }
+
+    func promote() {
+        lock.withLock {
+            current = .visible
+            task?.priority = PageLoadPriority.visible.urlSessionPriority
+        }
+        promotion.continuation.finish()
+    }
+
+    func waitForPromotion() async {
+        for await _ in promotion.stream {}
+    }
+}
+
 enum PageLoadRetryPolicy {
     static func shouldRetry(_ error: Error, attempt: Int, priority: PageLoadPriority) -> Bool {
         guard attempt < priority.maximumAttempts, let error = error as? URLError else { return false }
@@ -51,6 +82,7 @@ actor PageLoader {
     private struct Flight {
         let id: UUID
         let task: Task<Data, Error>
+        let priority: PageTransferPriority
         let progress: PageProgressBroadcaster
         var waiters: Set<UUID>
     }
@@ -119,6 +151,7 @@ actor PageLoader {
         }
         let waiterID = UUID()
         if var flight = inFlight[resourceID] {
+            if priority == .visible { flight.priority.promote() }
             flight.waiters.insert(waiterID)
             inFlight[resourceID] = flight
             flight.progress.add(waiterID, handler: progress)
@@ -126,6 +159,7 @@ actor PageLoader {
         }
 
         let flightID = UUID()
+        let sharedPriority = PageTransferPriority(priority)
         let broadcaster = PageProgressBroadcaster()
         broadcaster.add(waiterID, handler: progress)
         let task = Task(priority: priority.taskPriority) { [weak self] in
@@ -134,12 +168,12 @@ actor PageLoader {
                 book: book,
                 zeroBasedPage: zeroBasedPage,
                 client: client,
-                priority: priority,
+                priority: sharedPriority,
                 resourceID: resourceID,
                 broadcaster: broadcaster
             )
         }
-        let flight = Flight(id: flightID, task: task, progress: broadcaster, waiters: [waiterID])
+        let flight = Flight(id: flightID, task: task, priority: sharedPriority, progress: broadcaster, waiters: [waiterID])
         inFlight[resourceID] = flight
         return try await wait(for: flight, resourceID: resourceID, waiterID: waiterID)
     }
@@ -304,7 +338,7 @@ actor PageLoader {
         request.timeoutInterval = PageLoadPriority.prefetch.requestTimeout
         guard let data = try? await transferData(
             for: request,
-            priority: .prefetch,
+            priority: PageTransferPriority(.prefetch),
             progress: { _ in }
         ), !data.isEmpty else { return nil }
         try? data.write(to: destination, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
@@ -315,16 +349,16 @@ actor PageLoader {
         book: Book,
         zeroBasedPage: Int,
         client: ServerClient,
-        priority: PageLoadPriority,
+        priority: PageTransferPriority,
         resourceID: String,
         broadcaster: PageProgressBroadcaster
     ) async throws -> Data {
         let requestGeneration = memoryGeneration
         var request = try await client.pageRequest(book: book, zeroBasedPage: zeroBasedPage)
-        request.timeoutInterval = priority.requestTimeout
         var attempt = 1
         while true {
             do {
+                request.timeoutInterval = priority.value.requestTimeout
                 let data = try await transferData(
                     for: request,
                     priority: priority,
@@ -339,7 +373,7 @@ actor PageLoader {
                 return data
             } catch {
                 guard !Task.isCancelled else { throw CancellationError() }
-                guard PageLoadRetryPolicy.shouldRetry(error, attempt: attempt, priority: priority) else { throw error }
+                guard PageLoadRetryPolicy.shouldRetry(error, attempt: attempt, priority: priority.value) else { throw error }
                 attempt += 1
                 broadcaster.report(0)
                 try await Task.sleep(for: .milliseconds(250 * attempt))
@@ -349,19 +383,28 @@ actor PageLoader {
 
     private func transferData(
         for request: URLRequest,
-        priority: PageLoadPriority,
+        priority: PageTransferPriority,
         progress: @escaping PageTransferSession.ProgressHandler
     ) async throws -> Data {
         try await withThrowingTaskGroup(of: Data.self) { group in
             group.addTask { [transfer] in
                 try await transfer.data(
                     for: request,
-                    priority: priority.urlSessionPriority,
+                    priority: priority.value.urlSessionPriority,
+                    sharedPriority: priority,
                     progress: progress
                 )
             }
+            let initial = priority.value
+            if initial == .prefetch {
+                group.addTask {
+                    await priority.waitForPromotion()
+                    try await Task.sleep(for: PageLoadPriority.visible.attemptTimeout)
+                    throw URLError(.timedOut)
+                }
+            }
             group.addTask {
-                try await Task.sleep(for: priority.attemptTimeout)
+                try await Task.sleep(for: initial.attemptTimeout)
                 throw URLError(.timedOut)
             }
             defer { group.cancelAll() }
@@ -519,12 +562,13 @@ final class PageTransferSession: NSObject, URLSessionDownloadDelegate, @unchecke
         session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
     }
 
-    func data(for request: URLRequest, priority: Float, progress: @escaping ProgressHandler) async throws -> Data {
+    func data(for request: URLRequest, priority: Float, sharedPriority: PageTransferPriority? = nil, progress: @escaping ProgressHandler) async throws -> Data {
         let cancellationToken = CancellationToken()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 let task = session.downloadTask(with: request)
                 task.priority = priority
+                sharedPriority?.attach(task)
                 // Register the continuation before cancellation can reach the
                 // URLSession delegate. Otherwise an immediate cancel may finish
                 // before the job exists and leave the caller suspended forever.

@@ -4,6 +4,19 @@ import Testing
 
 @Suite("Reader preloading")
 struct ReaderPreloadTests {
+    @Test func visibleWaiterPromotesExistingTransferAndRetries() async {
+        let priority = PageTransferPriority(.prefetch)
+        let task = URLSession.shared.downloadTask(with: URL(string: "https://example.invalid/page")!)
+        defer { task.cancel() }
+        priority.attach(task)
+        #expect(task.priority == URLSessionTask.lowPriority)
+        priority.promote()
+        await priority.waitForPromotion()
+        #expect(task.priority == URLSessionTask.highPriority)
+        #expect(PageLoadRetryPolicy.shouldRetry(URLError(.timedOut), attempt: 1, priority: priority.value))
+        #expect(priority.value.attemptTimeout == .seconds(30))
+    }
+
     @Test("Vertical scrolling keeps a wider preload window than paged reading")
     func forwardPreloadWindow() {
         #expect(
