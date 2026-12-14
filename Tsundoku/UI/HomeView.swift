@@ -10,6 +10,7 @@ struct HomeView: View {
     @State private var recentlyUpdated: [Series] = []
     @State private var continueReading: [Series] = []
     /// The book each Continue Reading series resumes.
+    @State private var manualResumeRefresh = 0
     @State private var resumeBooks: [SeriesKey: Book] = [:]
     /// When each series' book was last fetched, so Home asks the server again
     /// only for series that changed (`ContinueReadingRefreshPolicy`).
@@ -322,8 +323,10 @@ struct HomeView: View {
 
     private var resumeBooksTaskID: String {
         let preferred = preferredResumeBookIDs
-        let entries = continueReading.map { "\($0.key.id)=\(preferred[$0.key] ?? "")" }
-        return "\(appState.catalogConnectionID):\(appState.readerDismissalRevision):\(entries.joined(separator: ","))"
+        let entries = continueReading.map {
+            "\($0.key.id)=\(preferred[$0.key] ?? "")@\($0.lastReadAt?.timeIntervalSince1970 ?? 0)"
+        }
+        return "\(appState.catalogConnectionID):\(appState.readerDismissalRevision):\(manualResumeRefresh):\(entries.joined(separator: ","))"
     }
 
     private var wantToReadTaskID: String {
@@ -380,7 +383,7 @@ struct HomeView: View {
         appState.refreshVisiblePosters()
         async let pins: Void = loadPinnedSeries()
         async let updates: Void = loadRecentlyUpdated()
-        async let resume: Void = loadContinueReading()
+        async let resume: Void = loadContinueReading(forceBookRefresh: true)
         async let wants: Void = loadWantToRead()
         _ = await (pins, updates, resume, wants)
     }
@@ -443,7 +446,7 @@ struct HomeView: View {
         let remote: [Series]?
     }
 
-    private func loadContinueReading() async {
+    private func loadContinueReading(forceBookRefresh: Bool = false) async {
         let connection = appState.catalogConnectionID
         appState.refreshContinueReadingActivities()
         let catalogIDs = appState.catalogProfiles.map(\.id)
@@ -514,6 +517,7 @@ struct HomeView: View {
             cache(fetchedLocal + (remote ?? []))
         }
         continueReading = mixedRail()
+        if forceBookRefresh { manualResumeRefresh &+= 1 }
         // The widgets are published with each series' book by `loadResumeBooks`.
     }
 
@@ -523,6 +527,7 @@ struct HomeView: View {
     /// point. Series fetched in the last few minutes with no reading since
     /// are not asked again. A failed lookup keeps whatever was already shown.
     private func loadResumeBooks() async {
+        let revision = manualResumeRefresh
         let rail = continueReading.map(\.key)
         let seriesByKey = Dictionary(continueReading.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         let preferred = preferredResumeBookIDs
@@ -532,6 +537,8 @@ struct HomeView: View {
             rail: rail,
             preferredIDs: preferred,
             resolutions: resumeBookResolutions,
+            serverDates: seriesByKey.compactMapValues(\.lastReadAt),
+            refreshRevision: revision,
             lastActivity: ContinueReadingRefreshPolicy.lastActivity(
                 activities, profiles: appState.catalogProfiles.map(\.id)
             ),
@@ -556,9 +563,8 @@ struct HomeView: View {
             from: candidates
         )
         // Books fetched recently stay; series about to be fetched show the cache.
-        var shown = resumeBooks.filter { seriesByKey[$0.key] != nil && !neededSet.contains($0.key) }
+        var shown = resumeBooks.filter { seriesByKey[$0.key] != nil }
         shown.merge(cached) { kept, _ in kept }
-        for key in needed { if let book = cached[key] { shown[key] = book } }
         resumeBooks = shown.mapValues { ContinueReadingBookPolicy.withLocalProgress($0, activities: activities) }
         publishWidgetRail()
         guard !needed.isEmpty else { return }
@@ -587,7 +593,8 @@ struct HomeView: View {
                 // The server may not have this device's final checkpoint yet.
                 resumeBooks[result.series] = ContinueReadingBookPolicy.withLocalProgress(result.book, activities: activities)
                 resumeBookResolutions[result.series] = ContinueReadingResolution(
-                    preferredID: preferred[result.series], resolvedAt: resolvedAt
+                    preferredID: preferred[result.series], resolvedAt: resolvedAt,
+                    serverDate: seriesByKey[result.series]?.lastReadAt, refreshRevision: revision
                 )
                 if let id = preferred[result.series] {
                     if result.preferredIsFinished { finishedPreferredIDs[result.series] = id }
@@ -683,6 +690,8 @@ private struct ContinueReadingFetch: Sendable {
 struct ContinueReadingResolution: Equatable, Sendable {
     let preferredID: String?
     let resolvedAt: Date
+    var serverDate: Date? = nil
+    var refreshRevision = 0
 }
 
 /// Which Continue Reading series Home asks the server about. Closing the
@@ -694,11 +703,15 @@ enum ContinueReadingRefreshPolicy {
         rail: [SeriesKey],
         preferredIDs: [SeriesKey: String],
         resolutions: [SeriesKey: ContinueReadingResolution],
+        serverDates: [SeriesKey: Date] = [:],
+        refreshRevision: Int = 0,
         lastActivity: [SeriesKey: Date],
         now: Date
     ) -> [SeriesKey] {
         rail.filter { key in
             guard let resolution = resolutions[key] else { return true }
+            if resolution.refreshRevision != refreshRevision { return true }
+            if let date = serverDates[key], date != resolution.serverDate { return true }
             if resolution.preferredID != preferredIDs[key] { return true }
             if now.timeIntervalSince(resolution.resolvedAt) >= refreshInterval { return true }
             return (lastActivity[key] ?? .distantPast) > resolution.resolvedAt

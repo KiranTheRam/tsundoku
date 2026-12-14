@@ -381,6 +381,14 @@ struct ReadingProgressPresentationTests {
         )
         // a is fresh; b's preferred book changed; c is stale; d was read since; e is new.
         #expect(needed == [b, c, d, e])
+        #expect(ContinueReadingRefreshPolicy.seriesNeedingFetch(
+            rail: [a], preferredIDs: [a: "1"], resolutions: resolutions,
+            serverDates: [a: recent.addingTimeInterval(-10)], lastActivity: [:], now: now
+        ) == [a])
+        #expect(ContinueReadingRefreshPolicy.seriesNeedingFetch(
+            rail: [a], preferredIDs: [a: "1"], resolutions: resolutions,
+            refreshRevision: 1, lastActivity: [:], now: now
+        ) == [a])
     }
 
     @Test("Last activity is grouped by series on enabled servers")
