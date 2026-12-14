@@ -35,7 +35,10 @@ struct LibraryView: View {
     /// Until the writers arrive, author sort shows the title order.
     private var showsAuthorOrder: Bool { sortsByAuthor && !authorItems.isEmpty }
     @State private var items: [Series] = []
-    @State private var authorResults = FolderResults<AuthorCatalogItem>()
+    @State private var authorLoading = false
+    @State private var authorFailed = false
+    @State private var authorLabels: [SeriesKey: String] = [:]
+    @State private var itemsRevision = 0
     @State private var authorItems: [AuthorCatalogItem] = []
     @State private var authorIndex: [String: String] = [:]
     @State private var lastAuthorRefresh: Int?
@@ -118,18 +121,6 @@ struct LibraryView: View {
         .task(id: appState.catalogConnectionID) { await loadLibraries() }
         .task(id: catalogTaskID) { if usesTitlePages { await reload() } }
         .task(id: authorTaskID) { if sortsByAuthor { await loadAuthors() } }
-        .onChange(of: authorResults.revision) {
-            let sorted = AuthorCatalogItem.sorted(authorResults.sources.flatMap { $0.1 })
-            // Writers arriving while author sort shows the title order
-            // reorder the grid like a sort change.
-            let reorders = sortsByAuthor && authorItems.isEmpty && !sorted.isEmpty
-            let before = displayedSeries.map(\.key)
-            withAnimation(reorders ? LibrarySortAnimation.reorder : nil) {
-                if reorders { reorderGrid(from: before, to: sorted.map(\.series.key)) }
-                authorItems = sorted
-                authorIndex = LibraryAlphabet.targets(in: sorted, title: \.sortName, id: \.series.id)
-            }
-        }
         .onPreferenceChange(LibraryCatalogIndexes.self) { catalogIndexes = $0 }
         .onChange(of: sort) { pendingIndexLetter = nil }
         .onChange(of: scope) {
@@ -255,7 +246,7 @@ struct LibraryView: View {
             LibraryFoldersView(grouping: grouping, filter: filter, refreshRevision: catalogRefreshRevision)
                 .id("\(grouping):\(filter)")
         } else if !showsAuthorOrder && items.isEmpty {
-            if isLoading || sortsByAuthor && authorResults.loading {
+            if isLoading || sortsByAuthor && authorLoading {
                 SeriesGridSkeleton().padding()
             } else if let errorMessage {
                 LoadFailureView(title: "Couldn't load the library", message: errorMessage) {
@@ -278,12 +269,12 @@ struct LibraryView: View {
         let byAuthor = showsAuthorOrder
         return VStack(spacing: 12) {
             if sortsByAuthor {
-                if authorResults.loading && authorItems.isEmpty {
+                if authorLoading && authorItems.isEmpty {
                     ProgressView("Sorting by author…")
                         .font(.footnote)
                         .frame(maxWidth: .infinity)
                         .transition(.opacity)
-                } else if authorResults.failed || authorItems.contains(where: { $0.fetchedAt == nil }) {
+                } else if authorFailed {
                     Text("Some series or authors are unavailable. Pull down to retry.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
@@ -291,9 +282,7 @@ struct LibraryView: View {
             SeriesGrid(
                 series: displayedSeries,
                 onLoadMore: nil,
-                authorLabels: byAuthor
-                    ? Dictionary(authorItems.map { ($0.series.key, $0.displayName) }, uniquingKeysWith: { first, _ in first })
-                    : [:],
+                authorLabels: byAuthor ? authorLabels : [:],
                 identityEpochs: gridEpochs
             )
         }
@@ -312,21 +301,55 @@ struct LibraryView: View {
     }
 
     private var authorTaskID: String {
-        "\(catalogTaskID):\(sort.rawValue):\(catalogRefreshRevision)"
+        "\(catalogTaskID):\(sort.rawValue):\(catalogRefreshRevision):\(itemsRevision):\(isLoading)"
     }
 
-    /// Every series with its first credited writer. Writers are cached for
-    /// a day; a pull to refresh looks them up again.
     private func loadAuthors() async {
         guard configuredCatalog != nil else { return }
-        let refresh = lastAuthorRefresh.map { $0 != catalogRefreshRevision } ?? false
-        lastAuthorRefresh = catalogRefreshRevision
-        let library = filter.libraryID?.remoteID
-        let serverFilter = filter.serverID
-        let servers = appState.catalogProfiles.map(\.id).filter { serverFilter == nil || $0 == serverFilter }
-        await authorResults.load(servers: servers, clients: appState.catalogClients,
-                                 key: "author-sort:\(library ?? "all")") { client, cached in
-            try await client.authorCatalog(libraryID: library, cached: cached, refresh: refresh)
+        let source = authorTaskID
+        let revision = catalogRefreshRevision
+        let refresh = lastAuthorRefresh.map { $0 != revision } ?? false
+        let loadingCatalog = isLoading
+        authorLoading = true
+        defer { if source == authorTaskID { authorLoading = false } }
+        let groups = Dictionary(grouping: items, by: \.key.serverID)
+        var cached: [ServerID: [AuthorCatalogItem]] = [:]
+        for (server, series) in groups {
+            cached[server] = await FolderCache.shared.writers(for: series, server: server)
+        }
+        guard !Task.isCancelled, source == authorTaskID else { return }
+        if items.isEmpty || cached.values.contains(where: { $0.contains { $0.fetchedAt != nil || $0.writer != nil } }) {
+            await displayAuthors(cached.values.flatMap { $0 }, source: source)
+        }
+        guard !loadingCatalog, !Task.isCancelled, source == authorTaskID else { return }
+        let previous = cached
+        let clients = appState.catalogClients.filter { groups[$0.profile.id] != nil }
+        let responses = await ServerCatalog.fetch(clients) { client in
+            let id = client.profile.id
+            return try await client.authorCatalog(series: groups[id] ?? [], cached: previous[id] ?? [], refresh: refresh)
+        }
+        guard !Task.isCancelled, source == authorTaskID else { return }
+        for response in responses {
+            guard let results = try? response.result.get() else { continue }
+            cached[response.serverID] = results
+            await FolderCache.shared.saveWriters(results, server: response.serverID)
+        }
+        guard !Task.isCancelled, source == authorTaskID else { return }
+        lastAuthorRefresh = revision
+        let all = cached.values.flatMap { $0 }
+        authorFailed = clients.count < groups.count || all.contains { $0.fetchedAt == nil }
+        await displayAuthors(all, source: source)
+    }
+
+    private func displayAuthors(_ values: [AuthorCatalogItem], source: String) async {
+        let snapshot = await AuthorSnapshot.make(values)
+        guard !Task.isCancelled, source == authorTaskID else { return }
+        let reorders = sortsByAuthor && authorItems.isEmpty && !snapshot.items.isEmpty
+        withAnimation(reorders ? LibrarySortAnimation.reorder : nil) {
+            if reorders { reorderGrid(from: items.map(\.key), to: snapshot.items.map(\.series.key)) }
+            authorItems = snapshot.items
+            authorLabels = snapshot.labels
+            authorIndex = snapshot.index
         }
     }
 
@@ -396,6 +419,7 @@ struct LibraryView: View {
     }
 
     private func install(_ snapshot: LibrarySnapshot) {
+        itemsRevision &+= 1
         items = snapshot.items
         seriesIndex = snapshot.index
         if !items.isEmpty { errorMessage = nil }
@@ -433,6 +457,8 @@ struct LibraryView: View {
             items = []
             seriesIndex = [:]
             authorItems = []
+            authorLabels = [:]
+            authorFailed = false
             authorIndex = [:]
         }
         self.filter = filter
@@ -792,5 +818,18 @@ struct LibrarySnapshot: Sendable {
         let decoder = JSONDecoder()
         let items = ((try? context.fetch(descriptor)) ?? []).compactMap { try? decoder.decode(Series.self, from: $0.payload) }
         return await sorted(LibraryPageAccumulator(items).values)
+    }
+}
+
+private struct AuthorSnapshot: Sendable {
+    let items: [AuthorCatalogItem]
+    let labels: [SeriesKey: String]
+    let index: [String: String]
+
+    @concurrent static func make(_ values: [AuthorCatalogItem]) async -> Self {
+        let sorted = AuthorCatalogItem.sorted(values)
+        return Self(items: sorted,
+                    labels: Dictionary(sorted.map { ($0.series.key, $0.displayName) }, uniquingKeysWith: { first, _ in first }),
+                    index: LibraryAlphabet.targets(in: sorted, title: \.sortName, id: \.series.id))
     }
 }

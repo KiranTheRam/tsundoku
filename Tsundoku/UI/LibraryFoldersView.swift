@@ -2,7 +2,7 @@ import SwiftUI
 import CryptoKit
 
 /// Each server replaces only its own cached results after a successful refresh.
-private actor FolderCache {
+actor FolderCache {
     static let shared = FolderCache()
 
     private func url(_ key: String) -> URL {
@@ -187,3 +187,40 @@ private struct FolderSeriesView: View {
 }
 
 enum LibrarySeriesSort: String { case title, author }
+
+extension FolderCache {
+    /// One writer cache per server, shared by every library filter.
+    /// A successful lookup with no writer is still worth caching.
+    private struct Credit: Codable {
+        let id: String
+        let modified: Date?
+        let name: String?
+        let fetched: Date
+    }
+
+    func writers(for series: [Series], server: ServerID) -> [AuthorCatalogItem] {
+        let credits = read(Credit.self, key: "\(server):writers.v1") ?? []
+        let byID = Dictionary(credits.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return series.map { value in
+            let credit = byID[value.key.remoteID]
+            return AuthorCatalogItem(series: value, writer: credit?.name,
+                                     fetchedAt: credit?.modified == value.lastModified ? credit?.fetched : nil)
+        }
+    }
+
+    func saveWriters(_ items: [AuthorCatalogItem], server: ServerID) {
+        let key = "\(server):writers.v1"
+        let existing = read(Credit.self, key: key) ?? []
+        let cutoff = Date().addingTimeInterval(-86400)
+        var credits = Dictionary(existing.filter { $0.fetched > cutoff }.map { ($0.id, $0) },
+                                 uniquingKeysWith: { first, _ in first })
+        var changed = false
+        for item in items {
+            let id = item.series.key.remoteID
+            guard let date = item.fetchedAt, date > (credits[id]?.fetched ?? .distantPast) else { continue }
+            credits[id] = Credit(id: id, modified: item.series.lastModified, name: item.writer, fetched: date)
+            changed = true
+        }
+        if changed { write(Array(credits.values), key: key) }
+    }
+}

@@ -340,10 +340,7 @@ struct AuthorCatalogItem: Codable, Sendable {
 }
 
 extension ServerClient {
-    func authorCatalog(libraryID: String?, cached: [AuthorCatalogItem], refresh: Bool) async throws -> [AuthorCatalogItem] {
-        let series = try await CatalogPagination.loadAll { page in
-            try await client.series(page: page, pageSize: 100, libraryID: libraryID)
-        }
+    func authorCatalog(series: [Series], cached: [AuthorCatalogItem], refresh: Bool) async throws -> [AuthorCatalogItem] {
         let previous = Dictionary(cached.map { ($0.series.key, $0) }, uniquingKeysWith: { first, _ in first })
         let cutoff = Date().addingTimeInterval(-86400)
         var items: [AuthorCatalogItem] = []

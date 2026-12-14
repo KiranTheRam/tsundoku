@@ -124,16 +124,20 @@ final class KavitaTests: XCTestCase {
         }
         let kavita = makeClient()
         let server = ServerClient(kavita: kavita, profile: await kavita.profile)
-        let items = try await server.authorCatalog(libraryID: "2", cached: [], refresh: false)
+        let series = try await CatalogPagination.loadAll { page in
+            try await server.series(page: page, pageSize: 100, libraryID: "2")
+        }
+        let items = try await server.authorCatalog(series: series, cached: [], refresh: false)
         let sorted = AuthorCatalogItem.sorted(items)
         XCTAssertEqual(sorted.map(\.writer), ["Mary Shelley", nil])
         XCTAssertEqual(sorted.map(\.series.title), ["Book 2", "Book 1"])
         XCTAssertTrue(sorted.allSatisfy { $0.fetchedAt != nil })
         func lookups() -> Int { KavitaMockURLProtocol.requests.filter { $0.url?.path == "/api/Series/metadata" }.count }
-        _ = try await server.authorCatalog(libraryID: "2", cached: items, refresh: false)
+        _ = try await server.authorCatalog(series: series, cached: items, refresh: false)
         XCTAssertEqual(lookups(), 2)
-        _ = try await server.authorCatalog(libraryID: "2", cached: items, refresh: true)
+        _ = try await server.authorCatalog(series: series, cached: items, refresh: true)
         XCTAssertEqual(lookups(), 4)
+        XCTAssertEqual(KavitaMockURLProtocol.requests.filter { $0.url?.lastPathComponent == "all-v2" }.count, 2)
     }
 
     func testScopedFolderMetadataAndSeriesRequests() async throws {
