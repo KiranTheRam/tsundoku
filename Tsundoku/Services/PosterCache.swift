@@ -121,6 +121,7 @@ actor PosterCache {
     /// A pull refresh revalidates visible covers only. Keep serving the
     /// previous copy until the replacement is decoded and safely on disk.
     func revalidate(_ key: String, load: @escaping @Sendable () async throws -> Data) async throws -> UIImage? {
+        if let flight = imageInFlight[key] { return try await flight.task.value }
         if let flight = replacements[key] { return try await flight.task.value }
         let requestedGeneration = generation
         let flight = Flight(task: Task { [self] () throws -> UIImage? in

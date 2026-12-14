@@ -26,7 +26,7 @@ struct RemotePosterView: View {
             image = decoded
         }
         .onChange(of: appState.posterRefreshRevision) {
-            if image != nil { refreshKey = series.id }
+            refreshKey = series.id
         }
         .task(id: "\(series.id):\(refreshKey ?? ""):\(appState.posterCacheRevision)") {
             guard let refreshKey, refreshKey == series.id else { return }
@@ -69,7 +69,7 @@ struct RemoteBookPosterView: View {
             image = decoded
         }
         .onChange(of: appState.posterRefreshRevision) {
-            if image != nil { refreshKey = PosterCache.bookKey(book) }
+            refreshKey = PosterCache.bookKey(book)
         }
         .task(id: "\(PosterCache.bookKey(book)):\(refreshKey ?? ""):\(appState.posterCacheRevision)") {
             guard let refreshKey, refreshKey == PosterCache.bookKey(book) else { return }

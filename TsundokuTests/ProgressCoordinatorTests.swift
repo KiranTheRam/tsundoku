@@ -5,6 +5,24 @@ import Testing
 
 @MainActor
 struct ProgressCoordinatorTests {
+    @Test func manualUnreadFollowsAnAlreadySentCheckpoint() async throws {
+        let server = CheckpointTestServer(stallsFirstWrite: true)
+        let (client, book) = kavitaFixture(server: server)
+        let coordinator = ProgressCoordinator(modelContainer: try AppModelContainer.make(inMemory: true))
+        coordinator.recordOffline(ReadingCheckpoint(book: book, zeroBasedPage: 4))
+        let automatic = Task { await coordinator.flushAllImmediately(client: client) }
+        try #require(await server.waitForFirstWrite())
+        let manual = Task { await coordinator.setReadStatus(book: book, read: false, client: client) }
+        await Task.yield()
+        await server.releaseFirstWrite()
+        await automatic.value
+        #expect(await manual.value)
+        let remote = try await client.remoteProgress(for: book)
+        #expect(remote.position == nil)
+        #expect(coordinator.pendingCheckpoint(for: book.key) == nil)
+        #expect(coordinator.savedCheckpoint(for: book.key)?.page == 1)
+    }
+
     @Test(arguments: [false, true])
     func delayedWriteDoesNotDiscardNewerReading(externalUpdate: Bool) async throws {
         let server = CheckpointTestServer(stallsFirstWrite: true)
@@ -620,7 +638,10 @@ private final class CheckpointTestURLProtocol: URLProtocol, @unchecked Sendable 
         Task { @Sendable [self, url, server, isWrite, progress] in
             do {
                 let data: Data
-                if isWrite {
+                if isWrite && url.lastPathComponent == "mark-multiple-unread" {
+                    await server.updateFromAnotherDevice(rawPage: 0)
+                    data = Data("{}".utf8)
+                } else if isWrite {
                     guard let progress else { throw URLError(.cannotDecodeContentData) }
                     await server.write(progress)
                     data = Data("{}".utf8)

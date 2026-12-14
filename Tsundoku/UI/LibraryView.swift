@@ -112,6 +112,14 @@ struct LibraryView: View {
         .onChange(of: appState.catalogLibraryConfiguration(), initial: true) { previous, configuration in
             let isFirst = configuredCatalog == nil
             configuredCatalog = configuration
+            if !isFirst && previous.serverIDs != configuration.serverIDs {
+                activeLoadID = nil
+                items = []
+                seriesIndex = [:]
+                authorItems = []
+                authorIndex = [:]
+                authorLabels = [:]
+            }
             selectFilter(CatalogSessionFilterPolicy.filter(
                 remembered: appState.sessionCatalogFilters[.library],
                 previous: isFirst ? nil : previous,
@@ -398,7 +406,7 @@ struct LibraryView: View {
                 let client = response.client
                 switch response.result {
                 case .success(let page):
-                    let finished = page.isLast || page.page < response.requestedPage
+                    let finished = page.isLast
                     if !finished {
                         group.addTask { await LibraryPage.fetch(client, page: page.page + 1, filter: requested) }
                     }
@@ -758,16 +766,18 @@ struct LibraryAlphabetIndex: View {
 
 private struct LibraryPage: Sendable {
     let client: ServerClient
-    let requestedPage: Int
     let result: Result<PageResult<Series>, Error>
 
     static func fetch(_ client: ServerClient, page: Int, filter: CatalogLibraryFilter) async -> Self {
         do {
             try Task.checkCancellation()
             let result = try await client.series(page: page, pageSize: 100, libraryID: filter.libraryID?.remoteID)
-            return Self(client: client, requestedPage: page, result: .success(result))
+            guard result.page == page, result.isLast || !result.content.isEmpty else {
+                throw ServerClientError.unsupported("The server returned inconsistent catalog pages. Please refresh and try again.")
+            }
+            return Self(client: client, result: .success(result))
         } catch {
-            return Self(client: client, requestedPage: page, result: .failure(error))
+            return Self(client: client, result: .failure(error))
         }
     }
 }
