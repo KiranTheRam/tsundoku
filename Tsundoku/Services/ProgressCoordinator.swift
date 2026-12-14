@@ -83,7 +83,9 @@ final class ProgressCoordinator {
     @ObservationIgnored private var backgroundFlushTasks: [ServerID: Task<Void, Never>] = [:]
     @ObservationIgnored private var backgroundTaskIdentifier: UIBackgroundTaskIdentifier = .invalid
     @ObservationIgnored private var noticeCheckpoints: [String: ReadingCheckpoint] = [:]
-    @ObservationIgnored private var suspendedBulkBookIDs: Set<String> = []
+    @ObservationIgnored private var manualBooks: Set<BookKey> = []
+    @ObservationIgnored private var manualSeries: SeriesKey?
+    @ObservationIgnored private var manualWaiters: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored var onAcknowledged: ((ReadingCheckpoint) async -> Void)?
     @ObservationIgnored private var flushingCheckpoints: [String: ReadingCheckpoint] = [:]
     @ObservationIgnored private var flushWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
@@ -309,22 +311,28 @@ final class ProgressCoordinator {
         let operation: ProgressSyncNotice.Operation = read
             ? .markRead(title: book.displayTitle)
             : .markUnread(title: book.displayTitle)
-        cancelPendingProgress(for: book.key)
+        let started = Date()
+        await beginManualUpdate(books: [book.key])
+        defer { endManualUpdate(client: client) }
         showNotice(.init(state: .syncing, operation: operation, providerName: client.providerName))
         do {
             if read {
                 try await client.markRead(book: book)
+                cancelOlderProgress(for: book.key, through: started)
                 let checkpoint = ReadingCheckpoint(
                     book: book,
                     zeroBasedPage: max(0, book.pageCount - 1),
                     completed: true
                 )
-                saveResumeCheckpoint(checkpoint, replacing: true)
+                if pendingCheckpoint(for: book.key) == nil { saveResumeCheckpoint(checkpoint, replacing: true) }
                 try? container.mainContext.save()
                 await onAcknowledged?(checkpoint)
             } else {
                 try await client.markUnread(book: book)
-                rememberRemoteProgress(RemoteProgress(position: nil, completed: false, modifiedAt: .now, epubLocator: nil), for: book)
+                cancelOlderProgress(for: book.key, through: started)
+                if pendingCheckpoint(for: book.key) == nil {
+                    rememberRemoteProgress(RemoteProgress(position: nil, completed: false, modifiedAt: .now, epubLocator: nil), for: book)
+                }
             }
             showNotice(.init(state: .succeeded, operation: operation, providerName: client.providerName), dismissAfter: .seconds(3.5))
             return true
@@ -346,21 +354,17 @@ final class ProgressCoordinator {
         let operation: ProgressSyncNotice.Operation = read
             ? .markRead(title: subject)
             : .markUnread(title: subject)
-        let selectedIDs = Set(books.map(\.id))
-        for book in books {
-            suspendedBulkBookIDs.insert(book.id)
-            suspendPendingProgress(for: book.key)
-        }
-        defer {
-            suspendedBulkBookIDs.subtract(selectedIDs)
-            for book in books { resumePendingProgress(for: book.key, client: client) }
-        }
+        let started = Date()
+        await beginManualUpdate(books: Set(books.map(\.key)))
+        defer { endManualUpdate(client: client) }
         showNotice(.init(state: .syncing, operation: operation, providerName: client.providerName))
         var appliedBooks: [Book] = []
         do {
             try await client.setReadStatus(books: books, read: read) { confirmed in
                 for book in confirmed {
-                    self.cancelPendingProgress(for: book.key)
+                    self.cancelOlderProgress(for: book.key, through: started)
+                    appliedBooks.append(book)
+                    guard self.pendingCheckpoint(for: book.key) == nil else { continue }
                     if read {
                         self.saveResumeCheckpoint(
                             ReadingCheckpoint(book: book, zeroBasedPage: max(0, book.pageCount - 1), completed: true),
@@ -372,7 +376,6 @@ final class ProgressCoordinator {
                             for: book
                         )
                     }
-                    appliedBooks.append(book)
                 }
                 try? self.container.mainContext.save()
             }
@@ -398,10 +401,13 @@ final class ProgressCoordinator {
         let operation: ProgressSyncNotice.Operation = read
             ? .markRead(title: series.title)
             : .markUnread(title: series.title)
-        cancelPendingProgress(for: series.key)
+        let started = Date()
+        await beginManualUpdate(books: [], series: series.key)
+        defer { endManualUpdate(client: client) }
         showNotice(.init(state: .syncing, operation: operation, providerName: client.providerName))
         do {
             try await client.setReadStatus(series: series, read: read)
+            for key in manualBooks { cancelOlderProgress(for: key, through: started) }
             rememberSeriesStatus(series, read: read)
             showNotice(
                 .init(state: .succeeded, operation: operation, providerName: client.providerName),
@@ -499,6 +505,7 @@ final class ProgressCoordinator {
         ))) ?? []
         for record in records {
             guard var checkpoint = try? JSONDecoder().decode(ReadingCheckpoint.self, from: record.payload) else { continue }
+            guard pendingCheckpoint(for: checkpoint.book) == nil else { continue }
             checkpoint.page = read ? max(1, checkpoint.pageCount) : 1
             checkpoint.completed = read
             checkpoint.epubLocator = nil
@@ -660,16 +667,49 @@ final class ProgressCoordinator {
         refreshProblemCount()
     }
 
-    private func cancelPendingProgress(for series: SeriesKey) {
-        let records = (try? container.mainContext.fetch(FetchDescriptor<PendingProgressRecord>())) ?? []
-        let checkpoints = records.compactMap {
-            try? JSONDecoder().decode(ReadingCheckpoint.self, from: $0.payload)
+    private func cancelOlderProgress(for book: BookKey, through date: Date) {
+        guard let pending = pendingCheckpoint(for: book), pending.observedAt <= date else { return }
+        cancelPendingProgress(for: book)
+    }
+
+    private func isSuspended(_ checkpoint: ReadingCheckpoint) -> Bool {
+        if manualBooks.contains(checkpoint.book) { return true }
+        guard let manualSeries, checkpoint.book.serverID == manualSeries.serverID,
+              checkpoint.remoteContext?.seriesID == manualSeries.remoteID else { return false }
+        manualBooks.insert(checkpoint.book)
+        return true
+    }
+
+    // Serialize manual decisions. Stop timers first, then let already-sent
+    // writes finish before asking Kavita to change the same books.
+    private func beginManualUpdate(books: Set<BookKey>, series: SeriesKey? = nil) async {
+        while !manualBooks.isEmpty || manualSeries != nil {
+            await withCheckedContinuation { manualWaiters.append($0) }
         }
-        for checkpoint in checkpoints where
-            checkpoint.book.serverID == series.serverID &&
-            checkpoint.remoteContext?.seriesID == series.remoteID {
-            cancelPendingProgress(for: checkpoint.book)
+        manualBooks = books
+        manualSeries = series
+        if series != nil {
+            let records = (try? container.mainContext.fetch(FetchDescriptor<PendingProgressRecord>())) ?? []
+            for record in records {
+                if let checkpoint = try? JSONDecoder().decode(ReadingCheckpoint.self, from: record.payload) {
+                    _ = isSuspended(checkpoint)
+                }
+            }
+            for checkpoint in flushingCheckpoints.values { _ = isSuspended(checkpoint) }
         }
+        for key in manualBooks { suspendPendingProgress(for: key) }
+        for key in manualBooks {
+            while flushingCheckpoints[key.id] != nil {
+                await withCheckedContinuation { flushWaiters[key.id, default: []].append($0) }
+            }
+        }
+    }
+
+    private func endManualUpdate(client: ServerClient) {
+        for key in manualBooks { resumePendingProgress(for: key, client: client) }
+        manualBooks.removeAll()
+        manualSeries = nil
+        if !manualWaiters.isEmpty { manualWaiters.removeFirst().resume() }
     }
 
     private func flush(_ checkpoint: ReadingCheckpoint, client: ServerClient) async {
@@ -684,7 +724,7 @@ final class ProgressCoordinator {
             // acknowledgement. Recheck the durable queue before returning.
             if inFlight == checkpoint, retryTasks[id] != nil { return }
         }
-        guard !Task.isCancelled, isCurrent(checkpoint), !suspendedBulkBookIDs.contains(id) else { return }
+        guard !Task.isCancelled, isCurrent(checkpoint), !isSuspended(checkpoint) else { return }
         if let until = rateLimitUntil(for: checkpoint.book.serverID) {
             let descriptor = FetchDescriptor<PendingProgressRecord>(predicate: #Predicate { $0.id == id })
             let recordedDate = (try? container.mainContext.fetch(descriptor).first)?.nextAttemptAt ?? until
@@ -704,7 +744,7 @@ final class ProgressCoordinator {
             let book = resolvedBook(for: checkpoint)
             let remote = try await client.remoteProgress(for: book)
             guard let record = pendingRecord(for: checkpoint.book),
-                  isCurrent(checkpoint), !suspendedBulkBookIDs.contains(id) else { return }
+                  isCurrent(checkpoint), !isSuspended(checkpoint) else { return }
             let supersededWrite = isSupersededWrite(remote, for: checkpoint.book)
             let retainedLocalLocator = checkpoint.providerAcknowledgedAt != nil
                 && KavitaEPUBProgressPolicy.retainsLocalLocator(checkpoint, for: book, over: remote)
