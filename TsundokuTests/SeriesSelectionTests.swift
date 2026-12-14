@@ -1,9 +1,23 @@
 import Foundation
+import SwiftData
 import Testing
 @testable import Tsundoku
 
 struct SeriesSelectionTests {
     private let serverID = ServerID()
+
+    @MainActor @Test func resumeRequiresMatchingCompletePackage() throws {
+        let container = try AppModelContainer.make(inMemory: true)
+        let context = container.mainContext
+        let value = book("1", sort: 1)
+        let record = DownloadRecord(book: value, seriesTitle: "Fixture")
+        context.insert(record)
+        #expect(DownloadReaderLauncher.completed(value.key, in: value.seriesKey, context: context) == nil)
+        record.state = .complete
+        #expect(DownloadReaderLauncher.completed(value.key, in: value.seriesKey, context: context) === record)
+        let other = SeriesKey(serverID: serverID, remoteID: "other")
+        #expect(DownloadReaderLauncher.completed(value.key, in: other, context: context) == nil)
+    }
 
     @Test("A range drag scrolls only near the visible edges, faster deeper in")
     func selectionAutoscrollSpeed() {

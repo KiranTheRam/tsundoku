@@ -7,7 +7,6 @@ struct SeriesDetailView: View {
     @Environment(ProgressCoordinator.self) private var progress
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Query private var downloadRecords: [DownloadRecord]
     @State private var series: Series
     @State private var books: [Book] = []
     @State private var bookKind: SeriesBookKind = .volume
@@ -39,13 +38,17 @@ struct SeriesDetailView: View {
 
     init(series: Series, preferredBookID: String? = nil, resumesReading: Bool = false) {
         _series = State(initialValue: series)
-        let serverID = series.key.serverID.description
-        _downloadRecords = Query(filter: #Predicate<DownloadRecord> { $0.serverID == serverID })
         self.preferredBookID = preferredBookID
         self.resumesReading = resumesReading
     }
 
     var body: some View {
+        SeriesDownloads(ids: books.map(\.id)) { records in
+            content(downloadRecords: records)
+        }
+    }
+
+    private func content(downloadRecords: [DownloadRecord]) -> some View {
         let theme = appState.appAppearanceSettings.theme
         let design = theme.design(for: colorScheme)
         let accent = theme.accent(for: series.libraryContentType, colorScheme: colorScheme)
@@ -56,7 +59,7 @@ struct SeriesDetailView: View {
         let orderedBooks = booksDescending ? Array(visibleBooks.reversed()) : visibleBooks
         let selectedBooks = SeriesSelectionPolicy.selectedBooks(in: visibleBooks, matching: selectedBookIDs)
         let singleBook = singleBook
-        List {
+        return List {
             Section {
                 let headerLayout = dynamicTypeSize.isAccessibilitySize
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
@@ -550,6 +553,14 @@ struct SeriesDetailView: View {
         let loadID = UUID()
         activeLoadID = loadID
         loadCachedBooks()
+        if resumesReading, !didAttemptAutomaticResume, let preferredBookID {
+            let context = appState.modelContainer.mainContext
+            let key = BookKey(serverID: series.key.serverID, remoteID: preferredBookID)
+            if let record = DownloadReaderLauncher.completed(key, in: series.key, context: context),
+               DownloadReaderLauncher.open(record, appState: appState, modelContext: context) == nil {
+                didAttemptAutomaticResume = true
+            }
+        }
         isLoading = books.isEmpty
         defer {
             if activeLoadID == loadID { isLoading = false }
@@ -567,14 +578,15 @@ struct SeriesDetailView: View {
                   appState.client(for: seriesKey.serverID) != nil else {
                 return
             }
-            if let liveWantToRead = await wantToReadState, activeLoadID == loadID, !isChangingWantToRead {
-                isInWantToRead = liveWantToRead
-            }
             series = refreshedSeries
             books = SeriesBookOrdering.sorted(refreshedPage)
             cacheBooks()
             cacheSeries()
             resumeIfRequested()
+            isLoading = false
+            if let liveWantToRead = await wantToReadState, activeLoadID == loadID, !isChangingWantToRead {
+                isInWantToRead = liveWantToRead
+            }
             guard activeLoadID == loadID else { return }
             await appState.trackers.syncLinkedProgress(for: series, liveBooks: books)
             if activeLoadID == loadID { loadErrorMessage = nil }
@@ -622,7 +634,9 @@ struct SeriesDetailView: View {
     }
 
     private func download(_ selected: [Book]) async {
-        let downloaded = Set(downloadRecords.filter { $0.state == .complete }.map(\.id))
+        let ids = selected.map(\.id)
+        let descriptor = FetchDescriptor<DownloadRecord>(predicate: #Predicate { ids.contains($0.id) && $0.stateRaw == "complete" })
+        let downloaded = Set(((try? appState.modelContainer.mainContext.fetch(descriptor)) ?? []).map(\.id))
         endSelection()
         for book in selected where !downloaded.contains(book.id) {
             await download(book)
@@ -1296,4 +1310,17 @@ enum SeriesBookKind: Int {
         books.contains { $0.trackerProgressUnit == .volume }
             && books.contains { $0.trackerProgressUnit != .volume }
     }
+}
+
+/// Limit progress updates to the books currently on this series screen.
+private struct SeriesDownloads<Content: View>: View {
+    @Query private var records: [DownloadRecord]
+    let content: ([DownloadRecord]) -> Content
+
+    init(ids: [String], @ViewBuilder content: @escaping ([DownloadRecord]) -> Content) {
+        _records = Query(filter: #Predicate<DownloadRecord> { ids.contains($0.id) })
+        self.content = content
+    }
+
+    var body: some View { content(records) }
 }

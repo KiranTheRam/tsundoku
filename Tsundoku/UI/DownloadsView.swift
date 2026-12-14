@@ -606,6 +606,16 @@ struct DownloadedSeriesRoute: Hashable {
 }
 
 enum DownloadReaderLauncher {
+    @MainActor
+    static func completed(_ key: BookKey, in series: SeriesKey, context: ModelContext) -> DownloadRecord? {
+        let id = key.id
+        let descriptor = FetchDescriptor<DownloadRecord>(predicate: #Predicate { $0.id == id })
+        guard let record = try? context.fetch(descriptor).first, record.state == .complete,
+              key.serverID == series.serverID,
+              record.book.map({ $0.seriesKey == series && $0.key == key }) ?? true else { return nil }
+        return record
+    }
+
     /// Opens a downloaded book from its own package. Returns a message when the
     /// download lacks the metadata needed to open it.
     @MainActor
