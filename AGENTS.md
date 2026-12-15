@@ -87,6 +87,18 @@ Important UX preferences established through testing:
   covers sit 4 points from the 30-point index column. Downloads uses the
   same index and spacing, and sorts downloaded series like the Library
   (ignoring a leading "The", "A" or "An").
+- The index (`LibraryAlphabet`) files a title under its first letter with
+  accents removed (Æ, Ø, Œ, Ł, Đ also map to A–Z) and everything else
+  (digits, symbols, Japanese and other scripts) under "#". Every indexed
+  list (series, authors, genre/author folders, collections, readlists,
+  downloads) sorts by that letter first, "#" before A, then
+  `localizedStandardCompare` (`LibraryAlphabet.compare`); plain
+  `localizedStandardCompare` put non-Latin titles after Z, so "#" jumped to
+  the end. Entries without a name (uncredited series in Author order, kept
+  last) have no letter. A letter with no entries goes to the next letter.
+  A jump that lands on the list's first entry (the first letter, or "#"
+  with no "#" titles) scrolls to `LibraryAlphabet.topAnchor` at the top of
+  the page, so the title and menus show and nothing is left above.
 - Library and Downloads choose what they show with one menu,
   `LibraryFilterMenu` (`library.libraryMenu`, `downloads.libraryMenu`):
   All Libraries, then each server's libraries in a section named after
@@ -176,14 +188,15 @@ Important UX preferences established through testing:
 
 ## Current state
 
-- Version 1.4. The latest TestFlight build is 192 (2026-12-13), on
+- Version 1.4. The latest TestFlight build is 197 (2026-12-15), on
   `ram/home-layout` (customizable Home with a Reading Stats section in
   185; Continue Reading ordered by most recent reading from any app in 186;
   Home Reading Calendar and Activity sections and widgets in 187;
   Settings menu pickers following a theme switch in 188, chart alignment,
   Sync Now and Library folders in 189, surname sorting and catalog menu in 190; animated sort, article-free
   title order and author search in 191; Home layout sync and the
-  last-synced time in 192),
+  last-synced time in 192; review fixes in 193; the Search field and
+  120-point pulls in 194; scrolling performance in 195 to 197),
   branched from build 184 on
   `ram/page-gap-stats-sync`: builds 177–184 (Books/Manga split with EPUB
   words, live page gap, the
@@ -783,39 +796,39 @@ Reader layout invariants:
 
 ## Build, test, and simulator workflow
 
-Host state at handoff:
+Host state at handoff (checked 2026-12-15):
 
-- Stable Xcode 26.6 (`17F113`) is installed at `/Applications/Xcode.app` and is
-  the active `xcode-select` developer directory. Xcode 27.0 beta (`27A5218g`)
-  remains installed at `/Applications/Xcode-beta.app`; prefix commands with its
-  `DEVELOPER_DIR` only when explicitly validating against the beta toolchain.
-- Useful iOS 27.0 simulator IDs:
-  - iPhone 17 Pro: `92B34D24-64C7-4BCF-BA4C-EA871D5088FD`
-  - iPad Pro 13-inch (M5): `D3514670-5E11-4EC0-9841-CD519DA0160B`
-- iOS 26.5 simulator devices are available again. Build 51's full suite used
-  iPhone 17 Pro `40142E86-EF3D-4E05-8844-533AA130D19D`.
-- Tracker workstreams 01–04 use iPhone 17 Pro
-  `01462DD3-FC6E-442E-A27D-4FDC23075B13`, whose Keychain retains the two test-
-  account OAuth sessions, and 13-inch iPad
-  `56AFE8F8-7D33-4A2C-B600-EEF0CA2E75C7`. Do not erase/reset the iPhone, change
-  the bundle identifier, or disconnect those accounts without a test requiring
-  reauthorization. Use external Derived Data under
+- Xcode 27.2 (`27B52`) at `/Applications/Xcode.app` is the only Xcode and the
+  active developer directory; the Xcode 26.6 and 27.0 beta installs are gone.
+  Simulator runtimes: iOS 26.5 and iOS 27.1. XcodeGen 2.45.3.
+- Test simulators (iOS 26.5, connected to the live Kavita server through Add
+  Server, and holding no other downloads, so UI tests may clear their
+  Downloads): Tsundoku iPhone 17 Pro `C6AC57C4-1681-4A1A-BECF-135B6777A019`
+  and Tsundoku iPad mini (A17 Pro) `3A0E6D0B-4F5A-44B0-AC22-2295F2A4237F`.
+  iPhone Duo `06684FC9-C971-4158-8C68-19CE63841FF3` runs iOS 27.1. The
+  "Shots" devices belong to the App Store screenshot studio; the Westview,
+  S2S and WV devices belong to other projects. The iOS 27.0 devices and the
+  tracker workstream simulators (whose Keychains held the AniList/MAL test
+  sessions) older notes mention no longer exist, so tracker live checks need
+  the test accounts signed in again. iPhone 18 needs the iOS 27.2 runtime
+  (about 8 GB), which is not installed.
+- Each simulator device is a symlink in
+  `~/Library/Developer/CoreSimulator/Devices` to a folder under
+  `/Volumes/Samsung 2TB/mac/Simulators/Devices`, and the simulator service
+  runs them from there. (In July 2026 linking the whole `CoreSimulator`
+  folder to the drive failed: macOS denied the service removable-volume
+  access.) The simulators therefore need the drive mounted.
+- Use external Derived Data under
   `/Volumes/Samsung 2TB/AI/XcodeDerivedData/Tsundoku` because the host volume is
   constrained. `ScreenshotStudio` and `TsundokuShots` beside it hold the App
   Store screenshot builds that `Build/Shots` scripts read; put other one-off
   derived data, test results and logs in a scratch folder and delete them
   afterwards.
-- On 2026-07-17 the simulator device set briefly lived on the Samsung 2TB
-  external drive via a `~/Library/Developer/CoreSimulator` symlink; the
-  simulator service cannot use that volume (macOS denies it removable-volume
-  access), so the two devices above were copied back to the local disk and the
-  symlink removed. The external copy remains at
-  `/Volumes/Samsung 2TB/Xcode-External/CoreSimulator` and is stale.
 - Simulator builds must not pass `CODE_SIGNING_ALLOWED=NO` when the app will be
   launched: without entitlements the CloudKit container is nil and the app
   crashes at startup. Plain test runs are fine with it.
-- There are duplicate iOS 27 simulators with the same device names. Prefer exact
-  IDs/destinations; name-based automation has selected the wrong runtime before.
+- Prefer exact simulator IDs in destinations; name-based automation has
+  selected the wrong runtime before.
 - Reader presentation is in-memory. A normal cold launch opens Home, and
   returning to the existing process keeps the reader open. Pending and saved
   reading progress persist independently. Explicit widget and deep-link
@@ -835,12 +848,6 @@ Host state at handoff:
   Main-thread busy time is its samples outside `__CFRunLoopServiceMachPort`.
 - Boot one simulator at a time. On 2026-11-29 three booted simulators filled
   the internal disk (15 GB to 119 MB); shutting them down returned 9.6 GB.
-- Dedicated build 133 test simulators (iOS 26.5, connected to the live Kavita
-  server through Add Server): Tsundoku iPhone 17 Pro
-  `C6AC57C4-1681-4A1A-BECF-135B6777A019` and Tsundoku iPad mini (A17 Pro)
-  `3A0E6D0B-4F5A-44B0-AC22-2295F2A4237F`. They hold no other downloads, so UI
-  tests may clear their Downloads. iPhone 18 needs the iOS 27.2 runtime
-  (about 8 GB), which is not installed.
 - Disk space is often critically low. Check `df -h /` before builds. It is safe
   to remove disposable `DerivedData`, `.archive-derived-data`, and exported IPA
   directories, but preserve user source/data and the latest archive as needed.
@@ -856,33 +863,35 @@ Regenerate after changing `project.yml` when XcodeGen is available:
 xcodegen generate
 ```
 
-Run unit tests on the known iOS 27.0 simulator:
+Run unit tests on the test iPhone (then the iPad mini, `3A0E6D0B-…`):
 
 ```sh
-DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer xcodebuild test -quiet \
+xcodebuild test -quiet \
   -project Tsundoku.xcodeproj \
   -scheme Tsundoku \
-  -destination 'platform=iOS Simulator,id=92B34D24-64C7-4BCF-BA4C-EA871D5088FD' \
+  -destination 'platform=iOS Simulator,id=C6AC57C4-1681-4A1A-BECF-135B6777A019' \
   -only-testing:TsundokuTests \
+  -derivedDataPath "/Volumes/Samsung 2TB/AI/XcodeDerivedData/Tsundoku" \
+  -resultBundlePath "$SCRATCH/phone.xcresult" \
   CODE_SIGNING_ALLOWED=NO
 ```
 
-Because quiet XCTest output may omit the summary, inspect the newest result:
+Quiet XCTest output may omit the summary, so read it from the result bundle:
 
 ```sh
-find "$HOME/Library/Developer/Xcode/DerivedData" -path '*.xcresult' -type d -print0 \
-  | xargs -0 ls -td | head -1 \
-  | xargs -I{} xcrun xcresulttool get test-results summary --path '{}' --compact
+xcrun xcresulttool get test-results summary --path "$SCRATCH/phone.xcresult" --compact
 ```
 
-Use XcodeBuildMCP for simulator UI work when available. Under Xcode 27.0 the
-bundled AXe 1.8.0 reported taps as successful but they never reached the
-simulator. Build 87 used a temporary XCUITest target generated from an
-ignored spec that includes `project.yml` instead (see
-`Integration/FEATURES_BUILD_87.md`). `simctl io screenshot` cannot write to the
-external drive, so save frames on the local disk. Always inspect its
-session defaults first. With duplicate simulator names, confirm the exact device
-that actually booted using `xcrun simctl list devices | rg '\(Booted\)'`.
+For on-screen checks, generate a temporary XCUITest project under `Build/`
+(ignored): a `check.yml` that includes `../../project.yml` and adds a
+`bundle.ui-testing` target and scheme, a `Scripts` link to `../../Scripts`,
+and `UITests/*.swift`; then `xcodegen generate --spec check.yml --project .`
+and `xcodebuild test -scheme <name>` against an exact device ID (see
+`Integration/FEATURES_BUILD_87.md` for the first one). XcodeBuildMCP's
+bundled AXe reported taps as successful that never reached the simulator
+under Xcode 27.0. `simctl io screenshot` cannot write to the external
+drive, so save frames on the local disk. Confirm the device that actually
+booted with `xcrun simctl list devices | rg '\(Booted\)'`.
 
 ## Signing and TestFlight
 
@@ -957,6 +966,17 @@ secret scan, the XcodeGen check and the unit tests on every pull request.
   by `DownloadProgressPolicy.flushInterval`) and `refill(_:)`, not a save and
   a full `schedule()` per page. Assign `@Observable` values the tab bar reads
   only when they change.
+- Screens stay mounted beneath the reader (Continue Reading pushes Series
+  Details under it) and in other tabs. Each settled reader page saves
+  history, statistics and progress, and every SwiftData save refreshes each
+  mounted `@Query`; every UserDefaults write also invalidates each mounted
+  `@AppStorage`, whatever its key. A redraw must therefore stay cheap: no
+  per-row sorting or scans in lists (build 197 found Series Details sorting
+  the whole series once per row, which froze reader flings for 100–250 ms
+  in the simulator). Prefer `@State` read once from defaults on
+  heavy screens. A fling probe driving `ReaderCollectionController`'s drag
+  and deceleration callbacks inside the real app, plus `sample`, exposed it;
+  a `ReaderHost`-only harness does not.
 - Avoid broad navigation rewrites: the custom bar behavior reflects many rounds
   of user feedback and has regression tests.
 
