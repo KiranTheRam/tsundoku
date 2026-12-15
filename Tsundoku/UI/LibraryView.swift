@@ -39,7 +39,7 @@ struct LibraryView: View {
     @State private var authorFailed = false
     @State private var authorLabels: [SeriesKey: String] = [:]
     @State private var itemsRevision = 0
-    @State private var authorItems: [AuthorCatalogItem] = []
+    @State private var authorItems: [Series] = []
     @State private var authorIndex: [String: String] = [:]
     @State private var lastAuthorRefresh: Int?
     @State private var gridEpochs: [SeriesKey: Int] = [:]
@@ -176,7 +176,7 @@ struct LibraryView: View {
         } set: { newValue in
             guard newValue != sort else { return }
             let before = displayedSeries.map(\.key)
-            let after = (newValue == .author && !authorItems.isEmpty ? authorItems.map(\.series) : items).map(\.key)
+            let after = (newValue == .author && !authorItems.isEmpty ? authorItems : items).map(\.key)
             withAnimation(LibrarySortAnimation.reorder) {
                 reorderGrid(from: before, to: after)
                 sort = newValue
@@ -191,7 +191,7 @@ struct LibraryView: View {
         )
     }
 
-    private var displayedSeries: [Series] { showsAuthorOrder ? authorItems.map(\.series) : items }
+    private var displayedSeries: [Series] { showsAuthorOrder ? authorItems : items }
 
     private var scopeMenu: some View {
         Menu {
@@ -289,7 +289,6 @@ struct LibraryView: View {
             }
             SeriesGrid(
                 series: displayedSeries,
-                onLoadMore: nil,
                 authorLabels: byAuthor ? authorLabels : [:],
                 identityEpochs: gridEpochs
             )
@@ -354,7 +353,7 @@ struct LibraryView: View {
         guard !Task.isCancelled, source == authorTaskID else { return }
         let reorders = sortsByAuthor && authorItems.isEmpty && !snapshot.items.isEmpty
         withAnimation(reorders ? LibrarySortAnimation.reorder : nil) {
-            if reorders { reorderGrid(from: items.map(\.key), to: snapshot.items.map(\.series.key)) }
+            if reorders { reorderGrid(from: items.map(\.key), to: snapshot.items.map(\.key)) }
             authorItems = snapshot.items
             authorLabels = snapshot.labels
             authorIndex = snapshot.index
@@ -411,16 +410,17 @@ struct LibraryView: View {
                         group.addTask { await LibraryPage.fetch(client, page: page.page + 1, filter: requested) }
                     }
                     catalog.merge(page.content, from: client.profile.id, finished: finished)
-                    appState.cacheSeriesForSystemIntegration(page.content)
+                    await appState.cacheCatalogPage(page.content)
+                    guard current() else { group.cancelAll(); return }
                     if !finished && !items.isEmpty && lastPublish.duration(to: .now) < .milliseconds(750) {
                         continue
                     }
                 case .failure(let error):
                     if items.isEmpty { errorMessage = error.localizedDescription }
                 }
-                let snapshot = await LibrarySnapshot.sorted(catalog.values)
+                let snapshot = await LibrarySnapshot.changed(catalog.values, comparedWith: items)
                 guard current() else { group.cancelAll(); return }
-                install(snapshot)
+                if let snapshot { install(snapshot) }
                 lastPublish = .now
             }
         }
@@ -807,6 +807,12 @@ struct LibrarySnapshot: Sendable {
     let items: [Series]
     let index: [String: String]
 
+    /// An unchanged cached catalog needs neither another sort nor a grid update.
+    @concurrent static func changed(_ values: [SeriesKey: Series], comparedWith displayed: [Series]) async -> Self? {
+        if values.count == displayed.count, displayed.allSatisfy({ values[$0.key] == $0 }) { return nil }
+        return await sorted(values)
+    }
+
     @concurrent static func sorted(_ values: [SeriesKey: Series]) async -> Self {
         let items = SeriesCatalogOrdering.sorted(Array(values.values))
         return Self(items: items, index: LibraryAlphabet.targets(
@@ -832,13 +838,13 @@ struct LibrarySnapshot: Sendable {
 }
 
 private struct AuthorSnapshot: Sendable {
-    let items: [AuthorCatalogItem]
+    let items: [Series]
     let labels: [SeriesKey: String]
     let index: [String: String]
 
     @concurrent static func make(_ values: [AuthorCatalogItem]) async -> Self {
         let sorted = AuthorCatalogItem.sorted(values)
-        return Self(items: sorted,
+        return Self(items: sorted.map(\.series),
                     labels: Dictionary(sorted.map { ($0.series.key, $0.displayName) }, uniquingKeysWith: { first, _ in first }),
                     index: LibraryAlphabet.targets(in: sorted, title: \.sortName, id: \.series.id))
     }

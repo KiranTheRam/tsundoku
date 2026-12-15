@@ -164,7 +164,7 @@ private struct FolderSeriesView: View {
             }
             let series = SeriesCatalogOrdering.sorted(results.sources.flatMap { $0.1 })
             if !series.isEmpty {
-                SeriesGrid(series: series, onLoadMore: nil).padding()
+                SeriesGrid(series: series).padding()
             } else if results.loading {
                 SeriesGridSkeleton().padding()
             } else {

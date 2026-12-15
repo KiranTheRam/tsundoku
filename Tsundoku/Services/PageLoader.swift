@@ -76,6 +76,26 @@ enum PageThumbnailPolicy {
     static let memoryByteLimit = 48 * 1024 * 1024
 }
 
+/// NSCache synchronizes lookups and eviction. Only prepared, immutable
+/// images cross actors. A hit never waits behind file I/O or starts a task.
+final class PreparedImageCache: @unchecked Sendable {
+    private let storage = NSCache<NSString, UIImage>()
+
+    init(count: Int, bytes: Int) {
+        storage.countLimit = count
+        storage.totalCostLimit = bytes
+    }
+
+    func image(for key: String) -> UIImage? { storage.object(forKey: key as NSString) }
+
+    func insert(_ image: UIImage, for key: String) {
+        guard let bitmap = image.cgImage else { return }
+        storage.setObject(image, forKey: key as NSString, cost: bitmap.bytesPerRow * bitmap.height)
+    }
+
+    func removeAll() { storage.removeAllObjects() }
+}
+
 actor PageLoader {
     typealias ProgressHandler = @Sendable (Double?) -> Void
 
@@ -93,7 +113,9 @@ actor PageLoader {
     }
 
     private let memory = NSCache<NSString, NSData>()
-    private let images = NSCache<NSString, UIImage>()
+    private let images = PreparedImageCache(
+        count: PageMemoryCachePolicy.decodedCountLimit, bytes: PageMemoryCachePolicy.decodedByteLimit
+    )
     private let thumbnails = NSCache<NSString, UIImage>()
     private let fileManager = FileManager.default
     private let root: URL
@@ -107,8 +129,6 @@ actor PageLoader {
 
     init() {
         memory.totalCostLimit = PageMemoryCachePolicy.compressedByteLimit
-        images.countLimit = PageMemoryCachePolicy.decodedCountLimit
-        images.totalCostLimit = PageMemoryCachePolicy.decodedByteLimit
         thumbnails.countLimit = PageThumbnailPolicy.memoryCountLimit
         thumbnails.totalCostLimit = PageThumbnailPolicy.memoryByteLimit
         let caches = fileManager.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -178,6 +198,16 @@ actor PageLoader {
         return try await wait(for: flight, resourceID: resourceID, waiterID: waiterID)
     }
 
+    nonisolated func preparedImage(for book: Book, segment: PageSegment, cropPolicy: CropPolicy) -> UIImage? {
+        images.image(for: imageKey(book, segment, cropPolicy))
+    }
+
+    private nonisolated func imageKey(_ book: Book, _ segment: PageSegment, _ cropPolicy: CropPolicy) -> String {
+        let page = PageKey(book: book.key, index: segment.pageIndex)
+        let rect = segment.normalizedCrop
+        return "\(resourceID(for: book, page: page)):\(rect.minX):\(rect.minY):\(rect.width):\(rect.height):\(cropPolicy.rawValue)"
+    }
+
     func image(
         for book: Book,
         segment: PageSegment,
@@ -186,10 +216,8 @@ actor PageLoader {
         priority: PageLoadPriority = .visible,
         progress: @escaping ProgressHandler = { _ in }
     ) async throws -> UIImage? {
-        let page = PageKey(book: book.key, index: segment.pageIndex)
-        let rect = segment.normalizedCrop
-        let imageID = "\(resourceID(for: book, page: page)):\(rect.minX):\(rect.minY):\(rect.width):\(rect.height):\(cropPolicy.rawValue)"
-        if let cached = images.object(forKey: imageID as NSString) {
+        let imageID = imageKey(book, segment, cropPolicy)
+        if let cached = images.image(for: imageID) {
             progress(1)
             return cached
         }
@@ -206,7 +234,7 @@ actor PageLoader {
         // `data` is actor-reentrant. A visible cell and its prefetch can both
         // arrive here after awaiting the same transfer, so check the cache
         // again and share one expensive full-resolution decode when necessary.
-        if let cached = images.object(forKey: imageID as NSString) {
+        if let cached = images.image(for: imageID) {
             progress(1)
             return cached
         }
@@ -225,12 +253,8 @@ actor PageLoader {
         if imageInFlight[imageID]?.id == flightID {
             imageInFlight[imageID] = nil
         }
-        if requestGeneration == memoryGeneration, let image, let cgImage = image.cgImage {
-            images.setObject(
-                image,
-                forKey: imageID as NSString,
-                cost: cgImage.bytesPerRow * cgImage.height
-            )
+        if requestGeneration == memoryGeneration, let image {
+            images.insert(image, for: imageID)
         }
         return image
     }
@@ -274,7 +298,7 @@ actor PageLoader {
     func purgeMemory() {
         memoryGeneration &+= 1
         memory.removeAllObjects()
-        images.removeAllObjects()
+        images.removeAll()
         thumbnails.removeAllObjects()
     }
 
@@ -449,7 +473,7 @@ actor PageLoader {
         }
     }
 
-    private func resourceID(for book: Book, page: PageKey) -> String {
+    private nonisolated func resourceID(for book: Book, page: PageKey) -> String {
         "\(page.id):\(book.contentRevision)"
     }
 

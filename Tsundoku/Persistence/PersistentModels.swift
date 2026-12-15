@@ -114,13 +114,13 @@ import SwiftData
     var payload: Data = Data()
     var cachedAt: Date = Date()
 
-    init(series: Series) {
+    init(series: Series, encoded: Data? = nil) {
         id = series.id
         serverID = series.key.serverID.description
         remoteID = series.key.remoteID
         libraryID = series.libraryID
         title = series.title
-        payload = (try? JSONEncoder().encode(series)) ?? Data()
+        payload = encoded ?? (try? JSONEncoder().encode(series)) ?? Data()
     }
 }
 

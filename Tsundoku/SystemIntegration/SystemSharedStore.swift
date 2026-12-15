@@ -61,8 +61,7 @@ enum TsundokuSharedStore {
         return snapshot.validatedForSystemUse
     }
 
-    static func saveSnapshot(_ snapshot: TsundokuSystemSnapshot) {
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+    static func saveEncodedSnapshot(_ data: Data) {
         defaults.set(data, forKey: snapshotKey)
     }
 

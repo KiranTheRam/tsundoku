@@ -149,9 +149,11 @@ final class AppState {
         catalogConnectionTask?.cancel()
         let profiles = catalogProfiles
         let ids = Set(profiles.map(\.id))
-        catalogClientsByID = catalogClientsByID.filter { id, client in
+        let retained = catalogClientsByID.filter { id, client in
             profiles.contains { $0.id == id && $0.baseURL == client.profile.baseURL && $0.userID == client.profile.userID }
         }
+        // Avoid invalidating every connected card on an unchanged sync.
+        if retained.count != catalogClientsByID.count { catalogClientsByID = retained }
         let missing = ids.subtracting(catalogClientsByID.keys).subtracting(activeClient.map { [$0.profile.id] } ?? [])
         guard !missing.isEmpty else { return }
         catalogConnectionTask = Task { [weak self] in
@@ -286,7 +288,7 @@ final class AppState {
         refreshReadingStatisticsBuckets()
         loadProfiles(activateClient: false)
         if !Self.isRunningUnitTests {
-            refreshSystemIntegrationSnapshot(reindexSeries: true)
+            scheduleSystemIntegrationSnapshot(reindexSeries: true, delay: .zero)
             beginSetupReconciliation()
         }
     }
@@ -349,8 +351,10 @@ final class AppState {
                 downloads.setRetiredServerIDs(retiredIDs)
                 scheduleSystemIntegrationSnapshot(reindexSeries: true)
             }
-            profiles = records.compactMap(\.value).filter { $0.kind == .kavita }
-            activeProfile = profiles.first(where: \.isActive) ?? profiles.first
+            let loaded = records.compactMap(\.value).filter { $0.kind == .kavita }
+            if profiles != loaded { profiles = loaded }
+            let active = loaded.first(where: \.isActive) ?? loaded.first
+            if activeProfile != active { activeProfile = active }
             if catalogSelection != nil { scheduleCatalogConnections() }
             if let activeProfile {
                 if activateClient, activeClient?.profile != activeProfile {

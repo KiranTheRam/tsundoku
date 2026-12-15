@@ -42,7 +42,7 @@ struct SearchView: View {
             } else if results.isEmpty {
                 ContentUnavailableView.search(text: query).frame(minHeight: 400)
             } else {
-                SeriesGrid(series: results, onLoadMore: nil, authorLabels: authorLabels).padding()
+                SeriesGrid(series: results, authorLabels: authorLabels).padding()
             }
         }
         .scrollDismissesKeyboard(.interactively)
@@ -173,7 +173,7 @@ struct SearchView: View {
                 }.first
             }
         }
-        appState.cacheSeriesForSystemIntegration(results)
+        await appState.cacheCatalogPage(results)
     }
 
     private func display(_ items: [CatalogSearchRanking.Item]) {

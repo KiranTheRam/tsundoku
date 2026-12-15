@@ -2,7 +2,6 @@ import SwiftUI
 
 struct SeriesGrid: View {
     let series: [Series]
-    let onLoadMore: (() -> Void)?
     var authorLabels: [SeriesKey: String] = [:]
     /// Bumping a series' epoch gives its card a new identity, so a reorder
     /// fades it out and in instead of sliding it (`LibrarySortAnimation`).
@@ -10,9 +9,13 @@ struct SeriesGrid: View {
     @AppStorage(SeriesGridColumns.storageKey) private var columns = SeriesGridColumns.defaultCount
 
     private struct Entry: Identifiable {
+        struct ID: Hashable {
+            let key: SeriesKey
+            let epoch: Int
+        }
         let series: Series
         let epoch: Int
-        var id: String { epoch == 0 ? series.id : "\(series.id)#\(epoch)" }
+        var id: ID { ID(key: series.key, epoch: epoch) }
     }
 
     var body: some View {
@@ -22,9 +25,6 @@ struct SeriesGrid: View {
                 NavigationLink(value: item) { SeriesCard(series: item, authorLabel: authorLabels[item.key]) }
                     .buttonStyle(PressableCardButtonStyle())
                     .id(item.id)
-                    .onAppear {
-                        if item.id == series.last?.id { onLoadMore?() }
-                    }
             }
         }
         .navigationDestination(for: Series.self) { SeriesDetailView(series: $0) }
@@ -117,8 +117,9 @@ struct SeriesCard: View {
                 }
             .aspectRatio(SeriesCardMetrics.coverAspectRatio, contentMode: .fit)
             VStack(alignment: .leading, spacing: 2) {
-                let server = appState.catalogProfiles.count > 1
-                    ? appState.catalogProfiles.first { $0.id == series.key.serverID } : nil
+                let profiles = appState.catalogProfiles
+                let server = profiles.count > 1
+                    ? profiles.first { $0.id == series.key.serverID } : nil
                 Text(titles.primary)
                     .font(.headline)
                     .lineLimit(titles.secondary == nil ? 2 : 1, reservesSpace: server == nil)

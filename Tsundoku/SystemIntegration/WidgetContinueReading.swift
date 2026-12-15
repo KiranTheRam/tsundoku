@@ -204,7 +204,7 @@ extension AppState {
                 if let data = try? JSONEncoder().encode(resolved) {
                     TsundokuSharedStore.defaults.set(data, forKey: WidgetContinueReadingPolicy.storageKey)
                 }
-                refreshSystemIntegrationSnapshot()
+                scheduleSystemIntegrationSnapshot(delay: .zero)
             }
             widgetContinueReadingTask = nil
             // The widgets read book covers from the shared cover folder. A

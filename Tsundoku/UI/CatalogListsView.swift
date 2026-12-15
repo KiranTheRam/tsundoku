@@ -111,7 +111,7 @@ private struct CollectionDetailView: View {
                 }
                 .frame(minHeight: 300)
             } else {
-                SeriesGrid(series: series, onLoadMore: nil).padding()
+                SeriesGrid(series: series).padding()
             }
         }
         .appThemeBackground()

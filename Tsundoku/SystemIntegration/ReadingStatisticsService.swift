@@ -320,40 +320,132 @@ enum SystemSnapshotPolicy {
     }
 }
 
+/// Copy only values out of AppState. A large library can take several
+/// frames to sort and encode even when only the recent reading rail changed.
+struct SystemSnapshotInput: Sendable {
+    let container: ModelContainer
+    let catalog: [SystemSeriesSummary]?
+    let retired: Set<String>
+    let activities: [HomeBookActivity]
+    let rail: [SystemResumeItem]?
+    let buckets: [ReadingStatisticsBucket]
+    let goal: Int
+    let wordsPerPage: Double
+
+    struct Output: Sendable {
+        let catalog: [SystemSeriesSummary]
+        let snapshot: TsundokuSystemSnapshot
+        let encoded: Data?
+    }
+
+    @concurrent func prepare() async -> Output { build() }
+
+    func build() -> Output {
+        let summaries = catalog ?? loadCatalog()
+        let snapshot = SystemSnapshotPolicy.makeSnapshot(
+            catalogSeries: summaries.filter { !retired.contains($0.serverID) },
+            recentActivities: activities.filter { !retired.contains($0.serverID) },
+            continueReading: rail,
+            statistics: ReadingStatisticsPolicy.statistics(from: buckets, goal: goal, wordsPerPage: wordsPerPage)
+        )
+        return Output(catalog: summaries, snapshot: snapshot, encoded: try? JSONEncoder().encode(snapshot))
+    }
+
+    private func loadCatalog() -> [SystemSeriesSummary] {
+        let context = ModelContext(container)
+        var descriptor = FetchDescriptor<CachedSeriesRecord>()
+        descriptor.propertiesToFetch = [\.serverID, \.remoteID, \.title]
+        let records = (try? context.fetch(descriptor)) ?? []
+        var summaries: [String: SystemSeriesSummary] = [:]
+        for record in records {
+            let summary = SystemSeriesSummary(serverID: record.serverID, seriesID: record.remoteID, title: record.title)
+            summaries[summary.id] = summary
+        }
+        return Array(summaries.values)
+    }
+}
+
+private struct CatalogCacheRow: Sendable {
+    let series: Series
+    let id: String
+    let payload: Data
+
+    static func encode(_ values: [Series]) -> [Self] {
+        let encoder = JSONEncoder()
+        return values.compactMap { series in
+            guard let data = try? encoder.encode(series) else { return nil }
+            return Self(series: series, id: series.id, payload: data)
+        }
+    }
+
+    @concurrent static func prepare(_ values: [Series]) async -> [Self] {
+        encode(values)
+    }
+}
+
 extension AppState {
     func cacheSeriesForSystemIntegration(_ values: [Series]) {
-        guard !values.isEmpty else { return }
-        let context = modelContainer.mainContext
-        let ids = values.map(\.id)
-        let records = (try? context.fetch(FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate {
-            ids.contains($0.id)
-        }))) ?? []
-        var recordsByID = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var changedSystemSeries = false
-        let cachedAt = Date.now
+        guard !values.isEmpty,
+              let changed = saveCatalogRows(CatalogCacheRow.encode(values)[...], at: .now) else { return }
+        didCacheSeries(values, changedSystemSeries: changed)
+    }
 
-        for series in values {
-            guard let payload = try? JSONEncoder().encode(series) else { continue }
-            if let record = recordsByID[series.id] {
-                changedSystemSeries = changedSystemSeries ||
-                    record.serverID != series.key.serverID.description ||
-                    record.remoteID != series.key.remoteID ||
-                    record.title != series.title
-                record.serverID = series.key.serverID.description
-                record.remoteID = series.key.remoteID
-                record.payload = payload
-                record.libraryID = series.libraryID
-                record.title = series.title
+    /// Keep the same context as detail edits and device resets. Give rendering
+    /// a chance between small transactions rather than occupying an entire
+    /// frame (or several) when a server returns a large page.
+    func cacheCatalogPage(_ values: [Series]) async {
+        guard !values.isEmpty else { return }
+        let connection = catalogConnectionID
+        let received = Date.now
+        var remaining = await CatalogCacheRow.prepare(values)[...]
+        var changed = false
+        var saved = false
+        while !remaining.isEmpty {
+            guard !Task.isCancelled, connection == catalogConnectionID else { break }
+            let batch = remaining.prefix(20)
+            if let updated = saveCatalogRows(batch, at: received) {
+                changed = changed || updated
+                saved = true
+            }
+            remaining = remaining.dropFirst(batch.count)
+            if !remaining.isEmpty { await Task.yield() }
+        }
+        if saved, connection == catalogConnectionID { didCacheSeries(values, changedSystemSeries: changed) }
+    }
+
+    private func saveCatalogRows(_ rows: ArraySlice<CatalogCacheRow>, at cachedAt: Date) -> Bool? {
+        let context = modelContainer.mainContext
+        let ids = rows.map(\.id)
+        guard let records = try? context.fetch(FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate {
+            ids.contains($0.id)
+        })) else { return nil }
+        var recordsByID = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var changed = false
+        for row in rows {
+            let series = row.series
+            if let record = recordsByID[row.id] {
+                // A detail or tracker update can arrive during preparation.
+                guard record.cachedAt <= cachedAt else { continue }
+                if record.title != series.title {
+                    record.title = series.title
+                    changed = true
+                }
+                if record.libraryID != series.libraryID { record.libraryID = series.libraryID }
+                record.payload = row.payload
                 record.cachedAt = cachedAt
             } else {
-                let record = CachedSeriesRecord(series: series)
+                let record = CachedSeriesRecord(series: series, encoded: row.payload)
                 record.cachedAt = cachedAt
                 context.insert(record)
-                recordsByID[series.id] = record
-                changedSystemSeries = true
+                recordsByID[row.id] = record
+                changed = true
             }
         }
-        guard (try? context.save()) != nil else { return }
+        guard (try? context.save()) != nil else { return nil }
+        return changed
+    }
+
+    private func didCacheSeries(_ values: [Series], changedSystemSeries: Bool) {
         if changedSystemSeries {
             hasLoadedSystemSeriesSummaries = false
             scheduleSystemIntegrationSnapshot(reindexSeries: true)
@@ -740,7 +832,10 @@ extension AppState {
     func reconcileReadingStatisticsMirror(force: Bool = false) async -> Bool {
         refreshReadingStatisticsBuckets()
         reconcileRecentStatistics(publish: false)
-        defer { refreshSystemIntegrationSnapshot() }
+        defer {
+            if force { refreshSystemIntegrationSnapshot() }
+            else { scheduleSystemIntegrationSnapshot(delay: .zero) }
+        }
         do {
             let remote = try await readingStatisticsMirror()
             let merged = ReadingStatisticsPolicy.merge(
@@ -761,53 +856,53 @@ extension AppState {
         return reconcileRecentStatistics(publish: true, force: force)
     }
 
+    /// Explicit flushes, including backgrounding, must finish before the
+    /// caller returns. All routine foreground updates use the async path.
     func refreshSystemIntegrationSnapshot(reindexSeries: Bool = false) {
         guard !Self.isRunningUnitTests else { return }
         systemSnapshotRefreshTask?.cancel()
         systemSnapshotRefreshTask = nil
         let shouldReindex = reindexSeries || systemSnapshotNeedsReindex
-        systemSnapshotNeedsReindex = false
-        publishSystemIntegrationSnapshot(reindexSeries: shouldReindex)
+        let result = snapshotInput(reindexSeries: shouldReindex).build()
+        publishSystemIntegrationSnapshot(result, reindexSeries: shouldReindex)
     }
 
-    func scheduleSystemIntegrationSnapshot(reindexSeries: Bool = false) {
+    func scheduleSystemIntegrationSnapshot(reindexSeries: Bool = false, delay: Duration = .seconds(1)) {
         guard !Self.isRunningUnitTests else { return }
         systemSnapshotNeedsReindex = systemSnapshotNeedsReindex || reindexSeries
         systemSnapshotRefreshTask?.cancel()
-        systemSnapshotRefreshTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1))
+        systemSnapshotRefreshTask = Task(priority: .utility) { [weak self] in
+            if delay > .zero { try? await Task.sleep(for: delay) }
             guard !Task.isCancelled, let self else { return }
             let shouldReindex = systemSnapshotNeedsReindex
-            systemSnapshotNeedsReindex = false
+            let result = await snapshotInput(reindexSeries: shouldReindex).prepare()
+            // A newer edit, reset or synchronous background flush wins.
+            // Keep reindex intent pending until a snapshot actually commits.
+            guard !Task.isCancelled else { return }
             systemSnapshotRefreshTask = nil
-            publishSystemIntegrationSnapshot(reindexSeries: shouldReindex)
+            publishSystemIntegrationSnapshot(result, reindexSeries: shouldReindex)
         }
     }
 
-    private func publishSystemIntegrationSnapshot(reindexSeries: Bool) {
-        if reindexSeries || !hasLoadedSystemSeriesSummaries {
-            let records = (try? modelContainer.mainContext.fetch(
-                FetchDescriptor<CachedSeriesRecord>(sortBy: [SortDescriptor(\.title)])
-            )) ?? []
-            var summariesByID: [String: SystemSeriesSummary] = [:]
-            for record in records {
-                let summary = SystemSeriesSummary(
-                    serverID: record.serverID,
-                    seriesID: record.remoteID,
-                    title: record.title
-                )
-                summariesByID[summary.id] = summary
-            }
-            systemSeriesSummaries = summariesByID.values.sorted(by: SystemSnapshotPolicy.seriesSort)
-            hasLoadedSystemSeriesSummaries = true
-        }
-        let snapshot = SystemSnapshotPolicy.makeSnapshot(
-            catalogSeries: systemSeriesSummaries.filter { !retiredServerIDs.contains($0.serverID) },
-            recentActivities: recentBookActivities.filter { !retiredServerIDs.contains($0.serverID) },
-            continueReading: widgetContinueReadingItems(),
-            statistics: readingStatistics()
+    private func snapshotInput(reindexSeries: Bool) -> SystemSnapshotInput {
+        SystemSnapshotInput(
+            container: modelContainer,
+            catalog: reindexSeries || !hasLoadedSystemSeriesSummaries ? nil : systemSeriesSummaries,
+            retired: retiredServerIDs,
+            activities: recentBookActivities,
+            rail: widgetContinueReadingItems(),
+            buckets: readingStatisticsBuckets,
+            goal: readingGoal.pagesPerDay,
+            wordsPerPage: readingWordsPerPage
         )
-        TsundokuSharedStore.saveSnapshot(snapshot)
+    }
+
+    private func publishSystemIntegrationSnapshot(_ result: SystemSnapshotInput.Output, reindexSeries: Bool) {
+        systemSnapshotNeedsReindex = false
+        systemSeriesSummaries = result.catalog
+        hasLoadedSystemSeriesSummaries = true
+        let snapshot = result.snapshot
+        if let encoded = result.encoded { TsundokuSharedStore.saveEncodedSnapshot(encoded) }
         TsundokuAppShortcuts.updateAppShortcutParameters()
         WidgetCenter.shared.reloadAllTimelines()
 

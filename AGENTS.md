@@ -454,6 +454,10 @@ Reader layout invariants:
 - Paged preloading keeps two pages behind and six pages ahead. Vertical
   continuous preloading keeps three pages behind and ten pages ahead, and the
   entire window is decoded and display-ready off the main thread.
+  `ReaderPreloadWindow` requests newly entering pages and rechecks the three
+  closest units in each direction for eviction. Retrying the whole window
+  on each turn thrashes the 256 MB cache on large color pages. Cells reuse
+  their image views and display prepared cache hits synchronously.
 - At a manga book boundary, forward overscroll/swipe and edge/keyboard page-turn
   requests continue into the next book; the equivalent reverse gesture can
   return to the previous book. An in-reader forward transition always enters
@@ -648,6 +652,9 @@ Reader layout invariants:
   remain readable in saved setup for compatibility and are ignored by the app.
 - Trusted HTTPS, with narrowly restricted LAN-only HTTP support.
 - Home with Continue Reading, recently updated, history, and downloads.
+- Routine widget and search snapshots use `SystemSnapshotInput.prepare()`
+  off the main actor. Keep the cancellation check before publication so an
+  older result cannot replace a newer foreground or background flush.
 - App Intents expose library search and indexed series entities to Shortcuts,
   Siri, and Spotlight. Read/Open Series resumes the preferred incomplete book or
   opens the series page when no reading has started.

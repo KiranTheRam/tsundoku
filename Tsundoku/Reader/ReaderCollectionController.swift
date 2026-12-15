@@ -16,6 +16,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     private var preloadTask: Task<Void, Never>?
     private var preloadSchedulingState = ReaderPreloadSchedulingState()
     private var lastPreloadedDisplayIndex: Int?
+    private var preloadWindow = ReaderPreloadWindow()
     private var hasPositionedInitially = false
     private var laidOutSize = CGSize.zero
     private var isRestoringLayout = false
@@ -171,6 +172,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
         )
         laidOutSize = size
         lastPreloadedDisplayIndex = nil
+        preloadWindow = ReaderPreloadWindow()
         collectionView.collectionViewLayout.invalidateLayout()
         collectionView.reloadData()
         collectionView.layoutIfNeeded()
@@ -219,6 +221,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
         preloadTask?.cancel()
         preloadTask = nil
         preloadSchedulingState = ReaderPreloadSchedulingState()
+        preloadWindow = ReaderPreloadWindow()
         Task { await loader.purgeMemory() }
     }
 
@@ -337,10 +340,10 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
             mode: preferences.mode
         )
         let directIndex = collectionView.indexPathForItem(at: reference)?.item
-        let nearestIndex = collectionView.indexPathsForVisibleItems.min { lhs, rhs in
+        let candidate = directIndex ?? collectionView.indexPathsForVisibleItems.min { lhs, rhs in
             distanceFromReference(for: lhs, reference: reference) < distanceFromReference(for: rhs, reference: reference)
         }?.item
-        guard let index = directIndex ?? nearestIndex, units.indices.contains(index) else { return }
+        guard let index = candidate, units.indices.contains(index) else { return }
         let savedPage = positionAnchor?.segment.pageIndex
         let page = !navigationIsUserInitiated && units[index].segments.contains(where: { $0.pageIndex == savedPage })
             ? (savedPage ?? units[index].firstPage) : units[index].lastReadingPage
@@ -387,11 +390,9 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
             mode: preferences.mode
         )
         let cropPolicy = preferences.cropPolicy
-        preloadTask = Task(priority: .utility) { [weak self, book, client, loader, units, cropPolicy] in
-            let jobs = indexes.flatMap { displayIndex -> [PageSegment] in
-                guard units.indices.contains(displayIndex) else { return [] }
-                return units[displayIndex].segments
-            }
+        let requested = preloadWindow.advance(to: index, indexes: indexes)
+        let jobs = requested.flatMap { units[$0].segments }
+        preloadTask = Task(priority: .utility) { [weak self, book, client, loader, cropPolicy] in
             await withTaskGroup(of: Void.self) { group in
                 var iterator = jobs.makeIterator()
                 for _ in 0..<min(3, jobs.count) {
@@ -701,6 +702,20 @@ enum ReaderVisiblePageReference {
     }
 }
 
+/// Each new page enters the full decode window once. Large color pages can
+/// exceed the cache budget before the window drains. Recheck nearby pages
+/// for eviction, without decoding the entire overlapping window again.
+struct ReaderPreloadWindow {
+    private var previous: Set<Int> = []
+
+    mutating func advance(to current: Int, indexes: [Int]) -> [Int] {
+        defer { previous = Set(indexes) }
+        let nearby = indexes.filter { abs($0 - current) <= 3 }
+        let entering = indexes.filter { abs($0 - current) > 3 && !previous.contains($0) }
+        return nearby + entering
+    }
+}
+
 enum ReaderPreloadPlanner {
     /// Keeps a wider display-ready window for vertical flings while paged modes
     /// retain the smaller window they need for one-page-at-a-time navigation.
@@ -762,6 +777,7 @@ private final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
     static let reuseIdentifier = "ReaderPageCell"
     private let scrollView = UIScrollView()
     private let stack = UIStackView()
+    private var pageViews: [ReaderPageImageView] = []
     private var loadTasks: [Task<Void, Never>] = []
     fileprivate var configurationID = UUID()
 
@@ -798,7 +814,7 @@ private final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
         loadTasks.forEach { $0.cancel() }
         loadTasks.removeAll()
         configurationID = UUID()
-        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        pageViews.forEach { $0.reset() }
         scrollView.zoomScale = 1
     }
 
@@ -814,15 +830,23 @@ private final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
         loadTasks.removeAll()
         let configurationID = UUID()
         self.configurationID = configurationID
-        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        stack.spacing = unit.segments.count > 1 ? preferences.pageGap : 0
-        let pageViews = unit.segments.map { _ -> ReaderPageImageView in
-            let view = ReaderPageImageView()
-            view.setLiveTextActive(liveTextActive)
-            stack.addArrangedSubview(view)
-            return view
+        // Reuse the image views and their constraints across pages. Only
+        // change the stack when switching between single pages and spreads.
+        while pageViews.count > unit.segments.count {
+            pageViews.removeLast().removeFromSuperview()
         }
-        loadTasks = zip(unit.segments, pageViews).map { segment, pageView in
+        while pageViews.count < unit.segments.count {
+            let view = ReaderPageImageView()
+            stack.addArrangedSubview(view)
+            pageViews.append(view)
+        }
+        stack.spacing = unit.segments.count > 1 ? preferences.pageGap : 0
+        pageViews.forEach { $0.setLiveTextActive(liveTextActive) }
+        loadTasks = zip(unit.segments, pageViews).compactMap { segment, pageView in
+            if let image = loader.preparedImage(for: book, segment: segment, cropPolicy: preferences.cropPolicy) {
+                pageView.show(image: image)
+                return nil
+            }
             let progressRelay = ReaderPageProgressRelay(cell: self, pageView: pageView, configurationID: configurationID)
             return Task { [weak self, weak pageView] in
                 do {
@@ -848,16 +872,12 @@ private final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
     }
 
     func clearLiveTextSelection() -> Bool {
-        stack.arrangedSubviews
-            .compactMap { $0 as? ReaderPageImageView }
-            .map { $0.clearLiveTextSelection() }
+        pageViews.map { $0.clearLiveTextSelection() }
             .contains(true)
     }
 
     func setLiveTextActive(_ active: Bool) {
-        stack.arrangedSubviews
-            .compactMap { $0 as? ReaderPageImageView }
-            .forEach { $0.setLiveTextActive(active) }
+        pageViews.forEach { $0.setLiveTextActive(active) }
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { stack }
@@ -946,6 +966,16 @@ private final class ReaderPageImageView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    func reset() {
+        setLiveTextActive(false)
+        imageView.image = nil
+        presentationGate = ReaderPagePresentationGate()
+        label.isHidden = false
+        isAccessibilityElement = true
+        accessibilityLabel = "Loading page"
+        showProgress(0)
+    }
+
     func showProgress(_ fraction: Double?) {
         // URLSession progress callbacks are relayed through independent main
         // actor tasks and may arrive after decoding has completed. Once an
@@ -956,7 +986,7 @@ private final class ReaderPageImageView: UIView {
         progressView.isHidden = fraction == nil
         if let fraction {
             spinner.stopAnimating()
-            progressView.setProgress(Float(fraction), animated: true)
+            progressView.setProgress(Float(fraction), animated: fraction > 0 && fraction < 1)
             let percentage = Int((fraction * 100).rounded())
             label.text = "Loading page… \(percentage)%"
             accessibilityValue = "\(percentage) percent"

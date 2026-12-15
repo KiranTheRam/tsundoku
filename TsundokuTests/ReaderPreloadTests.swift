@@ -29,6 +29,23 @@ struct ReaderPreloadTests {
         )
     }
 
+    @Test func overlappingWindowsKeepNearPagesAndOnlyAddNewDistantPages() {
+        var window = ReaderPreloadWindow()
+        func advance(_ index: Int, _ mode: ReaderMode = .verticalContinuous) -> [Int] {
+            let indexes = ReaderPreloadPlanner.displayIndexes(around: index, unitCount: 100, mode: mode)
+            return window.advance(to: index, indexes: indexes)
+        }
+        #expect(Set(advance(10)) == Set(7...20).subtracting([10]))
+        #expect(advance(11) == [12, 13, 14, 10, 9, 8, 21])
+        #expect(advance(10) == [11, 12, 13, 9, 8, 7])
+        #expect(Set(advance(60)) == Set(57...70).subtracting([60]))
+        window = ReaderPreloadWindow()
+        #expect(advance(60).count == 13)
+        window = ReaderPreloadWindow()
+        #expect(advance(40, .pagedRightToLeft).count == 8)
+        #expect(advance(39, .pagedRightToLeft) == [38, 37, 36, 40, 41, 33])
+    }
+
     @Test("Color-page cache retains a fast-fling working set")
     func colorPageCachePolicy() {
         #expect(PageMemoryCachePolicy.compressedByteLimit == 192 * 1024 * 1024)

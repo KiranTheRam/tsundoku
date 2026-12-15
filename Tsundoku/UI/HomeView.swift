@@ -39,8 +39,9 @@ struct HomeView: View {
 
     var body: some View {
         let downloads = HomeDownloadIndex(records: completedDownloads)
+        let preferred = preferredResumeBookIDs
         let preferredIDs = ContinueReadingBookPolicy.effectivePreferredIDs(
-            preferredResumeBookIDs, finished: finishedPreferredIDs
+            preferred, finished: finishedPreferredIDs
         )
         let railBooks = ContinueReadingBookPolicy.displayedBooks(preferredIDs: preferredIDs, resolved: resumeBooks)
         let resumeBookIDs = preferredIDs.merging(railBooks.mapValues(\.key.remoteID)) { preferred, _ in preferred }
@@ -88,7 +89,7 @@ struct HomeView: View {
         .task(id: pinnedSeriesTaskID) { await loadPinnedSeries() }
         .task(id: homeLoadTaskID) { await loadRecentlyUpdated() }
         .task(id: continueReadingTaskID) { await loadContinueReading() }
-        .task(id: resumeBooksTaskID) { await loadResumeBooks() }
+        .task(id: resumeBooksTaskID(preferred: preferred)) { await loadResumeBooks() }
         .task(id: wantToReadTaskID) { await loadWantToRead() }
         .alert("Want to Read", isPresented: Binding(
             get: { wantToReadError != nil },
@@ -322,8 +323,7 @@ struct HomeView: View {
         return appState.catalogConnectionID + ":" + updates.joined(separator: ",")
     }
 
-    private var resumeBooksTaskID: String {
-        let preferred = preferredResumeBookIDs
+    private func resumeBooksTaskID(preferred: [SeriesKey: String]) -> String {
         let entries = continueReading.map {
             "\($0.key.id)=\(preferred[$0.key] ?? "")@\($0.lastReadAt?.timeIntervalSince1970 ?? 0)"
         }
@@ -378,7 +378,6 @@ struct HomeView: View {
             try await client.recentUpdates(limit: 24, libraryID: defaults[client.profile.id])
         }
         guard !Task.isCancelled, appState.catalogConnectionID == connection else { return }
-        recentlyUpdated = sortedUpdates()
         if !recentlyUpdated.isEmpty { updateError = nil }
         isLoadingUpdates = false
     }
@@ -407,7 +406,8 @@ struct HomeView: View {
             guard case .success(let values) = response.result else { continue }
             byServer[response.serverID] = values
             appState.cacheWantToReadSeriesIDs(values.map(\.key.remoteID), for: response.serverID)
-            cache(values)
+            await appState.cacheCatalogPage(values)
+            guard !Task.isCancelled, appState.catalogConnectionID == connection else { return }
         }
         wantToRead = ids.flatMap { byServer[$0, default: []] }
     }

@@ -360,6 +360,32 @@ struct SystemIntegrationTests {
         #expect(records.first(where: { $0.remoteID == "second" })?.title == "Second")
     }
 
+    @MainActor @Test func paginatedCacheAndBackgroundSnapshot() async throws {
+        let suite = "CatalogPage.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let container = try AppModelContainer.make(inMemory: true)
+        let state = AppState(modelContainer: container, defaults: defaults)
+        let server = ServerID()
+        let removed = ServerID()
+        let items = (0..<47).map { series(id: String($0), title: "Book \($0)", serverID: server) }
+        let catalog = Dictionary(uniqueKeysWithValues: items.map { ($0.key, $0) })
+        #expect(await LibrarySnapshot.changed(catalog, comparedWith: items) == nil)
+        let renamed = series(id: "1", title: "New title", serverID: server)
+        var edited = catalog
+        edited[renamed.key] = renamed
+        #expect(await LibrarySnapshot.changed(edited, comparedWith: items)?.items.contains(renamed) == true)
+        await state.cacheCatalogPage(items + [renamed, series(id: "5", title: "Removed", serverID: removed)])
+        let result = await SystemSnapshotInput(container: container, catalog: nil, retired: [removed.description],
+            activities: [], rail: nil, buckets: [], goal: 0, wordsPerPage: 200).prepare()
+        #expect(result.catalog.count == 48)
+        #expect(result.snapshot.series.count == 47)
+        #expect(result.snapshot.series.contains { $0.title == "New title" })
+        #expect(result.snapshot.series.allSatisfy { $0.serverID == server.description })
+        let data = try #require(result.encoded)
+        #expect(try JSONDecoder().decode(TsundokuSystemSnapshot.self, from: data) == result.snapshot)
+    }
+
     private func series(id: String, title: String, serverID: ServerID) -> Series {
         Series(
             key: SeriesKey(serverID: serverID, remoteID: id),

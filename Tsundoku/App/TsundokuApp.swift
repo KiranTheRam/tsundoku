@@ -44,7 +44,7 @@ struct TsundokuApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {
                     case .active:
-                        appState.refreshSystemIntegrationSnapshot()
+                        appState.scheduleSystemIntegrationSnapshot(delay: .zero)
                         appState.refreshAppAppearanceSettings()
                         appState.resumeReaderSettingsSync()
                         SystemNavigationRouter.shared.consumeStoredRequest()
