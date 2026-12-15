@@ -456,7 +456,10 @@ Reader layout invariants:
   entire window is decoded and display-ready off the main thread.
   `ReaderPreloadWindow` requests newly entering pages and rechecks the three
   closest units in each direction for eviction. Retrying the whole window
-  on each turn thrashes the 256 MB cache on large color pages. Cells reuse
+  on each turn thrashes the 256 MB cache on large color pages.
+  `PageImageBudget` evicts distant units before the next visible page when
+  the window exceeds either limit. NSCache still responds to memory pressure.
+  Cells reuse
   their image views and display prepared cache hits synchronously.
 - At a manga book boundary, forward overscroll/swipe and edge/keyboard page-turn
   requests continue into the next book; the equivalent reverse gesture can

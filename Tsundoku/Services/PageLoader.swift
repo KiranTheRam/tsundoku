@@ -93,7 +93,54 @@ final class PreparedImageCache: @unchecked Sendable {
         storage.setObject(image, forKey: key as NSString, cost: bitmap.bytesPerRow * bitmap.height)
     }
 
+    func remove(_ key: String) { storage.removeObject(forKey: key as NSString) }
     func removeAll() { storage.removeAllObjects() }
+}
+
+/// NSCache can discard any equal-cost image on overflow, including the
+/// next page. Make room before inserting, keeping the closest display units
+/// first. Only keys and costs are tracked here, never a second image copy.
+struct PageImageBudget {
+    private var costs: [String: Int] = [:]
+    private var order: [String] = []
+    private var priorities: [String: Int] = [:]
+    let byteLimit: Int
+    let countLimit: Int
+
+    init(byteLimit: Int = PageMemoryCachePolicy.decodedByteLimit,
+         countLimit: Int = PageMemoryCachePolicy.decodedCountLimit) {
+        self.byteLimit = byteLimit
+        self.countLimit = countLimit
+    }
+
+    mutating func prioritize(_ keys: [String]) {
+        priorities = Dictionary(keys.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
+    }
+
+    mutating func admit(_ key: String, cost: Int, isResident: (String) -> Bool) -> [String] {
+        guard cost <= byteLimit else { return [key] }
+        // NSCache may have dropped images independently under system pressure.
+        order.removeAll { id in
+            guard id == key || !isResident(id) else { return false }
+            costs[id] = nil
+            return true
+        }
+        costs[key] = cost
+        order.append(key)
+        var total = costs.values.reduce(0, +)
+        var evicted: [String] = []
+        while total > byteLimit || order.count > countLimit {
+            // max returns the first equal candidate, so pages outside the
+            // active window fall back to oldest insertion first.
+            guard let victim = order.max(by: {
+                priorities[$0, default: .max] < priorities[$1, default: .max]
+            }) else { break }
+            order.removeAll { $0 == victim }
+            total -= costs.removeValue(forKey: victim) ?? 0
+            evicted.append(victim)
+        }
+        return evicted
+    }
 }
 
 actor PageLoader {
@@ -126,6 +173,7 @@ actor PageLoader {
     private var inFlight: [String: Flight] = [:]
     private var imageInFlight: [String: ImageFlight] = [:]
     private var memoryGeneration = 0
+    private var imageBudget = PageImageBudget()
 
     init() {
         memory.totalCostLimit = PageMemoryCachePolicy.compressedByteLimit
@@ -198,6 +246,10 @@ actor PageLoader {
         return try await wait(for: flight, resourceID: resourceID, waiterID: waiterID)
     }
 
+    func prioritize(_ segments: [PageSegment], book: Book, cropPolicy: CropPolicy) {
+        imageBudget.prioritize(segments.map { imageKey(book, $0, cropPolicy) })
+    }
+
     nonisolated func preparedImage(for book: Book, segment: PageSegment, cropPolicy: CropPolicy) -> UIImage? {
         images.image(for: imageKey(book, segment, cropPolicy))
     }
@@ -253,8 +305,12 @@ actor PageLoader {
         if imageInFlight[imageID]?.id == flightID {
             imageInFlight[imageID] = nil
         }
-        if requestGeneration == memoryGeneration, let image {
-            images.insert(image, for: imageID)
+        if requestGeneration == memoryGeneration, let image, let bitmap = image.cgImage {
+            let evicted = imageBudget.admit(imageID, cost: bitmap.bytesPerRow * bitmap.height) { [images] in
+                images.image(for: $0) != nil
+            }
+            for key in evicted { images.remove(key) }
+            if !evicted.contains(imageID) { images.insert(image, for: imageID) }
         }
         return image
     }
@@ -298,6 +354,7 @@ actor PageLoader {
     func purgeMemory() {
         memoryGeneration &+= 1
         memory.removeAllObjects()
+        imageBudget = PageImageBudget()
         images.removeAll()
         thumbnails.removeAllObjects()
     }

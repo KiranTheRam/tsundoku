@@ -392,7 +392,11 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
         let cropPolicy = preferences.cropPolicy
         let requested = preloadWindow.advance(to: index, indexes: indexes)
         let jobs = requested.flatMap { units[$0].segments }
+        let nearest = ([index] + indexes.sorted { abs($0 - index) < abs($1 - index) })
+            .flatMap { units[$0].segments }
         preloadTask = Task(priority: .utility) { [weak self, book, client, loader, cropPolicy] in
+            guard !Task.isCancelled else { return }
+            await loader.prioritize(nearest, book: book, cropPolicy: cropPolicy)
             await withTaskGroup(of: Void.self) { group in
                 var iterator = jobs.makeIterator()
                 for _ in 0..<min(3, jobs.count) {

@@ -46,6 +46,37 @@ struct ReaderPreloadTests {
         #expect(advance(39, .pagedRightToLeft) == [38, 37, 36, 40, 41, 33])
     }
 
+    @Test func decodedBudgetKeepsNearbyPagesThroughOverflowAndReversal() {
+        var budget = PageImageBudget(byteLimit: 30, countLimit: 4)
+        budget.prioritize(["current", "next", "previous", "far"])
+        for key in ["current", "previous", "next"] {
+            let evicted = budget.admit(key, cost: 10) { _ in true }
+            #expect(evicted.isEmpty)
+        }
+        let distant = budget.admit("far", cost: 10) { _ in true }
+        #expect(distant == ["far"])
+        budget.prioritize(["previous", "earlier", "current", "next"])
+        let reversed = budget.admit("earlier", cost: 10) { _ in true }
+        #expect(reversed == ["next"])
+        let tooLarge = budget.admit("wide", cost: 31) { _ in true }
+        #expect(tooLarge == ["wide"])
+        let afterPressure = budget.admit("next", cost: 10) { $0 != "current" }
+        #expect(afterPressure.isEmpty)
+    }
+
+    @Test func decodedBudgetHonorsCountAndVariablePageSizes() {
+        var budget = PageImageBudget(byteLimit: 30, countLimit: 3)
+        for key in ["oldest", "second", "third"] {
+            let evicted = budget.admit(key, cost: 8) { _ in true }
+            #expect(evicted.isEmpty)
+        }
+        let countEviction = budget.admit("fourth", cost: 1) { _ in true }
+        #expect(countEviction == ["oldest"])
+        budget.prioritize(["large", "fourth"])
+        let costEviction = budget.admit("large", cost: 25) { _ in true }
+        #expect(costEviction == ["second", "third"])
+    }
+
     @Test("Color-page cache retains a fast-fling working set")
     func colorPageCachePolicy() {
         #expect(PageMemoryCachePolicy.compressedByteLimit == 192 * 1024 * 1024)
