@@ -67,6 +67,7 @@ struct LibraryView: View {
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: !showsIndex) {
                 VStack(spacing: 0) {
+                    LibraryAlphabet.topAnchor
                     // The selector spans the full width; only the catalog
                     // below it makes room for the alphabet index.
                     VStack(spacing: 0) {
@@ -103,7 +104,7 @@ struct LibraryView: View {
             }
             .onChange(of: indexJump) { _, jump in
                 if let jump, jump.scope == scope {
-                    proxy.scrollTo(jump.id, anchor: .top)
+                    LibraryAlphabet.scroll(proxy, to: jump.id, in: index)
                 }
             }
         }
@@ -517,20 +518,73 @@ struct LibraryCatalogIndexes: PreferenceKey {
 enum LibraryAlphabet {
     static let letters = ["#"] + "ABCDEFGHIJKLMNOPQRSTUVWXYZ".map(String.init)
     private static let locale = Locale(identifier: "en_US_POSIX")
+    /// Latin letters that removing accents does not turn into A–Z.
+    private static let latinLetters: [Character: String] = [
+        "Æ": "A", "Đ": "D", "Ð": "D", "Ł": "L", "Ø": "O", "Œ": "O"
+    ]
 
+    /// The index letter for a title: its first letter without accents, or
+    /// "#" for digits, symbols and other scripts.
     static func letter(for title: String) -> String {
-        let folded = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = title.first(where: { !$0.isWhitespace }) else { return "#" }
+        let folded = String(first)
             .folding(options: [.diacriticInsensitive, .widthInsensitive], locale: locale)
             .uppercased(with: locale)
-        guard let first = folded.first, ("A"..."Z").contains(first) else { return "#" }
-        return String(first)
+        guard let character = folded.first else { return "#" }
+        if ("A"..."Z").contains(character) { return String(character) }
+        return latinLetters[character] ?? "#"
     }
 
+    /// The position of a title's letter in the index: "#" is 0, A is 1.
+    static func rank(of title: String) -> Int {
+        letters.firstIndex(of: letter(for: title)) ?? 0
+    }
+
+    /// Catalog order: by index letter, then the standard comparison. Plain
+    /// `localizedStandardCompare` puts Japanese, Korean and other non-Latin
+    /// titles after Z, so "#" (above A) jumped to the end of the list.
+    /// Ordering by letter first keeps each letter's titles together and in
+    /// the same order as the index.
+    static func compare(_ lhs: String, rank lhsRank: Int, _ rhs: String, rank rhsRank: Int) -> ComparisonResult {
+        if lhsRank != rhsRank { return lhsRank < rhsRank ? .orderedAscending : .orderedDescending }
+        return lhs.localizedStandardCompare(rhs)
+    }
+
+    static func compare(_ lhs: String, _ rhs: String) -> ComparisonResult {
+        compare(lhs, rank: rank(of: lhs), rhs, rank: rank(of: rhs))
+    }
+
+    /// The first entry for each letter. Entries without a title (such as
+    /// series with no credited writer, listed last) belong to no letter.
     static func targets<Item>(in values: [Item], title: (Item) -> String, id: (Item) -> String) -> [String: String] {
         values.reduce(into: [:]) { targets, item in
-            let letter = letter(for: title(item))
+            let title = title(item)
+            guard title.contains(where: { !$0.isWhitespace }) else { return }
+            let letter = letter(for: title)
             if targets[letter] == nil { targets[letter] = id(item) }
         }
+    }
+
+    /// The entry the first available letter jumps to, which is the first
+    /// entry of a list in catalog order. A jump to it should show the top of
+    /// the page rather than hide the header above it.
+    static func firstTarget(in targets: [String: String]) -> String? {
+        letters.lazy.compactMap { targets[$0] }.first
+    }
+
+    static let topAnchorID = "alphabetIndex.top"
+
+    /// Place first in an indexed page's scroll content.
+    static var topAnchor: some View {
+        Color.clear.frame(height: 0).id(topAnchorID)
+    }
+
+    /// Scrolls to an index target. The first entry has nothing before it, so
+    /// "#" or the first letter shows the whole page from its top, leaving
+    /// nothing above to scroll to.
+    @MainActor
+    static func scroll(_ proxy: ScrollViewProxy, to id: String, in targets: [String: String]) {
+        proxy.scrollTo(id == firstTarget(in: targets) ? topAnchorID : id, anchor: .top)
     }
 
     static func target(for letter: String, in targets: [String: String]) -> String? {

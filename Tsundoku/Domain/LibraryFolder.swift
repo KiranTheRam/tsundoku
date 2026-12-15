@@ -44,6 +44,9 @@ struct LibraryFolder: Hashable, Identifiable, Sendable {
                 }
             }
         }
-        return folders.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        // In the alphabet index's order, so each letter's folders are together.
+        return folders.values.map { ($0, LibraryAlphabet.rank(of: $0.name)) }
+            .sorted { LibraryAlphabet.compare($0.0.name, rank: $0.1, $1.0.name, rank: $1.1) == .orderedAscending }
+            .map(\.0)
     }
 }

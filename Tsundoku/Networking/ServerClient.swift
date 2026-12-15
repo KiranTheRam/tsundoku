@@ -331,9 +331,9 @@ struct AuthorCatalogItem: Codable, Sendable {
     }
 
     static func sorted(_ items: [Self]) -> [Self] {
-        items.map { ($0, $0.sortName) }.sorted { a, b in
+        items.map { ($0, $0.sortName, LibraryAlphabet.rank(of: $0.sortName)) }.sorted { a, b in
             if a.1.isEmpty != b.1.isEmpty { return b.1.isEmpty }
-            let comparison = a.1.localizedStandardCompare(b.1)
+            let comparison = LibraryAlphabet.compare(a.1, rank: a.2, b.1, rank: b.2)
             if comparison != .orderedSame { return comparison == .orderedAscending }
             return SeriesCatalogOrdering.areInIncreasingOrder(a.0.series, b.0.series)
         }.map(\.0)

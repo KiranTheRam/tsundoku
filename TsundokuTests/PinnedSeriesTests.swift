@@ -186,6 +186,69 @@ struct PinnedSeriesTests {
         #expect(LibraryAlphabet.target(for: "Z", in: ["A": "alpha"]) == "alpha")
     }
 
+    @Test func libraryAlphabetLettersCoverLatinLettersAndSendTheRestToHash() {
+        #expect(LibraryAlphabet.letter(for: "  Æon Flux") == "A")
+        #expect(LibraryAlphabet.letter(for: "Ørsted") == "O")
+        #expect(LibraryAlphabet.letter(for: "Łódź") == "L")
+        #expect(LibraryAlphabet.letter(for: "Ébauche") == "E")
+        #expect(LibraryAlphabet.letter(for: "ｂerserk") == "B")
+        #expect(LibraryAlphabet.letter(for: "3-gatsu no Lion") == "#")
+        #expect(LibraryAlphabet.letter(for: "[Oshi no Ko]") == "#")
+        #expect(LibraryAlphabet.letter(for: "ワンピース") == "#")
+        #expect(LibraryAlphabet.letter(for: "") == "#")
+    }
+
+    @Test func catalogOrderKeepsEachIndexLetterTogetherWithHashFirst() {
+        let server = ServerID()
+        let values = [
+            series(id: "1", title: "Akira", serverID: server),
+            series(id: "2", title: "ワンピース", serverID: server),
+            series(id: "3", title: "Zetman", serverID: server),
+            series(id: "4", title: "20th Century Boys", serverID: server),
+            series(id: "5", title: "The Æon Saga", serverID: server),
+            series(id: "6", title: "Ørsted", serverID: server),
+            series(id: "7", title: "Oyasumi Punpun", serverID: server)
+        ]
+        let sorted = SeriesCatalogOrdering.sorted(values)
+        let letters = sorted.map { LibraryAlphabet.letter(for: SeriesCatalogOrdering.effectiveTitle(for: $0)) }
+        // Letters never decrease, so every index letter lands on its own run.
+        let ranks = letters.map { LibraryAlphabet.letters.firstIndex(of: $0)! }
+        #expect(ranks == ranks.sorted())
+        #expect(letters.prefix(2) == ["#", "#"])
+        #expect(Set(sorted.prefix(2).map(\.key.remoteID)) == ["2", "4"])
+
+        let targets = LibraryAlphabet.targets(in: sorted, title: SeriesCatalogOrdering.effectiveTitle, id: \.id)
+        // "#" goes to the top of the list, not to Japanese titles after Z.
+        #expect(LibraryAlphabet.target(for: "#", in: targets) == sorted[0].id)
+        #expect(LibraryAlphabet.firstTarget(in: targets) == sorted[0].id)
+    }
+
+    @Test func libraryAlphabetFirstTargetIsTheTopEntryWithoutHashTitles() {
+        let titles = ["Akira", "Blame!", "Monster"]
+        let targets = LibraryAlphabet.targets(in: titles, title: { $0 }, id: { $0 })
+        // With no "#" titles, "#" falls through to the first entry, which is
+        // the top of the page.
+        #expect(targets["#"] == nil)
+        #expect(LibraryAlphabet.target(for: "#", in: targets) == "Akira")
+        #expect(LibraryAlphabet.firstTarget(in: targets) == "Akira")
+        #expect(LibraryAlphabet.firstTarget(in: [:]) == nil)
+    }
+
+    @Test func authorOrderLeavesUncreditedSeriesOutOfTheIndex() {
+        let server = ServerID()
+        let items = [
+            AuthorCatalogItem(series: series(id: "1", title: "Monster", serverID: server), writer: "Naoki Urasawa", fetchedAt: nil),
+            AuthorCatalogItem(series: series(id: "2", title: "Unknown", serverID: server), writer: nil, fetchedAt: nil),
+            AuthorCatalogItem(series: series(id: "3", title: "Gintama", serverID: server), writer: "Hideaki Sorachi", fetchedAt: nil)
+        ]
+        let sorted = AuthorCatalogItem.sorted(items)
+        #expect(sorted.map(\.series.key.remoteID) == ["3", "1", "2"])
+        let targets = LibraryAlphabet.targets(in: sorted, title: \.sortName, id: \.series.id)
+        // Uncredited series sit last and must not become the "#" target.
+        #expect(targets["#"] == nil)
+        #expect(LibraryAlphabet.target(for: "#", in: targets) == sorted[0].series.id)
+    }
+
     @MainActor
     @Test func providerContinueReadingOrderPersistsPerServer() throws {
         let suiteName = "ProviderContinueReadingOrderTests.\(UUID().uuidString)"

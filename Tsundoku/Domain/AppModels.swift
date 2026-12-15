@@ -285,19 +285,29 @@ enum ReadingProgressPolicy {
 }
 
 enum SeriesCatalogOrdering {
+    /// Alphabetical by `effectiveTitle`, grouped by the alphabet index's
+    /// letter ("#" first) so every letter's series are together.
     static func sorted(_ values: [Series]) -> [Series] {
-        // Each title is computed once rather than in every comparison.
-        values.map { ($0, effectiveTitle(for: $0)) }
-            .sorted { areInIncreasingOrder($0.0, $0.1, $1.0, $1.1) }
-            .map(\.0)
+        // Each title and letter is computed once rather than in every comparison.
+        values.map { series -> (Series, String, Int) in
+            let title = effectiveTitle(for: series)
+            return (series, title, LibraryAlphabet.rank(of: title))
+        }
+        .sorted { areInIncreasingOrder($0.0, $0.1, $0.2, $1.0, $1.1, $1.2) }
+        .map(\.0)
     }
 
     static func areInIncreasingOrder(_ lhs: Series, _ rhs: Series) -> Bool {
-        areInIncreasingOrder(lhs, effectiveTitle(for: lhs), rhs, effectiveTitle(for: rhs))
+        let left = effectiveTitle(for: lhs)
+        let right = effectiveTitle(for: rhs)
+        return areInIncreasingOrder(lhs, left, LibraryAlphabet.rank(of: left), rhs, right, LibraryAlphabet.rank(of: right))
     }
 
-    private static func areInIncreasingOrder(_ lhs: Series, _ left: String, _ rhs: Series, _ right: String) -> Bool {
-        let order = left.localizedStandardCompare(right)
+    private static func areInIncreasingOrder(
+        _ lhs: Series, _ left: String, _ leftRank: Int,
+        _ rhs: Series, _ right: String, _ rightRank: Int
+    ) -> Bool {
+        let order = LibraryAlphabet.compare(left, rank: leftRank, right, rank: rightRank)
         if order != .orderedSame { return order == .orderedAscending }
         return lhs.id < rhs.id
     }

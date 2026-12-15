@@ -29,6 +29,7 @@ struct DownloadsView: View {
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: !showsIndex) {
                 VStack(spacing: 0) {
+                    LibraryAlphabet.topAnchor
                     // Like the Library, the header spans the full width and
                     // only the content below it makes room for the index.
                     VStack(spacing: 0) {
@@ -79,7 +80,7 @@ struct DownloadsView: View {
                         identifier: "downloads.alphabetIndex"
                     ) { letter in
                         if let id = LibraryAlphabet.target(for: letter, in: index) {
-                            proxy.scrollTo(id, anchor: .top)
+                            LibraryAlphabet.scroll(proxy, to: id, in: index)
                         }
                     }
                     .padding(.trailing, LibraryAlphabetIndex.edgePadding)
@@ -952,7 +953,7 @@ struct DownloadedSeriesGroup: Identifiable {
                 seriesKey: sorted.lazy.compactMap(\.book?.seriesKey).first
             )
         }.sorted {
-            let order = $0.sortTitle.localizedStandardCompare($1.sortTitle)
+            let order = LibraryAlphabet.compare($0.sortTitle, $1.sortTitle)
             return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
         }
     }

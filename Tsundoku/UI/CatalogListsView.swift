@@ -80,7 +80,7 @@ struct CollectionsCatalogView: View {
             }
         }
         values = results.sorted {
-            let comparison = $0.collection.name.localizedStandardCompare($1.collection.name)
+            let comparison = LibraryAlphabet.compare($0.collection.name, $1.collection.name)
             return comparison == .orderedSame ? $0.id < $1.id : comparison == .orderedAscending
         }
         hasLoaded = true
@@ -223,7 +223,7 @@ struct ReadListsCatalogView: View {
             }
         }
         values = results.sorted {
-            let comparison = $0.readList.name.localizedStandardCompare($1.readList.name)
+            let comparison = LibraryAlphabet.compare($0.readList.name, $1.readList.name)
             return comparison == .orderedSame ? $0.id < $1.id : comparison == .orderedAscending
         }
         hasLoaded = true
