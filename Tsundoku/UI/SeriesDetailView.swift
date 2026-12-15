@@ -10,7 +10,10 @@ struct SeriesDetailView: View {
     @State private var series: Series
     @State private var books: [Book] = []
     @State private var bookKind: SeriesBookKind = .volume
-    @AppStorage("series.booksDescending") private var booksDescending = false
+    /// Read once and saved when toggled. `@AppStorage` redraws the page on
+    /// every UserDefaults write, and each settled reader page writes some
+    /// while this page sits beneath the reader.
+    @State private var booksDescending = UserDefaults.standard.bool(forKey: SeriesDetailView.booksDescendingKey)
     @State private var trackerLinkDestination: TrackerLinkDestination?
     @State private var isLoading = false
     @State private var errorMessage: String?
@@ -36,6 +39,8 @@ struct SeriesDetailView: View {
         "\(series.key.id):\(appState.client(for: series.key.serverID)?.profile.id.description ?? "pending")"
     }
 
+    static let booksDescendingKey = "series.booksDescending"
+
     init(series: Series, preferredBookID: String? = nil, resumesReading: Bool = false) {
         _series = State(initialValue: series)
         self.preferredBookID = preferredBookID
@@ -57,6 +62,7 @@ struct SeriesDetailView: View {
         }
         let visibleBooks = visibleBooks
         let orderedBooks = booksDescending ? Array(visibleBooks.reversed()) : visibleBooks
+        let firstUnread = SeriesBookOrdering.firstUnread(in: visibleBooks)
         let selectedBooks = SeriesSelectionPolicy.selectedBooks(in: visibleBooks, matching: selectedBookIDs)
         let singleBook = singleBook
         return List {
@@ -139,12 +145,13 @@ struct SeriesDetailView: View {
                         if isSelecting {
                             selectableRow(book, downloadRecord: downloads[book.id], orderedBooks: orderedBooks)
                         } else {
-                            bookRow(book, downloadRecord: downloads[book.id])
+                            bookRow(book, downloadRecord: downloads[book.id], firstUnread: firstUnread)
                         }
                     }
                 } header: {
                     Button {
                         booksDescending.toggle()
+                        UserDefaults.standard.set(booksDescending, forKey: Self.booksDescendingKey)
                     } label: {
                         Label(booksDescending ? "Descending" : "Ascending",
                               systemImage: booksDescending ? "arrow.down" : "arrow.up")
@@ -309,7 +316,7 @@ struct SeriesDetailView: View {
         trackerLinkDestination = TrackerLinkDestination(service: initialService)
     }
 
-    private func bookRow(_ book: Book, downloadRecord: DownloadRecord?) -> some View {
+    private func bookRow(_ book: Book, downloadRecord: DownloadRecord?, firstUnread: Book?) -> some View {
         HStack(spacing: 4) {
             Button { presentReader(book) } label: {
                 BookRow(book: book, download: downloadRecord, showsReadStatus: false)
@@ -317,7 +324,7 @@ struct SeriesDetailView: View {
             .buttonStyle(.plain)
 
             Menu {
-                bookActions(book)
+                bookActions(book, firstUnread: firstUnread)
             } label: {
                 Image(systemName: "ellipsis.circle")
                     .font(.title3)
@@ -344,7 +351,7 @@ struct SeriesDetailView: View {
                 .tint(.blue)
         }
         .contextMenu {
-            bookActions(book)
+            bookActions(book, firstUnread: firstUnread)
         }
     }
 
@@ -714,10 +721,12 @@ struct SeriesDetailView: View {
         }
     }
 
-    @ViewBuilder private func bookActions(_ book: Book) -> some View {
+    /// Every row builds these actions whenever the page redraws, so the
+    /// earlier-unread check must not sort the series once per row.
+    @ViewBuilder private func bookActions(_ book: Book, firstUnread: Book?) -> some View {
         Button("Mark read", systemImage: "checkmark.circle") { Task { await markRead(book) } }
         Button("Mark unread", systemImage: "circle") { Task { await markUnread(book) } }
-        if !SeriesBookOrdering.unreadBooks(before: book, in: visibleBooks).isEmpty {
+        if SeriesBookOrdering.hasUnreadBooks(before: book, firstUnread: firstUnread) {
             Button("Mark previous as read", systemImage: "text.badge.checkmark") {
                 Task { await markPreviousRead(before: book) }
             }
@@ -836,6 +845,20 @@ enum SeriesBookOrdering {
     /// regardless of the display order currently chosen on the series page.
     static func unreadBooks(before book: Book, in books: [Book]) -> [Book] {
         sorted(books).filter { !$0.completed && $0.id != book.id && precedes($0, book) }
+    }
+
+    /// The earliest incomplete book in reading order. Rows use it to decide
+    /// whether to offer Mark previous as read without sorting per row.
+    static func firstUnread(in books: [Book]) -> Book? {
+        books.lazy.filter { !$0.completed }.min(by: precedes)
+    }
+
+    /// Same answer as `!unreadBooks(before:in:).isEmpty` given the list's
+    /// `firstUnread`: an earlier incomplete book exists exactly when the
+    /// earliest one is a different book that precedes this one.
+    static func hasUnreadBooks(before book: Book, firstUnread: Book?) -> Bool {
+        guard let firstUnread, firstUnread.id != book.id else { return false }
+        return precedes(firstUnread, book)
     }
 
     static func sorted(_ books: [Book], descending: Bool = false) -> [Book] {

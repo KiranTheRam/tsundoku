@@ -91,6 +91,35 @@ struct SeriesSelectionTests {
         #expect(SeriesBookOrdering.unreadBooks(before: books[1], in: books).isEmpty)
     }
 
+    @Test("Rows decide Mark previous as read from the earliest unread book, as a full scan would")
+    func earlierUnreadCheckMatchesFullScan() {
+        let lists: [[Book]] = [
+            [
+                book("3", sort: 3),
+                book("1", sort: 1, completed: true),
+                book("2", sort: 2, page: 5),
+                book("10", sort: 10),
+                book("4", sort: 4)
+            ],
+            // Equal sort numbers fall back to the number, title and ID.
+            [book("7", sort: 5), book("6", sort: 5, completed: true), book("5", sort: 5), book("8", sort: 6)],
+            [book("1", sort: 1, completed: true), book("2", sort: 2, completed: true)],
+            [book("9", sort: 9)],
+            []
+        ]
+        for books in lists {
+            let first = SeriesBookOrdering.firstUnread(in: books)
+            for target in books {
+                #expect(
+                    SeriesBookOrdering.hasUnreadBooks(before: target, firstUnread: first)
+                        == !SeriesBookOrdering.unreadBooks(before: target, in: books).isEmpty,
+                    "book \(target.key.remoteID)"
+                )
+            }
+        }
+        #expect(SeriesBookOrdering.firstUnread(in: lists[0])?.key.remoteID == "2")
+    }
+
     @Test("Mixed Kavita entries can be separated without changing their order")
     func mixedBookKinds() {
         let chapter = book("1", sort: 1)
