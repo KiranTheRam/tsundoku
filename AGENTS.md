@@ -188,7 +188,7 @@ Important UX preferences established through testing:
 
 ## Current state
 
-- Version 1.4. The latest TestFlight build is 197 (2026-12-15), on
+- Version 1.4. The latest TestFlight build is 198 (2026-12-15), on
   `ram/home-layout` (customizable Home with a Reading Stats section in
   185; Continue Reading ordered by most recent reading from any app in 186;
   Home Reading Calendar and Activity sections and widgets in 187;
@@ -196,7 +196,8 @@ Important UX preferences established through testing:
   Sync Now and Library folders in 189, surname sorting and catalog menu in 190; animated sort, article-free
   title order and author search in 191; Home layout sync and the
   last-synced time in 192; review fixes in 193; the Search field and
-  120-point pulls in 194; scrolling performance in 195 to 197),
+  120-point pulls in 194; scrolling performance in 195 to 197; the
+  alphabet index's top and "#" in 198),
   branched from build 184 on
   `ram/page-gap-stats-sync`: builds 177–184 (Books/Manga split with EPUB
   words, live page gap, the
@@ -251,7 +252,10 @@ Important UX preferences established through testing:
 - Build numbers are not committed (`project.yml` holds a placeholder `1`).
   Every archive uses the next number free in App Store Connect
   (`swift Scripts/asc.swift next-build-number`), so local and CI builds
-  never collide. The marketing version (`MARKETING_VERSION`) is committed
+  never collide. A build Apple is still processing after upload is not
+  counted yet, so while one is processing pass the next number with
+  `--build N`: on 2026-12-15 a second run took the processing build's
+  number, and its first step deleted that build's archive. The marketing version (`MARKETING_VERSION`) is committed
   and changes only on Ram's instruction.
 - TestFlight groups: Ram's local builds go to his internal group ("Ram")
   through `Scripts/testflight-local.sh`. Contributors push to their own
