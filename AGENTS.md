@@ -112,7 +112,7 @@ Important UX preferences established through testing:
   another tab keeps it; a launch or a changed default opens on the
   Settings default. There is no refresh button: pull down on the page
   instead. Both screens use the Settings default server, with separate
-  "Default library" and "Downloads library" settings. A download's
+  "Default library" and "Default downloads library" settings. A download's
   library is its book's `remoteContext.libraryID`, or its series' cached
   library for older downloads stored without one.
 - Library > Series > Sort By offers Title (default) and Author (by surname).

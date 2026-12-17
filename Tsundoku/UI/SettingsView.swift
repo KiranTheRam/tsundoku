@@ -214,8 +214,6 @@ struct SettingsView: View {
             .accessibilityIdentifier("settings.pageTurnControls")
         } header: {
             Text("Reading")
-        } footer: {
-            Text("While reading, you can save changes for a series or update the defaults.")
         }
         .themedListRow()
     }
@@ -229,8 +227,6 @@ struct SettingsView: View {
             libraryPickers
         } header: {
             Text("Servers")
-        } footer: {
-            Text("Checked servers appear in Home, Library, Search, and Downloads. Library and Downloads open on the default server, each with its own library. Home uses each server’s default library for recent updates.")
         }
         .themedListRow()
     }
@@ -259,7 +255,7 @@ struct SettingsView: View {
             .accessibilityIdentifier("settings.defaultLibrary")
             .themedMenuPicker()
 
-            Picker("Downloads library", selection: libraryPreference(downloads: true)) {
+            Picker("Default downloads library", selection: libraryPreference(downloads: true)) {
                 Text("All Libraries").tag(Self.allLibraries)
                 ForEach(libraries.filter { !$0.unavailable }) { library in
                     Text(library.name).tag(library.id)
