@@ -188,7 +188,7 @@ Important UX preferences established through testing:
 
 ## Current state
 
-- Version 1.4. The latest TestFlight build is 198 (2026-12-15), on
+- Version 1.4. The latest TestFlight build is 199 (2026-12-16), on
   `ram/home-layout` (customizable Home with a Reading Stats section in
   185; Continue Reading ordered by most recent reading from any app in 186;
   Home Reading Calendar and Activity sections and widgets in 187;
@@ -197,7 +197,7 @@ Important UX preferences established through testing:
   title order and author search in 191; Home layout sync and the
   last-synced time in 192; review fixes in 193; the Search field and
   120-point pulls in 194; scrolling performance in 195 to 197; the
-  alphabet index's top and "#" in 198),
+  alphabet index's top and "#" in 198; trimmed Settings footers in 199),
   branched from build 184 on
   `ram/page-gap-stats-sync`: builds 177–184 (Books/Manga split with EPUB
   words, live page gap, the
