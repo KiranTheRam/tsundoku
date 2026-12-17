@@ -6,10 +6,12 @@ struct HomeView: View {
     @Query(sort: \HistoryRecord.readAt, order: .reverse) private var storedHistory: [HistoryRecord]
     @Query(filter: #Predicate<DownloadRecord> { $0.stateRaw == "complete" })
     private var storedDownloads: [DownloadRecord]
+    @State private var catalogCache = HomeCatalogCache()
     @State private var pinnedSeries: [Series] = []
     @State private var recentlyUpdated: [Series] = []
     @State private var continueReading: [Series] = []
     /// The book each Continue Reading series resumes.
+    @State private var manualResumeRefresh = 0
     @State private var resumeBooks: [SeriesKey: Book] = [:]
     /// When each series' book was last fetched, so Home asks the server again
     /// only for series that changed (`ContinueReadingRefreshPolicy`).
@@ -21,6 +23,9 @@ struct HomeView: View {
     @State private var wantToReadError: String?
     @State private var isLoadingUpdates = false
     @State private var updateError: String?
+    @AppStorage(HomeLayoutConfiguration.storageKey) private var layoutStorage = ""
+    @State private var isEditingLayout = false
+    @State private var isDraggingSection = false
 
     private var history: [HistoryRecord] {
         let ids = appState.catalogServerIDs
@@ -34,96 +39,39 @@ struct HomeView: View {
 
     var body: some View {
         let downloads = HomeDownloadIndex(records: completedDownloads)
+        let preferred = preferredResumeBookIDs
         let preferredIDs = ContinueReadingBookPolicy.effectivePreferredIDs(
-            preferredResumeBookIDs, finished: finishedPreferredIDs
+            preferred, finished: finishedPreferredIDs
         )
         let railBooks = ContinueReadingBookPolicy.displayedBooks(preferredIDs: preferredIDs, resolved: resumeBooks)
         let resumeBookIDs = preferredIDs.merging(railBooks.mapValues(\.key.remoteID)) { preferred, _ in preferred }
+        let layout = homeLayout
+        let visible = layout.visibleSections
         ScrollView {
-            TabRootHeader("Home")
+            TabRootHeader("Home") { editButton }
             LazyVStack(alignment: .leading, spacing: HomeLayout.sectionSpacing) {
-                if !pinnedSeries.isEmpty {
-                    HomeSeriesRail(
-                        title: "Pinned",
-                        symbol: "pin.fill",
-                        series: pinnedSeries,
-                        removal: HomeRailRemoval(title: "Unpin", systemImage: "pin.slash") { item in
-                            appState.setPinned(false, series: item)
-                        }
+                if isEditingLayout {
+                    HomeLayoutEditor(
+                        layout: layoutBinding,
+                        isDragging: $isDraggingSection,
+                        detail: { sectionDetail($0, downloads: downloads) }
                     )
-                }
-
-                if !continueReading.isEmpty {
-                    HomeSeriesRail(
-                        title: "Continue Reading",
-                        symbol: "play.circle.fill",
-                        series: continueReading,
-                        resumeBookIDs: resumeBookIDs,
-                        resumeBooks: railBooks,
-                        isDownloaded: { downloads.isDownloaded($0, resumeBookID: resumeBookIDs[$0.key]) }
-                    )
-                }
-
-                if !downloads.groups.isEmpty {
-                    HomeDownloadsRail(groups: downloads.groups)
-                }
-
-                if !wantToRead.isEmpty {
-                    HomeSeriesRail(
-                        title: "Want to Read",
-                        symbol: "star.fill",
-                        series: wantToRead,
-                        removal: HomeRailRemoval(title: "Remove from Want to Read", systemImage: "star.slash") { item in
-                            Task { await removeFromWantToRead(item) }
-                        }
-                    )
-                }
-
-                if !recentlyUpdated.isEmpty {
-                    HomeSeriesRail(title: "Recently Updated", symbol: "sparkles", series: recentlyUpdated)
-                } else if isLoadingUpdates {
-                    VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
-                        sectionHeader("Recently Updated", symbol: "sparkles")
-                        SeriesRailSkeleton()
+                    .frame(maxWidth: 680)
+                    .frame(maxWidth: .infinity)
+                    .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+                } else {
+                    ForEach(visible) { section in
+                        sectionView(
+                            section, downloads: downloads, resumeBookIDs: resumeBookIDs, railBooks: railBooks
+                        )
+                        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
                     }
-                } else if let updateError {
-                    LoadFailureView(title: "Recent updates unavailable", message: updateError) {
-                        Task { await loadRecentlyUpdated() }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 180)
+                    emptyState(visible: visible, downloads: downloads)
                 }
-
-                if !history.isEmpty {
-                    VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
-                        sectionHeader("Recent History", symbol: "clock.arrow.circlepath")
-                        VStack(spacing: 10) {
-                            ForEach(history.prefix(8)) { entry in
-                                HStack {
-                                    Image(systemName: "book.pages").frame(width: 36).foregroundStyle(.tint)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(entry.seriesTitle).font(.headline).lineLimit(1)
-                                        Text("\(entry.bookTitle) · Page \(entry.page)").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                                    }
-                                    Spacer()
-                                    Text(entry.readAt, style: .relative).font(.caption).foregroundStyle(.secondary)
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 10)
-                                .cardSurface()
-                                .accessibilityElement(children: .combine)
-                            }
-                        }
-                        .padding(.horizontal)
-                    }
-                }
-
-                if pinnedSeries.isEmpty && continueReading.isEmpty && wantToRead.isEmpty && recentlyUpdated.isEmpty
-                    && downloads.groups.isEmpty && history.isEmpty && !isLoadingUpdates && updateError == nil {
-                    ContentUnavailableView("Your reading home", systemImage: "books.vertical", description: Text("Connect a content server and start reading to fill this page."))
-                        .frame(maxWidth: .infinity, minHeight: 400)
-                }
-            }.padding(.bottom)
+            }
+            .padding(.bottom)
         }
+        .scrollDisabled(isDraggingSection)
         .pullToRefresh { await refreshFromServer() }
         .tabRootCompactTitle("Home")
         .appThemeBackground()
@@ -137,10 +85,11 @@ struct HomeView: View {
                 resumesReading: true
             )
         }
+        .navigationDestination(for: HomeReadingStatisticsRoute.self) { _ in ReadingStatisticsView() }
         .task(id: pinnedSeriesTaskID) { await loadPinnedSeries() }
         .task(id: homeLoadTaskID) { await loadRecentlyUpdated() }
         .task(id: continueReadingTaskID) { await loadContinueReading() }
-        .task(id: resumeBooksTaskID) { await loadResumeBooks() }
+        .task(id: resumeBooksTaskID(preferred: preferred)) { await loadResumeBooks() }
         .task(id: wantToReadTaskID) { await loadWantToRead() }
         .alert("Want to Read", isPresented: Binding(
             get: { wantToReadError != nil },
@@ -154,6 +103,192 @@ struct HomeView: View {
 
     private func sectionHeader(_ title: String, symbol: String) -> some View {
         Label(title, systemImage: symbol).displayHeader().padding(.horizontal)
+    }
+
+    // MARK: Layout
+
+    private var homeLayout: HomeLayoutConfiguration { HomeLayoutConfiguration(storage: layoutStorage) }
+
+    private var layoutBinding: Binding<HomeLayoutConfiguration> {
+        Binding(get: { homeLayout }, set: { appState.saveHomeLayout($0.storage) })
+    }
+
+    @ViewBuilder private var editButton: some View {
+        if isEditingLayout {
+            Button("Done") { setEditing(false) }
+                .font(.body.weight(.semibold))
+                .buttonStyle(.glassProminent)
+                .accessibilityIdentifier("home.edit")
+        } else {
+            Button("Edit") { setEditing(true) }
+                .font(.body.weight(.semibold))
+                .buttonStyle(.glass)
+                .accessibilityLabel("Edit Home")
+                .accessibilityIdentifier("home.edit")
+        }
+    }
+
+    private func setEditing(_ editing: Bool) {
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { isEditingLayout = editing }
+    }
+
+    @ViewBuilder
+    private func sectionView(
+        _ section: HomeSection,
+        downloads: HomeDownloadIndex,
+        resumeBookIDs: [SeriesKey: String],
+        railBooks: [SeriesKey: Book]
+    ) -> some View {
+        switch section {
+        case .pinned:
+            if !pinnedSeries.isEmpty {
+                HomeSeriesRail(
+                    title: section.title,
+                    symbol: section.symbol,
+                    series: pinnedSeries,
+                    removal: HomeRailRemoval(title: "Unpin", systemImage: "pin.slash") { item in
+                        appState.setPinned(false, series: item)
+                    }
+                )
+            }
+        case .continueReading:
+            if !continueReading.isEmpty {
+                HomeSeriesRail(
+                    title: section.title,
+                    symbol: section.symbol,
+                    series: continueReading,
+                    resumeBookIDs: resumeBookIDs,
+                    resumeBooks: railBooks,
+                    isDownloaded: { downloads.isDownloaded($0, resumeBookID: resumeBookIDs[$0.key]) }
+                )
+            }
+        case .readingStats:
+            VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
+                sectionHeader(section.title, symbol: section.symbol)
+                HomeReadingStatsCard()
+            }
+        case .readingCalendar:
+            VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
+                sectionHeader(section.title, symbol: section.symbol)
+                HomeReadingCalendarCard()
+            }
+        case .readingActivity:
+            VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
+                sectionHeader(section.title, symbol: section.symbol)
+                HomeReadingActivityCard()
+            }
+        case .downloads:
+            if !downloads.groups.isEmpty {
+                HomeDownloadsRail(groups: downloads.groups)
+            }
+        case .wantToRead:
+            if !wantToRead.isEmpty {
+                HomeSeriesRail(
+                    title: section.title,
+                    symbol: section.symbol,
+                    series: wantToRead,
+                    removal: HomeRailRemoval(title: "Remove from Want to Read", systemImage: "star.slash") { item in
+                        Task { await removeFromWantToRead(item) }
+                    }
+                )
+            }
+        case .recentlyUpdated:
+            if !recentlyUpdated.isEmpty {
+                HomeSeriesRail(title: section.title, symbol: section.symbol, series: recentlyUpdated)
+            } else if isLoadingUpdates {
+                VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
+                    sectionHeader(section.title, symbol: section.symbol)
+                    SeriesRailSkeleton()
+                }
+            } else if let updateError {
+                LoadFailureView(title: "Recent updates unavailable", message: updateError) {
+                    Task { await loadRecentlyUpdated() }
+                }
+                .frame(maxWidth: .infinity, minHeight: 180)
+            }
+        case .recentHistory:
+            if !history.isEmpty {
+                recentHistory
+            }
+        }
+    }
+
+    private var recentHistory: some View {
+        VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
+            sectionHeader(HomeSection.recentHistory.title, symbol: HomeSection.recentHistory.symbol)
+            VStack(spacing: 10) {
+                ForEach(history.prefix(8)) { entry in
+                    HStack {
+                        Image(systemName: "book.pages").frame(width: 36).foregroundStyle(.tint)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.seriesTitle).font(.headline).lineLimit(1)
+                            Text("\(entry.bookTitle) · Page \(entry.page)").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer()
+                        Text(entry.readAt, style: .relative).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .cardSurface()
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .padding(.horizontal)
+        }
+    }
+
+    /// Whether a section would show anything now (the stats cards always do).
+    private func hasContent(_ section: HomeSection, downloads: HomeDownloadIndex) -> Bool {
+        switch section {
+        case .pinned: !pinnedSeries.isEmpty
+        case .continueReading: !continueReading.isEmpty
+        case .readingStats, .readingCalendar, .readingActivity: true
+        case .downloads: !downloads.groups.isEmpty
+        case .wantToRead: !wantToRead.isEmpty
+        case .recentlyUpdated: !recentlyUpdated.isEmpty || isLoadingUpdates || updateError != nil
+        case .recentHistory: !history.isEmpty
+        }
+    }
+
+    @ViewBuilder
+    private func emptyState(visible: [HomeSection], downloads: HomeDownloadIndex) -> some View {
+        if visible.isEmpty {
+            ContentUnavailableView {
+                Label("Nothing on Home", systemImage: "rectangle.stack")
+            } description: {
+                Text("Every section is switched off.")
+            } actions: {
+                Button("Edit Home") { setEditing(true) }
+                .buttonStyle(.glass)
+            }
+            .frame(maxWidth: .infinity, minHeight: 400)
+            .transition(.opacity)
+        } else if !visible.contains(where: { !$0.isReadingStatistics && hasContent($0, downloads: downloads) }) {
+            ContentUnavailableView(
+                "Your reading home",
+                systemImage: "books.vertical",
+                description: Text("Connect a content server and start reading to fill this page.")
+            )
+            .frame(maxWidth: .infinity, minHeight: visible.contains(where: \.isReadingStatistics) ? 260 : 400)
+            .transition(.opacity)
+        }
+    }
+
+    /// The editor's second line for a section: how much it holds now.
+    private func sectionDetail(_ section: HomeSection, downloads: HomeDownloadIndex) -> String? {
+        func series(_ count: Int) -> String {
+            count == 0 ? "Empty right now" : "\(count.formatted()) series"
+        }
+        switch section {
+        case .pinned: return series(pinnedSeries.count)
+        case .continueReading: return series(continueReading.count)
+        case .downloads: return series(downloads.groups.count)
+        case .wantToRead: return series(wantToRead.count)
+        case .recentHistory:
+            let count = min(history.count, 8)
+            return count == 0 ? "Empty right now" : count == 1 ? "1 book" : "\(count) books"
+        case .recentlyUpdated, .readingStats, .readingCalendar, .readingActivity: return nil
+        }
     }
 
     /// Reading on this device and the synced recent activity.
@@ -188,10 +323,11 @@ struct HomeView: View {
         return appState.catalogConnectionID + ":" + updates.joined(separator: ",")
     }
 
-    private var resumeBooksTaskID: String {
-        let preferred = preferredResumeBookIDs
-        let entries = continueReading.map { "\($0.key.id)=\(preferred[$0.key] ?? "")" }
-        return "\(appState.catalogConnectionID):\(appState.readerDismissalRevision):\(entries.joined(separator: ","))"
+    private func resumeBooksTaskID(preferred: [SeriesKey: String]) -> String {
+        let entries = continueReading.map {
+            "\($0.key.id)=\(preferred[$0.key] ?? "")@\($0.lastReadAt?.timeIntervalSince1970 ?? 0)"
+        }
+        return "\(appState.catalogConnectionID):\(appState.readerDismissalRevision):\(manualResumeRefresh):\(entries.joined(separator: ","))"
     }
 
     private var wantToReadTaskID: String {
@@ -213,10 +349,11 @@ struct HomeView: View {
         let defaults = Dictionary(uniqueKeysWithValues: appState.catalogProfiles.compactMap { profile in
             appState.defaultLibraryID(for: profile.id).map { (profile.id, $0) }
         })
-        var byServer = Dictionary(uniqueKeysWithValues: appState.catalogProfiles.map { profile in
-            (profile.id, cachedSeries(serverID: profile.id, libraryID: defaults[profile.id]))
-        })
-        func sortedUpdates() -> [Series] {
+        let servers = appState.catalogProfiles.map(\.id)
+        let snapshot = await catalogCache.snapshot(servers: servers, container: appState.modelContainer)
+        var byServer = await snapshot.recent(defaults: defaults)
+        guard !Task.isCancelled, connection == appState.catalogConnectionID else { return }
+        let sortedUpdates: @MainActor @Sendable () -> [Series] = {
             Array(byServer.values.flatMap { $0 }.sorted {
                 let left = $0.lastModified ?? .distantPast
                 let right = $1.lastModified ?? .distantPast
@@ -226,29 +363,30 @@ struct HomeView: View {
         recentlyUpdated = sortedUpdates()
         isLoadingUpdates = recentlyUpdated.isEmpty && !appState.catalogClients.isEmpty
         updateError = nil
-        let responses = await ServerCatalog.fetch(appState.catalogClients) {
-            try await $0.updatedSeries(pageSize: 24, libraryID: defaults[$0.profile.id]).content
-        }
-        guard !Task.isCancelled, appState.catalogConnectionID == connection else { return }
-        for response in responses {
+        _ = await ServerCatalog.fetch(appState.catalogClients, onResponse: { response in
+            guard !Task.isCancelled, appState.catalogConnectionID == connection else { return }
             switch response.result {
             case .success(let values):
                 byServer[response.serverID] = values
                 cache(values)
+                recentlyUpdated = sortedUpdates()
+                if !recentlyUpdated.isEmpty { isLoadingUpdates = false }
             case .failure(let error):
-                updateError = error.localizedDescription
+                if recentlyUpdated.isEmpty { updateError = error.localizedDescription }
             }
+        }) { client in
+            try await client.recentUpdates(limit: 24, libraryID: defaults[client.profile.id])
         }
-        recentlyUpdated = sortedUpdates()
+        guard !Task.isCancelled, appState.catalogConnectionID == connection else { return }
         if !recentlyUpdated.isEmpty { updateError = nil }
         isLoadingUpdates = false
     }
 
     private func refreshFromServer() async {
-        await appState.refreshPosterArtwork()
+        appState.refreshVisiblePosters()
         async let pins: Void = loadPinnedSeries()
         async let updates: Void = loadRecentlyUpdated()
-        async let resume: Void = loadContinueReading()
+        async let resume: Void = loadContinueReading(forceBookRefresh: true)
         async let wants: Void = loadWantToRead()
         _ = await (pins, updates, resume, wants)
     }
@@ -268,7 +406,8 @@ struct HomeView: View {
             guard case .success(let values) = response.result else { continue }
             byServer[response.serverID] = values
             appState.cacheWantToReadSeriesIDs(values.map(\.key.remoteID), for: response.serverID)
-            cache(values)
+            await appState.cacheCatalogPage(values)
+            guard !Task.isCancelled, appState.catalogConnectionID == connection else { return }
         }
         wantToRead = ids.flatMap { byServer[$0, default: []] }
     }
@@ -311,7 +450,7 @@ struct HomeView: View {
         let remote: [Series]?
     }
 
-    private func loadContinueReading() async {
+    private func loadContinueReading(forceBookRefresh: Bool = false) async {
         let connection = appState.catalogConnectionID
         appState.refreshContinueReadingActivities()
         let catalogIDs = appState.catalogProfiles.map(\.id)
@@ -325,49 +464,38 @@ struct HomeView: View {
         )
         let activityIDs = Dictionary(grouping: activities, by: \.serverID).mapValues { $0.map(\.seriesID) }
         let downloads = HomeDownloadIndex(records: completedDownloads)
-        var cached: [SeriesKey: Series] = [:]
+        let snapshot = await catalogCache.snapshot(servers: catalogIDs, container: appState.modelContainer)
+        guard !Task.isCancelled, connection == appState.catalogConnectionID else { return }
+        let cached = snapshot.series
         var byServer: [ServerID: [Series]] = [:]
         for id in catalogIDs {
-            let items = cachedSeries(serverID: id, libraryID: nil)
-            for item in items { cached[item.key] = item }
-            let localValues = HomeSyncPolicy.resolveSeries(
-                ids: activityIDs[id.description, default: []],
-                from: items + downloads.standInSeries(serverID: id)
-            )
-            let inProgress = items.filter { $0.booksInProgressCount > 0 }
+            let downloaded = downloads.standInSeries(serverID: id)
+            let localValues = activityIDs[id.description, default: []].compactMap { remoteID in
+                cached[SeriesKey(serverID: id, remoteID: remoteID)] ?? downloaded.first { $0.key.remoteID == remoteID }
+            }
+            let inProgress = snapshot.inProgress[id, default: []]
             let orderedIDs = appState.cachedInProgressSeriesIDs(for: id)
+            let known = Set(orderedIDs)
             let ordered = HomeSyncPolicy.resolveSeries(ids: orderedIDs, from: inProgress)
-                + SeriesCatalogOrdering.sorted(inProgress.filter { !orderedIDs.contains($0.key.remoteID) })
+                + inProgress.filter { !known.contains($0.key.remoteID) }
             byServer[id] = HomeSyncPolicy.mergeSeries(locallyActive: localValues, providerActive: ordered)
         }
 
-        func mixedRail() -> [Series] {
+        // Most recently read first, across servers and reading apps. Series
+        // without a known time keep each server's order, taking turns.
+        let mixedRail: @MainActor @Sendable () -> [Series] = {
             let queues = catalogIDs.map { byServer[$0, default: []] }
             let length = queues.map(\.count).max() ?? 0
             let values = (0..<length).flatMap { offset in
                 queues.compactMap { $0.indices.contains(offset) ? $0[offset] : nil }
             }
-            let indexed = Dictionary(uniqueKeysWithValues: values.map { ($0.key, $0) })
-            let activitySeries = activities.compactMap { entry -> Series? in
-                guard let id = ServerID(string: entry.serverID) else { return nil }
-                return indexed[SeriesKey(serverID: id, remoteID: entry.seriesID)]
-            }
-            return HomeSyncPolicy.mergeSeries(locallyActive: activitySeries, providerActive: values)
+            return HomeSyncPolicy.recentFirst(values, activities: activities)
         }
 
-        // Preserve the visible order while refreshing catalog metadata.
-        let selectedIDs = Set(catalogIDs)
-        continueReading = HomeSyncPolicy.stableRefresh(
-            previous: continueReading.filter { selectedIDs.contains($0.key.serverID) }, refreshed: mixedRail()
-        )
-        let responses = await ServerCatalog.fetch(appState.catalogClients) { client in
-            async let localValues = client.series(ids: activityIDs[client.profile.id.description, default: []])
-            async let serverValues = try? client.inProgressSeries(pageSize: 20).content
-            return await ResumeResponse(local: localValues, remote: serverValues)
-        }
-        guard !Task.isCancelled, appState.catalogConnectionID == connection else { return }
-        for response in responses {
-            guard let values = try? response.result.get() else { continue }
+        continueReading = mixedRail()
+        _ = await ServerCatalog.fetch(appState.catalogClients, onResponse: { (response: ServerCatalog.Response<ResumeResponse>) in
+            guard !Task.isCancelled, appState.catalogConnectionID == connection,
+                  let values = try? response.result.get() else { return }
             let fetchedLocal = values.local.map { HomeSyncPolicy.preserveDetails(in: $0, from: cached[$0.key]) }
             let remote = values.remote?.filter { $0.booksInProgressCount > 0 }
                 .map { HomeSyncPolicy.preserveDetails(in: $0, from: cached[$0.key]) }
@@ -387,8 +515,14 @@ struct HomeView: View {
                 byServer[response.serverID] = resolved.filter { !removed.contains($0.id) }
             }
             cache(fetchedLocal + (remote ?? []))
+            continueReading = mixedRail()
+        }) { client in
+            async let localValues = client.series(ids: activityIDs[client.profile.id.description, default: []])
+            async let serverValues = try? client.inProgressSeries(pageSize: 20).content
+            return await ResumeResponse(local: localValues, remote: serverValues)
         }
-        continueReading = HomeSyncPolicy.stableRefresh(previous: continueReading, refreshed: mixedRail())
+        guard !Task.isCancelled, appState.catalogConnectionID == connection else { return }
+        if forceBookRefresh { manualResumeRefresh &+= 1 }
         // The widgets are published with each series' book by `loadResumeBooks`.
     }
 
@@ -398,6 +532,7 @@ struct HomeView: View {
     /// point. Series fetched in the last few minutes with no reading since
     /// are not asked again. A failed lookup keeps whatever was already shown.
     private func loadResumeBooks() async {
+        let revision = manualResumeRefresh
         let rail = continueReading.map(\.key)
         let seriesByKey = Dictionary(continueReading.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         let preferred = preferredResumeBookIDs
@@ -407,15 +542,20 @@ struct HomeView: View {
             rail: rail,
             preferredIDs: preferred,
             resolutions: resumeBookResolutions,
+            serverDates: seriesByKey.compactMapValues(\.lastReadAt),
+            refreshRevision: revision,
             lastActivity: ContinueReadingRefreshPolicy.lastActivity(
                 activities, profiles: appState.catalogProfiles.map(\.id)
             ),
             now: Date()
         )
-        // Decoding cached books is main-thread work, so only for series about
-        // to be fetched or with no book shown yet; the rest keep their book.
         let neededSet = Set(needed)
-        let candidates = cachedBooks(for: rail.filter { neededSet.contains($0) || resumeBooks[$0] == nil })
+        let candidates = await HomeCatalogCache.books(
+            for: rail.filter { neededSet.contains($0) || resumeBooks[$0] == nil },
+            preferred: ContinueReadingBookPolicy.effectivePreferredIDs(preferred, finished: finishedPreferredIDs),
+            container: appState.modelContainer
+        )
+        guard !Task.isCancelled, revision == manualResumeRefresh else { return }
 
         var finished = finishedPreferredIDs.filter { preferred[$0.key] == $0.value }
         // The cache's word counts until the server has answered for that book.
@@ -430,10 +570,9 @@ struct HomeView: View {
             preferredIDs: ContinueReadingBookPolicy.effectivePreferredIDs(preferred, finished: finished),
             from: candidates
         )
-        // Books fetched recently stay; series about to be fetched show the cache.
-        var shown = resumeBooks.filter { seriesByKey[$0.key] != nil && !neededSet.contains($0.key) }
+        // Keep already resolved books visible during a failed refresh.
+        var shown = resumeBooks.filter { seriesByKey[$0.key] != nil }
         shown.merge(cached) { kept, _ in kept }
-        for key in needed { if let book = cached[key] { shown[key] = book } }
         resumeBooks = shown.mapValues { ContinueReadingBookPolicy.withLocalProgress($0, activities: activities) }
         publishWidgetRail()
         guard !needed.isEmpty else { return }
@@ -462,7 +601,8 @@ struct HomeView: View {
                 // The server may not have this device's final checkpoint yet.
                 resumeBooks[result.series] = ContinueReadingBookPolicy.withLocalProgress(result.book, activities: activities)
                 resumeBookResolutions[result.series] = ContinueReadingResolution(
-                    preferredID: preferred[result.series], resolvedAt: resolvedAt
+                    preferredID: preferred[result.series], resolvedAt: resolvedAt,
+                    serverDate: seriesByKey[result.series]?.lastReadAt, refreshRevision: revision
                 )
                 if let id = preferred[result.series] {
                     if result.preferredIsFinished { finishedPreferredIDs[result.series] = id }
@@ -486,38 +626,8 @@ struct HomeView: View {
         )
     }
 
-    private func cachedBooks(for keys: [SeriesKey]) -> [Book] {
-        Dictionary(grouping: keys, by: \.serverID).flatMap { serverID, keys -> [Book] in
-            let serverID = serverID.description
-            let seriesIDs = keys.map(\.remoteID)
-            let descriptor = FetchDescriptor<CachedBookRecord>(predicate: #Predicate {
-                $0.serverID == serverID && seriesIDs.contains($0.seriesID)
-            })
-            return ((try? appState.modelContainer.mainContext.fetch(descriptor)) ?? [])
-                .compactMap { try? JSONDecoder().decode(Book.self, from: $0.payload) }
-        }
-    }
-
     private func cache(_ seriesValues: [Series]) {
         appState.cacheSeriesForSystemIntegration(seriesValues)
-    }
-
-    private func cachedSeries(serverID: ServerID, libraryID: String?) -> [Series] {
-        let serverID = serverID.description
-        let records: [CachedSeriesRecord]
-        if let libraryID {
-            let descriptor = FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate {
-                $0.serverID == serverID && $0.libraryID == libraryID
-            })
-            records = (try? appState.modelContainer.mainContext.fetch(descriptor)) ?? []
-        } else {
-            let descriptor = FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate {
-                $0.serverID == serverID
-            })
-            records = (try? appState.modelContainer.mainContext.fetch(descriptor)) ?? []
-        }
-        return records
-            .compactMap { try? JSONDecoder().decode(Series.self, from: $0.payload) }
     }
 
     private func cachedSeries(serverID: ServerID, remoteIDs: [String]) -> [Series] {
@@ -558,6 +668,8 @@ private struct ContinueReadingFetch: Sendable {
 struct ContinueReadingResolution: Equatable, Sendable {
     let preferredID: String?
     let resolvedAt: Date
+    var serverDate: Date? = nil
+    var refreshRevision = 0
 }
 
 /// Which Continue Reading series Home asks the server about. Closing the
@@ -569,11 +681,15 @@ enum ContinueReadingRefreshPolicy {
         rail: [SeriesKey],
         preferredIDs: [SeriesKey: String],
         resolutions: [SeriesKey: ContinueReadingResolution],
+        serverDates: [SeriesKey: Date] = [:],
+        refreshRevision: Int = 0,
         lastActivity: [SeriesKey: Date],
         now: Date
     ) -> [SeriesKey] {
         rail.filter { key in
             guard let resolution = resolutions[key] else { return true }
+            if resolution.refreshRevision != refreshRevision { return true }
+            if let date = serverDates[key], date != resolution.serverDate { return true }
             if resolution.preferredID != preferredIDs[key] { return true }
             if now.timeIntervalSince(resolution.resolvedAt) >= refreshInterval { return true }
             return (lastActivity[key] ?? .distantPast) > resolution.resolvedAt
@@ -837,5 +953,78 @@ private struct HomeDownloadsRail: View {
             .scrollIndicators(.hidden)
             .accessibilityIdentifier("home.downloads")
         }
+    }
+}
+
+/// Concurrent Home sections share one decode. Release the snapshot when
+/// those reads finish so future visits see newly committed records.
+actor HomeCatalogCache {
+    struct Snapshot: Sendable {
+        let series: [SeriesKey: Series]
+        let inProgress: [ServerID: [Series]]
+
+        @concurrent func recent(defaults: [ServerID: String]) async -> [ServerID: [Series]] {
+            let matching = series.values.filter { item in
+                defaults[item.key.serverID].map { $0 == item.libraryID } ?? true
+            }
+            return Dictionary(grouping: matching, by: \.key.serverID).mapValues { items in
+                Array(items.sorted {
+                    let left = $0.lastModified ?? .distantPast
+                    let right = $1.lastModified ?? .distantPast
+                    return left == right ? $0.id < $1.id : left > right
+                }.prefix(24))
+            }
+        }
+    }
+
+    private var reads: [[ServerID]: Task<Snapshot, Never>] = [:]
+
+    func snapshot(servers: [ServerID], container: ModelContainer) async -> Snapshot {
+        if let task = reads[servers] { return await task.value }
+        let task = Task.detached(priority: .userInitiated) {
+            let context = ModelContext(container)
+            let ids = servers.map(\.description)
+            let query = FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate { ids.contains($0.serverID) })
+            let decoder = JSONDecoder()
+            var series: [SeriesKey: Series] = [:]
+            for row in (try? context.fetch(query)) ?? [] {
+                if let value = try? decoder.decode(Series.self, from: row.payload) { series[value.key] = value }
+            }
+            let active = series.values.filter { $0.booksInProgressCount > 0 }
+            return Snapshot(series: series, inProgress: Dictionary(grouping: active, by: \.key.serverID)
+                .mapValues(SeriesCatalogOrdering.sorted))
+        }
+        reads[servers] = task
+        defer { reads[servers] = nil }
+        return await task.value
+    }
+
+    @concurrent static func books(for keys: [SeriesKey], preferred: [SeriesKey: String],
+                                 container: ModelContainer) async -> [Book] {
+        let context = ModelContext(container)
+        let decoder = JSONDecoder()
+        var result: [Book] = []
+        for (server, group) in Dictionary(grouping: keys, by: \.serverID) {
+            let serverID = server.description
+            let exact = group.compactMap { preferred[$0] }
+            var fallback = group.filter { preferred[$0] == nil }.map(\.remoteID)
+            if !exact.isEmpty {
+                let query = FetchDescriptor<CachedBookRecord>(predicate: #Predicate {
+                    $0.serverID == serverID && exact.contains($0.remoteID)
+                })
+                for row in (try? context.fetch(query)) ?? [] {
+                    guard let book = try? decoder.decode(Book.self, from: row.payload) else { continue }
+                    if book.completed { fallback.append(book.seriesKey.remoteID) }
+                    else { result.append(book) }
+                }
+            }
+            guard !fallback.isEmpty else { continue }
+            let seriesIDs = fallback
+            let query = FetchDescriptor<CachedBookRecord>(predicate: #Predicate {
+                $0.serverID == serverID && seriesIDs.contains($0.seriesID)
+            })
+            result += ((try? context.fetch(query)) ?? []).compactMap { try? decoder.decode(Book.self, from: $0.payload) }
+        }
+        return result
     }
 }

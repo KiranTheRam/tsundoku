@@ -2,6 +2,22 @@ import XCTest
 @testable import Tsundoku
 
 final class DownloadManagerTests: XCTestCase {
+    func testInventoryCountsOnlyPagesInTheManifestAndIncludesAllBytes() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let nested = root.appending(path: "nested")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for index in 0...500 {
+            try Data([1]).write(to: root.appending(path: String(format: "%06d.page", index)))
+        }
+        try Data([1]).write(to: nested.appending(path: "000001.page"))
+        try Data([1]).write(to: root.appending(path: "1.page"))
+        try Data([1]).write(to: root.appending(path: "manifest.json"))
+        let measured = DownloadPaths.inventory(in: root, pageCount: 500)
+        XCTAssertEqual(measured.pages, 500)
+        XCTAssertEqual(measured.bytes, 504)
+    }
+
     func testBackgroundTaskIdentityIncludesServer() {
         let firstServer = ServerID(UUID(uuidString: "11111111-1111-1111-1111-111111111111")!)
         let secondServer = ServerID(UUID(uuidString: "22222222-2222-2222-2222-222222222222")!)

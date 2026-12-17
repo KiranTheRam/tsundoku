@@ -89,6 +89,83 @@ final class KavitaTests: XCTestCase {
         XCTAssertTrue(KavitaProgressPolicy.isComplete(rawPage: 10, pageCount: 10))
     }
 
+    func testFoldersMergeNamesButKeepServerLocalIDsAndPortraits() throws {
+        let first = ServerID(), second = ServerID()
+        let sources: [(ServerID, [LibraryFolderEntry])] = [
+            (first, [.init(id: 2, name: " A  Writer ", hasPortrait: false),
+                     .init(id: 3, name: "A Writer", hasPortrait: true)]),
+            (second, [.init(id: 2, name: "Someone Else", hasPortrait: false),
+                      .init(id: 9, name: "a writer", hasPortrait: true)])
+        ]
+        for grouping in [LibraryGrouping.author, .genre] {
+            let folders = LibraryFolder.merge(sources, by: grouping, libraryID: nil)
+            XCTAssertEqual(folders.map(\.name), ["A Writer", "Someone Else"])
+            let folder = try XCTUnwrap(folders.first)
+            XCTAssertEqual(folder.members, [first: [2, 3], second: [9]])
+            XCTAssertEqual(folder.portraits.map(\.person), grouping == .author ? [3, 9] : [])
+        }
+    }
+
+    func testAuthorCatalogFetchesAllPagesAndCachesMissingWriters() async throws {
+        KavitaMockURLProtocol.handler = { request in
+            switch request.url?.path {
+            case "/api/Series/all-v2":
+                let page = request.url?.query?.contains("PageNumber=2") == true ? 2 : 1
+                return KavitaMockURLProtocol.response(request, headers: [
+                    "Pagination": #"{"currentPage":\#(page),"totalPages":2,"totalItems":2,"itemsPerPage":1}"#
+                ], body: #"[{"id":\#(page),"name":"Book \#(page)","pages":20,"pagesRead":4,"libraryId":2}]"#)
+            case "/api/Library/libraries":
+                return KavitaMockURLProtocol.response(request, body: #"[{"id":2,"name":"Books","type":0}]"#)
+            case "/api/Series/metadata":
+                let writers = request.url?.query == "seriesId=2" ? #"[{"name":" "},{"name":"Mary Shelley"},{"name":"Other"}]"# : "[]"
+                return KavitaMockURLProtocol.response(request, body: #"{"publicationStatus":0,"writers":\#(writers)}"#)
+            default: throw URLError(.badURL)
+            }
+        }
+        let kavita = makeClient()
+        let server = ServerClient(kavita: kavita, profile: await kavita.profile)
+        let series = try await CatalogPagination.loadAll { page in
+            try await server.series(page: page, pageSize: 100, libraryID: "2")
+        }
+        let items = try await server.authorCatalog(series: series, cached: [], refresh: false)
+        let sorted = AuthorCatalogItem.sorted(items)
+        XCTAssertEqual(sorted.map(\.writer), ["Mary Shelley", nil])
+        XCTAssertEqual(sorted.map(\.series.title), ["Book 2", "Book 1"])
+        XCTAssertTrue(sorted.allSatisfy { $0.fetchedAt != nil })
+        func lookups() -> Int { KavitaMockURLProtocol.requests.filter { $0.url?.path == "/api/Series/metadata" }.count }
+        _ = try await server.authorCatalog(series: series, cached: items, refresh: false)
+        XCTAssertEqual(lookups(), 2)
+        _ = try await server.authorCatalog(series: series, cached: items, refresh: true)
+        XCTAssertEqual(lookups(), 4)
+        XCTAssertEqual(KavitaMockURLProtocol.requests.filter { $0.url?.lastPathComponent == "all-v2" }.count, 2)
+    }
+
+    func testScopedFolderMetadataAndSeriesRequests() async throws {
+        KavitaMockURLProtocol.handler = { request in
+            let body = switch request.url?.path {
+            case "/api/Metadata/people-by-role": #"[{"id":4,"name":"Writer","coverImage":"portrait.jpg"},{"id":5,"name":"Other"}]"#
+            case "/api/Metadata/people": #"[{"id":4},{"id":6}]"#
+            case "/api/Metadata/genres": #"[{"id":7,"title":"Mystery"}]"#
+            case "/api/Library/libraries": #"[{"id":2,"name":"Books","type":0}]"#
+            default: "[]"
+            }
+            return KavitaMockURLProtocol.response(request, body: body)
+        }
+        let client = makeClient()
+        for grouping in [LibraryGrouping.author, .genre] {
+            let entries = try await client.folderEntries(by: grouping, libraryID: "2")
+            XCTAssertEqual(entries.map(\.name), grouping == .author ? ["Writer"] : ["Mystery"])
+            XCTAssertEqual(entries.first?.hasPortrait, grouping == .author)
+            let folders = LibraryFolder.merge([(await client.profile.id, entries)], by: grouping, libraryID: "2")
+            _ = try await client.series(libraryID: "2", folder: XCTUnwrap(folders.first))
+            let body = try XCTUnwrap(KavitaMockURLProtocol.requestBodies["/api/Series/all-v2"])
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            let statements = try XCTUnwrap(object["statements"] as? [[String: Any]])
+            XCTAssertEqual(statements.compactMap { $0["field"] as? Int }, [19, grouping.rawValue])
+            XCTAssertEqual(statements.compactMap { $0["value"] as? String }, ["2", grouping == .author ? "4" : "7"])
+        }
+    }
+
     func testSeriesPaginationFilterAndHeaders() async throws {
         KavitaMockURLProtocol.handler = { request in
             switch request.url?.path {
@@ -163,6 +240,116 @@ final class KavitaTests: XCTestCase {
         let sort = try XCTUnwrap(object["sortOptions"] as? [String: Any])
         XCTAssertEqual(sort["sortField"] as? Int, 7)
         XCTAssertEqual(sort["isAscending"] as? Bool, false)
+    }
+
+    func testInProgressSeriesConvertsLatestReadDateWithTheServersClock() async throws {
+        // The server runs five hours behind UTC; its LatestReadDate has no zone.
+        KavitaMockURLProtocol.handler = { request in
+            switch request.url?.path {
+            case "/api/Series/all-v2":
+                return KavitaMockURLProtocol.response(
+                    request,
+                    body: #"[{"id":19,"name":"SAO","pages":400,"pagesRead":120,"libraryId":2,"latestReadDate":"2026-12-12T09:30:00.12345"},{"id":20,"name":"Unread","pages":10,"pagesRead":1,"libraryId":2,"latestReadDate":"0001-01-01T00:00:00"}]"#
+                )
+            case "/api/Reader/continue-point":
+                // As on a live server: the continue point carries no progress times.
+                return KavitaMockURLProtocol.response(
+                    request,
+                    body: #"{"id":5,"lastReadingProgress":"0001-01-01T00:00:00","lastReadingProgressUtc":"0001-01-01T00:00:00"}"#
+                )
+            case "/api/Series/chapter":
+                return KavitaMockURLProtocol.response(
+                    request,
+                    body: #"{"id":5,"lastReadingProgress":"2026-12-12T09:30:00.1234567","lastReadingProgressUtc":"2026-12-12T14:30:00.1234582"}"#
+                )
+            case "/api/Library/libraries":
+                return KavitaMockURLProtocol.response(request, body: #"[{"id":2,"name":"Books","type":2}]"#)
+            default:
+                return KavitaMockURLProtocol.response(request, status: 404, body: "{}")
+            }
+        }
+
+        let result = try await makeClient().inProgressSeries(pageSize: 20)
+
+        let expected = try XCTUnwrap(APIWireDateParser.iso8601("2026-12-12T14:30:00.123Z"))
+        let lastReadAt = try XCTUnwrap(result.content.first?.lastReadAt)
+        XCTAssertEqual(lastReadAt.timeIntervalSince1970, expected.timeIntervalSince1970, accuracy: 0.01)
+        XCTAssertNil(result.content.last?.lastReadAt)
+    }
+
+    func testServerClockParsesKavitaTimesAndOffsets() throws {
+        let naive = try XCTUnwrap(KavitaServerClock.parse("2026-12-12T09:30:00"))
+        XCTAssertFalse(naive.hasZone)
+        XCTAssertEqual(
+            try XCTUnwrap(KavitaServerClock.parse("2026-12-12T09:30:00.5")).date.timeIntervalSince(naive.date), 0.5, accuracy: 0.001
+        )
+        XCTAssertTrue(try XCTUnwrap(KavitaServerClock.parse("2026-12-12T09:30:00Z")).hasZone)
+        XCTAssertNil(KavitaServerClock.parse("0001-01-01T00:00:00"))
+        XCTAssertNil(KavitaServerClock.parse("not a date"))
+
+        // A few milliseconds between the two clock reads still give a quarter-hour offset.
+        XCTAssertEqual(KavitaServerClock.offset(serverLocal: "2026-12-12T15:30:00.010", utc: "2026-12-12T10:00:00.000Z"), 5.5 * 3600)
+        XCTAssertEqual(KavitaServerClock.offset(serverLocal: "2026-12-12T10:00:00", utc: "2026-12-12T10:00:00"), 0)
+        XCTAssertNil(KavitaServerClock.offset(serverLocal: "0001-01-01T00:00:00", utc: "0001-01-01T00:00:00Z"))
+        XCTAssertNil(KavitaServerClock.offset(serverLocal: "2026-12-12T10:07:00", utc: "2026-12-12T10:00:00Z"))
+
+        XCTAssertNil(KavitaServerClock.instant(serverLocal: "2026-12-12T09:30:00", offset: nil))
+        XCTAssertEqual(
+            KavitaServerClock.instant(serverLocal: "2026-12-12T09:30:00", offset: -5 * 3600),
+            KavitaServerClock.parse("2026-12-12T14:30:00Z")?.date
+        )
+        XCTAssertEqual(
+            KavitaServerClock.instant(serverLocal: "2026-12-12T14:30:00Z", offset: nil),
+            KavitaServerClock.parse("2026-12-12T14:30:00Z")?.date
+        )
+    }
+
+    func testSearchPublishesTitlesBeforeWriterRequests() async throws {
+        KavitaMockURLProtocol.handler = { request in
+            switch request.url?.lastPathComponent {
+            case "search":
+                return KavitaMockURLProtocol.response(request, body:
+                    #"{"series":[{"seriesId":1}],"persons":[{"id":7,"name":"Mary Shelley"}]}"#)
+            case "series-by-ids":
+                return KavitaMockURLProtocol.response(request, body:
+                    #"[{"id":1,"name":"Mary","pages":8,"pagesRead":0,"libraryId":2}]"#)
+            case "all-v2":
+                return KavitaMockURLProtocol.response(request, body:
+                    #"[{"id":2,"name":"Frankenstein","pages":8,"pagesRead":0,"libraryId":2}]"#)
+            default:
+                return KavitaMockURLProtocol.response(request, body: #"[{"id":2,"name":"Books","type":2}]"#)
+            }
+        }
+        let early = expectation(description: "First title")
+        let result = try await makeClient().searchCatalog("Mary", pageSize: 100) { titles in
+            XCTAssertEqual(titles.map(\.title), ["Mary"])
+            XCTAssertFalse(KavitaMockURLProtocol.requests.contains { $0.url?.lastPathComponent == "all-v2" })
+            early.fulfill()
+        }
+        await fulfillment(of: [early], timeout: 1)
+        XCTAssertEqual(result.authors.first?.series.first?.title, "Frankenstein")
+    }
+
+    func testRecentUpdatesContinuesAfterEmptyFilteredPage() async throws {
+        KavitaMockURLProtocol.handler = { request in
+            switch request.url?.lastPathComponent {
+            case "recently-updated-series":
+                let page = request.url?.query?.contains("PageNumber=2") == true ? 2 : 1
+                return KavitaMockURLProtocol.response(request,
+                    headers: ["Pagination": #"{"currentPage":\#(page),"totalPages":2,"totalItems":2,"itemsPerPage":1}"#],
+                    body: #"[{"seriesId":\#(page)}]"#)
+            case "series-by-ids":
+                let id = KavitaMockURLProtocol.requests.filter { $0.url?.lastPathComponent == "series-by-ids" }.count
+                return KavitaMockURLProtocol.response(request,
+                    body: #"[{"id":\#(id),"name":"Fixture","pages":1,"pagesRead":0,"libraryId":\#(id)}]"#)
+            default:
+                return KavitaMockURLProtocol.response(request, body: #"[{"id":2,"name":"Books","type":2}]"#)
+            }
+        }
+        let backend = makeClient()
+        let client = ServerClient(kavita: backend, profile: await backend.profile)
+        let values = try await client.recentUpdates(limit: 1, libraryID: "2")
+        XCTAssertEqual(values.map(\.key.remoteID), ["2"])
     }
 
     func testHomeSeriesBatchUsesOneCatalogRequestAndPreservesRequestedOrder() async throws {

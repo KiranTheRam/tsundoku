@@ -4,6 +4,25 @@ import Testing
 @testable import Tsundoku
 
 struct MultiServerCatalogTests {
+    @Test func pagesKeepOtherServersAndDropOnlyConfirmedRemovals() async {
+        let a = ServerID(), b = ServerID()
+        func item(_ server: ServerID, _ name: String) -> Series {
+            Series(key: SeriesKey(serverID: server, remoteID: name), libraryID: "1", title: name,
+                   summary: "", status: "", readingDirection: "", genres: [], tags: [], booksCount: 1,
+                   booksReadCount: 0, booksInProgressCount: 0, lastModified: nil)
+        }
+        var pages = LibraryPageAccumulator([item(a, "Old"), item(b, "Old")])
+        pages.merge([item(a, "The Book")], from: a, finished: false)
+        #expect(pages.values.count == 3)
+        pages.merge([item(a, "Apple")], from: a, finished: true)
+        let snapshot = await LibrarySnapshot.sorted(pages.values)
+        #expect(snapshot.items.map(\.title) == ["Apple", "The Book", "Old"])
+        #expect(snapshot.index["B"] == item(a, "The Book").id)
+        #expect(snapshot.items.last?.key.serverID == b)
+        pages.merge([], from: b, finished: true)
+        #expect(pages.values.count == 2)
+    }
+
     @MainActor
     @Test func existingActiveServerRemainsSelectedAndTheDeviceRemembersAdditionalServers() throws {
         let container = try AppModelContainer.make(inMemory: true)

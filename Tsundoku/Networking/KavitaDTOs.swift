@@ -35,12 +35,17 @@ struct KavitaSeriesDTO: Decodable, Sendable {
     let libraryId: Int
     let lastChapterAddedUtc: Date?
     let isHidden: Bool?
+    /// The newest progress time on the server's own clock, without a zone
+    /// (`KavitaServerClock`). Kept as text so an odd value cannot fail the
+    /// whole series.
+    let latestReadDate: String?
 
     func domain(
         serverID: ServerID,
         libraryType: Int?,
         metadata: KavitaSeriesMetadataDTO? = nil,
-        detail: KavitaSeriesDetailDTO? = nil
+        detail: KavitaSeriesDetailDTO? = nil,
+        serverUTCOffset: TimeInterval? = nil
     ) -> Series {
         let resolvedTitle = [localizedName, name, sortName]
             .compactMap { $0?.nilIfEmpty }
@@ -78,8 +83,60 @@ struct KavitaSeriesDTO: Decodable, Sendable {
             creators: metadata?.writers?.compactMap(\.name) ?? [],
             isHidden: isHidden ?? false,
             pageCount: pages,
-            pagesRead: pagesRead
+            pagesRead: pagesRead,
+            lastReadAt: latestReadDate.flatMap { KavitaServerClock.instant(serverLocal: $0, offset: serverUTCOffset) }
         )
+    }
+}
+
+/// Kavita reports some times (such as a series' `LatestReadDate`) on the
+/// server's local clock with no zone. The server's offset from UTC comes
+/// from a chapter that carries both `lastReadingProgress` and
+/// `lastReadingProgressUtc`, which Kavita writes at the same moment.
+enum KavitaServerClock {
+    /// Offsets are rounded to the quarter hour, the finest real time zone step.
+    static let offsetStep: TimeInterval = 15 * 60
+
+    /// The wall-clock reading of a Kavita date string, as if it were UTC,
+    /// and whether the string named its own zone. Kavita's "never" value
+    /// (year 1) gives nil.
+    static func parse(_ value: String) -> (date: Date, hasZone: Bool)? {
+        let trimmed = value.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("0001-") else { return nil }
+        if let date = APIWireDateParser.iso8601(trimmed) { return (date, true) }
+        // "yyyy-MM-ddTHH:mm:ss" with an optional fraction of any length.
+        let parts = trimmed.split(separator: ".", maxSplits: 1)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        guard let whole = formatter.date(from: String(parts[0])) else { return nil }
+        var fraction: TimeInterval = 0
+        if parts.count == 2 {
+            let digits = parts[1].prefix { $0.isNumber }
+            guard !digits.isEmpty, let parsed = Double("0." + digits) else { return nil }
+            fraction = parsed
+        }
+        return (whole.addingTimeInterval(fraction), false)
+    }
+
+    /// The server's offset from UTC, from one moment on both clocks.
+    static func offset(serverLocal: String, utc: String) -> TimeInterval? {
+        guard let local = parse(serverLocal), !local.hasZone, let absolute = parse(utc) else { return nil }
+        let raw = local.date.timeIntervalSince(absolute.date)
+        let rounded = (raw / offsetStep).rounded() * offsetStep
+        guard abs(rounded) <= 14 * 60 * 60, abs(raw - rounded) < 5 * 60 else { return nil }
+        return rounded
+    }
+
+    /// The moment a server-local time names. A time without a zone needs
+    /// the server's offset; without one it stays unknown.
+    static func instant(serverLocal value: String, offset: TimeInterval?) -> Date? {
+        guard let parsed = parse(value) else { return nil }
+        if parsed.hasZone { return parsed.date }
+        guard let offset else { return nil }
+        return parsed.date.addingTimeInterval(-offset)
     }
 }
 
@@ -593,7 +650,57 @@ struct KavitaReadingListItemDTO: Decodable, Sendable {
 
 struct KavitaSearchGroupDTO: Decodable, Sendable {
     struct Result: Decodable, Sendable { let seriesId: Int }
+    /// A person whose name or alias matches (Kavita leaves `roles` empty).
+    struct Person: Decodable, Sendable {
+        let id: Int
+        let name: String
+        let aliases: [String]
+
+        private enum CodingKeys: String, CodingKey { case id, name, aliases }
+
+        init(id: Int, name: String, aliases: [String] = []) {
+            self.id = id
+            self.name = name
+            self.aliases = aliases
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(Int.self, forKey: .id)
+            name = try container.decode(String.self, forKey: .name)
+            aliases = ((try? container.decodeIfPresent([Alias].self, forKey: .aliases)) ?? []).compactMap(\.alias)
+        }
+
+        private struct Alias: Decodable {
+            let alias: String?
+            init(from decoder: Decoder) throws {
+                if let value = try? decoder.singleValueContainer().decode(String.self) {
+                    alias = value
+                } else {
+                    alias = try? decoder.container(keyedBy: AliasKey.self).decodeIfPresent(String.self, forKey: .alias)
+                }
+            }
+            private enum AliasKey: String, CodingKey { case alias }
+        }
+    }
+
     let series: [Result]?
+    let persons: [Person]
+
+    private enum CodingKeys: String, CodingKey { case series, persons }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        series = try container.decodeIfPresent([Result].self, forKey: .series)
+        // People only add results; a shape this build does not expect must
+        // not break the title search.
+        persons = ((try? container.decodeIfPresent([LossyPerson].self, forKey: .persons)) ?? []).compactMap(\.value)
+    }
+
+    private struct LossyPerson: Decodable {
+        let value: Person?
+        init(from decoder: Decoder) throws { value = try? Person(from: decoder) }
+    }
 }
 
 struct KavitaGroupedSeriesDTO: Decodable, Sendable {

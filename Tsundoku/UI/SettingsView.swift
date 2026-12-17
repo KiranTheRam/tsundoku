@@ -173,6 +173,7 @@ struct SettingsView: View {
             }
             .accessibilityHint("Sets how many covers each row shows in the Library and Downloads")
             .accessibilityIdentifier("settings.gridColumns")
+            .themedMenuPicker()
 
             Toggle(isOn: $keepsTabBarExpanded) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -213,8 +214,6 @@ struct SettingsView: View {
             .accessibilityIdentifier("settings.pageTurnControls")
         } header: {
             Text("Reading")
-        } footer: {
-            Text("While reading, you can save changes for a series or update the defaults.")
         }
         .themedListRow()
     }
@@ -228,8 +227,6 @@ struct SettingsView: View {
             libraryPickers
         } header: {
             Text("Servers")
-        } footer: {
-            Text("Checked servers appear in Home, Library, Search, and Downloads. Library and Downloads open on the default server, each with its own library. Home uses each server’s default library for recent updates.")
         }
         .themedListRow()
     }
@@ -246,6 +243,7 @@ struct SettingsView: View {
                     }
                 }
                 .accessibilityIdentifier("settings.defaultServer")
+                .themedMenuPicker()
             }
             Picker("Default library", selection: libraryPreference(downloads: false)) {
                 Text("All Libraries").tag(Self.allLibraries)
@@ -255,8 +253,9 @@ struct SettingsView: View {
             }
             .disabled(librarySettingsProfile == nil)
             .accessibilityIdentifier("settings.defaultLibrary")
+            .themedMenuPicker()
 
-            Picker("Downloads library", selection: libraryPreference(downloads: true)) {
+            Picker("Default downloads library", selection: libraryPreference(downloads: true)) {
                 Text("All Libraries").tag(Self.allLibraries)
                 ForEach(libraries.filter { !$0.unavailable }) { library in
                     Text(library.name).tag(library.id)
@@ -264,6 +263,7 @@ struct SettingsView: View {
             }
             .disabled(librarySettingsProfile == nil)
             .accessibilityIdentifier("settings.defaultDownloadsLibrary")
+            .themedMenuPicker()
 
             if let libraryLoadError, libraries.isEmpty {
                 Label(libraryLoadError, systemImage: "exclamationmark.triangle")
@@ -281,14 +281,20 @@ struct SettingsView: View {
 
     private var statisticsSection: some View {
         Section("Reading Statistics") {
-            LabeledContent("Pages today", value: appState.readingStatistics().pagesToday.formatted())
-            LabeledContent("Pages this week", value: appState.readingStatistics().pagesThisWeek.formatted())
-            DisclosureGroup("How Reading Is Counted") {
-                Text("Counts settled forward reading across your devices. Restores, scrubbing, and moving backward do not add pages. EPUBs use sections because rendered pages vary by device and typography.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+            NavigationLink {
+                ReadingStatisticsView()
+            } label: {
+                let statistics = appState.readingStatistics()
+                let goal = appState.readingGoal.pagesPerDay
+                LabeledContent {
+                    Text(goal > 0
+                         ? "\(statistics.pagesToday.formatted()) of \(goal.formatted())"
+                         : "\(statistics.pagesToday.formatted()) today")
+                } label: {
+                    Label("Reading Statistics", systemImage: "chart.bar.xaxis")
+                }
             }
-            .accessibilityIdentifier("settings.readingStatisticsInfo")
+            .accessibilityIdentifier("settings.readingStatistics")
         }
         .themedListRow()
     }
@@ -303,6 +309,7 @@ struct SettingsView: View {
                 ForEach(DownloadQueuePolicy.limits, id: \.self) { Text("\($0)").tag($0) }
             }
             .accessibilityIdentifier("settings.parallelDownloads")
+            .themedMenuPicker()
             Text("Books beyond this limit wait in Downloads as queued. Changing the limit updates the current queue.")
                 .font(.footnote).foregroundStyle(.secondary)
             Button {

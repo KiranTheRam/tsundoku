@@ -61,6 +61,12 @@ private struct KavitaContinuePointDTO: Decodable, Sendable {
     let id: Int
 }
 
+/// The two clocks of a chapter's progress time (`KavitaServerClock`).
+private struct KavitaProgressClockDTO: Decodable, Sendable {
+    let lastReadingProgress: String?
+    let lastReadingProgressUtc: String?
+}
+
 actor KavitaClient {
     static let minimumVersion = KavitaVersion("0.9.0.2")!
 
@@ -71,6 +77,11 @@ actor KavitaClient {
     private let session: URLSession
     private let decoder = JSONDecoder.kavita
     private var libraryTypes: [Int: Int] = [:]
+    /// The server clock's offset from UTC, learned once per client
+    /// (`calibrateServerClock`). Nil until known.
+    private var serverUTCOffset: TimeInterval?
+    private var hasCalibratedServerClock = false
+    private var serverClockAttempts = 0
 
     init(
         profile: ServerProfile,
@@ -130,16 +141,72 @@ actor KavitaClient {
         return values.map(\.domain)
     }
 
+    private struct MetadataEntry: Decodable {
+        let id: Int
+        let name: String?
+        let title: String?
+        let coverImage: String?
+        let hasCoverImage: Bool?
+    }
+
+    func folderEntries(by grouping: LibraryGrouping, libraryID: String?) async throws -> [LibraryFolderEntry] {
+        let scope = libraryID.map { [URLQueryItem(name: "libraryIds", value: $0)] } ?? []
+        if grouping == .genre {
+            let response = try await request(path: "api/Metadata/genres", queryItems: scope)
+            return try decoder.decode([MetadataEntry].self, from: response.data).compactMap { item in
+                item.title.map { LibraryFolderEntry(id: item.id, name: $0, hasPortrait: false) }
+            }
+        }
+        // The role endpoint knows writers (3) but ignores libraryIds.
+        // The scoped people endpoint includes every credit, often without roles.
+        let response = try await request(path: "api/Metadata/people-by-role", queryItems: [.init(name: "role", value: "3")])
+        var people = try decoder.decode([MetadataEntry].self, from: response.data)
+        if libraryID != nil {
+            let scoped = try await request(path: "api/Metadata/people", queryItems: scope)
+            let ids = Set(try decoder.decode([MetadataEntry].self, from: scoped.data).map(\.id))
+            people.removeAll { !ids.contains($0.id) }
+        }
+        return people.compactMap { person in
+            person.name.map {
+                LibraryFolderEntry(id: person.id, name: $0,
+                                   hasPortrait: person.hasCoverImage ?? (person.coverImage?.isEmpty == false))
+            }
+        }
+    }
+
+    func firstWriter(seriesID: String) async throws -> String? {
+        let response = try await request(
+            path: "api/Series/metadata", queryItems: [.init(name: "seriesId", value: seriesID)],
+            cachePolicy: .reloadIgnoringLocalCacheData
+        )
+        let metadata = try decoder.decode(KavitaSeriesMetadataDTO.self, from: response.data)
+        return metadata.writers?.lazy.compactMap { $0.name?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }.first
+    }
+
+    func portraitData(personID: Int) async throws -> Data {
+        try await request(
+            path: "api/Image/person-cover",
+            queryItems: [.init(name: "personId", value: String(personID)), .init(name: "apiKey", value: authKey)],
+            accept: "image/*", cachePolicy: .reloadIgnoringLocalCacheData
+        ).data
+    }
+
     func series(
         page: Int = 0,
         pageSize: Int = 40,
         libraryID: String? = nil,
-        search: String? = nil
+        search: String? = nil,
+        folder: LibraryFolder? = nil
     ) async throws -> PageResult<Series> {
         if let search, !search.isEmpty { return try await searchSeries(search, pageSize: pageSize) }
         var statements: [[String: Any]] = []
         if let libraryID {
             statements.append(["comparison": 0, "field": 19, "value": libraryID])
+        }
+        if let folder {
+            guard let ids = folder.members[profile.id], !ids.isEmpty else { throw ServerClientError.mismatchedServer }
+            statements.append(["comparison": 0, "field": folder.grouping.rawValue,
+                               "value": ids.sorted().map(String.init).joined(separator: ",")])
         }
         let body: [String: Any] = [
             "statements": statements,
@@ -161,7 +228,7 @@ actor KavitaClient {
         try await ensureLibraryTypes()
         let pagination = pagination(from: response.response, fallbackPage: page, itemCount: values.count, pageSize: pageSize)
         return PageResult(
-            content: values.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId]) },
+            content: values.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId], serverUTCOffset: serverUTCOffset) },
             page: max(0, pagination.currentPage - 1),
             totalPages: pagination.totalPages,
             totalElements: pagination.totalItems,
@@ -185,9 +252,9 @@ actor KavitaClient {
         let values = try await seriesByIDs(ids)
         try await ensureLibraryTypes()
         let filtered = values.filter { libraryID == nil || String($0.libraryId) == libraryID }
-        let pagination = pagination(from: response.response, fallbackPage: page, itemCount: filtered.count, pageSize: pageSize)
+        let pagination = pagination(from: response.response, fallbackPage: page, itemCount: grouped.count, pageSize: pageSize)
         return PageResult(
-            content: filtered.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId]) },
+            content: filtered.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId], serverUTCOffset: serverUTCOffset) },
             page: max(0, pagination.currentPage - 1),
             totalPages: pagination.totalPages,
             totalElements: pagination.totalItems,
@@ -221,6 +288,7 @@ actor KavitaClient {
         )
         let values = try decoder.decode([KavitaSeriesDTO].self, from: response.data)
         try await ensureLibraryTypes()
+        await calibrateServerClock(using: values)
         let pagination = pagination(
             from: response.response,
             fallbackPage: page,
@@ -228,7 +296,7 @@ actor KavitaClient {
             pageSize: pageSize
         )
         return PageResult(
-            content: values.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId]) },
+            content: values.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId], serverUTCOffset: serverUTCOffset) },
             page: max(0, pagination.currentPage - 1),
             totalPages: pagination.totalPages,
             totalElements: pagination.totalItems,
@@ -245,7 +313,7 @@ actor KavitaClient {
         let metadata = try decoder.decode(KavitaSeriesMetadataDTO.self, from: metadataResponse.data)
         let detail = try decoder.decode(KavitaSeriesDetailDTO.self, from: detailResponse.data)
         try await ensureLibraryTypes()
-        return value.domain(serverID: profile.id, libraryType: libraryTypes[value.libraryId], metadata: metadata, detail: detail)
+        return value.domain(serverID: profile.id, libraryType: libraryTypes[value.libraryId], metadata: metadata, detail: detail, serverUTCOffset: serverUTCOffset)
     }
 
     /// Home rails only need catalog-level series state. Kavita can return all
@@ -256,10 +324,11 @@ actor KavitaClient {
         guard !requestedIDs.isEmpty else { return [] }
         let values = try await seriesByIDs(requestedIDs)
         try await ensureLibraryTypes()
+        await calibrateServerClock(using: values)
         let valuesByID = Dictionary(values.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return requestedIDs.compactMap { id in
             guard let value = valuesByID[id] else { return nil }
-            return value.domain(serverID: profile.id, libraryType: libraryTypes[value.libraryId])
+            return value.domain(serverID: profile.id, libraryType: libraryTypes[value.libraryId], serverUTCOffset: serverUTCOffset)
         }
     }
 
@@ -290,7 +359,7 @@ actor KavitaClient {
         let detail = try decoder.decode(KavitaSeriesDetailDTO.self, from: detailResponse.data)
         try await ensureLibraryTypes()
         return (
-            value.domain(serverID: profile.id, libraryType: libraryTypes[value.libraryId], metadata: metadata, detail: detail),
+            value.domain(serverID: profile.id, libraryType: libraryTypes[value.libraryId], metadata: metadata, detail: detail, serverUTCOffset: serverUTCOffset),
             books(from: detail, series: value)
         )
     }
@@ -649,7 +718,7 @@ actor KavitaClient {
         try await ensureLibraryTypes()
         let pagination = pagination(from: response.response, fallbackPage: page, itemCount: values.count, pageSize: pageSize)
         return PageResult(
-            content: values.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId]) },
+            content: values.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId], serverUTCOffset: serverUTCOffset) },
             page: max(0, pagination.currentPage - 1),
             totalPages: pagination.totalPages,
             totalElements: pagination.totalItems,
@@ -694,7 +763,7 @@ actor KavitaClient {
         try await ensureLibraryTypes()
         let pagination = pagination(from: response.response, fallbackPage: page, itemCount: values.count, pageSize: pageSize)
         return PageResult(
-            content: values.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId]) },
+            content: values.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId], serverUTCOffset: serverUTCOffset) },
             page: max(0, pagination.currentPage - 1), totalPages: pagination.totalPages,
             totalElements: pagination.totalItems, isLast: pagination.currentPage >= pagination.totalPages
         )
@@ -804,6 +873,10 @@ actor KavitaClient {
     }
 
     private func searchSeries(_ query: String, pageSize: Int) async throws -> PageResult<Series> {
+        try await searchSeries(group: searchGroup(query), pageSize: pageSize)
+    }
+
+    private func searchGroup(_ query: String) async throws -> KavitaSearchGroupDTO {
         let response = try await request(
             path: "api/Search/search",
             queryItems: [
@@ -811,16 +884,86 @@ actor KavitaClient {
                 .init(name: "includeChapterAndFiles", value: "false")
             ]
         )
-        let group = try decoder.decode(
-            KavitaSearchGroupDTO.self,
-            from: response.data
+        return try decoder.decode(KavitaSearchGroupDTO.self, from: response.data)
+    }
+
+    /// Series whose titles match, and the series written by people whose
+    /// names match (`CatalogSearchRanking.authors` picks up to `authorLimit`).
+    func searchCatalog(_ query: String, pageSize: Int, authorLimit: Int = 4,
+                       onTitles: (@Sendable ([Series]) async -> Void)? = nil) async throws -> CatalogSearchResult {
+        let group = try await searchGroup(query)
+        let titles = try await searchSeries(group: group, pageSize: pageSize).content
+        let people = CatalogSearchRanking.authors(
+            group.persons.map { CatalogSearchRanking.Person(id: $0.id, name: $0.name, aliases: $0.aliases) },
+            matching: query, limit: authorLimit
         )
+        try Task.checkCancellation()
+        if !people.isEmpty && !titles.isEmpty { await onTitles?(titles) }
+        let serverID = profile.id
+        let authors = await withTaskGroup(of: (Int, CatalogSearchResult.Author?).self) { tasks in
+            for (index, person) in people.enumerated() {
+                tasks.addTask {
+                    let folder = LibraryFolder(
+                        id: "search:\(person.id)", name: person.name, grouping: .author,
+                        libraryID: nil, members: [serverID: [person.id]]
+                    )
+                    // An author lookup that fails leaves the title results.
+                    guard let page = try? await self.series(page: 0, pageSize: pageSize, folder: folder) else {
+                        return (index, nil)
+                    }
+                    return (index, .init(name: person.name, series: page.content))
+                }
+            }
+            var found: [(Int, CatalogSearchResult.Author)] = []
+            for await (index, author) in tasks { if let author { found.append((index, author)) } }
+            return found.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+        return CatalogSearchResult(titles: titles, authors: authors)
+    }
+
+    private func searchSeries(group: KavitaSearchGroupDTO, pageSize: Int) async throws -> PageResult<Series> {
         var seen = Set<Int>()
         let ids = (group.series ?? []).map(\.seriesId).filter { seen.insert($0).inserted }
         let values = try await seriesByIDs(Array(ids.prefix(pageSize)))
         try await ensureLibraryTypes()
-        let content = values.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId]) }
+        let content = values.map { $0.domain(serverID: profile.id, libraryType: libraryTypes[$0.libraryId], serverUTCOffset: serverUTCOffset) }
         return PageResult(content: content, page: 0, totalPages: 1, totalElements: content.count, isLast: true)
+    }
+
+    /// Learns the server clock's offset from UTC the first time series with
+    /// reading arrive, so their `LatestReadDate` can be compared with times
+    /// from this device. The chapter at the continue point of a series being
+    /// read carries its progress time on both clocks (`continue-point` itself
+    /// leaves them empty). A failed attempt tries the next
+    /// series; with none left the offset stays unknown until the next list,
+    /// for at most three lists.
+    private func calibrateServerClock(using values: [KavitaSeriesDTO]) async {
+        guard !hasCalibratedServerClock else { return }
+        let candidates = values.filter {
+            guard let date = $0.latestReadDate else { return false }
+            return KavitaServerClock.parse(date) != nil
+        }
+        guard !candidates.isEmpty, serverClockAttempts < 3 else { return }
+        serverClockAttempts += 1
+        if candidates.contains(where: { KavitaServerClock.parse($0.latestReadDate ?? "")?.hasZone == true }) {
+            hasCalibratedServerClock = true
+            return
+        }
+        for candidate in candidates.prefix(3) {
+            guard let pointResponse = try? await request(
+                path: "api/Reader/continue-point",
+                queryItems: [.init(name: "seriesId", value: String(candidate.id))]
+            ), let point = try? decoder.decode(KavitaContinuePointDTO.self, from: pointResponse.data),
+               let response = try? await request(
+                path: "api/Series/chapter",
+                queryItems: [.init(name: "chapterId", value: String(point.id))]
+            ), let clock = try? decoder.decode(KavitaProgressClockDTO.self, from: response.data),
+               let local = clock.lastReadingProgress, let utc = clock.lastReadingProgressUtc,
+               let offset = KavitaServerClock.offset(serverLocal: local, utc: utc) else { continue }
+            serverUTCOffset = offset
+            hasCalibratedServerClock = true
+            return
+        }
     }
 
     private func seriesByIDs(_ ids: [Int]) async throws -> [KavitaSeriesDTO] {

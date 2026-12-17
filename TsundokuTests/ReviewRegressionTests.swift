@@ -136,6 +136,39 @@ struct ReviewRegressionTests {
         #expect(record.state == .paused)
     }
 
+    @Test func refreshOnlyRevalidatesAnAlreadyVisibleCover() {
+        let old = PosterRequest(key: "a", connected: true, cacheRevision: 1, refreshRevision: 1)
+        let pull = PosterRequest(key: "a", connected: true, cacheRevision: 1, refreshRevision: 2)
+        #expect(pull.shouldRevalidate(after: old))
+        #expect(!pull.shouldRevalidate(after: nil))
+        #expect(!pull.shouldRevalidate(after: pull))
+        #expect(!PosterRequest(key: "b", connected: true, cacheRevision: 1, refreshRevision: 2).shouldRevalidate(after: old))
+        #expect(!PosterRequest(key: "a", connected: true, cacheRevision: 2, refreshRevision: 2).shouldRevalidate(after: old))
+        #expect(!PosterRequest(key: "a", connected: false, cacheRevision: 1, refreshRevision: 2).shouldRevalidate(after: old))
+    }
+
+    @MainActor @Test func preparedReaderPagesRespectCropPageAndPurge() async throws {
+        let loader = PageLoader()
+        let book = reviewBook()
+        defer { try? FileManager.default.removeItem(at: DownloadPaths.book(book.key)) }
+        try DownloadPaths.saveImageRevision(book.contentRevision, for: book.key)
+        let bytes = UIGraphicsImageRenderer(size: CGSize(width: 60, height: 90)).pngData { context in
+            UIColor.blue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 60, height: 90))
+        }
+        try bytes.write(to: DownloadPaths.page(PageKey(book: book.key, index: 0)))
+        let full = PageSegment(pageIndex: 0, normalizedCrop: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let half = PageSegment(pageIndex: 0, normalizedCrop: CGRect(x: 0, y: 0, width: 0.5, height: 1))
+        let other = PageSegment(pageIndex: 1, normalizedCrop: full.normalizedCrop)
+        let loaded = try #require(await loader.image(for: book, segment: full, cropPolicy: .none, client: nil, priority: .prefetch))
+        #expect(loader.preparedImage(for: book, segment: full, cropPolicy: .none) === loaded)
+        #expect(loader.preparedImage(for: book, segment: half, cropPolicy: .none) == nil)
+        #expect(loader.preparedImage(for: book, segment: other, cropPolicy: .none) == nil)
+        #expect(loader.preparedImage(for: book, segment: full, cropPolicy: .automatic) == nil)
+        await loader.purgeMemory()
+        #expect(loader.preparedImage(for: book, segment: full, cropPolicy: .none) == nil)
+    }
+
     @Test func coverRefreshRejectsAllWaitersOnStaleArtwork() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -163,10 +196,17 @@ struct ReviewRegressionTests {
         let first = try #require(await cache.image(for: "cover") { bytes })
         let second = try #require(await cache.image(for: "cover") { throw URLError(.notConnectedToInternet) })
         #expect(first === second)
+        #expect(cache.preparedImage(for: "cover") === first)
+        await #expect(throws: URLError.self) {
+            _ = try await cache.revalidate("cover") { throw URLError(.notConnectedToInternet) }
+        }
+        let invalid = try await cache.revalidate("cover") { Data("invalid".utf8) }
+        #expect(invalid == nil)
         let reopened = PosterCache(directory: root)
         let offline = try #require(await reopened.image(for: "cover") { throw URLError(.notConnectedToInternet) })
         #expect(offline.size == first.size)
         await cache.removeAll()
+        #expect(cache.preparedImage(for: "cover") == nil)
         await #expect(throws: URLError.self) {
             _ = try await cache.image(for: "cover") { throw URLError(.notConnectedToInternet) }
         }

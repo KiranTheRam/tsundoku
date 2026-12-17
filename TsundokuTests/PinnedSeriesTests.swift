@@ -129,19 +129,51 @@ struct PinnedSeriesTests {
         #expect(SeriesCatalogOrdering.sorted([berserk, ancient]).map(\.key.remoteID) == ["ancient", "berserk"])
     }
 
-    @Test func continueReadingRefreshKeepsVisibleCardsStable() {
+    @Test func continueReadingListsTheMostRecentlyReadSeriesFirst() {
         let serverID = ServerID()
-        let alpha = series(id: "alpha", title: "Alpha", serverID: serverID)
-        let onePiece = series(id: "one-piece", title: "One Piece", serverID: serverID)
-        let refreshedAlpha = series(id: "alpha", title: "Alpha Updated", serverID: serverID)
+        let other = ServerID()
+        func at(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: seconds) }
+        // Read in Tsundoku long ago, and on KOReader (server time) recently.
+        let oldLocal = series(id: "old-local", title: "Old Local", serverID: serverID, lastReadAt: at(100))
+        let koreader = series(id: "koreader", title: "KOReader", serverID: serverID, lastReadAt: at(500))
+        // Kavita's time is stale, but Tsundoku read it most recently.
+        let justRead = series(id: "just-read", title: "Just Read", serverID: other, lastReadAt: at(50))
+        let undated = series(id: "undated", title: "Undated", serverID: serverID)
+        let undatedSecond = series(id: "undated-2", title: "Undated 2", serverID: other)
+        let activities = [
+            HomeSeriesActivity(serverID: serverID.description, seriesID: "old-local", seriesTitle: "", readAt: at(10)),
+            HomeSeriesActivity(serverID: other.description, seriesID: "just-read", seriesTitle: "", readAt: at(900)),
+            HomeSeriesActivity(serverID: other.description, seriesID: "just-read", seriesTitle: "", readAt: at(20))
+        ]
 
-        let refreshed = HomeSyncPolicy.stableRefresh(
-            previous: [alpha],
-            refreshed: [onePiece, refreshedAlpha]
+        let ordered = HomeSyncPolicy.recentFirst(
+            [undated, oldLocal, undatedSecond, koreader, justRead, koreader],
+            activities: activities
         )
 
-        #expect(refreshed.map(\.key.remoteID) == ["alpha", "one-piece"])
-        #expect(refreshed.first?.title == "Alpha Updated")
+        #expect(ordered.map(\.key.remoteID) == ["just-read", "koreader", "old-local", "undated", "undated-2"])
+        #expect(HomeSyncPolicy.recentFirst([undated, oldLocal, koreader], activities: [], limit: 2)
+            .map(\.key.remoteID) == ["koreader", "old-local"])
+    }
+
+    @Test func refreshedSeriesKeepTheirLastReadTimeWhenTheFreshCopyLacksIt() {
+        let serverID = ServerID()
+        let read = Date(timeIntervalSince1970: 1_000)
+        let cached = series(id: "s", title: "S", serverID: serverID, lastReadAt: read)
+        let fresh = series(id: "s", title: "S", serverID: serverID)
+        #expect(HomeSyncPolicy.preserveDetails(in: fresh, from: cached).lastReadAt == read)
+        let newer = series(id: "s", title: "S", serverID: serverID, lastReadAt: read.addingTimeInterval(60))
+        #expect(HomeSyncPolicy.preserveDetails(in: newer, from: cached).lastReadAt == read.addingTimeInterval(60))
+    }
+
+    @Test func seriesLastReadTimeSurvivesTheCatalogCache() throws {
+        let value = series(id: "s", title: "S", serverID: ServerID(), lastReadAt: Date(timeIntervalSince1970: 1_234))
+        let decoded = try JSONDecoder().decode(Series.self, from: JSONEncoder().encode(value))
+        #expect(decoded.lastReadAt == value.lastReadAt)
+        var payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as! [String: Any]
+        payload.removeValue(forKey: "lastReadAt")
+        let older = try JSONDecoder().decode(Series.self, from: JSONSerialization.data(withJSONObject: payload))
+        #expect(older.lastReadAt == nil)
     }
 
     @Test func libraryAlphabetIndexesFirstMatchesAndFindsNearbyLetters() {
@@ -152,6 +184,69 @@ struct PinnedSeriesTests {
         #expect(LibraryAlphabet.target(for: "F", in: targets) == titles[3])
         #expect(LibraryAlphabet.target(for: "G", in: targets) == titles[4])
         #expect(LibraryAlphabet.target(for: "Z", in: ["A": "alpha"]) == "alpha")
+    }
+
+    @Test func libraryAlphabetLettersCoverLatinLettersAndSendTheRestToHash() {
+        #expect(LibraryAlphabet.letter(for: "  Æon Flux") == "A")
+        #expect(LibraryAlphabet.letter(for: "Ørsted") == "O")
+        #expect(LibraryAlphabet.letter(for: "Łódź") == "L")
+        #expect(LibraryAlphabet.letter(for: "Ébauche") == "E")
+        #expect(LibraryAlphabet.letter(for: "ｂerserk") == "B")
+        #expect(LibraryAlphabet.letter(for: "3-gatsu no Lion") == "#")
+        #expect(LibraryAlphabet.letter(for: "[Oshi no Ko]") == "#")
+        #expect(LibraryAlphabet.letter(for: "ワンピース") == "#")
+        #expect(LibraryAlphabet.letter(for: "") == "#")
+    }
+
+    @Test func catalogOrderKeepsEachIndexLetterTogetherWithHashFirst() {
+        let server = ServerID()
+        let values = [
+            series(id: "1", title: "Akira", serverID: server),
+            series(id: "2", title: "ワンピース", serverID: server),
+            series(id: "3", title: "Zetman", serverID: server),
+            series(id: "4", title: "20th Century Boys", serverID: server),
+            series(id: "5", title: "The Æon Saga", serverID: server),
+            series(id: "6", title: "Ørsted", serverID: server),
+            series(id: "7", title: "Oyasumi Punpun", serverID: server)
+        ]
+        let sorted = SeriesCatalogOrdering.sorted(values)
+        let letters = sorted.map { LibraryAlphabet.letter(for: SeriesCatalogOrdering.effectiveTitle(for: $0)) }
+        // Letters never decrease, so every index letter lands on its own run.
+        let ranks = letters.map { LibraryAlphabet.letters.firstIndex(of: $0)! }
+        #expect(ranks == ranks.sorted())
+        #expect(letters.prefix(2) == ["#", "#"])
+        #expect(Set(sorted.prefix(2).map(\.key.remoteID)) == ["2", "4"])
+
+        let targets = LibraryAlphabet.targets(in: sorted, title: SeriesCatalogOrdering.effectiveTitle, id: \.id)
+        // "#" goes to the top of the list, not to Japanese titles after Z.
+        #expect(LibraryAlphabet.target(for: "#", in: targets) == sorted[0].id)
+        #expect(LibraryAlphabet.firstTarget(in: targets) == sorted[0].id)
+    }
+
+    @Test func libraryAlphabetFirstTargetIsTheTopEntryWithoutHashTitles() {
+        let titles = ["Akira", "Blame!", "Monster"]
+        let targets = LibraryAlphabet.targets(in: titles, title: { $0 }, id: { $0 })
+        // With no "#" titles, "#" falls through to the first entry, which is
+        // the top of the page.
+        #expect(targets["#"] == nil)
+        #expect(LibraryAlphabet.target(for: "#", in: targets) == "Akira")
+        #expect(LibraryAlphabet.firstTarget(in: targets) == "Akira")
+        #expect(LibraryAlphabet.firstTarget(in: [:]) == nil)
+    }
+
+    @Test func authorOrderLeavesUncreditedSeriesOutOfTheIndex() {
+        let server = ServerID()
+        let items = [
+            AuthorCatalogItem(series: series(id: "1", title: "Monster", serverID: server), writer: "Naoki Urasawa", fetchedAt: nil),
+            AuthorCatalogItem(series: series(id: "2", title: "Unknown", serverID: server), writer: nil, fetchedAt: nil),
+            AuthorCatalogItem(series: series(id: "3", title: "Gintama", serverID: server), writer: "Hideaki Sorachi", fetchedAt: nil)
+        ]
+        let sorted = AuthorCatalogItem.sorted(items)
+        #expect(sorted.map(\.series.key.remoteID) == ["3", "1", "2"])
+        let targets = LibraryAlphabet.targets(in: sorted, title: \.sortName, id: \.series.id)
+        // Uncredited series sit last and must not become the "#" target.
+        #expect(targets["#"] == nil)
+        #expect(LibraryAlphabet.target(for: "#", in: targets) == sorted[0].series.id)
     }
 
     @MainActor
@@ -447,7 +542,7 @@ struct PinnedSeriesTests {
         #expect(state.recentBookActivities.first?.pageCount == 3)
     }
 
-    private func series(id: String, title: String, serverID: ServerID) -> Series {
+    private func series(id: String, title: String, serverID: ServerID, lastReadAt: Date? = nil) -> Series {
         Series(
             key: SeriesKey(serverID: serverID, remoteID: id),
             libraryID: "library",
@@ -460,7 +555,8 @@ struct PinnedSeriesTests {
             booksCount: 1,
             booksReadCount: 0,
             booksInProgressCount: 0,
-            lastModified: nil
+            lastModified: nil,
+            lastReadAt: lastReadAt
         )
     }
 

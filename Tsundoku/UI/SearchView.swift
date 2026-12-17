@@ -1,38 +1,36 @@
 import SwiftUI
 
+/// Direct tab visits focus the current query. Only a new system search
+/// request may replace what the user has typed.
+struct SearchActivation: Equatable {
+    private(set) var id = 0
+    private(set) var requestedQuery: String?
+
+    mutating func activate(query: String? = nil) {
+        id &+= 1
+        requestedQuery = query
+    }
+}
+
 struct SearchView: View {
     @Environment(AppState.self) private var appState
-    let activationID: Int
-    let requestedQuery: String?
+    let activation: SearchActivation
+    let isSelected: Bool
+    @State private var handledActivation: Int?
     @State private var query = ""
     @State private var results: [Series] = []
+    /// The matching author of series found through their writer.
+    @State private var authorLabels: [SeriesKey: String] = [:]
     @State private var isSearching = false
-    @State private var isSearchPresented = false
     @State private var errorMessage: String?
     @State private var activeSearchID: UUID?
     @FocusState private var isSearchFocused: Bool
 
-    init(activationID: Int = 0, requestedQuery: String? = nil) {
-        self.activationID = activationID
-        self.requestedQuery = requestedQuery
-    }
-
-    @AppStorage(AppTabLayout.keepsTabBarExpandedKey) private var keepsTabBarExpanded = AppTabLayout.keepsExpandedByDefault
-
-    private var searchFieldIsInTabBar: Bool {
-        AppTabLayout.searchRole(
-            usesPadTabLayout: AppTabLayout.usesPadTabLayout(userInterfaceIdiom: UIDevice.current.userInterfaceIdiom),
-            keepsExpanded: keepsTabBarExpanded
-        ) != nil
-    }
-
     var body: some View {
         ScrollView {
-            if searchFieldIsInTabBar {
-                TabRootHeader("Search")
-            }
+            TabRootHeader("Search")
             if query.isEmpty {
-                ContentUnavailableView("Search Tsundoku", systemImage: "magnifyingglass", description: Text("Search titles and metadata across your selected servers."))
+                ContentUnavailableView("Search Tsundoku", systemImage: "magnifyingglass", description: Text("Search titles and authors across your selected servers."))
                     .frame(minHeight: 400)
             } else if isSearching {
                 SeriesGridSkeleton().padding()
@@ -44,28 +42,43 @@ struct SearchView: View {
             } else if results.isEmpty {
                 ContentUnavailableView.search(text: query).frame(minHeight: 400)
             } else {
-                SeriesGrid(series: results, onLoadMore: nil).padding()
+                SeriesGrid(series: results, authorLabels: authorLabels).padding()
             }
         }
-        .tabRootCompactTitle("Search", isEnabled: searchFieldIsInTabBar)
+        .scrollDismissesKeyboard(.interactively)
+        .tabRootCompactTitle("Search")
         .appThemeBackground()
-        .navigationTitle("Search")
-        // The search field sits in the tab bar when Search has the search
-        // role; otherwise (an expanded iPad bar) it needs the navigation bar.
-        .toolbar(searchFieldIsInTabBar ? .hidden : .automatic, for: .navigationBar)
-        .searchable(
-            text: $query,
-            isPresented: $isSearchPresented,
-            placement: .navigationBarDrawer(displayMode: .always),
-            prompt: "Search your library"
-        )
-        .searchFocused($isSearchFocused)
-        .task(id: activationID) {
-            if let requestedQuery { query = requestedQuery }
+        .tabRootNavigation("Search")
+        // Keep a tappable field even when the system doesn't expand its
+        // Search tab or when the keyboard has been dismissed.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            HStack(spacing: 8) {
+                searchField
+                if isSearchFocused {
+                    Button { isSearchFocused = false } label: {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                            .frame(width: 50, height: 50)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .accessibilityLabel("Dismiss keyboard")
+                    .accessibilityIdentifier("search.dismissKeyboard")
+                }
+            }
+            .frame(maxWidth: 680)
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+        }
+        .task(id: isSelected ? activation.id : nil) {
+            guard isSelected, handledActivation != activation.id else { return }
+            if let requested = activation.requestedQuery { query = requested }
             await Task.yield()
-            isSearchPresented = true
+            guard !Task.isCancelled else { return }
+            handledActivation = activation.id
             isSearchFocused = true
         }
+        .onDisappear { isSearchFocused = false }
         .task(id: searchTaskID) {
             guard !query.isEmpty, !appState.catalogClients.isEmpty else {
                 resetSearch()
@@ -78,6 +91,41 @@ struct SearchView: View {
             guard !Task.isCancelled else { return }
             await search()
         }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("Search your library", text: $query,
+                      prompt: Text("Search your library").foregroundColor(Color(uiColor: .secondaryLabel)))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+                .onTapGesture { isSearchFocused = true }
+                .focused($isSearchFocused)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .onSubmit { isSearchFocused = false }
+                .accessibilityIdentifier("search.field")
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                    isSearchFocused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, query.isEmpty ? 16 : 2)
+        .frame(minHeight: 50)
+        .glassEffect(.regular, in: .capsule)
     }
 
     private var searchTaskID: String { "\(appState.catalogConnectionID):\(query)" }
@@ -97,30 +145,49 @@ struct SearchView: View {
                 isSearching = false
             }
         }
-        let responses = await ServerCatalog.fetch(clients) {
-            try await $0.series(pageSize: 100, search: searchQuery).content
+        var partial: [ServerID: CatalogSearchResult] = [:]
+        let receive: @MainActor @Sendable (ServerID, CatalogSearchResult) -> Void = { id, response in
+            guard !Task.isCancelled, activeSearchID == searchID, searchTaskID == taskID else { return }
+            partial[id] = response
+            // Preserve configured server order even when a later server answers first.
+            let fetched = clients.compactMap { partial[$0.profile.id] }
+            let items = CatalogSearchRanking.merged(fetched, query: searchQuery)
+            guard !items.isEmpty else { return }
+            display(items)
+            isSearching = false
         }
-        guard !Task.isCancelled, activeSearchID == searchID, searchTaskID == taskID else { return }
-        var fetched: [Series] = []
-        var failure: String?
-        var succeeded = false
-        for response in responses {
-            switch response.result {
-            case .success(let series):
-                succeeded = true
-                fetched += series
-            case .failure(let error):
-                failure = error.localizedDescription
+        let responses = await ServerCatalog.fetch(clients, onResponse: { response in
+            if case .success(let value) = response.result { receive(response.serverID, value) }
+        }) { client in
+            try await client.searchCatalog(searchQuery) { titles in
+                await receive(client.profile.id, CatalogSearchResult(titles: titles, authors: []))
             }
         }
-        results = clients.count == 1 ? fetched : SeriesCatalogOrdering.sorted(fetched)
-        errorMessage = succeeded ? nil : failure
-        appState.cacheSeriesForSystemIntegration(fetched)
+        guard !Task.isCancelled, activeSearchID == searchID, searchTaskID == taskID else { return }
+        if isSearching {
+            display([])
+            if partial.isEmpty {
+                errorMessage = responses.compactMap { response -> String? in
+                    if case .failure(let error) = response.result { return error.localizedDescription }
+                    return nil
+                }.first
+            }
+        }
+        await appState.cacheCatalogPage(results)
+    }
+
+    private func display(_ items: [CatalogSearchRanking.Item]) {
+        results = items.map(\.series)
+        authorLabels = Dictionary(
+            items.compactMap { item in item.author.map { (item.series.key, AuthorCatalogItem.displayName($0)) } },
+            uniquingKeysWith: { first, _ in first }
+        )
     }
 
     private func resetSearch() {
         activeSearchID = nil
         results = []
+        authorLabels = [:]
         isSearching = false
         errorMessage = nil
     }

@@ -13,6 +13,37 @@ enum PageLoadPriority: Sendable {
     var attemptTimeout: Duration { self == .visible ? .seconds(30) : .seconds(90) }
 }
 
+/// A visible cell may join a transfer that started as a prefetch. Keep
+/// the bytes already received and promote both the task and retry policy.
+final class PageTransferPriority: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: PageLoadPriority
+    private weak var task: URLSessionTask?
+    private let promotion = AsyncStream<Void>.makeStream()
+
+    init(_ priority: PageLoadPriority) { current = priority }
+    var value: PageLoadPriority { lock.withLock { current } }
+
+    func attach(_ task: URLSessionTask) {
+        lock.withLock {
+            self.task = task
+            task.priority = current.urlSessionPriority
+        }
+    }
+
+    func promote() {
+        lock.withLock {
+            current = .visible
+            task?.priority = PageLoadPriority.visible.urlSessionPriority
+        }
+        promotion.continuation.finish()
+    }
+
+    func waitForPromotion() async {
+        for await _ in promotion.stream {}
+    }
+}
+
 enum PageLoadRetryPolicy {
     static func shouldRetry(_ error: Error, attempt: Int, priority: PageLoadPriority) -> Bool {
         guard attempt < priority.maximumAttempts, let error = error as? URLError else { return false }
@@ -45,12 +76,80 @@ enum PageThumbnailPolicy {
     static let memoryByteLimit = 48 * 1024 * 1024
 }
 
+/// NSCache synchronizes lookups and eviction. Only prepared, immutable
+/// images cross actors. A hit never waits behind file I/O or starts a task.
+final class PreparedImageCache: @unchecked Sendable {
+    private let storage = NSCache<NSString, UIImage>()
+
+    init(count: Int, bytes: Int) {
+        storage.countLimit = count
+        storage.totalCostLimit = bytes
+    }
+
+    func image(for key: String) -> UIImage? { storage.object(forKey: key as NSString) }
+
+    func insert(_ image: UIImage, for key: String) {
+        guard let bitmap = image.cgImage else { return }
+        storage.setObject(image, forKey: key as NSString, cost: bitmap.bytesPerRow * bitmap.height)
+    }
+
+    func remove(_ key: String) { storage.removeObject(forKey: key as NSString) }
+    func removeAll() { storage.removeAllObjects() }
+}
+
+/// NSCache can discard any equal-cost image on overflow, including the
+/// next page. Make room before inserting, keeping the closest display units
+/// first. Only keys and costs are tracked here, never a second image copy.
+struct PageImageBudget {
+    private var costs: [String: Int] = [:]
+    private var order: [String] = []
+    private var priorities: [String: Int] = [:]
+    let byteLimit: Int
+    let countLimit: Int
+
+    init(byteLimit: Int = PageMemoryCachePolicy.decodedByteLimit,
+         countLimit: Int = PageMemoryCachePolicy.decodedCountLimit) {
+        self.byteLimit = byteLimit
+        self.countLimit = countLimit
+    }
+
+    mutating func prioritize(_ keys: [String]) {
+        priorities = Dictionary(keys.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
+    }
+
+    mutating func admit(_ key: String, cost: Int, isResident: (String) -> Bool) -> [String] {
+        guard cost <= byteLimit else { return [key] }
+        // NSCache may have dropped images independently under system pressure.
+        order.removeAll { id in
+            guard id == key || !isResident(id) else { return false }
+            costs[id] = nil
+            return true
+        }
+        costs[key] = cost
+        order.append(key)
+        var total = costs.values.reduce(0, +)
+        var evicted: [String] = []
+        while total > byteLimit || order.count > countLimit {
+            // max returns the first equal candidate, so pages outside the
+            // active window fall back to oldest insertion first.
+            guard let victim = order.max(by: {
+                priorities[$0, default: .max] < priorities[$1, default: .max]
+            }) else { break }
+            order.removeAll { $0 == victim }
+            total -= costs.removeValue(forKey: victim) ?? 0
+            evicted.append(victim)
+        }
+        return evicted
+    }
+}
+
 actor PageLoader {
     typealias ProgressHandler = @Sendable (Double?) -> Void
 
     private struct Flight {
         let id: UUID
         let task: Task<Data, Error>
+        let priority: PageTransferPriority
         let progress: PageProgressBroadcaster
         var waiters: Set<UUID>
     }
@@ -61,7 +160,9 @@ actor PageLoader {
     }
 
     private let memory = NSCache<NSString, NSData>()
-    private let images = NSCache<NSString, UIImage>()
+    private let images = PreparedImageCache(
+        count: PageMemoryCachePolicy.decodedCountLimit, bytes: PageMemoryCachePolicy.decodedByteLimit
+    )
     private let thumbnails = NSCache<NSString, UIImage>()
     private let fileManager = FileManager.default
     private let root: URL
@@ -72,11 +173,10 @@ actor PageLoader {
     private var inFlight: [String: Flight] = [:]
     private var imageInFlight: [String: ImageFlight] = [:]
     private var memoryGeneration = 0
+    private var imageBudget = PageImageBudget()
 
     init() {
         memory.totalCostLimit = PageMemoryCachePolicy.compressedByteLimit
-        images.countLimit = PageMemoryCachePolicy.decodedCountLimit
-        images.totalCostLimit = PageMemoryCachePolicy.decodedByteLimit
         thumbnails.countLimit = PageThumbnailPolicy.memoryCountLimit
         thumbnails.totalCostLimit = PageThumbnailPolicy.memoryByteLimit
         let caches = fileManager.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -119,6 +219,7 @@ actor PageLoader {
         }
         let waiterID = UUID()
         if var flight = inFlight[resourceID] {
+            if priority == .visible { flight.priority.promote() }
             flight.waiters.insert(waiterID)
             inFlight[resourceID] = flight
             flight.progress.add(waiterID, handler: progress)
@@ -126,6 +227,7 @@ actor PageLoader {
         }
 
         let flightID = UUID()
+        let sharedPriority = PageTransferPriority(priority)
         let broadcaster = PageProgressBroadcaster()
         broadcaster.add(waiterID, handler: progress)
         let task = Task(priority: priority.taskPriority) { [weak self] in
@@ -134,14 +236,28 @@ actor PageLoader {
                 book: book,
                 zeroBasedPage: zeroBasedPage,
                 client: client,
-                priority: priority,
+                priority: sharedPriority,
                 resourceID: resourceID,
                 broadcaster: broadcaster
             )
         }
-        let flight = Flight(id: flightID, task: task, progress: broadcaster, waiters: [waiterID])
+        let flight = Flight(id: flightID, task: task, priority: sharedPriority, progress: broadcaster, waiters: [waiterID])
         inFlight[resourceID] = flight
         return try await wait(for: flight, resourceID: resourceID, waiterID: waiterID)
+    }
+
+    func prioritize(_ segments: [PageSegment], book: Book, cropPolicy: CropPolicy) {
+        imageBudget.prioritize(segments.map { imageKey(book, $0, cropPolicy) })
+    }
+
+    nonisolated func preparedImage(for book: Book, segment: PageSegment, cropPolicy: CropPolicy) -> UIImage? {
+        images.image(for: imageKey(book, segment, cropPolicy))
+    }
+
+    private nonisolated func imageKey(_ book: Book, _ segment: PageSegment, _ cropPolicy: CropPolicy) -> String {
+        let page = PageKey(book: book.key, index: segment.pageIndex)
+        let rect = segment.normalizedCrop
+        return "\(resourceID(for: book, page: page)):\(rect.minX):\(rect.minY):\(rect.width):\(rect.height):\(cropPolicy.rawValue)"
     }
 
     func image(
@@ -152,10 +268,8 @@ actor PageLoader {
         priority: PageLoadPriority = .visible,
         progress: @escaping ProgressHandler = { _ in }
     ) async throws -> UIImage? {
-        let page = PageKey(book: book.key, index: segment.pageIndex)
-        let rect = segment.normalizedCrop
-        let imageID = "\(resourceID(for: book, page: page)):\(rect.minX):\(rect.minY):\(rect.width):\(rect.height):\(cropPolicy.rawValue)"
-        if let cached = images.object(forKey: imageID as NSString) {
+        let imageID = imageKey(book, segment, cropPolicy)
+        if let cached = images.image(for: imageID) {
             progress(1)
             return cached
         }
@@ -168,10 +282,11 @@ actor PageLoader {
             progress: progress
         )
 
+        try Task.checkCancellation()
         // `data` is actor-reentrant. A visible cell and its prefetch can both
         // arrive here after awaiting the same transfer, so check the cache
         // again and share one expensive full-resolution decode when necessary.
-        if let cached = images.object(forKey: imageID as NSString) {
+        if let cached = images.image(for: imageID) {
             progress(1)
             return cached
         }
@@ -190,12 +305,12 @@ actor PageLoader {
         if imageInFlight[imageID]?.id == flightID {
             imageInFlight[imageID] = nil
         }
-        if requestGeneration == memoryGeneration, let image, let cgImage = image.cgImage {
-            images.setObject(
-                image,
-                forKey: imageID as NSString,
-                cost: cgImage.bytesPerRow * cgImage.height
-            )
+        if requestGeneration == memoryGeneration, let image, let bitmap = image.cgImage {
+            let evicted = imageBudget.admit(imageID, cost: bitmap.bytesPerRow * bitmap.height) { [images] in
+                images.image(for: $0) != nil
+            }
+            for key in evicted { images.remove(key) }
+            if !evicted.contains(imageID) { images.insert(image, for: imageID) }
         }
         return image
     }
@@ -209,6 +324,7 @@ actor PageLoader {
         let cacheKey = "thumbnail:\(resourceID)" as NSString
         if let cached = thumbnails.object(forKey: cacheKey) { return cached }
 
+        let requestGeneration = memoryGeneration
         let thumbnailFile = thumbnailCacheURL(for: resourceID)
         let source: Data?
         if let local = localPageData(for: book, page: page, resourceID: resourceID) {
@@ -229,7 +345,7 @@ actor PageLoader {
         let image = await Task.detached(priority: .utility) {
             ImageProcessor.thumbnail(from: source, maxPixelSize: PageThumbnailPolicy.maxPixelSize)
         }.value
-        if let image, let cgImage = image.cgImage {
+        if requestGeneration == memoryGeneration, let image, let cgImage = image.cgImage {
             thumbnails.setObject(image, forKey: cacheKey, cost: cgImage.bytesPerRow * cgImage.height)
         }
         return image
@@ -238,7 +354,8 @@ actor PageLoader {
     func purgeMemory() {
         memoryGeneration &+= 1
         memory.removeAllObjects()
-        images.removeAllObjects()
+        imageBudget = PageImageBudget()
+        images.removeAll()
         thumbnails.removeAllObjects()
     }
 
@@ -304,7 +421,7 @@ actor PageLoader {
         request.timeoutInterval = PageLoadPriority.prefetch.requestTimeout
         guard let data = try? await transferData(
             for: request,
-            priority: .prefetch,
+            priority: PageTransferPriority(.prefetch),
             progress: { _ in }
         ), !data.isEmpty else { return nil }
         try? data.write(to: destination, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
@@ -315,16 +432,16 @@ actor PageLoader {
         book: Book,
         zeroBasedPage: Int,
         client: ServerClient,
-        priority: PageLoadPriority,
+        priority: PageTransferPriority,
         resourceID: String,
         broadcaster: PageProgressBroadcaster
     ) async throws -> Data {
         let requestGeneration = memoryGeneration
         var request = try await client.pageRequest(book: book, zeroBasedPage: zeroBasedPage)
-        request.timeoutInterval = priority.requestTimeout
         var attempt = 1
         while true {
             do {
+                request.timeoutInterval = priority.value.requestTimeout
                 let data = try await transferData(
                     for: request,
                     priority: priority,
@@ -339,7 +456,7 @@ actor PageLoader {
                 return data
             } catch {
                 guard !Task.isCancelled else { throw CancellationError() }
-                guard PageLoadRetryPolicy.shouldRetry(error, attempt: attempt, priority: priority) else { throw error }
+                guard PageLoadRetryPolicy.shouldRetry(error, attempt: attempt, priority: priority.value) else { throw error }
                 attempt += 1
                 broadcaster.report(0)
                 try await Task.sleep(for: .milliseconds(250 * attempt))
@@ -349,19 +466,28 @@ actor PageLoader {
 
     private func transferData(
         for request: URLRequest,
-        priority: PageLoadPriority,
+        priority: PageTransferPriority,
         progress: @escaping PageTransferSession.ProgressHandler
     ) async throws -> Data {
         try await withThrowingTaskGroup(of: Data.self) { group in
             group.addTask { [transfer] in
                 try await transfer.data(
                     for: request,
-                    priority: priority.urlSessionPriority,
+                    priority: priority.value.urlSessionPriority,
+                    sharedPriority: priority,
                     progress: progress
                 )
             }
+            let initial = priority.value
+            if initial == .prefetch {
+                group.addTask {
+                    await priority.waitForPromotion()
+                    try await Task.sleep(for: PageLoadPriority.visible.attemptTimeout)
+                    throw URLError(.timedOut)
+                }
+            }
             group.addTask {
-                try await Task.sleep(for: priority.attemptTimeout)
+                try await Task.sleep(for: initial.attemptTimeout)
                 throw URLError(.timedOut)
             }
             defer { group.cancelAll() }
@@ -404,7 +530,7 @@ actor PageLoader {
         }
     }
 
-    private func resourceID(for book: Book, page: PageKey) -> String {
+    private nonisolated func resourceID(for book: Book, page: PageKey) -> String {
         "\(page.id):\(book.contentRevision)"
     }
 
@@ -519,12 +645,13 @@ final class PageTransferSession: NSObject, URLSessionDownloadDelegate, @unchecke
         session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
     }
 
-    func data(for request: URLRequest, priority: Float, progress: @escaping ProgressHandler) async throws -> Data {
+    func data(for request: URLRequest, priority: Float, sharedPriority: PageTransferPriority? = nil, progress: @escaping ProgressHandler) async throws -> Data {
         let cancellationToken = CancellationToken()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 let task = session.downloadTask(with: request)
                 task.priority = priority
+                sharedPriority?.attach(task)
                 // Register the continuation before cancellation can reach the
                 // URLSession delegate. Otherwise an immediate cancel may finish
                 // before the job exists and leave the caller suspended forever.
@@ -679,19 +806,31 @@ enum DownloadPaths {
     }
 
     static func packageSize(for key: BookKey) -> Int64 {
+        inventory(in: book(key), pageCount: 0).bytes
+    }
+
+    /// Count only canonical image page files in this package. EPUB resources,
+    /// manifests and stale page numbers still contribute to disk usage.
+    static func inventory(in directory: URL, pageCount: Int) -> (pages: Int, bytes: Int64) {
         let properties: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
         guard let enumerator = FileManager.default.enumerator(
-            at: book(key),
+            at: directory,
             includingPropertiesForKeys: properties,
             options: [.skipsHiddenFiles]
-        ) else { return 0 }
+        ) else { return (0, 0) }
         var total: Int64 = 0
+        var pages = 0
         for case let url as URL in enumerator {
             guard let values = try? url.resourceValues(forKeys: Set(properties)),
                   values.isRegularFile == true else { continue }
             total += Int64(values.fileSize ?? 0)
+            if pageCount > 0, enumerator.level == 1, url.pathExtension == "page",
+               let index = Int(url.deletingPathExtension().lastPathComponent),
+               (0..<pageCount).contains(index), url.lastPathComponent == String(format: "%06d.page", index) {
+                pages += 1
+            }
         }
-        return total
+        return (pages, total)
     }
 
     static func removeAll() throws {

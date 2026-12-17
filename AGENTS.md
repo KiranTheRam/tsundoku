@@ -22,11 +22,22 @@ also distributes builds to an external TestFlight group, so do not export with
 Important UX preferences established through testing:
 
 - Preserve reader settings across app updates and launches.
-- Settings has three per-device iCloud sync switches. Reader Settings starts
+- Settings has four per-device iCloud sync switches. Reader Settings starts
   off and covers Manga & Comics and EPUB defaults, per-series overrides,
   and EPUB presets. The reader uses iCloud key-value storage and keeps the
-  existing CloudKit records for compatibility. Appearance and Enabled
-  Servers start on. Reading statistics combine daily totals from all devices.
+  existing CloudKit records for compatibility. Appearance, Home Layout and
+  Enabled Servers start on. Home Layout (`HomeLayoutSyncPolicy`, key-value
+  key `homeLayout.v1`) shares the Home sections' order and visibility; the
+  newest edit wins, and a device that never edited its layout adopts the
+  shared one without publishing the default. Reading statistics combine daily totals from all devices.
+  Settings > iCloud Sync > Sync Now runs the foreground reconciliation
+  immediately, republishes recent totals and requests iCloud delivery.
+  The status shows "Last synced" from `lastCloudSyncAt` (a successful
+  Sync Now or automatic foreground check) or reader settings moving,
+  whichever is newer; before build 192 it showed only reader settings, so
+  Sync Now left it stale. Sync Now runs in an unstructured task and
+  finishes after the page closes. CloudKit and Keychain delivery still
+  depend on the system.
 - A normal cold launch opens Home. Returning to the running app keeps the
   reader open. Reading progress persists independently of the presentation.
 - Reader page content stays neutral; reader chrome must remain dark and legible
@@ -50,20 +61,23 @@ Important UX preferences established through testing:
   (for example Home to Settings). That is the system's iOS 26 animation:
   recordings for build 168 showed the same lift into Downloads and an idle
   main thread, so it is not caused by the destination screen.
-- Tab root screens (Home, Library, Downloads, Settings, and Search when its
-  field is in the tab bar) hide the navigation bar and draw their own large
+- Tab root screens (Home, Library, Downloads, Settings, and Search)
+  hide the navigation bar and draw their own large
   title row (`TabRootHeader`, applied with `tabRootNavigation(_:)`), so no
   empty bar row sits above the title. Controls sit at the trailing end,
   level with the title: Downloads' Select/Done. `StatusBarScrim` fades content under the status
   bar in place of the bar's scroll edge. Once the large title scrolls away,
   `tabRootCompactTitle(_:)` shows a small centred title at the top, as the
-  system bar did. SwiftUI's `refreshable` spinner
-  lives in the hidden bar, so these screens use `pullToRefresh(_:)`
-  (`PullToRefreshPolicy`) on their scroll view. Search keeps the system bar
-  on an expanded iPad tab bar, where its field needs it. Pushed screens
-  keep the system navigation bar.
+  system bar did. Pushed screens keep the system navigation bar.
+  All refresh gestures (Home, Library, folder series, readlist books and
+  iCloud Sync) use `pullToRefresh(_:)` with the same 120-point overscroll
+  threshold at release (`PullToRefreshPolicy`). Reader pulls are independent.
+  Search owns a persistent field above the keyboard or tab bar on both
+  devices, independent of the tab role. Each Search tab activation focuses
+  the existing query. Only a new system search request replaces the text.
 - Below the title, Library has one row: the library menu on the leading
-  side and the Series/Collections/Readlists menu on the trailing side,
+  side, a Sort By menu next to it in Series, and the
+  Series/Authors/Genres/Collections/Readlists menu on the trailing side,
   both `CatalogMenuLabel` capsules. Downloads' row has the library menu
   and, trailing, a subtle caption of the storage used. Neither row has a
   band of colour behind it (Ram removed it); the rows sit on the page
@@ -73,6 +87,18 @@ Important UX preferences established through testing:
   covers sit 4 points from the 30-point index column. Downloads uses the
   same index and spacing, and sorts downloaded series like the Library
   (ignoring a leading "The", "A" or "An").
+- The index (`LibraryAlphabet`) files a title under its first letter with
+  accents removed (Æ, Ø, Œ, Ł, Đ also map to A–Z) and everything else
+  (digits, symbols, Japanese and other scripts) under "#". Every indexed
+  list (series, authors, genre/author folders, collections, readlists,
+  downloads) sorts by that letter first, "#" before A, then
+  `localizedStandardCompare` (`LibraryAlphabet.compare`); plain
+  `localizedStandardCompare` put non-Latin titles after Z, so "#" jumped to
+  the end. Entries without a name (uncredited series in Author order, kept
+  last) have no letter. A letter with no entries goes to the next letter.
+  A jump that lands on the list's first entry (the first letter, or "#"
+  with no "#" titles) scrolls to `LibraryAlphabet.topAnchor` at the top of
+  the page, so the title and menus show and nothing is left above.
 - Library and Downloads choose what they show with one menu,
   `LibraryFilterMenu` (`library.libraryMenu`, `downloads.libraryMenu`):
   All Libraries, then each server's libraries in a section named after
@@ -86,9 +112,31 @@ Important UX preferences established through testing:
   another tab keeps it; a launch or a changed default opens on the
   Settings default. There is no refresh button: pull down on the page
   instead. Both screens use the Settings default server, with separate
-  "Default library" and "Downloads library" settings. A download's
+  "Default library" and "Default downloads library" settings. A download's
   library is its book's `remoteContext.libraryID`, or its series' cached
   library for older downloads stored without one.
+- Library > Series > Sort By offers Title (default) and Author (by surname).
+  The latter orders the flat grid and alphabet index by the first credited
+  writer, then title, with uncredited series last. The sort is device-local.
+  Kavita omits credits from the series list, so author sort loads all pages
+  and caches writer lookups for a day. Pull to refresh bypasses that cache.
+  Title order ignores a leading "The", "A" or "An", including in Kavita's
+  sort names (`SeriesCatalogOrdering.effectiveTitle`); Kavita's pages keep
+  the article, so Library > Series loads every page in both sorts. Both
+  sorts share one `SeriesGrid`, so changing the sort animates
+  (`LibrarySortAnimation`): covers moving up to three rows glide, and
+  farther ones get a new identity (`identityEpochs`) and fade, because
+  sliding covers across hundreds of rows left the screen blank mid-way.
+- Search also matches authors: Kavita's search returns matching people
+  (`persons`, with empty `roles` and loose matching, so "oda" finds
+  "Ellis O. Day"). `CatalogSearchRanking` keeps up to four whose name or
+  alias contains the query, loads their series through the writer filter,
+  and mixes them with title matches by match strength (exact, prefix, word
+  prefix, contains); author matches show the author on the card.
+  Library > Authors and Genres are folder views. Kavita metadata
+  supplies the folders. All Libraries merges normalized names, keeping
+  membership IDs per server. Opening a folder uses the corresponding
+  writer or genre filter alongside the selected library in Series/all-v2.
 - Settings > Appearance > Covers per Row (`SeriesGridColumns`,
   `catalog.gridColumns`, device-local) sets the column count of every
   `SeriesGrid` (Library, Downloads, Search, collections, readlists and
@@ -97,11 +145,42 @@ Important UX preferences established through testing:
 - Home: section headers sit `HomeLayout.headerSpacing` (16) above their rows;
   sections are 28 apart. Downloads is a Home row. Continue Reading marks
   downloaded content with a badge below the unread count (`HomeDownloadIndex`).
+- Home's sections (`HomeSection`) are user-ordered and can be switched off
+  (`HomeLayoutConfiguration`, stored as `home.layout.v1`, with its change
+  time in `home.layout.v1.modifiedAt`, synced while Home Layout sync is on;
+  an empty value is the default order). Edits go through
+  `AppState.saveHomeLayout`. The Edit/Done glass button in the
+  Home header turns the page into `HomeLayoutEditor` in place: one row per
+  section with a switch, dragged by its grip or anywhere after a short
+  press. Rows keep one fixed view order and only their offsets follow the
+  layout, and drags use global coordinates; reordering the views or using
+  local coordinates cancels the drag after one slot. A section added in a
+  later build goes to its default place in a stored layout. Hidden sections
+  still load (Continue Reading feeds the widgets). The Reading Stats section
+  (`HomeReadingStatsCard`, all reading) shows today against the goal, the
+  streak and this week's bars, and opens Reading Statistics. Reading
+  Calendar (this month) and Activity (`HomeReadingHeatmapCards.swift`: a
+  GitHub-style map of as many recent weeks as fit, ending with this week)
+  are optional sections added in build 187, off by default
+  (`HomeSection.hiddenByDefault`, also for layouts stored before them);
+  both open Reading Statistics.
 - A Continue Reading card shows the book its play button opens (cover and
   title, `CardTitles`): this device's last unfinished book, else Kavita's
   continue point (`ContinueReadingBookPolicy`, `ContinueReadingRefreshPolicy`).
   Cover progress bars (`ReadingProgressPolicy`) read 100% only when complete.
   A series of one book shows that book (`SingleBookPresentation`).
+- Continue Reading (Home and the widgets) lists the most recently read
+  series first (`HomeSyncPolicy.recentFirst`). A series' time is the newer
+  of Tsundoku's own reading from any device and Kavita's `LatestReadDate`
+  (`Series.lastReadAt`), which includes KOReader and the web reader.
+  Kavita sends that date on the server's clock with no zone;
+  `KavitaServerClock` converts it with the server's offset, learned once
+  per client from the chapter at a series' continue point
+  (`api/Series/chapter` carries both `lastReadingProgress` clocks;
+  `continue-point` leaves them empty). Without the offset the date is
+  unknown and the series follows the dated ones. The rail re-sorts on
+  every refresh; cards no longer hold their places. The widget moves a
+  series read since Home last published to the front.
 - Test primarily on the newest iPhone simulator (iPhone 18 once its iOS 27.2
   runtime is installed; iPhone 17 Pro until then) and an iPad mini. The iPhone
   Duo serves only a small share of users, so it is a secondary check, never the
@@ -109,8 +188,24 @@ Important UX preferences established through testing:
 
 ## Current state
 
-- Version 1.4. The latest TestFlight build is 174 (2026-12-09), on
-  `ram/library-dropdowns`: builds 164–174 (iCloud key-value reader
+- Version 1.4. The latest TestFlight build is 199 (2026-12-16), on
+  `ram/home-layout` (customizable Home with a Reading Stats section in
+  185; Continue Reading ordered by most recent reading from any app in 186;
+  Home Reading Calendar and Activity sections and widgets in 187;
+  Settings menu pickers following a theme switch in 188, chart alignment,
+  Sync Now and Library folders in 189, surname sorting and catalog menu in 190; animated sort, article-free
+  title order and author search in 191; Home layout sync and the
+  last-synced time in 192; review fixes in 193; the Search field and
+  120-point pulls in 194; scrolling performance in 195 to 197; the
+  alphabet index's top and "#" in 198; trimmed Settings footers in 199),
+  branched from build 184 on
+  `ram/page-gap-stats-sync`: builds 177–184 (Books/Manga split with EPUB
+  words, live page gap, the
+  statistics sync fix, historical/editable Reading Statistics, the calendar
+  widget, paged charts, period-sensitive Activity heatmaps, the pinned
+  period picker, the calendar/Activity toggle card, larger widgets and
+  review fixes). Before that, `ram/library-dropdowns`
+  had builds 164–174 (iCloud key-value reader
   settings, the iPad tab bar option, tab root headers with pull to
   refresh, the library menu and Covers per Row). Builds 158–163 (multiple
   Kavita servers, themed widgets, per-device iCloud sync switches) were
@@ -157,7 +252,10 @@ Important UX preferences established through testing:
 - Build numbers are not committed (`project.yml` holds a placeholder `1`).
   Every archive uses the next number free in App Store Connect
   (`swift Scripts/asc.swift next-build-number`), so local and CI builds
-  never collide. The marketing version (`MARKETING_VERSION`) is committed
+  never collide. A build Apple is still processing after upload is not
+  counted yet, so while one is processing pass the next number with
+  `--build N`: on 2026-12-15 a second run took the processing build's
+  number, and its first step deleted that build's archive. The marketing version (`MARKETING_VERSION`) is committed
   and changes only on Ram's instruction.
 - TestFlight groups: Ram's local builds go to his internal group ("Ram")
   through `Scripts/testflight-local.sh`. Contributors push to their own
@@ -274,6 +372,43 @@ schedules after reinstall/reset. A device with no
 local setup must never seed an empty mirror; only explicit Erase Everywhere may
 write an empty deletion snapshot.
 
+Each device stores only its own reading-statistics bucket in the CloudKit
+store. Other devices' buckets read from the Keychain mirror stay in memory;
+up to build 176 they were written into the store, which made duplicates of
+the owning device's bucket, so `recordReadingAdvance` counts on from the
+largest copy and deletes the rest. The whole history stays in memory
+(`ReadingHistory`); only the Keychain mirror is trimmed to 32 days. Buckets
+carry optional reading time, hourly pages and per-book tallies (from build
+178). From build 184 `pages` counts only the image reader (manga, comics,
+PDFs); the EPUB reader records `words` (with `hourlyWords`, and
+`bookSeconds` as the EPUB part of `seconds`; EPUB tallies carry `words`).
+Words come from each section's prepared HTML (`EPUBWordCount`) and the
+settled position within it (`EPUBWordProgress`: forward within a section
+or into the next one; jumps and moving back add nothing). Every device
+shows words as pages of its own size (`EPUBPageEstimate`: the screen in
+portrait, one column, with its EPUB reader defaults), so page counts for
+books differ between devices while the words behind them are shared.
+EPUB sections counted in `pages` before build 184 stay under Manga &
+Comics. Reading Statistics has an All / Manga & Comics / Books picker at
+the top (`ReadingScope`, `stats.scope`, device-local); the daily goal
+applies to All only. Manual edits are one shared bucket per day with the
+`adjustment` device ID (`pages` for Manga & Comics, `words` for Books;
+editing one kind keeps the other's); the newest edit wins, and a day's total is the device sum plus
+the adjustment, never below zero. Adjustment IDs use the editing device's
+local midnight, so `ReadingHistory` keeps only the newest adjustment that
+falls on a day (edits from two time zones never add up). The Keychain mirror and the
+iCloud key-value copy (readingStatistics.recent.v1) carry recent counts
+and seconds only (`mirrorCopy` drops hourly and
+per-book detail, which syncs through CloudKit); with equal pages and
+seconds a detailed copy beats a mirror copy. The daily goal is the
+`readingStatisticsGoal.v1` preference record. Reading time comes from
+`ReadingTimeMeter`: gaps between a reader's position reports count up to
+five minutes, and readers end the session on close, opening reader
+settings or leaving the foreground. A gap across midnight saves the part
+before midnight to the earlier day. There are no reading notifications or reminders (Ram's
+choice). Debug builds launched with `-sampleReadingStatistics` add a year
+of sample reading in memory, never saved or mirrored, for UI checks.
+
 Content-server progress rules:
 
 1. On reader open, fetch both the live book/progress and its manifest. A live
@@ -336,6 +471,13 @@ Reader layout invariants:
 - Paged preloading keeps two pages behind and six pages ahead. Vertical
   continuous preloading keeps three pages behind and ten pages ahead, and the
   entire window is decoded and display-ready off the main thread.
+  `ReaderPreloadWindow` requests newly entering pages and rechecks the three
+  closest units in each direction for eviction. Retrying the whole window
+  on each turn thrashes the 256 MB cache on large color pages.
+  `PageImageBudget` evicts distant units before the next visible page when
+  the window exceeds either limit. NSCache still responds to memory pressure.
+  Cells reuse
+  their image views and display prepared cache hits synchronously.
 - At a manga book boundary, forward overscroll/swipe and edge/keyboard page-turn
   requests continue into the next book; the equivalent reverse gesture can
   return to the previous book. An in-reader forward transition always enters
@@ -495,6 +637,16 @@ Reader layout invariants:
 - iOS 26.5 ignores `NSAccentColorName` at runtime, so the app accent (with its
   dark-mode variant) is applied via `.tint(Color(.accent))` at the app root in
   `TsundokuApp.swift`; do not remove it assuming the asset alone suffices.
+- A menu-style `Picker` keeps the tint it was created with (SwiftUI hosts it
+  in a UIKit button), so one that can be on screen while the theme changes
+  needs `.themedMenuPicker()`; Settings' pickers use it. Segmented pickers,
+  toggles and `Color.accentColor` follow the theme tint on their own.
+- Image-reader settings edited while a book is open apply live
+  (`ReaderCollectionController.updatePreferences`). Mode and spread
+  changes start a new controller through `ReaderScreen`'s `.id`; page gap,
+  wide pages, border crop and keep-cover-single relayout the open one
+  silently around the current position (`ReaderLivePreferencePolicy`), and
+  a vertical gap-only change keeps its cells so the slider does not flash.
 - Page Turn Controls (`ReaderRemoteControls`) bind keys, controller buttons
   and Apple Pencil gestures to reader actions. No presets; bindings are
   device-local and never synced. A bound key replaces the image reader's
@@ -502,7 +654,7 @@ Reader layout invariants:
   presses only while nothing covers the page.
 - Haptics use `.sensoryFeedback` only for manual mark read/unread outcomes
   (`ManualSyncFeedback` predicate, unit tested), bookmark toggles, scrubbing,
-  book boundaries, and download completion. The mark-feedback trigger lives
+  book boundaries, download completion, and lifting/reordering Home sections. The mark-feedback trigger lives
   only in `RootView` because it stays installed beneath the reader covers;
   duplicating it in the readers would double-fire.
 - EPUB within-book section turns keep the outgoing page visible with a delayed
@@ -520,6 +672,9 @@ Reader layout invariants:
   remain readable in saved setup for compatibility and are ignored by the app.
 - Trusted HTTPS, with narrowly restricted LAN-only HTTP support.
 - Home with Continue Reading, recently updated, history, and downloads.
+- Routine widget and search snapshots use `SystemSnapshotInput.prepare()`
+  off the main actor. Keep the cancellation check before publication so an
+  older result cannot replace a newer foreground or background flush.
 - App Intents expose library search and indexed series entities to Shortcuts,
   Siri, and Spotlight. Read/Open Series resumes the preferred incomplete book or
   opens the series page when no reading has started.
@@ -534,8 +689,69 @@ Reader layout invariants:
   over the stored rail at once. Before
   Home has published a rail the widgets fall back to local reading
   history. An item without a known book has an empty `bookID`, shows "In
-  progress" and opens the series page. Reading Statistics widgets and Settings show
-  pages read today and this week across devices. The Home Screen widgets
+  progress" and opens the series page. Reading Statistics widgets show
+  pages read today and this week across devices. Settings > Reading
+  Statistics (`ReadingStatisticsView`) shows the history by Day (hours),
+  Week, Month and Year (months; tapping one opens it) with animated
+  Swift Charts bars (the Day/Week/Month/Year picker is a pinned glass
+  section header, so it stays below the bar while the page scrolls; a tap shows the bar's total in a callout; in Year a
+  second tap opens the month), a calendar heatmap
+  and a GitHub-style Activity map (`ReadingActivityLayout`,
+  `ReadingActivityCard`) sharing one card: a two-icon toggle at the card's
+  top right (`ReadingHeatmapStyleToggle`, stored device-locally as
+  `stats.heatmapStyle`, default calendar) swaps them. Activity follows the
+  selected period: Day shows hourly
+  AM/PM rows, Week shows seven days, and Month/Year use week columns with
+  weekday labels, month dividers and tap totals. Year covers the selected
+  calendar year. Hour cells show recorded reading; manual day edits remain
+  in the daily total with an explanatory caption. Selecting a cell leaves
+  the period unchanged, and changing periods clears the callout.
+  Activity callouts sit outside the horizontal scrolling content and clamp
+  to its visible viewport. Full goal colour is reserved for reaching the
+  daily goal. Widget streaks retain their full stored length but expire
+  after a missed day even when the app has not published another snapshot.
+  Manual statistics/goal saves first flush prior automatic advances before
+  calculating an edit, then use an isolated SwiftData context, publish only
+  after a successful save, and keep their editor open with an error when
+  persistence fails. Automatic reading counters retain pending model
+  changes for a later save instead of publishing an unsuccessful write.
+  Charts scroll horizontally between periods with sparse date labels and
+  an optional previous-period comparison; arrows and scrolling share the
+  selected period through a paged `TabView` tagged by period start. Each
+  chart renders only that period's marks; using one continuous chart's
+  date-axis scroll offset made its data disagree with the heading.
+  The hourly timeline normally starts within the last
+  62 days and extends when an older day is selected.
+  The calendar heatmap
+  (`ReadingCalendarLayout`, drawn by `ReadingCalendarHeatmap`: a week row,
+  an ordinary month calendar, or twelve small month calendars, 4 per row
+  on iPhone and 6 when the card is 560 points wide) remains alongside it.
+  The page also shows streaks, the daily goal ring, period totals,
+  reading time, pages per hour, top series and
+  books, and an editor that sets a day's total or adds/removes pages.
+  The page has no explanatory footnote at the bottom (removed in build
+  187 at Ram's request).
+  Tapping a calendar day only selects it for the card below; it never
+  changes the period (Ram found the GitHub-style map of build 178, weeks
+  as columns, hard to read, and its taps moved it). The grid is one tap
+  target that picks the nearest day, because year squares are about 9
+  points on iPhone. Say "stronger colour", not "darker": dark themes
+  brighten busy days. It uses the theme's Settings accent. The Reading
+  Calendar widget (`ReadingCalendarWidget`, all four system sizes) shows
+  this month (large adds this week's bars; extra large shows the year
+  beside the week) from `ReadingStatistics.recentDays`, the daily totals
+  from the start of last month, this year or the last 53 weeks,
+  whichever is earliest. The Activity widget (`ReadingActivityWidget`, all
+  four sizes) draws the same recent-weeks map as Home's Activity card
+  (`ReadingActivityRecentGrid`, `ReadingActivityLayout.recentWeeks`), as
+  many weeks as fit each size and a year in extra large. The Reading Stats
+  widget (kind `reading-statistics`, so placed widgets carry over) matches
+  Home's Reading Stats card: goal ring, today, streak and the week. The
+  calendar files, `ReadingPeriod.swift`, `ReadingActivityLayout.swift` and
+  `ReadingActivityGrid.swift` are compiled into the widget extension, so
+  they must not use `AppState`. The Home Screen widgets
+  rely on the system's content margins and add no outer padding of their
+  own (build 183 removed it to enlarge their content). They
   draw in the app's theme and Light/Dark choice (`ThemedWidget`): the app
   writes `AppAppearanceSettings` to the app group
   (`TsundokuSharedStore.saveAppearance`, from `AppState
@@ -584,39 +800,39 @@ Reader layout invariants:
 
 ## Build, test, and simulator workflow
 
-Host state at handoff:
+Host state at handoff (checked 2026-12-15):
 
-- Stable Xcode 26.6 (`17F113`) is installed at `/Applications/Xcode.app` and is
-  the active `xcode-select` developer directory. Xcode 27.0 beta (`27A5218g`)
-  remains installed at `/Applications/Xcode-beta.app`; prefix commands with its
-  `DEVELOPER_DIR` only when explicitly validating against the beta toolchain.
-- Useful iOS 27.0 simulator IDs:
-  - iPhone 17 Pro: `92B34D24-64C7-4BCF-BA4C-EA871D5088FD`
-  - iPad Pro 13-inch (M5): `D3514670-5E11-4EC0-9841-CD519DA0160B`
-- iOS 26.5 simulator devices are available again. Build 51's full suite used
-  iPhone 17 Pro `40142E86-EF3D-4E05-8844-533AA130D19D`.
-- Tracker workstreams 01–04 use iPhone 17 Pro
-  `01462DD3-FC6E-442E-A27D-4FDC23075B13`, whose Keychain retains the two test-
-  account OAuth sessions, and 13-inch iPad
-  `56AFE8F8-7D33-4A2C-B600-EEF0CA2E75C7`. Do not erase/reset the iPhone, change
-  the bundle identifier, or disconnect those accounts without a test requiring
-  reauthorization. Use external Derived Data under
+- Xcode 27.2 (`27B52`) at `/Applications/Xcode.app` is the only Xcode and the
+  active developer directory; the Xcode 26.6 and 27.0 beta installs are gone.
+  Simulator runtimes: iOS 26.5 and iOS 27.1. XcodeGen 2.45.3.
+- Test simulators (iOS 26.5, connected to the live Kavita server through Add
+  Server, and holding no other downloads, so UI tests may clear their
+  Downloads): Tsundoku iPhone 17 Pro `C6AC57C4-1681-4A1A-BECF-135B6777A019`
+  and Tsundoku iPad mini (A17 Pro) `3A0E6D0B-4F5A-44B0-AC22-2295F2A4237F`.
+  iPhone Duo `06684FC9-C971-4158-8C68-19CE63841FF3` runs iOS 27.1. The
+  "Shots" devices belong to the App Store screenshot studio; the Westview,
+  S2S and WV devices belong to other projects. The iOS 27.0 devices and the
+  tracker workstream simulators (whose Keychains held the AniList/MAL test
+  sessions) older notes mention no longer exist, so tracker live checks need
+  the test accounts signed in again. iPhone 18 needs the iOS 27.2 runtime
+  (about 8 GB), which is not installed.
+- Each simulator device is a symlink in
+  `~/Library/Developer/CoreSimulator/Devices` to a folder under
+  `/Volumes/Samsung 2TB/mac/Simulators/Devices`, and the simulator service
+  runs them from there. (In July 2026 linking the whole `CoreSimulator`
+  folder to the drive failed: macOS denied the service removable-volume
+  access.) The simulators therefore need the drive mounted.
+- Use external Derived Data under
   `/Volumes/Samsung 2TB/AI/XcodeDerivedData/Tsundoku` because the host volume is
   constrained. `ScreenshotStudio` and `TsundokuShots` beside it hold the App
   Store screenshot builds that `Build/Shots` scripts read; put other one-off
   derived data, test results and logs in a scratch folder and delete them
   afterwards.
-- On 2026-07-17 the simulator device set briefly lived on the Samsung 2TB
-  external drive via a `~/Library/Developer/CoreSimulator` symlink; the
-  simulator service cannot use that volume (macOS denies it removable-volume
-  access), so the two devices above were copied back to the local disk and the
-  symlink removed. The external copy remains at
-  `/Volumes/Samsung 2TB/Xcode-External/CoreSimulator` and is stale.
 - Simulator builds must not pass `CODE_SIGNING_ALLOWED=NO` when the app will be
   launched: without entitlements the CloudKit container is nil and the app
   crashes at startup. Plain test runs are fine with it.
-- There are duplicate iOS 27 simulators with the same device names. Prefer exact
-  IDs/destinations; name-based automation has selected the wrong runtime before.
+- Prefer exact simulator IDs in destinations; name-based automation has
+  selected the wrong runtime before.
 - Reader presentation is in-memory. A normal cold launch opens Home, and
   returning to the existing process keeps the reader open. Pending and saved
   reading progress persist independently. Explicit widget and deep-link
@@ -636,12 +852,6 @@ Host state at handoff:
   Main-thread busy time is its samples outside `__CFRunLoopServiceMachPort`.
 - Boot one simulator at a time. On 2026-11-29 three booted simulators filled
   the internal disk (15 GB to 119 MB); shutting them down returned 9.6 GB.
-- Dedicated build 133 test simulators (iOS 26.5, connected to the live Kavita
-  server through Add Server): Tsundoku iPhone 17 Pro
-  `C6AC57C4-1681-4A1A-BECF-135B6777A019` and Tsundoku iPad mini (A17 Pro)
-  `3A0E6D0B-4F5A-44B0-AC22-2295F2A4237F`. They hold no other downloads, so UI
-  tests may clear their Downloads. iPhone 18 needs the iOS 27.2 runtime
-  (about 8 GB), which is not installed.
 - Disk space is often critically low. Check `df -h /` before builds. It is safe
   to remove disposable `DerivedData`, `.archive-derived-data`, and exported IPA
   directories, but preserve user source/data and the latest archive as needed.
@@ -657,33 +867,35 @@ Regenerate after changing `project.yml` when XcodeGen is available:
 xcodegen generate
 ```
 
-Run unit tests on the known iOS 27.0 simulator:
+Run unit tests on the test iPhone (then the iPad mini, `3A0E6D0B-…`):
 
 ```sh
-DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer xcodebuild test -quiet \
+xcodebuild test -quiet \
   -project Tsundoku.xcodeproj \
   -scheme Tsundoku \
-  -destination 'platform=iOS Simulator,id=92B34D24-64C7-4BCF-BA4C-EA871D5088FD' \
+  -destination 'platform=iOS Simulator,id=C6AC57C4-1681-4A1A-BECF-135B6777A019' \
   -only-testing:TsundokuTests \
+  -derivedDataPath "/Volumes/Samsung 2TB/AI/XcodeDerivedData/Tsundoku" \
+  -resultBundlePath "$SCRATCH/phone.xcresult" \
   CODE_SIGNING_ALLOWED=NO
 ```
 
-Because quiet XCTest output may omit the summary, inspect the newest result:
+Quiet XCTest output may omit the summary, so read it from the result bundle:
 
 ```sh
-find "$HOME/Library/Developer/Xcode/DerivedData" -path '*.xcresult' -type d -print0 \
-  | xargs -0 ls -td | head -1 \
-  | xargs -I{} xcrun xcresulttool get test-results summary --path '{}' --compact
+xcrun xcresulttool get test-results summary --path "$SCRATCH/phone.xcresult" --compact
 ```
 
-Use XcodeBuildMCP for simulator UI work when available. Under Xcode 27.0 the
-bundled AXe 1.8.0 reported taps as successful but they never reached the
-simulator. Build 87 used a temporary XCUITest target generated from an
-ignored spec that includes `project.yml` instead (see
-`Integration/FEATURES_BUILD_87.md`). `simctl io screenshot` cannot write to the
-external drive, so save frames on the local disk. Always inspect its
-session defaults first. With duplicate simulator names, confirm the exact device
-that actually booted using `xcrun simctl list devices | rg '\(Booted\)'`.
+For on-screen checks, generate a temporary XCUITest project under `Build/`
+(ignored): a `check.yml` that includes `../../project.yml` and adds a
+`bundle.ui-testing` target and scheme, a `Scripts` link to `../../Scripts`,
+and `UITests/*.swift`; then `xcodegen generate --spec check.yml --project .`
+and `xcodebuild test -scheme <name>` against an exact device ID (see
+`Integration/FEATURES_BUILD_87.md` for the first one). XcodeBuildMCP's
+bundled AXe reported taps as successful that never reached the simulator
+under Xcode 27.0. `simctl io screenshot` cannot write to the external
+drive, so save frames on the local disk. Confirm the device that actually
+booted with `xcrun simctl list devices | rg '\(Booted\)'`.
 
 ## Signing and TestFlight
 
@@ -758,6 +970,17 @@ secret scan, the XcodeGen check and the unit tests on every pull request.
   by `DownloadProgressPolicy.flushInterval`) and `refill(_:)`, not a save and
   a full `schedule()` per page. Assign `@Observable` values the tab bar reads
   only when they change.
+- Screens stay mounted beneath the reader (Continue Reading pushes Series
+  Details under it) and in other tabs. Each settled reader page saves
+  history, statistics and progress, and every SwiftData save refreshes each
+  mounted `@Query`; every UserDefaults write also invalidates each mounted
+  `@AppStorage`, whatever its key. A redraw must therefore stay cheap: no
+  per-row sorting or scans in lists (build 197 found Series Details sorting
+  the whole series once per row, which froze reader flings for 100–250 ms
+  in the simulator). Prefer `@State` read once from defaults on
+  heavy screens. A fling probe driving `ReaderCollectionController`'s drag
+  and deceleration callbacks inside the real app, plus `sample`, exposed it;
+  a `ReaderHost`-only harness does not.
 - Avoid broad navigation rewrites: the custom bar behavior reflects many rounds
   of user feedback and has regression tests.
 

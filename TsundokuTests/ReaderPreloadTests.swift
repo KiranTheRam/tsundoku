@@ -4,6 +4,19 @@ import Testing
 
 @Suite("Reader preloading")
 struct ReaderPreloadTests {
+    @Test func visibleWaiterPromotesExistingTransferAndRetries() async {
+        let priority = PageTransferPriority(.prefetch)
+        let task = URLSession.shared.downloadTask(with: URL(string: "https://example.invalid/page")!)
+        defer { task.cancel() }
+        priority.attach(task)
+        #expect(task.priority == URLSessionTask.lowPriority)
+        priority.promote()
+        await priority.waitForPromotion()
+        #expect(task.priority == URLSessionTask.highPriority)
+        #expect(PageLoadRetryPolicy.shouldRetry(URLError(.timedOut), attempt: 1, priority: priority.value))
+        #expect(priority.value.attemptTimeout == .seconds(30))
+    }
+
     @Test("Vertical scrolling keeps a wider preload window than paged reading")
     func forwardPreloadWindow() {
         #expect(
@@ -14,6 +27,54 @@ struct ReaderPreloadTests {
             ReaderPreloadPlanner.displayIndexes(around: 10, unitCount: 30, mode: .verticalContinuous)
                 == [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 9, 8, 7]
         )
+    }
+
+    @Test func overlappingWindowsKeepNearPagesAndOnlyAddNewDistantPages() {
+        var window = ReaderPreloadWindow()
+        func advance(_ index: Int, _ mode: ReaderMode = .verticalContinuous) -> [Int] {
+            let indexes = ReaderPreloadPlanner.displayIndexes(around: index, unitCount: 100, mode: mode)
+            return window.advance(to: index, indexes: indexes)
+        }
+        #expect(Set(advance(10)) == Set(7...20).subtracting([10]))
+        #expect(advance(11) == [12, 13, 14, 10, 9, 8, 21])
+        #expect(advance(10) == [11, 12, 13, 9, 8, 7])
+        #expect(Set(advance(60)) == Set(57...70).subtracting([60]))
+        window = ReaderPreloadWindow()
+        #expect(advance(60).count == 13)
+        window = ReaderPreloadWindow()
+        #expect(advance(40, .pagedRightToLeft).count == 8)
+        #expect(advance(39, .pagedRightToLeft) == [38, 37, 36, 40, 41, 33])
+    }
+
+    @Test func decodedBudgetKeepsNearbyPagesThroughOverflowAndReversal() {
+        var budget = PageImageBudget(byteLimit: 30, countLimit: 4)
+        budget.prioritize(["current", "next", "previous", "far"])
+        for key in ["current", "previous", "next"] {
+            let evicted = budget.admit(key, cost: 10) { _ in true }
+            #expect(evicted.isEmpty)
+        }
+        let distant = budget.admit("far", cost: 10) { _ in true }
+        #expect(distant == ["far"])
+        budget.prioritize(["previous", "earlier", "current", "next"])
+        let reversed = budget.admit("earlier", cost: 10) { _ in true }
+        #expect(reversed == ["next"])
+        let tooLarge = budget.admit("wide", cost: 31) { _ in true }
+        #expect(tooLarge == ["wide"])
+        let afterPressure = budget.admit("next", cost: 10) { $0 != "current" }
+        #expect(afterPressure.isEmpty)
+    }
+
+    @Test func decodedBudgetHonorsCountAndVariablePageSizes() {
+        var budget = PageImageBudget(byteLimit: 30, countLimit: 3)
+        for key in ["oldest", "second", "third"] {
+            let evicted = budget.admit(key, cost: 8) { _ in true }
+            #expect(evicted.isEmpty)
+        }
+        let countEviction = budget.admit("fourth", cost: 1) { _ in true }
+        #expect(countEviction == ["oldest"])
+        budget.prioritize(["large", "fourth"])
+        let costEviction = budget.admit("large", cost: 25) { _ in true }
+        #expect(costEviction == ["second", "third"])
     }
 
     @Test("Color-page cache retains a fast-fling working set")

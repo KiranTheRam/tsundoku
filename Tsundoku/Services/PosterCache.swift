@@ -9,10 +9,11 @@ actor PosterCache {
     }
 
     private let memory = NSCache<NSString, NSData>()
-    private let images = NSCache<NSString, UIImage>()
+    private let images = PreparedImageCache(count: 120, bytes: 80 * 1_024 * 1_024)
     private let directory: URL
     private var inFlight: [String: Flight<Data>] = [:]
     private var imageInFlight: [String: Flight<UIImage?>] = [:]
+    private var replacements: [String: Flight<UIImage?>] = [:]
     private var widgetReloadTask: Task<Void, Never>?
     private var generation = 0
 
@@ -29,8 +30,10 @@ actor PosterCache {
         try? cacheDirectory.setResourceValues(values)
         memory.countLimit = 240
         memory.totalCostLimit = 20 * 1_024 * 1_024
-        images.countLimit = 120
-        images.totalCostLimit = 80 * 1_024 * 1_024
+    }
+
+    nonisolated func preparedImage(for key: String) -> UIImage? {
+        images.image(for: key)
     }
 
     func image(for series: Series, client: ServerClient?) async throws -> UIImage? {
@@ -58,7 +61,7 @@ actor PosterCache {
     /// Share both downloaded bytes and prepared thumbnails between visible
     /// cards, navigation destinations, and cells recreated while scrolling.
     func image(for key: String, load: @escaping @Sendable () async throws -> Data) async throws -> UIImage? {
-        if let image = images.object(forKey: key as NSString) { return image }
+        if let image = images.image(for: key) { return image }
         let requestGeneration = generation
         if let flight = imageInFlight[key] {
             let image = try await flight.task.value
@@ -79,8 +82,8 @@ actor PosterCache {
         }
         let image = try await flight.task.value
         guard requestGeneration == generation else { throw CancellationError() }
-        if let image, let bitmap = image.cgImage {
-            images.setObject(image, forKey: key as NSString, cost: bitmap.bytesPerRow * bitmap.height)
+        if let image {
+            images.insert(image, for: key)
         }
         return image
     }
@@ -117,8 +120,34 @@ actor PosterCache {
         return data
     }
 
+    /// A pull refresh revalidates visible covers only. Keep serving the
+    /// previous copy until the replacement is decoded and safely on disk.
+    func revalidate(_ key: String, load: @escaping @Sendable () async throws -> Data) async throws -> UIImage? {
+        if let flight = imageInFlight[key] { return try await flight.task.value }
+        if let flight = replacements[key] { return try await flight.task.value }
+        let requestedGeneration = generation
+        let flight = Flight(task: Task { [self] () throws -> UIImage? in
+            let bytes = try await load()
+            try Task.checkCancellation()
+            let image = await Task.detached(priority: .utility) {
+                ImageProcessor.thumbnail(from: bytes, maxPixelSize: 640)
+            }.value
+            guard requestedGeneration == generation, let image, image.cgImage != nil else { return nil }
+            try bytes.write(to: fileURL(for: key), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            memory.setObject(bytes as NSData, forKey: key as NSString, cost: bytes.count)
+            images.insert(image, for: key)
+            scheduleWidgetReload()
+            return image
+        })
+        replacements[key] = flight
+        defer { if replacements[key]?.id == flight.id { replacements[key] = nil } }
+        return try await flight.task.value
+    }
+
     func removeAll() {
         generation &+= 1
+        for flight in replacements.values { flight.task.cancel() }
+        replacements.removeAll()
         for flight in inFlight.values { flight.task.cancel() }
         for flight in imageInFlight.values { flight.task.cancel() }
         inFlight.removeAll()
@@ -126,7 +155,7 @@ actor PosterCache {
         widgetReloadTask?.cancel()
         widgetReloadTask = nil
         memory.removeAllObjects()
-        images.removeAllObjects()
+        images.removeAll()
         try? FileManager.default.removeItem(at: directory)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }

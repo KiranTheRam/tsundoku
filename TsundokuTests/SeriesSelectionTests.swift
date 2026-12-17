@@ -1,9 +1,36 @@
 import Foundation
+import SwiftData
 import Testing
 @testable import Tsundoku
 
 struct SeriesSelectionTests {
     private let serverID = ServerID()
+
+    @MainActor @Test func cachedResumeReadsOnlyPreferredUnlessComplete() async throws {
+        let container = try AppModelContainer.make(inMemory: true)
+        let first = book("1", sort: 1, page: 3)
+        let second = book("2", sort: 2, completed: true)
+        let series = first.seriesKey
+        for value in [first, second] { container.mainContext.insert(CachedBookRecord(book: value)) }
+        try container.mainContext.save()
+        let exact = await HomeCatalogCache.books(for: [series], preferred: [series: "1"], container: container)
+        #expect(exact.map(\.key) == [first.key])
+        let fallback = await HomeCatalogCache.books(for: [series], preferred: [series: "2"], container: container)
+        #expect(Set(fallback.map(\.key)) == [first.key, second.key])
+    }
+
+    @MainActor @Test func resumeRequiresMatchingCompletePackage() throws {
+        let container = try AppModelContainer.make(inMemory: true)
+        let context = container.mainContext
+        let value = book("1", sort: 1)
+        let record = DownloadRecord(book: value, seriesTitle: "Fixture")
+        context.insert(record)
+        #expect(DownloadReaderLauncher.completed(value.key, in: value.seriesKey, context: context) == nil)
+        record.state = .complete
+        #expect(DownloadReaderLauncher.completed(value.key, in: value.seriesKey, context: context) === record)
+        let other = SeriesKey(serverID: serverID, remoteID: "other")
+        #expect(DownloadReaderLauncher.completed(value.key, in: other, context: context) == nil)
+    }
 
     @Test("A range drag scrolls only near the visible edges, faster deeper in")
     func selectionAutoscrollSpeed() {
@@ -62,6 +89,35 @@ struct SeriesSelectionTests {
 
         #expect(previous.map(\.key.remoteID) == ["2", "3"])
         #expect(SeriesBookOrdering.unreadBooks(before: books[1], in: books).isEmpty)
+    }
+
+    @Test("Rows decide Mark previous as read from the earliest unread book, as a full scan would")
+    func earlierUnreadCheckMatchesFullScan() {
+        let lists: [[Book]] = [
+            [
+                book("3", sort: 3),
+                book("1", sort: 1, completed: true),
+                book("2", sort: 2, page: 5),
+                book("10", sort: 10),
+                book("4", sort: 4)
+            ],
+            // Equal sort numbers fall back to the number, title and ID.
+            [book("7", sort: 5), book("6", sort: 5, completed: true), book("5", sort: 5), book("8", sort: 6)],
+            [book("1", sort: 1, completed: true), book("2", sort: 2, completed: true)],
+            [book("9", sort: 9)],
+            []
+        ]
+        for books in lists {
+            let first = SeriesBookOrdering.firstUnread(in: books)
+            for target in books {
+                #expect(
+                    SeriesBookOrdering.hasUnreadBooks(before: target, firstUnread: first)
+                        == !SeriesBookOrdering.unreadBooks(before: target, in: books).isEmpty,
+                    "book \(target.key.remoteID)"
+                )
+            }
+        }
+        #expect(SeriesBookOrdering.firstUnread(in: lists[0])?.key.remoteID == "2")
     }
 
     @Test("Mixed Kavita entries can be separated without changing their order")
@@ -367,6 +423,14 @@ struct ReadingProgressPresentationTests {
         )
         // a is fresh; b's preferred book changed; c is stale; d was read since; e is new.
         #expect(needed == [b, c, d, e])
+        #expect(ContinueReadingRefreshPolicy.seriesNeedingFetch(
+            rail: [a], preferredIDs: [a: "1"], resolutions: resolutions,
+            serverDates: [a: recent.addingTimeInterval(-10)], lastActivity: [:], now: now
+        ) == [a])
+        #expect(ContinueReadingRefreshPolicy.seriesNeedingFetch(
+            rail: [a], preferredIDs: [a: "1"], resolutions: resolutions,
+            refreshRevision: 1, lastActivity: [:], now: now
+        ) == [a])
     }
 
     @Test("Last activity is grouped by series on enabled servers")

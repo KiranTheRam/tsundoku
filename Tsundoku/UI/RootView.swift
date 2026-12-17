@@ -99,8 +99,7 @@ private struct TabShell: View {
     @State private var searchPath = NavigationPath()
     @State private var downloadsPath = NavigationPath()
     @State private var settingsPath = NavigationPath()
-    @State private var searchActivationID = 0
-    @State private var requestedSearchQuery: String?
+    @State private var searchActivation = SearchActivation()
     @AppStorage(AppTabLayout.keepsTabBarExpandedKey) private var keepsTabBarExpanded = AppTabLayout.keepsExpandedByDefault
 
     private var usesPadTabLayout: Bool {
@@ -146,7 +145,7 @@ private struct TabShell: View {
                 usesPadTabLayout: usesPadTabLayout, keepsExpanded: keepsTabBarExpanded
             )) {
                 NavigationStack(path: $searchPath) {
-                    SearchView(activationID: searchActivationID, requestedQuery: requestedSearchQuery)
+                    SearchView(activation: searchActivation, isSelected: selection == .search)
                 }
                 .modifier(TrackerResolutionProgressInset())
                 .environment(\.horizontalSizeClass, horizontalSizeClass)
@@ -171,6 +170,7 @@ private struct TabShell: View {
         Binding(
             get: { selection },
             set: { destination in
+                if destination == .search { searchActivation.activate() }
                 resetPath(for: destination)
                 selection = destination
             }
@@ -194,8 +194,7 @@ private struct TabShell: View {
             switch request.kind {
             case .search:
                 searchPath = NavigationPath()
-                requestedSearchQuery = request.query ?? ""
-                searchActivationID &+= 1
+                searchActivation.activate(query: request.query ?? "")
                 selection = .search
             case .series:
                 let launch = try await appState.resolveSeriesLaunch(request)

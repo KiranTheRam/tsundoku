@@ -11,6 +11,9 @@ struct PullToRefreshPolicyTests {
     }
 
     @Test func refreshesOnlyPastTheThreshold() {
+        #expect(!PullToRefreshPolicy.isPastThreshold(80))
+        #expect(!PullToRefreshPolicy.isPastThreshold(110))
+        #expect(PullToRefreshPolicy.isPastThreshold(120))
         #expect(!PullToRefreshPolicy.isPastThreshold(PullToRefreshPolicy.threshold - 1))
         #expect(PullToRefreshPolicy.isPastThreshold(PullToRefreshPolicy.threshold))
     }

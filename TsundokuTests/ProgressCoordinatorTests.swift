@@ -5,6 +5,24 @@ import Testing
 
 @MainActor
 struct ProgressCoordinatorTests {
+    @Test func manualUnreadFollowsAnAlreadySentCheckpoint() async throws {
+        let server = CheckpointTestServer(stallsFirstWrite: true)
+        let (client, book) = kavitaFixture(server: server)
+        let coordinator = ProgressCoordinator(modelContainer: try AppModelContainer.make(inMemory: true))
+        coordinator.recordOffline(ReadingCheckpoint(book: book, zeroBasedPage: 4))
+        let automatic = Task { await coordinator.flushAllImmediately(client: client) }
+        try #require(await server.waitForFirstWrite())
+        let manual = Task { await coordinator.setReadStatus(book: book, read: false, client: client) }
+        await Task.yield()
+        await server.releaseFirstWrite()
+        await automatic.value
+        #expect(await manual.value)
+        let remote = try await client.remoteProgress(for: book)
+        #expect(remote.position == nil)
+        #expect(coordinator.pendingCheckpoint(for: book.key) == nil)
+        #expect(coordinator.savedCheckpoint(for: book.key)?.page == 1)
+    }
+
     @Test(arguments: [false, true])
     func delayedWriteDoesNotDiscardNewerReading(externalUpdate: Bool) async throws {
         let server = CheckpointTestServer(stallsFirstWrite: true)
@@ -469,6 +487,17 @@ struct ProgressCoordinatorTests {
             coordinator.recordOffline(ReadingCheckpoint(book: book, zeroBasedPage: 2))
         }
 
+        let failed = books[1]
+        let series = Series(key: failed.seriesKey, libraryID: "1", title: "Fixture", summary: "", status: "",
+                            readingDirection: "", genres: [], tags: [], booksCount: 1, booksReadCount: 0,
+                            booksInProgressCount: 1, lastModified: nil)
+        for read in [true, false] {
+            #expect(await coordinator.setReadStatus(book: failed, read: read, client: client) == false)
+            #expect(coordinator.pendingCheckpoint(for: failed.key)?.page == 3)
+            #expect(await coordinator.setReadStatus(series: series, read: read, client: client) == false)
+            #expect(coordinator.pendingCheckpoint(for: failed.key)?.page == 3)
+        }
+
         let result = await coordinator.setReadStatus(books: books, read: true, client: client)
 
         #expect(!result.succeeded)
@@ -512,7 +541,7 @@ private final class BulkReadMockURLProtocol: URLProtocol, @unchecked Sendable {
             return data
         } ?? request.httpBody ?? Data()
         let payload = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
-        let status = request.url?.lastPathComponent == "mark-multiple-read" && payload?["seriesId"] as? Int == 2
+        let status = (payload?["seriesId"] as? Int == 2 || payload?["seriesIds"] as? [Int] == [2])
             ? 403 : 204
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -609,7 +638,10 @@ private final class CheckpointTestURLProtocol: URLProtocol, @unchecked Sendable 
         Task { @Sendable [self, url, server, isWrite, progress] in
             do {
                 let data: Data
-                if isWrite {
+                if isWrite && url.lastPathComponent == "mark-multiple-unread" {
+                    await server.updateFromAnotherDevice(rawPage: 0)
+                    data = Data("{}".utf8)
+                } else if isWrite {
                     guard let progress else { throw URLError(.cannotDecodeContentData) }
                     await server.write(progress)
                     data = Data("{}".utf8)

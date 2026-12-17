@@ -56,6 +56,7 @@ enum ServerCatalog {
     /// A failure on one server must not discard responses from the others.
     static func fetch<Value: Sendable>(
         _ clients: [ServerClient],
+        onResponse: (@MainActor @Sendable (Response<Value>) -> Void)? = nil,
         operation: @escaping @Sendable (ServerClient) async throws -> Value
     ) async -> [Response<Value>] {
         await withTaskGroup(of: Response<Value>.self) { group in
@@ -69,7 +70,10 @@ enum ServerCatalog {
                 }
             }
             var results: [Response<Value>] = []
-            for await result in group { results.append(result) }
+            for await result in group {
+                if !Task.isCancelled { await onResponse?(result) }
+                results.append(result)
+            }
             let positions = Dictionary(uniqueKeysWithValues: clients.enumerated().map { ($0.element.profile.id, $0.offset) })
             return results.sorted { positions[$0.serverID, default: 0] < positions[$1.serverID, default: 0] }
         }

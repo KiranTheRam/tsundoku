@@ -1238,6 +1238,12 @@ final class EPUBTests: XCTestCase {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.add(handler, name: "readerEvent")
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 700), configuration: configuration)
+        // Match the reader's visible hosting: an off-window WKWebView can
+        // defer scroll restoration even after its JavaScript has returned.
+        let window = UIWindow(frame: webView.frame)
+        window.addSubview(webView)
+        window.isHidden = false
+        defer { window.isHidden = true }
         let loaded = expectation(description: "Paged locator fixture loaded")
         let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
         webView.navigationDelegate = delegate

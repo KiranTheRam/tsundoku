@@ -98,8 +98,28 @@ struct WidgetContinueReadingTests {
             activity("a", book: "a-1", page: 50, pageCount: 50, at: 400) // finished: Home decides
         ]
         let items = WidgetContinueReadingPolicy.overlay(rail, activities: activities, configuredServerIDs: [serverID.description])
-        #expect(items.map(\.seriesID) == ["new", "a", "b"])
-        #expect(items.map(\.bookID) == ["new-1", "a-1", "b-2"])
+        // Read since the rail was resolved: newest first, ahead of the rest.
+        #expect(items.map(\.seriesID) == ["new", "b", "a"])
+        #expect(items.map(\.bookID) == ["new-1", "b-2", "a-1"])
+    }
+
+    @Test func aRailSeriesReadAgainMovesToTheFront() {
+        let rail = WidgetContinueReadingRail(
+            items: [
+                item("a", book: "a-1", page: 3, at: 100),
+                item("b", book: "b-1", page: 8, at: 90),
+                item("c", book: "c-1", page: 1, at: 80)
+            ],
+            signature: [],
+            resolvedAt: Date(timeIntervalSince1970: 150)
+        )
+        let activities = [
+            activity("c", book: "c-1", page: 4, at: 300),
+            activity("b", book: "b-1", page: 9, at: 200)
+        ]
+        let items = WidgetContinueReadingPolicy.overlay(rail, activities: activities, configuredServerIDs: [serverID.description])
+        #expect(items.map(\.seriesID) == ["c", "b", "a"])
+        #expect(items.map(\.page) == [4, 9, 3])
     }
 
     @Test func overlayDropsServersNoLongerInTheCatalog() {

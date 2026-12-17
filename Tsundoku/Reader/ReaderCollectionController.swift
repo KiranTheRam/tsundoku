@@ -8,7 +8,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     private let book: Book
     private let client: ServerClient?
     private let loader: PageLoader
-    private let preferences: ReaderPreferences
+    private var preferences: ReaderPreferences
     private let initialPage: Int
     private var lastNavigationRequestID: Int
     private var lastPageTurnRequestID: Int?
@@ -16,6 +16,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     private var preloadTask: Task<Void, Never>?
     private var preloadSchedulingState = ReaderPreloadSchedulingState()
     private var lastPreloadedDisplayIndex: Int?
+    private var preloadWindow = ReaderPreloadWindow()
     private var hasPositionedInitially = false
     private var laidOutSize = CGSize.zero
     private var isRestoringLayout = false
@@ -89,6 +90,50 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
         }
     }
 
+    /// Applies settings edited while this controller is on screen. Mode and
+    /// spread changes start a new controller (see `ReaderScreen`'s `.id`);
+    /// everything else that shapes pages is laid out again here, silently and
+    /// around the current position, like a rotation.
+    func updatePreferences(_ newValue: ReaderPreferences) {
+        let old = preferences
+        guard newValue != old else { return }
+        preferences = newValue
+        guard ReaderLivePreferencePolicy.requiresRelayout(from: old, to: newValue) else { return }
+        if let layout = collectionViewLayout as? UICollectionViewFlowLayout {
+            layout.minimumLineSpacing = newValue.mode == .verticalContinuous ? newValue.pageGap : 0
+        }
+        guard isViewLoaded, hasPositionedInitially else { return }
+        if newValue.mode == .verticalContinuous,
+           ReaderLivePreferencePolicy.onlyGapChanged(from: old, to: newValue) {
+            applyGapChange()
+            return
+        }
+        // A zero size makes the next layout pass rebuild units, reload the
+        // cells and restore the anchor without reporting a reading event.
+        laidOutSize = .zero
+        view.setNeedsLayout()
+    }
+
+    /// Vertical pages are one segment per cell, so a new gap only moves
+    /// cells: keep them (no reload flash) and hold the reading line on the
+    /// same point of the same page.
+    private func applyGapChange() {
+        let anchor = positionAnchor
+        isRestoringLayout = true
+        defer { isRestoringLayout = false }
+        collectionView.collectionViewLayout.invalidateLayout()
+        collectionView.layoutIfNeeded()
+        guard let anchor,
+              let index = units.firstIndex(where: { $0.segments.contains(anchor.segment) }),
+              let frame = collectionView.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame
+        else { return }
+        let line = ReaderVisiblePageReference.point(bounds: collectionView.bounds,
+            contentOffset: .zero, mode: preferences.mode).y
+        let offset = frame.minY + anchor.fraction * frame.height - line
+        collectionView.contentOffset.y = min(max(0, offset),
+            max(0, collectionView.contentSize.height - collectionView.bounds.height))
+    }
+
     func setLiveTextActive(_ active: Bool) {
         guard active != isLiveTextActive else { return }
         isLiveTextActive = active
@@ -127,6 +172,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
         )
         laidOutSize = size
         lastPreloadedDisplayIndex = nil
+        preloadWindow = ReaderPreloadWindow()
         collectionView.collectionViewLayout.invalidateLayout()
         collectionView.reloadData()
         collectionView.layoutIfNeeded()
@@ -170,6 +216,12 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
+        // A running window would immediately refill the purged caches.
+        // Visible cells retain their own waiters. Resume on the next turn.
+        preloadTask?.cancel()
+        preloadTask = nil
+        preloadSchedulingState = ReaderPreloadSchedulingState()
+        preloadWindow = ReaderPreloadWindow()
         Task { await loader.purgeMemory() }
     }
 
@@ -288,10 +340,10 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
             mode: preferences.mode
         )
         let directIndex = collectionView.indexPathForItem(at: reference)?.item
-        let nearestIndex = collectionView.indexPathsForVisibleItems.min { lhs, rhs in
+        let candidate = directIndex ?? collectionView.indexPathsForVisibleItems.min { lhs, rhs in
             distanceFromReference(for: lhs, reference: reference) < distanceFromReference(for: rhs, reference: reference)
         }?.item
-        guard let index = directIndex ?? nearestIndex, units.indices.contains(index) else { return }
+        guard let index = candidate, units.indices.contains(index) else { return }
         let savedPage = positionAnchor?.segment.pageIndex
         let page = !navigationIsUserInitiated && units[index].segments.contains(where: { $0.pageIndex == savedPage })
             ? (savedPage ?? units[index].firstPage) : units[index].lastReadingPage
@@ -338,11 +390,13 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
             mode: preferences.mode
         )
         let cropPolicy = preferences.cropPolicy
-        preloadTask = Task(priority: .utility) { [weak self, book, client, loader, units, cropPolicy] in
-            let jobs = indexes.flatMap { displayIndex -> [PageSegment] in
-                guard units.indices.contains(displayIndex) else { return [] }
-                return units[displayIndex].segments
-            }
+        let requested = preloadWindow.advance(to: index, indexes: indexes)
+        let jobs = requested.flatMap { units[$0].segments }
+        let nearest = ([index] + indexes.sorted { abs($0 - index) < abs($1 - index) })
+            .flatMap { units[$0].segments }
+        preloadTask = Task(priority: .utility) { [weak self, book, client, loader, cropPolicy] in
+            guard !Task.isCancelled else { return }
+            await loader.prioritize(nearest, book: book, cropPolicy: cropPolicy)
             await withTaskGroup(of: Void.self) { group in
                 var iterator = jobs.makeIterator()
                 for _ in 0..<min(3, jobs.count) {
@@ -605,6 +659,24 @@ enum ReaderTapNavigation {
     }
 }
 
+/// Which edited image-reader settings must lay the open reader out again.
+enum ReaderLivePreferencePolicy {
+    static func requiresRelayout(from old: ReaderPreferences, to new: ReaderPreferences) -> Bool {
+        old.pageGap != new.pageGap
+            || old.widePagePolicy != new.widePagePolicy
+            || old.cropPolicy != new.cropPolicy
+            || old.keepsCoverSingle != new.keepsCoverSingle
+    }
+
+    static func onlyGapChanged(from old: ReaderPreferences, to new: ReaderPreferences) -> Bool {
+        var adjusted = old
+        adjusted.pageGap = new.pageGap
+        adjusted.brightness = new.brightness
+        adjusted.showsStatusBar = new.showsStatusBar
+        return old.pageGap != new.pageGap && adjusted == new
+    }
+}
+
 enum ReaderCollectionOrder {
     static func displayUnits(_ units: [ReaderDisplayUnit], mode: ReaderMode) -> [ReaderDisplayUnit] {
         mode == .pagedRightToLeft ? Array(units.reversed()) : units
@@ -631,6 +703,20 @@ enum ReaderVisiblePageReference {
         // and makes a freshly restored checkpoint appear to jump forward.
         let readingLine = min(120, max(1, bounds.height * 0.15))
         return CGPoint(x: x, y: contentOffset.y + readingLine)
+    }
+}
+
+/// Each new page enters the full decode window once. Large color pages can
+/// exceed the cache budget before the window drains. Recheck nearby pages
+/// for eviction, without decoding the entire overlapping window again.
+struct ReaderPreloadWindow {
+    private var previous: Set<Int> = []
+
+    mutating func advance(to current: Int, indexes: [Int]) -> [Int] {
+        defer { previous = Set(indexes) }
+        let nearby = indexes.filter { abs($0 - current) <= 3 }
+        let entering = indexes.filter { abs($0 - current) > 3 && !previous.contains($0) }
+        return nearby + entering
     }
 }
 
@@ -695,6 +781,7 @@ private final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
     static let reuseIdentifier = "ReaderPageCell"
     private let scrollView = UIScrollView()
     private let stack = UIStackView()
+    private var pageViews: [ReaderPageImageView] = []
     private var loadTasks: [Task<Void, Never>] = []
     fileprivate var configurationID = UUID()
 
@@ -731,7 +818,7 @@ private final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
         loadTasks.forEach { $0.cancel() }
         loadTasks.removeAll()
         configurationID = UUID()
-        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        pageViews.forEach { $0.reset() }
         scrollView.zoomScale = 1
     }
 
@@ -747,15 +834,23 @@ private final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
         loadTasks.removeAll()
         let configurationID = UUID()
         self.configurationID = configurationID
-        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        stack.spacing = unit.segments.count > 1 ? preferences.pageGap : 0
-        let pageViews = unit.segments.map { _ -> ReaderPageImageView in
-            let view = ReaderPageImageView()
-            view.setLiveTextActive(liveTextActive)
-            stack.addArrangedSubview(view)
-            return view
+        // Reuse the image views and their constraints across pages. Only
+        // change the stack when switching between single pages and spreads.
+        while pageViews.count > unit.segments.count {
+            pageViews.removeLast().removeFromSuperview()
         }
-        loadTasks = zip(unit.segments, pageViews).map { segment, pageView in
+        while pageViews.count < unit.segments.count {
+            let view = ReaderPageImageView()
+            stack.addArrangedSubview(view)
+            pageViews.append(view)
+        }
+        stack.spacing = unit.segments.count > 1 ? preferences.pageGap : 0
+        pageViews.forEach { $0.setLiveTextActive(liveTextActive) }
+        loadTasks = zip(unit.segments, pageViews).compactMap { segment, pageView in
+            if let image = loader.preparedImage(for: book, segment: segment, cropPolicy: preferences.cropPolicy) {
+                pageView.show(image: image)
+                return nil
+            }
             let progressRelay = ReaderPageProgressRelay(cell: self, pageView: pageView, configurationID: configurationID)
             return Task { [weak self, weak pageView] in
                 do {
@@ -781,16 +876,12 @@ private final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
     }
 
     func clearLiveTextSelection() -> Bool {
-        stack.arrangedSubviews
-            .compactMap { $0 as? ReaderPageImageView }
-            .map { $0.clearLiveTextSelection() }
+        pageViews.map { $0.clearLiveTextSelection() }
             .contains(true)
     }
 
     func setLiveTextActive(_ active: Bool) {
-        stack.arrangedSubviews
-            .compactMap { $0 as? ReaderPageImageView }
-            .forEach { $0.setLiveTextActive(active) }
+        pageViews.forEach { $0.setLiveTextActive(active) }
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { stack }
@@ -879,6 +970,16 @@ private final class ReaderPageImageView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    func reset() {
+        setLiveTextActive(false)
+        imageView.image = nil
+        presentationGate = ReaderPagePresentationGate()
+        label.isHidden = false
+        isAccessibilityElement = true
+        accessibilityLabel = "Loading page"
+        showProgress(0)
+    }
+
     func showProgress(_ fraction: Double?) {
         // URLSession progress callbacks are relayed through independent main
         // actor tasks and may arrive after decoding has completed. Once an
@@ -889,7 +990,7 @@ private final class ReaderPageImageView: UIView {
         progressView.isHidden = fraction == nil
         if let fraction {
             spinner.stopAnimating()
-            progressView.setProgress(Float(fraction), animated: true)
+            progressView.setProgress(Float(fraction), animated: fraction > 0 && fraction < 1)
             let percentage = Int((fraction * 100).rounded())
             label.text = "Loading page… \(percentage)%"
             accessibilityValue = "\(percentage) percent"

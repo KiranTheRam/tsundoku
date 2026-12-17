@@ -4,6 +4,57 @@ import Testing
 @testable import Tsundoku
 
 struct ReaderPreferencesTests {
+    @MainActor
+    @Test func recentStatisticsSyncIndependentlyOfReaderSettings() throws {
+        let cloud = TestReaderSettingsCloud()
+        let suite = "RecentStats.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let phone = AppState(modelContainer: try AppModelContainer.make(inMemory: true),
+                             defaults: defaults, readerSettingsCloud: cloud)
+        let pad = AppState(modelContainer: try AppModelContainer.make(inMemory: true),
+                           defaults: defaults, readerSettingsCloud: cloud)
+        #expect(!phone.syncsReaderSettings)
+        #expect(phone.reconcileRecentStatistics(publish: true, force: true))
+        #expect(cloud.values.isEmpty)
+        let now = Date.now
+        phone.readingStatisticsBuckets = [.init(id: "phone", day: now, deviceID: "one", pages: 21,
+                                                modifiedAt: now, hourlyPages: ["9": 21])]
+        pad.readingStatisticsBuckets = [.init(id: "tablet", day: now, deviceID: "two", pages: 5, modifiedAt: now)]
+        #expect(phone.reconcileRecentStatistics(publish: true, force: true))
+        #expect(pad.reconcileRecentStatistics(publish: true))
+        phone.readerSettingsCloudDidChange(Notification(name: NSUbiquitousKeyValueStore.didChangeExternallyNotification))
+        #expect(phone.readingStatisticsBuckets.map(\.pages) == [21, 5])
+        #expect(phone.readingStatisticsBuckets.first?.hourlyPages == ["9": 21])
+        #expect(pad.readingStatisticsBuckets.first?.hourlyPages == nil)
+        #expect(cloud.values.count == 1)
+    }
+
+    @Test func editedPageShapingSettingsRelayoutTheOpenReader() {
+        let base = ReaderPreferences(mode: .verticalContinuous)
+        var gap = base; gap.pageGap = 20
+        var wide = base; wide.widePagePolicy = .split
+        var crop = base; crop.cropPolicy = .automatic
+        var cover = base; cover.keepsCoverSingle.toggle()
+        var brightness = base; brightness.brightness = 0.5
+        var statusBar = base; statusBar.showsStatusBar.toggle()
+
+        for changed in [gap, wide, crop, cover] {
+            #expect(ReaderLivePreferencePolicy.requiresRelayout(from: base, to: changed))
+        }
+        for changed in [base, brightness, statusBar] {
+            #expect(!ReaderLivePreferencePolicy.requiresRelayout(from: base, to: changed))
+        }
+
+        // A gap change alone keeps the cells; anything else reloads them.
+        #expect(ReaderLivePreferencePolicy.onlyGapChanged(from: base, to: gap))
+        var gapAndBrightness = gap; gapAndBrightness.brightness = 0.4
+        #expect(ReaderLivePreferencePolicy.onlyGapChanged(from: base, to: gapAndBrightness))
+        var gapAndCrop = gap; gapAndCrop.cropPolicy = .automatic
+        #expect(!ReaderLivePreferencePolicy.onlyGapChanged(from: base, to: gapAndCrop))
+        #expect(!ReaderLivePreferencePolicy.onlyGapChanged(from: base, to: brightness))
+    }
+
     @Test func saveScopePromptNamesTheSeriesAndTheDefaultsItWouldChange() {
         let message = ReaderSettingsSaveScopePrompt.message(seriesTitle: "One Piece", defaultsTitle: "Manga & Comics defaults")
         #expect(message.contains("\u{201C}One Piece\u{201D}"))

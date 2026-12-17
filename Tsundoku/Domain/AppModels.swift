@@ -154,6 +154,9 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
     let pageCount: Int?
     /// Pages read across every book, on the same scale as `pageCount`.
     let pagesRead: Int?
+    /// When the user last moved a position in this series on the content
+    /// server, from any client (Kavita's `LatestReadDate`). Nil when unknown.
+    let lastReadAt: Date?
 
     var id: String { key.id }
     var unreadCount: Int { max(0, booksCount - booksReadCount) }
@@ -186,7 +189,8 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
         creators: [String] = [],
         isHidden: Bool = false,
         pageCount: Int? = nil,
-        pagesRead: Int? = nil
+        pagesRead: Int? = nil,
+        lastReadAt: Date? = nil
     ) {
         self.key = key
         self.libraryID = libraryID
@@ -208,12 +212,13 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
         self.isHidden = isHidden
         self.pageCount = pageCount
         self.pagesRead = pagesRead
+        self.lastReadAt = lastReadAt
     }
 
     private enum CodingKeys: String, CodingKey {
         case key, libraryID, title, catalogSortTitle, summary, status, readingDirection, genres, tags
         case booksCount, booksReadCount, booksInProgressCount, lastModified, libraryContentType
-        case alternateTitles, publicationYear, creators, isHidden, pageCount, pagesRead
+        case alternateTitles, publicationYear, creators, isHidden, pageCount, pagesRead, lastReadAt
     }
 
     init(from decoder: Decoder) throws {
@@ -238,6 +243,7 @@ struct Series: Hashable, Codable, Sendable, Identifiable {
         isHidden = try values.decodeIfPresent(Bool.self, forKey: .isHidden) ?? false
         pageCount = try values.decodeIfPresent(Int.self, forKey: .pageCount)
         pagesRead = try values.decodeIfPresent(Int.self, forKey: .pagesRead)
+        lastReadAt = try values.decodeIfPresent(Date.self, forKey: .lastReadAt)
     }
 }
 
@@ -279,22 +285,40 @@ enum ReadingProgressPolicy {
 }
 
 enum SeriesCatalogOrdering {
+    /// Alphabetical by `effectiveTitle`, grouped by the alphabet index's
+    /// letter ("#" first) so every letter's series are together.
     static func sorted(_ values: [Series]) -> [Series] {
-        values.sorted(by: areInIncreasingOrder)
+        // Each title and letter is computed once rather than in every comparison.
+        values.map { series -> (Series, String, Int) in
+            let title = effectiveTitle(for: series)
+            return (series, title, LibraryAlphabet.rank(of: title))
+        }
+        .sorted { areInIncreasingOrder($0.0, $0.1, $0.2, $1.0, $1.1, $1.2) }
+        .map(\.0)
     }
 
     static func areInIncreasingOrder(_ lhs: Series, _ rhs: Series) -> Bool {
         let left = effectiveTitle(for: lhs)
         let right = effectiveTitle(for: rhs)
-        let order = left.localizedStandardCompare(right)
+        return areInIncreasingOrder(lhs, left, LibraryAlphabet.rank(of: left), rhs, right, LibraryAlphabet.rank(of: right))
+    }
+
+    private static func areInIncreasingOrder(
+        _ lhs: Series, _ left: String, _ leftRank: Int,
+        _ rhs: Series, _ right: String, _ rightRank: Int
+    ) -> Bool {
+        let order = LibraryAlphabet.compare(left, rank: leftRank, right, rank: rightRank)
         if order != .orderedSame { return order == .orderedAscending }
         return lhs.id < rhs.id
     }
 
+    /// The title the catalog sorts by: Kavita's sort name when it has one,
+    /// else the title, either way without a leading "The", "A" or "An"
+    /// (Kavita's sort names keep them).
     static func effectiveTitle(for series: Series) -> String {
         if let catalogSortTitle = series.catalogSortTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
            !catalogSortTitle.isEmpty {
-            return catalogSortTitle
+            return effectiveTitle(catalogSortTitle)
         }
         return effectiveTitle(series.title)
     }
@@ -303,7 +327,8 @@ enum SeriesCatalogOrdering {
     static func effectiveTitle(_ value: String) -> String {
         let title = value.trimmingCharacters(in: .whitespacesAndNewlines)
         for article in ["the ", "an ", "a "] where title.lowercased().hasPrefix(article) {
-            return String(title.dropFirst(article.count))
+            let rest = title.dropFirst(article.count).trimmingCharacters(in: .whitespaces)
+            return rest.isEmpty ? title : rest
         }
         return title
     }

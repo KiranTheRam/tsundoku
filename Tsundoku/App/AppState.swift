@@ -46,7 +46,7 @@ final class AppState {
     let posters: PosterCache
 
     private let defaults: UserDefaults
-    private let readerSettingsCloud: (any ReaderSettingsCloudStoring)?
+    let readerSettingsCloud: (any ReaderSettingsCloudStoring)?
     @ObservationIgnored private var activationRequestID = UUID()
     @ObservationIgnored private var setupReconciliationTask: Task<Void, Never>?
     @ObservationIgnored private var appAppearanceMirrorTask: Task<Void, Never>?
@@ -149,9 +149,11 @@ final class AppState {
         catalogConnectionTask?.cancel()
         let profiles = catalogProfiles
         let ids = Set(profiles.map(\.id))
-        catalogClientsByID = catalogClientsByID.filter { id, client in
+        let retained = catalogClientsByID.filter { id, client in
             profiles.contains { $0.id == id && $0.baseURL == client.profile.baseURL && $0.userID == client.profile.userID }
         }
+        // Avoid invalidating every connected card on an unchanged sync.
+        if retained.count != catalogClientsByID.count { catalogClientsByID = retained }
         let missing = ids.subtracting(catalogClientsByID.keys).subtracting(activeClient.map { [$0.profile.id] } ?? [])
         guard !missing.isEmpty else { return }
         catalogConnectionTask = Task { [weak self] in
@@ -167,6 +169,9 @@ final class AppState {
         }
     }
     private(set) var posterCacheRevision = 0
+    private(set) var posterRefreshRevision = 0
+
+    func refreshVisiblePosters() { posterRefreshRevision &+= 1 }
     private(set) var cloudSyncStatus: CloudSyncStatus = .checking
     private(set) var setupSyncStatus: SetupSyncStatus = .checking
     private(set) var pinnedSeriesKeys: [SeriesKey] = []
@@ -179,6 +184,10 @@ final class AppState {
     private(set) var syncsCatalogSelection = true
     private(set) var syncsAppAppearance = true
     private(set) var syncsReaderSettings = false
+    private(set) var syncsHomeLayout = true
+    /// When this device last finished exchanging data with iCloud (Sync Now
+    /// or the automatic foreground check). Device-local.
+    private(set) var lastCloudSyncAt: Date?
     /// Increases when reader settings arrive from another device, so an open
     /// reader can adopt them.
     private(set) var readerSettingsRevision = 0
@@ -198,6 +207,19 @@ final class AppState {
     /// opens on the Settings defaults.
     @ObservationIgnored var sessionCatalogFilters: [CatalogFilterScreen: CatalogLibraryFilter] = [:]
     var readingStatisticsBuckets: [ReadingStatisticsBucket] = []
+    var readingGoal = ReadingGoal(pagesPerDay: 0)
+    @ObservationIgnored var readingTimeMeter = ReadingTimeMeter()
+    /// Injectable save boundary for statistics persistence and failure tests.
+    @ObservationIgnored var saveReadingStatisticsContext: (ModelContext) throws -> Void = { context in
+        #if DEBUG
+        // UI checks exercise a real failed-save path without filling the disk.
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-sampleReadingStatistics"), arguments.contains("-failReadingStatisticsSaves") {
+            throw CocoaError(.fileWriteOutOfSpace)
+        }
+        #endif
+        try context.save()
+    }
     var startupError: String?
     var isPresentingConnection = false
 
@@ -214,6 +236,8 @@ final class AppState {
         self.readerSettingsCloud = readerSettingsCloud ?? (Self.isRunningUnitTests ? nil : NSUbiquitousKeyValueStore.default)
         syncsCatalogSelection = defaults.object(forKey: Self.catalogSelectionSyncKey) as? Bool ?? true
         syncsAppAppearance = defaults.object(forKey: Self.appAppearanceSyncKey) as? Bool ?? true
+        syncsHomeLayout = defaults.object(forKey: Self.homeLayoutSyncKey) as? Bool ?? true
+        lastCloudSyncAt = defaults.object(forKey: Self.lastCloudSyncKey) as? Date
         catalogSelection = defaults.stringArray(forKey: Self.catalogSelectionKey)
             .map { Set($0.compactMap(ServerID.init(string:))) }
         posters = PosterCache()
@@ -264,7 +288,7 @@ final class AppState {
         refreshReadingStatisticsBuckets()
         loadProfiles(activateClient: false)
         if !Self.isRunningUnitTests {
-            refreshSystemIntegrationSnapshot(reindexSeries: true)
+            scheduleSystemIntegrationSnapshot(reindexSeries: true, delay: .zero)
             beginSetupReconciliation()
         }
     }
@@ -327,8 +351,10 @@ final class AppState {
                 downloads.setRetiredServerIDs(retiredIDs)
                 scheduleSystemIntegrationSnapshot(reindexSeries: true)
             }
-            profiles = records.compactMap(\.value).filter { $0.kind == .kavita }
-            activeProfile = profiles.first(where: \.isActive) ?? profiles.first
+            let loaded = records.compactMap(\.value).filter { $0.kind == .kavita }
+            if profiles != loaded { profiles = loaded }
+            let active = loaded.first(where: \.isActive) ?? loaded.first
+            if activeProfile != active { activeProfile = active }
             if catalogSelection != nil { scheduleCatalogConnections() }
             if let activeProfile {
                 if activateClient, activeClient?.profile != activeProfile {
@@ -642,6 +668,61 @@ final class AppState {
         setupReconciliationTask = nil
     }
 
+    private(set) var requestingCloudSync = false
+    private(set) var cloudSyncMessage: String?
+
+    func requestCloudSync() async {
+        guard !requestingCloudSync else { return }
+        requestingCloudSync = true
+        cloudSyncMessage = nil
+        defer { requestingCloudSync = false }
+        await refreshCloudSyncStatus()
+        guard cloudSyncStatus == .available else {
+            cloudSyncMessage = "Check your iCloud account and try again."
+            return
+        }
+        do {
+            try modelContainer.mainContext.save()
+            _ = readerSettingsCloud?.synchronize()
+            let statisticsReady = await reconcileICloudData(manual: true)
+            try modelContainer.mainContext.save()
+            if readerSettingsCloud?.synchronize() != true {
+                cloudSyncMessage = "iCloud key-value storage is unavailable. Try again later."
+            } else if !statisticsReady {
+                cloudSyncMessage = "Couldn’t update the reading statistics backup. Check iCloud Keychain and try again."
+            } else {
+                recordCloudSync()
+                cloudSyncMessage = "Synced. Changes from your other devices can take a few minutes to arrive, even after you leave this page."
+            }
+        } catch {
+            cloudSyncMessage = "Couldn’t save changes on this device. Try again."
+        }
+    }
+
+    /// Shared with the foreground poll. Manual sync never retries provider mutations.
+    private func reconcileICloudData(manual: Bool) async -> Bool {
+        await reconcileAppAppearanceMirror()
+        await reconcileServerSetupMirror()
+        refreshCatalogSelection()
+        loadProfiles(activateClient: false)
+        if activeProfile == nil {
+            // A clean installation is a valid completed result, not an
+            // indefinitely loading state. Keep the reconciliation task
+            // polling below so a delayed CloudKit or Keychain import can
+            // still be adopted automatically.
+            setupSyncStatus = .noSetupFound
+        }
+        await reconcileHomeStateMirror()
+        refreshHomeLayout()
+        let statisticsReady = await reconcileReadingStatisticsMirror(force: manual)
+        refreshPinnedSeries()
+        refreshReaderSettings()
+        trackers.refreshConfiguration()
+        await trackers.reconcileKeychainConfiguration()
+        await trackers.reconcileKeychainLinks()
+        return statisticsReady
+    }
+
     private func reconcileSyncedSetup() async {
         setupSyncStatus = .checking
         await refreshCloudSyncStatus()
@@ -654,24 +735,7 @@ final class AppState {
             if delay != .zero { try? await Task.sleep(for: delay) }
             guard !Task.isCancelled else { return }
 
-            await reconcileAppAppearanceMirror()
-            await reconcileServerSetupMirror()
-            refreshCatalogSelection()
-            loadProfiles(activateClient: false)
-            if activeProfile == nil {
-                // A clean installation is a valid completed result, not an
-                // indefinitely loading state. Keep the reconciliation task
-                // polling below so a delayed CloudKit or Keychain import can
-                // still be adopted automatically.
-                setupSyncStatus = .noSetupFound
-            }
-            await reconcileHomeStateMirror()
-            await reconcileReadingStatisticsMirror()
-            refreshPinnedSeries()
-            refreshReaderSettings()
-            trackers.refreshConfiguration()
-            await trackers.reconcileKeychainConfiguration()
-            await trackers.reconcileKeychainLinks()
+            if await reconcileICloudData(manual: false), cloudSyncStatus == .available { recordCloudSync() }
             await trackers.refreshConnections(force: false)
             await trackers.retryPending()
 
@@ -782,6 +846,8 @@ final class AppState {
         readerSettingsSyncTask = nil
         syncsCatalogSelection = true
         syncsAppAppearance = true
+        syncsHomeLayout = true
+        lastCloudSyncAt = nil
         syncsReaderSettings = false
         saveLocalReaderSettings([:])
         try DownloadPaths.removeAll()
@@ -1139,6 +1205,56 @@ final class AppState {
         scheduleAppAppearanceMirror()
     }
 
+    // MARK: Home layout sync
+
+    func setHomeLayoutSync(_ enabled: Bool) {
+        guard syncsHomeLayout != enabled else { return }
+        syncsHomeLayout = enabled
+        defaults.set(enabled, forKey: Self.homeLayoutSyncKey)
+        if enabled {
+            _ = readerSettingsCloud?.synchronize()
+            refreshHomeLayout()
+        }
+    }
+
+    /// Saves Home's layout (`HomeLayoutConfiguration.storage`) with its
+    /// change time and shares it when Home Layout sync is on.
+    func saveHomeLayout(_ storage: String) {
+        guard defaults.string(forKey: HomeLayoutConfiguration.storageKey) ?? "" != storage else { return }
+        defaults.set(storage, forKey: HomeLayoutConfiguration.storageKey)
+        defaults.set(Date.now, forKey: Self.homeLayoutModifiedAtKey)
+        refreshHomeLayout()
+    }
+
+    /// Adopts a newer shared layout or shares a newer local one.
+    func refreshHomeLayout(publish: Bool = true) {
+        guard syncsHomeLayout, let cloud = readerSettingsCloud else { return }
+        let local = (defaults.object(forKey: Self.homeLayoutModifiedAtKey) as? Date).map {
+            HomeLayoutSyncPolicy.Snapshot(
+                storage: defaults.string(forKey: HomeLayoutConfiguration.storageKey) ?? "", modifiedAt: $0
+            )
+        }
+        let shared = HomeLayoutSyncPolicy.decode(cloud.data(forKey: HomeLayoutSyncPolicy.cloudKey))
+        switch HomeLayoutSyncPolicy.resolve(local: local, cloud: shared) {
+        case .none:
+            break
+        case .adopt(let snapshot):
+            // Home reads the layout through @AppStorage, so it updates at once.
+            defaults.set(snapshot.storage, forKey: HomeLayoutConfiguration.storageKey)
+            defaults.set(snapshot.modifiedAt, forKey: Self.homeLayoutModifiedAtKey)
+        case .publish(let snapshot):
+            guard publish, let data = HomeLayoutSyncPolicy.encode(snapshot) else { return }
+            cloud.set(data, forKey: HomeLayoutSyncPolicy.cloudKey)
+            _ = cloud.synchronize()
+        }
+    }
+
+    private func recordCloudSync() {
+        let now = Date.now
+        lastCloudSyncAt = now
+        defaults.set(now, forKey: Self.lastCloudSyncKey)
+    }
+
     func refreshAppAppearanceSettings() {
         defer { publishWidgetAppearance() }
         let local = localAppAppearanceSnapshot()
@@ -1320,12 +1436,17 @@ final class AppState {
     }
 
     func resumeReaderSettingsSync() {
-        if syncsReaderSettings { _ = readerSettingsCloud?.synchronize() }
+        if syncsReaderSettings || syncsHomeLayout { _ = readerSettingsCloud?.synchronize() }
         refreshReaderSettings()
+        refreshHomeLayout()
     }
 
     func readerSettingsCloudDidChange(_ notification: Notification) {
         let reason = notification.userInfo?[NSUbiquitousKeyValueStoreChangeReasonKey] as? Int
+        if reason != NSUbiquitousKeyValueStoreQuotaViolationChange {
+            reconcileRecentStatistics(publish: false)
+            refreshHomeLayout(publish: reason != NSUbiquitousKeyValueStoreInitialSyncChange)
+        }
         guard syncsReaderSettings, reason != NSUbiquitousKeyValueStoreQuotaViolationChange else { return }
         refreshReaderSettings(publishKeyValueStore: reason != NSUbiquitousKeyValueStoreInitialSyncChange)
     }
@@ -1740,6 +1861,9 @@ final class AppState {
 
     private var appAppearanceSettingsRecordID: String { "appAppearance.global.v1" }
     private static let appAppearanceSyncKey = "appAppearance.iCloudEnabled"
+    private static let homeLayoutSyncKey = "homeLayout.iCloudEnabled"
+    private static let homeLayoutModifiedAtKey = "home.layout.v1.modifiedAt"
+    private static let lastCloudSyncKey = "iCloudSync.lastSyncedAt"
     private var appAppearanceSettingsDataKey: String { "appAppearance.global.v1.data" }
     private var appAppearanceSettingsModifiedAtKey: String { "appAppearance.global.v1.modifiedAt" }
     private var pinnedSeriesRecordID: String { "pinnedSeries.global.v1" }
@@ -2300,17 +2424,36 @@ enum HomeSyncPolicy {
         return Array((locallyActive + providerActive).filter { seen.insert($0.id).inserted }.prefix(limit))
     }
 
-    /// Refreshes values and membership without moving cards that are already
-    /// visible. Newly discovered entries append in provider order; a fresh view
-    /// starts directly in the provider order cached alongside them.
-    static func stableRefresh(previous: [Series], refreshed: [Series]) -> [Series] {
-        let refreshedByID = Dictionary(refreshed.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var seen = Set<String>()
-        let retained = previous.compactMap { value -> Series? in
-            guard let updated = refreshedByID[value.id], seen.insert(value.id).inserted else { return nil }
-            return updated
+    /// Continue Reading, most recently read first. A series' time is the
+    /// newer of Tsundoku's own reading (`activities`, from every device) and
+    /// the server's last progress from any client (`Series.lastReadAt`, which
+    /// includes KOReader and the web reader). Series with no known time follow
+    /// the dated ones in their given order.
+    static func recentFirst(
+        _ series: [Series],
+        activities: [HomeSeriesActivity],
+        limit: Int = 20
+    ) -> [Series] {
+        var localReadAt: [String: Date] = [:]
+        for activity in activities where (localReadAt[activity.id] ?? .distantPast) < activity.readAt {
+            localReadAt[activity.id] = activity.readAt
         }
-        return retained + refreshed.filter { seen.insert($0.id).inserted }
+        var seen = Set<String>()
+        let unique = series.filter { seen.insert($0.id).inserted }
+        let dated = unique.enumerated().map { offset, value -> (offset: Int, series: Series, readAt: Date?) in
+            let local = localReadAt["\(value.key.serverID.description):\(value.key.remoteID)"]
+            let readAt = [local, value.lastReadAt].compactMap { $0 }.max()
+            return (offset, value, readAt)
+        }
+        let sorted = dated.sorted { lhs, rhs in
+            switch (lhs.readAt, rhs.readAt) {
+            case let (left?, right?) where left != right: left > right
+            case (.some, nil): true
+            case (nil, .some): false
+            default: lhs.offset < rhs.offset
+            }
+        }
+        return Array(sorted.map(\.series).prefix(limit))
     }
 
     /// Catalog and batch endpoints carry fresh identity and aggregate progress
@@ -2338,7 +2481,8 @@ enum HomeSyncPolicy {
             lastModified: fresh.lastModified ?? cached.lastModified,
             libraryContentType: fresh.libraryContentType ?? cached.libraryContentType,
             pageCount: fresh.pageCount ?? cached.pageCount,
-            pagesRead: fresh.pageCount == nil ? cached.pagesRead : fresh.pagesRead
+            pagesRead: fresh.pageCount == nil ? cached.pagesRead : fresh.pagesRead,
+            lastReadAt: fresh.lastReadAt ?? cached.lastReadAt
         )
     }
 

@@ -80,7 +80,7 @@ struct CollectionsCatalogView: View {
             }
         }
         values = results.sorted {
-            let comparison = $0.collection.name.localizedStandardCompare($1.collection.name)
+            let comparison = LibraryAlphabet.compare($0.collection.name, $1.collection.name)
             return comparison == .orderedSame ? $0.id < $1.id : comparison == .orderedAscending
         }
         hasLoaded = true
@@ -111,7 +111,7 @@ private struct CollectionDetailView: View {
                 }
                 .frame(minHeight: 300)
             } else {
-                SeriesGrid(series: series, onLoadMore: nil).padding()
+                SeriesGrid(series: series).padding()
             }
         }
         .appThemeBackground()
@@ -223,7 +223,7 @@ struct ReadListsCatalogView: View {
             }
         }
         values = results.sorted {
-            let comparison = $0.readList.name.localizedStandardCompare($1.readList.name)
+            let comparison = LibraryAlphabet.compare($0.readList.name, $1.readList.name)
             return comparison == .orderedSame ? $0.id < $1.id : comparison == .orderedAscending
         }
         hasLoaded = true
@@ -283,7 +283,7 @@ private struct ReadListDetailView: View {
         .themedScrollContent()
         .navigationTitle(readList.name)
         .task(id: loadTaskID) { await reloadBooks() }
-        .refreshable { await reloadBooks() }
+        .pullToRefresh { await reloadBooks() }
         .onChange(of: appState.readerDismissalRevision) {
             Task { await reloadBooks() }
         }

@@ -7,11 +7,13 @@ struct SeriesDetailView: View {
     @Environment(ProgressCoordinator.self) private var progress
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Query private var downloadRecords: [DownloadRecord]
     @State private var series: Series
     @State private var books: [Book] = []
     @State private var bookKind: SeriesBookKind = .volume
-    @AppStorage("series.booksDescending") private var booksDescending = false
+    /// Read once and saved when toggled. `@AppStorage` redraws the page on
+    /// every UserDefaults write, and each settled reader page writes some
+    /// while this page sits beneath the reader.
+    @State private var booksDescending = UserDefaults.standard.bool(forKey: SeriesDetailView.booksDescendingKey)
     @State private var trackerLinkDestination: TrackerLinkDestination?
     @State private var isLoading = false
     @State private var errorMessage: String?
@@ -37,15 +39,21 @@ struct SeriesDetailView: View {
         "\(series.key.id):\(appState.client(for: series.key.serverID)?.profile.id.description ?? "pending")"
     }
 
+    static let booksDescendingKey = "series.booksDescending"
+
     init(series: Series, preferredBookID: String? = nil, resumesReading: Bool = false) {
         _series = State(initialValue: series)
-        let serverID = series.key.serverID.description
-        _downloadRecords = Query(filter: #Predicate<DownloadRecord> { $0.serverID == serverID })
         self.preferredBookID = preferredBookID
         self.resumesReading = resumesReading
     }
 
     var body: some View {
+        SeriesDownloads(ids: books.map(\.id)) { records in
+            content(downloadRecords: records)
+        }
+    }
+
+    private func content(downloadRecords: [DownloadRecord]) -> some View {
         let theme = appState.appAppearanceSettings.theme
         let design = theme.design(for: colorScheme)
         let accent = theme.accent(for: series.libraryContentType, colorScheme: colorScheme)
@@ -54,9 +62,10 @@ struct SeriesDetailView: View {
         }
         let visibleBooks = visibleBooks
         let orderedBooks = booksDescending ? Array(visibleBooks.reversed()) : visibleBooks
+        let firstUnread = SeriesBookOrdering.firstUnread(in: visibleBooks)
         let selectedBooks = SeriesSelectionPolicy.selectedBooks(in: visibleBooks, matching: selectedBookIDs)
         let singleBook = singleBook
-        List {
+        return List {
             Section {
                 let headerLayout = dynamicTypeSize.isAccessibilitySize
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
@@ -136,12 +145,13 @@ struct SeriesDetailView: View {
                         if isSelecting {
                             selectableRow(book, downloadRecord: downloads[book.id], orderedBooks: orderedBooks)
                         } else {
-                            bookRow(book, downloadRecord: downloads[book.id])
+                            bookRow(book, downloadRecord: downloads[book.id], firstUnread: firstUnread)
                         }
                     }
                 } header: {
                     Button {
                         booksDescending.toggle()
+                        UserDefaults.standard.set(booksDescending, forKey: Self.booksDescendingKey)
                     } label: {
                         Label(booksDescending ? "Descending" : "Ascending",
                               systemImage: booksDescending ? "arrow.down" : "arrow.up")
@@ -306,7 +316,7 @@ struct SeriesDetailView: View {
         trackerLinkDestination = TrackerLinkDestination(service: initialService)
     }
 
-    private func bookRow(_ book: Book, downloadRecord: DownloadRecord?) -> some View {
+    private func bookRow(_ book: Book, downloadRecord: DownloadRecord?, firstUnread: Book?) -> some View {
         HStack(spacing: 4) {
             Button { presentReader(book) } label: {
                 BookRow(book: book, download: downloadRecord, showsReadStatus: false)
@@ -314,7 +324,7 @@ struct SeriesDetailView: View {
             .buttonStyle(.plain)
 
             Menu {
-                bookActions(book)
+                bookActions(book, firstUnread: firstUnread)
             } label: {
                 Image(systemName: "ellipsis.circle")
                     .font(.title3)
@@ -341,7 +351,7 @@ struct SeriesDetailView: View {
                 .tint(.blue)
         }
         .contextMenu {
-            bookActions(book)
+            bookActions(book, firstUnread: firstUnread)
         }
     }
 
@@ -550,6 +560,14 @@ struct SeriesDetailView: View {
         let loadID = UUID()
         activeLoadID = loadID
         loadCachedBooks()
+        if resumesReading, !didAttemptAutomaticResume, let preferredBookID {
+            let context = appState.modelContainer.mainContext
+            let key = BookKey(serverID: series.key.serverID, remoteID: preferredBookID)
+            if let record = DownloadReaderLauncher.completed(key, in: series.key, context: context),
+               DownloadReaderLauncher.open(record, appState: appState, modelContext: context) == nil {
+                didAttemptAutomaticResume = true
+            }
+        }
         isLoading = books.isEmpty
         defer {
             if activeLoadID == loadID { isLoading = false }
@@ -567,14 +585,15 @@ struct SeriesDetailView: View {
                   appState.client(for: seriesKey.serverID) != nil else {
                 return
             }
-            if let liveWantToRead = await wantToReadState, activeLoadID == loadID, !isChangingWantToRead {
-                isInWantToRead = liveWantToRead
-            }
             series = refreshedSeries
             books = SeriesBookOrdering.sorted(refreshedPage)
             cacheBooks()
             cacheSeries()
             resumeIfRequested()
+            isLoading = false
+            if let liveWantToRead = await wantToReadState, activeLoadID == loadID, !isChangingWantToRead {
+                isInWantToRead = liveWantToRead
+            }
             guard activeLoadID == loadID else { return }
             await appState.trackers.syncLinkedProgress(for: series, liveBooks: books)
             if activeLoadID == loadID { loadErrorMessage = nil }
@@ -622,7 +641,9 @@ struct SeriesDetailView: View {
     }
 
     private func download(_ selected: [Book]) async {
-        let downloaded = Set(downloadRecords.filter { $0.state == .complete }.map(\.id))
+        let ids = selected.map(\.id)
+        let descriptor = FetchDescriptor<DownloadRecord>(predicate: #Predicate { ids.contains($0.id) && $0.stateRaw == "complete" })
+        let downloaded = Set(((try? appState.modelContainer.mainContext.fetch(descriptor)) ?? []).map(\.id))
         endSelection()
         for book in selected where !downloaded.contains(book.id) {
             await download(book)
@@ -700,10 +721,12 @@ struct SeriesDetailView: View {
         }
     }
 
-    @ViewBuilder private func bookActions(_ book: Book) -> some View {
+    /// Every row builds these actions whenever the page redraws, so the
+    /// earlier-unread check must not sort the series once per row.
+    @ViewBuilder private func bookActions(_ book: Book, firstUnread: Book?) -> some View {
         Button("Mark read", systemImage: "checkmark.circle") { Task { await markRead(book) } }
         Button("Mark unread", systemImage: "circle") { Task { await markUnread(book) } }
-        if !SeriesBookOrdering.unreadBooks(before: book, in: visibleBooks).isEmpty {
+        if SeriesBookOrdering.hasUnreadBooks(before: book, firstUnread: firstUnread) {
             Button("Mark previous as read", systemImage: "text.badge.checkmark") {
                 Task { await markPreviousRead(before: book) }
             }
@@ -822,6 +845,20 @@ enum SeriesBookOrdering {
     /// regardless of the display order currently chosen on the series page.
     static func unreadBooks(before book: Book, in books: [Book]) -> [Book] {
         sorted(books).filter { !$0.completed && $0.id != book.id && precedes($0, book) }
+    }
+
+    /// The earliest incomplete book in reading order. Rows use it to decide
+    /// whether to offer Mark previous as read without sorting per row.
+    static func firstUnread(in books: [Book]) -> Book? {
+        books.lazy.filter { !$0.completed }.min(by: precedes)
+    }
+
+    /// Same answer as `!unreadBooks(before:in:).isEmpty` given the list's
+    /// `firstUnread`: an earlier incomplete book exists exactly when the
+    /// earliest one is a different book that precedes this one.
+    static func hasUnreadBooks(before book: Book, firstUnread: Book?) -> Bool {
+        guard let firstUnread, firstUnread.id != book.id else { return false }
+        return precedes(firstUnread, book)
     }
 
     static func sorted(_ books: [Book], descending: Bool = false) -> [Book] {
@@ -1296,4 +1333,17 @@ enum SeriesBookKind: Int {
         books.contains { $0.trackerProgressUnit == .volume }
             && books.contains { $0.trackerProgressUnit != .volume }
     }
+}
+
+/// Limit progress updates to the books currently on this series screen.
+private struct SeriesDownloads<Content: View>: View {
+    @Query private var records: [DownloadRecord]
+    let content: ([DownloadRecord]) -> Content
+
+    init(ids: [String], @ViewBuilder content: @escaping ([DownloadRecord]) -> Content) {
+        _records = Query(filter: #Predicate<DownloadRecord> { ids.contains($0.id) })
+        self.content = content
+    }
+
+    var body: some View { content(records) }
 }

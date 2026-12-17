@@ -2,12 +2,21 @@ import SwiftData
 import SwiftUI
 
 enum LibraryCatalogScope: String, CaseIterable, Identifiable {
-    case series, collections, readLists
+    case series, authors, genres, collections, readLists
+    var grouping: LibraryGrouping? {
+        switch self {
+        case .authors: .author
+        case .genres: .genre
+        default: nil
+        }
+    }
     var id: String { rawValue }
     var title: String { self == .readLists ? "Readlists" : rawValue.capitalized }
     var systemImage: String {
         switch self {
         case .series: "square.grid.2x2"
+        case .authors: "person.2"
+        case .genres: "tag"
         case .collections: "rectangle.stack"
         case .readLists: "list.bullet"
         }
@@ -18,9 +27,23 @@ struct LibraryView: View {
 
     @Environment(AppState.self) private var appState
     @State private var filter: CatalogLibraryFilter = .all
+    @AppStorage("library.seriesSort") private var sort: LibrarySeriesSort = .title
+    /// Series loads every page in both sorts, so changing the sort only
+    /// reorders the same covers.
+    private var usesTitlePages: Bool { scope == .series }
+    private var sortsByAuthor: Bool { scope == .series && sort == .author }
+    /// Until the writers arrive, author sort shows the title order.
+    private var showsAuthorOrder: Bool { sortsByAuthor && !authorItems.isEmpty }
     @State private var items: [Series] = []
-    @State private var nextPages: [ServerID: Int] = [:]
-    @State private var isLast = false
+    @State private var authorLoading = false
+    @State private var authorFailed = false
+    @State private var authorLabels: [SeriesKey: String] = [:]
+    @State private var itemsRevision = 0
+    @State private var authorItems: [Series] = []
+    @State private var authorIndex: [String: String] = [:]
+    @State private var lastAuthorRefresh: Int?
+    @State private var gridEpochs: [SeriesKey: Int] = [:]
+    @AppStorage(SeriesGridColumns.storageKey) private var gridColumns = SeriesGridColumns.defaultCount
     @State private var isLoading = false
     @State private var activeLoadID: UUID?
     @State private var errorMessage: String?
@@ -32,7 +55,6 @@ struct LibraryView: View {
     @State private var catalogIndexes: [LibraryCatalogScope: [String: String]] = [:]
     @State private var pendingIndexLetter: String?
     @State private var indexJump: LibraryIndexJump?
-    @State private var pageTask: Task<Void, Never>?
     @State private var selectorHeight: CGFloat = 0
 
     init(scope: Binding<LibraryCatalogScope>) {
@@ -40,11 +62,12 @@ struct LibraryView: View {
     }
 
     var body: some View {
-        let index = scope == .series ? seriesIndex : catalogIndexes[scope, default: [:]]
+        let index = showsAuthorOrder ? authorIndex : usesTitlePages ? seriesIndex : catalogIndexes[scope, default: [:]]
         let showsIndex = !index.isEmpty
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: !showsIndex) {
                 VStack(spacing: 0) {
+                    LibraryAlphabet.topAnchor
                     // The selector spans the full width; only the catalog
                     // below it makes room for the alphabet index.
                     VStack(spacing: 0) {
@@ -64,10 +87,11 @@ struct LibraryView: View {
                         pendingLetter: pendingIndexLetter,
                         availableLetters: Set(index.keys)
                     ) { letter in
-                        if scope == .series {
+                        if usesTitlePages && !showsAuthorOrder {
                             pendingIndexLetter = letter
                             resolveSeriesIndexJump()
                         } else if let id = LibraryAlphabet.target(for: letter, in: index) {
+                            pendingIndexLetter = nil
                             indexJump = LibraryIndexJump(id: id, scope: scope)
                         }
                     }
@@ -80,7 +104,7 @@ struct LibraryView: View {
             }
             .onChange(of: indexJump) { _, jump in
                 if let jump, jump.scope == scope {
-                    proxy.scrollTo(jump.id, anchor: .top)
+                    LibraryAlphabet.scroll(proxy, to: jump.id, in: index)
                 }
             }
         }
@@ -89,6 +113,14 @@ struct LibraryView: View {
         .onChange(of: appState.catalogLibraryConfiguration(), initial: true) { previous, configuration in
             let isFirst = configuredCatalog == nil
             configuredCatalog = configuration
+            if !isFirst && previous.serverIDs != configuration.serverIDs {
+                activeLoadID = nil
+                items = []
+                seriesIndex = [:]
+                authorItems = []
+                authorIndex = [:]
+                authorLabels = [:]
+            }
             selectFilter(CatalogSessionFilterPolicy.filter(
                 remembered: appState.sessionCatalogFilters[.library],
                 previous: isFirst ? nil : previous,
@@ -96,20 +128,72 @@ struct LibraryView: View {
             ))
         }
         .task(id: appState.catalogConnectionID) { await loadLibraries() }
-        .task(id: catalogTaskID) { if scope == .series { await reload() } }
+        .task(id: catalogTaskID) { if usesTitlePages { await reload() } }
+        .task(id: authorTaskID) { if sortsByAuthor { await loadAuthors() } }
         .onPreferenceChange(LibraryCatalogIndexes.self) { catalogIndexes = $0 }
+        .onChange(of: sort) { pendingIndexLetter = nil }
         .onChange(of: scope) {
             pendingIndexLetter = nil
-            pageTask?.cancel()
         }
         .onDisappear {
             pendingIndexLetter = nil
-            pageTask?.cancel()
         }
     }
 
-    /// Series, Collections or Readlists, at the trailing end of the
-    /// library menu's row.
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sort By", selection: sortSelection) {
+                Text("Title").tag(LibrarySeriesSort.title)
+                Text("Author").tag(LibrarySeriesSort.author)
+            }
+            .pickerStyle(.inline)
+        } label: {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 5) {
+                    Text("Sort By").font(.subheadline.weight(.semibold))
+                    Image(systemName: "chevron.down").font(.caption2.bold())
+                }
+                .padding(.horizontal, 10)
+                .fixedSize()
+                Image(systemName: "arrow.up.arrow.down")
+                    .frame(width: 40)
+            }
+            .frame(minHeight: 36)
+            .foregroundStyle(sort == .title ? AnyShapeStyle(.primary) : AnyShapeStyle(.tint))
+            .background(Color.secondary.opacity(0.12), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .layoutPriority(2)
+        .accessibilityLabel("Sort By")
+        .accessibilityValue(sort == .title ? "Title" : "Author")
+        .accessibilityIdentifier("library.sort")
+    }
+
+    /// Changing the sort animates the grid to its new order.
+    private var sortSelection: Binding<LibrarySeriesSort> {
+        Binding {
+            sort
+        } set: { newValue in
+            guard newValue != sort else { return }
+            let before = displayedSeries.map(\.key)
+            let after = (newValue == .author && !authorItems.isEmpty ? authorItems : items).map(\.key)
+            withAnimation(LibrarySortAnimation.reorder) {
+                reorderGrid(from: before, to: after)
+                sort = newValue
+            }
+        }
+    }
+
+    private func reorderGrid(from before: [SeriesKey], to after: [SeriesKey]) {
+        gridEpochs = LibrarySortAnimation.epochs(
+            from: before, to: after, current: gridEpochs,
+            window: SeriesGridColumns.count(stored: gridColumns, isPad: SeriesGridColumns.isPad) * LibrarySortAnimation.glideRows
+        )
+    }
+
+    private var displayedSeries: [Series] { showsAuthorOrder ? authorItems : items }
+
     private var scopeMenu: some View {
         Menu {
             Picker("Catalog", selection: $scope) {
@@ -144,9 +228,10 @@ struct LibraryView: View {
                         identifier: "library.libraryMenu",
                         select: { if $0 != filter { selectFilter($0) } }
                     )
+                    if scope == .series { sortMenu }
                 }
-                Spacer(minLength: 8)
-                scopeMenu
+                Spacer(minLength: 0)
+                scopeMenu.fixedSize()
             }
             if isServerWideScope {
                 Label(
@@ -166,31 +251,114 @@ struct LibraryView: View {
             CollectionsCatalogView(refreshRevision: catalogRefreshRevision)
         } else if scope == .readLists {
             ReadListsCatalogView(refreshRevision: catalogRefreshRevision)
-        } else if isLoading && items.isEmpty {
-            SeriesGridSkeleton().padding()
-        } else if let errorMessage, items.isEmpty {
-            LoadFailureView(title: "Couldn't load the library", message: errorMessage) {
-                Task { await reload() }
-            }
-            .frame(minHeight: 350)
-        } else if items.isEmpty {
-            ContentUnavailableView("No series", systemImage: "books.vertical", description: Text("This library is empty or unavailable."))
+        } else if let grouping = scope.grouping {
+            LibraryFoldersView(grouping: grouping, filter: filter, refreshRevision: catalogRefreshRevision)
+                .id("\(grouping):\(filter)")
+        } else if !showsAuthorOrder && items.isEmpty {
+            if isLoading || sortsByAuthor && authorLoading {
+                SeriesGridSkeleton().padding()
+            } else if let errorMessage {
+                LoadFailureView(title: "Couldn't load the library", message: errorMessage) {
+                    Task { await reload() }
+                }
                 .frame(minHeight: 350)
+            } else {
+                ContentUnavailableView("No series", systemImage: "books.vertical", description: Text("This library is empty or unavailable."))
+                    .frame(minHeight: 350)
+            }
         } else {
-            SeriesGrid(series: items, onLoadMore: isLast ? nil : { loadMore() })
-                .padding()
+            // A single branch for both sorts keeps the grid's identity.
+            seriesCatalog
         }
+    }
+
+    /// One grid for both sorts: the covers keep their identity, so changing
+    /// the sort (or the writers arriving) slides them to their new places.
+    private var seriesCatalog: some View {
+        let byAuthor = showsAuthorOrder
+        return VStack(spacing: 12) {
+            if sortsByAuthor {
+                if authorLoading && authorItems.isEmpty {
+                    ProgressView("Sorting by author…")
+                        .font(.footnote)
+                        .frame(maxWidth: .infinity)
+                        .transition(.opacity)
+                } else if authorFailed {
+                    Text("Some series or authors are unavailable. Pull down to retry.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            SeriesGrid(
+                series: displayedSeries,
+                authorLabels: byAuthor ? authorLabels : [:],
+                identityEpochs: gridEpochs
+            )
+        }
+        .padding()
     }
 
 
     private var libraries: [CatalogLibrary] { appState.catalogLibraries }
 
     private var isServerWideScope: Bool {
-        scope != .series && !appState.catalogClients.isEmpty
+        (scope == .collections || scope == .readLists) && !appState.catalogClients.isEmpty
     }
 
     private var catalogTaskID: String {
         "\(appState.catalogConnectionID):\(configuredCatalog != nil):\(scope.rawValue):\(String(describing: filter))"
+    }
+
+    private var authorTaskID: String {
+        "\(catalogTaskID):\(sort.rawValue):\(catalogRefreshRevision):\(itemsRevision):\(isLoading)"
+    }
+
+    private func loadAuthors() async {
+        guard configuredCatalog != nil else { return }
+        let source = authorTaskID
+        let revision = catalogRefreshRevision
+        let refresh = lastAuthorRefresh.map { $0 != revision } ?? false
+        let loadingCatalog = isLoading
+        authorLoading = true
+        defer { if source == authorTaskID { authorLoading = false } }
+        let groups = Dictionary(grouping: items, by: \.key.serverID)
+        var cached: [ServerID: [AuthorCatalogItem]] = [:]
+        for (server, series) in groups {
+            cached[server] = await FolderCache.shared.writers(for: series, server: server)
+        }
+        guard !Task.isCancelled, source == authorTaskID else { return }
+        if items.isEmpty || cached.values.contains(where: { $0.contains { $0.fetchedAt != nil || $0.writer != nil } }) {
+            await displayAuthors(cached.values.flatMap { $0 }, source: source)
+        }
+        guard !loadingCatalog, !Task.isCancelled, source == authorTaskID else { return }
+        let previous = cached
+        let clients = appState.catalogClients.filter { groups[$0.profile.id] != nil }
+        let responses = await ServerCatalog.fetch(clients) { client in
+            let id = client.profile.id
+            return try await client.authorCatalog(series: groups[id] ?? [], cached: previous[id] ?? [], refresh: refresh)
+        }
+        guard !Task.isCancelled, source == authorTaskID else { return }
+        for response in responses {
+            guard let results = try? response.result.get() else { continue }
+            cached[response.serverID] = results
+            await FolderCache.shared.saveWriters(results, server: response.serverID)
+        }
+        guard !Task.isCancelled, source == authorTaskID else { return }
+        lastAuthorRefresh = revision
+        let all = cached.values.flatMap { $0 }
+        authorFailed = clients.count < groups.count || all.contains { $0.fetchedAt == nil }
+        await displayAuthors(all, source: source)
+    }
+
+    private func displayAuthors(_ values: [AuthorCatalogItem], source: String) async {
+        let snapshot = await AuthorSnapshot.make(values)
+        guard !Task.isCancelled, source == authorTaskID else { return }
+        let reorders = sortsByAuthor && authorItems.isEmpty && !snapshot.items.isEmpty
+        withAnimation(reorders ? LibrarySortAnimation.reorder : nil) {
+            if reorders { reorderGrid(from: items.map(\.key), to: snapshot.items.map(\.key)) }
+            authorItems = snapshot.items
+            authorLabels = snapshot.labels
+            authorIndex = snapshot.index
+        }
     }
 
     private func loadLibraries() async {
@@ -202,95 +370,86 @@ struct LibraryView: View {
 
     private func reload() async {
         guard configuredCatalog != nil else { return }
-        pageTask?.cancel()
-        isLast = false
-        let cached = cachedSeries(for: filter)
-        if !cached.isEmpty || items.isEmpty { setItems(cached) }
-        let loaded = await loadPage(replacing: true)
-        if !Task.isCancelled { resolveSeriesIndexJump(canLoadMore: loaded) }
+        let loadID = UUID()
+        let source = catalogTaskID
+        let requested = filter
+        let clients = appState.catalogClients.filter { requested.serverID == nil || requested.serverID == $0.profile.id }
+        activeLoadID = loadID
+        isLoading = true
+        errorMessage = nil
+        func current() -> Bool {
+            !Task.isCancelled && activeLoadID == loadID && source == catalogTaskID && usesTitlePages
+        }
+        defer {
+            if activeLoadID == loadID {
+                isLoading = false
+                activeLoadID = nil
+                if !Task.isCancelled { resolveSeriesIndexJump() }
+            }
+        }
+        if items.isEmpty {
+            let snapshot = await LibrarySnapshot.cached(container: appState.modelContainer,
+                                                         filter: requested, servers: Array(appState.catalogServerIDs))
+            guard current() else { return }
+            install(snapshot)
+        }
+        var catalog = LibraryPageAccumulator(items)
+        var lastPublish = ContinuousClock.now
+        // Advance each server independently. A slow server never blocks
+        // another server's next page or its completed catalog.
+        await withTaskGroup(of: LibraryPage.self) { group in
+            for client in clients {
+                group.addTask { await LibraryPage.fetch(client, page: 0, filter: requested) }
+            }
+            while let response = await group.next() {
+                guard current() else { group.cancelAll(); return }
+                let client = response.client
+                switch response.result {
+                case .success(let page):
+                    let finished = page.isLast
+                    if !finished {
+                        group.addTask { await LibraryPage.fetch(client, page: page.page + 1, filter: requested) }
+                    }
+                    catalog.merge(page.content, from: client.profile.id, finished: finished)
+                    await appState.cacheCatalogPage(page.content)
+                    guard current() else { group.cancelAll(); return }
+                    if !finished && !items.isEmpty && lastPublish.duration(to: .now) < .milliseconds(750) {
+                        continue
+                    }
+                case .failure(let error):
+                    if items.isEmpty { errorMessage = error.localizedDescription }
+                }
+                let snapshot = await LibrarySnapshot.changed(catalog.values, comparedWith: items)
+                guard current() else { group.cancelAll(); return }
+                if let snapshot { install(snapshot) }
+                lastPublish = .now
+            }
+        }
+    }
+
+    private func install(_ snapshot: LibrarySnapshot) {
+        itemsRevision &+= 1
+        items = snapshot.items
+        seriesIndex = snapshot.index
+        if !items.isEmpty { errorMessage = nil }
+        resolveSeriesIndexJump()
     }
 
     private func refreshFromServer() async {
         guard !isRefreshingFromServer else { return }
         isRefreshingFromServer = true
         defer { isRefreshingFromServer = false }
-        await appState.refreshPosterArtwork()
+        appState.refreshVisiblePosters()
         await loadLibraries()
-        if scope == .series { await reload() }
-        else { catalogRefreshRevision &+= 1 }
+        if !usesTitlePages || sortsByAuthor { catalogRefreshRevision &+= 1 }
+        if usesTitlePages { await reload() }
     }
 
-    private func loadMore() {
-        guard !isLoading, !isLast, scope == .series, pageTask == nil else { return }
-        pageTask = Task {
-            let loaded = await loadPage(replacing: false)
-            pageTask = nil
-            if !Task.isCancelled { resolveSeriesIndexJump(canLoadMore: loaded) }
-        }
-    }
-
-    private func loadPage(replacing: Bool) async -> Bool {
-        guard replacing || !isLoading, configuredCatalog == appState.catalogLibraryConfiguration() else { return false }
-        let requestedFilter = filter
-        let clients = appState.catalogClients.filter {
-            (requestedFilter.serverID == nil || requestedFilter.serverID == $0.profile.id)
-                && (replacing || nextPages[$0.profile.id] != nil)
-        }
-        guard !clients.isEmpty else { return false }
-        let selectionID = appState.catalogSelectionID
-        let requestedPages = replacing ? [:] : nextPages
-        let loadID = UUID()
-        activeLoadID = loadID
-        isLoading = true
-        defer {
-            if activeLoadID == loadID {
-                isLoading = false
-                activeLoadID = nil
-            }
-        }
-        let responses = await ServerCatalog.fetch(clients) { client in
-            try await client.series(
-                page: requestedPages[client.profile.id, default: 0],
-                pageSize: 100,
-                libraryID: requestedFilter.libraryID?.remoteID
-            )
-        }
-        guard !Task.isCancelled, activeLoadID == loadID, appState.catalogSelectionID == selectionID,
-              requestedFilter == filter else { return false }
-        if replacing { nextPages = [:] }
-        var values = Dictionary(items.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-        var succeeded = false
-        for response in responses {
-            switch response.result {
-            case .success(let result):
-                succeeded = true
-                if replacing { values = values.filter { $0.key.serverID != response.serverID } }
-                for series in result.content { values[series.key] = series }
-                nextPages[response.serverID] = result.isLast || result.page < requestedPages[response.serverID, default: 0]
-                    ? nil : result.page + 1
-                cache(result.content)
-            case .failure(let error):
-                if items.isEmpty { errorMessage = error.localizedDescription }
-                if !replacing { nextPages[response.serverID] = nil }
-            }
-        }
-        if succeeded { errorMessage = nil }
-        isLast = nextPages.isEmpty
-        setItems(SeriesCatalogOrdering.sorted(Array(values.values)))
-        return succeeded
-    }
-
-    private func setItems(_ values: [Series]) {
-        items = values
-        seriesIndex = LibraryAlphabet.targets(in: values, title: SeriesCatalogOrdering.effectiveTitle, id: \.id)
-    }
-
-    private func resolveSeriesIndexJump(canLoadMore: Bool = true) {
-        guard scope == .series, !isLoading, let letter = pendingIndexLetter else { return }
+    private func resolveSeriesIndexJump() {
+        guard usesTitlePages, !showsAuthorOrder, let letter = pendingIndexLetter else { return }
         if let id = seriesIndex[letter] {
             indexJump = LibraryIndexJump(id: id)
-        } else if canLoadMore, !isLast, !appState.catalogClients.isEmpty {
-            loadMore()
+        } else if isLoading {
             return
         } else if let id = LibraryAlphabet.target(for: letter, in: seriesIndex) {
             indexJump = LibraryIndexJump(id: id)
@@ -298,44 +457,48 @@ struct LibraryView: View {
         pendingIndexLetter = nil
     }
 
-    private func cache(_ values: [Series]) {
-        appState.cacheSeriesForSystemIntegration(values)
-    }
-
-    private func cachedSeries(for filter: CatalogLibraryFilter) -> [Series] {
-        let records: [CachedSeriesRecord]
-        if let libraryID = filter.libraryID {
-            let server = libraryID.serverID.description
-            let remote = libraryID.remoteID
-            let descriptor = FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate {
-                $0.serverID == server && $0.libraryID == remote
-            })
-            records = (try? appState.modelContainer.mainContext.fetch(descriptor)) ?? []
-        } else {
-            let ids = filter.serverID.map { [$0.description] } ?? Array(appState.catalogServerIDs)
-            let descriptor = FetchDescriptor<CachedSeriesRecord>(predicate: #Predicate { ids.contains($0.serverID) })
-            records = (try? appState.modelContainer.mainContext.fetch(descriptor)) ?? []
-        }
-        return SeriesCatalogOrdering.sorted(records.compactMap { try? JSONDecoder().decode(Series.self, from: $0.payload) })
-    }
-
-    private func invalidateLoad() {
-        pendingIndexLetter = nil
-        pageTask?.cancel()
-        activeLoadID = nil
-        isLoading = false
-        nextPages = [:]
-        isLast = false
-        errorMessage = nil
-    }
-
     private func selectFilter(_ filter: CatalogLibraryFilter) {
-        invalidateLoad()
+        if self.filter != filter {
+            pendingIndexLetter = nil
+            activeLoadID = nil
+            isLoading = false
+            errorMessage = nil
+            items = []
+            seriesIndex = [:]
+            authorItems = []
+            authorLabels = [:]
+            authorFailed = false
+            authorIndex = [:]
+        }
         self.filter = filter
         appState.sessionCatalogFilters[.library] = filter
-        setItems(cachedSeries(for: filter))
     }
 
+}
+
+/// The Library's sort change: quick, without overshoot. Covers that move
+/// a few rows glide to their new places; covers that move farther fade out
+/// and in where they belong, since sliding them across hundreds of rows
+/// emptied the screen mid-animation.
+enum LibrarySortAnimation {
+    static let reorder: Animation = .snappy(duration: 0.35, extraBounce: 0)
+    /// How many rows a cover may move and still glide.
+    static let glideRows = 3
+
+    /// Gives each series that moves more than `window` places (or appears
+    /// in only one order) a new identity for the reorder.
+    static func epochs(
+        from before: [SeriesKey], to after: [SeriesKey],
+        current: [SeriesKey: Int], window: Int
+    ) -> [SeriesKey: Int] {
+        let oldIndex = Dictionary(before.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        var epochs = current
+        for (index, key) in after.enumerated() {
+            if let old = oldIndex[key], abs(old - index) <= window { continue }
+            epochs[key, default: 0] &+= 1
+        }
+        return epochs
+    }
 }
 
 private struct LibraryIndexJump: Equatable {
@@ -355,20 +518,73 @@ struct LibraryCatalogIndexes: PreferenceKey {
 enum LibraryAlphabet {
     static let letters = ["#"] + "ABCDEFGHIJKLMNOPQRSTUVWXYZ".map(String.init)
     private static let locale = Locale(identifier: "en_US_POSIX")
+    /// Latin letters that removing accents does not turn into A–Z.
+    private static let latinLetters: [Character: String] = [
+        "Æ": "A", "Đ": "D", "Ð": "D", "Ł": "L", "Ø": "O", "Œ": "O"
+    ]
 
+    /// The index letter for a title: its first letter without accents, or
+    /// "#" for digits, symbols and other scripts.
     static func letter(for title: String) -> String {
-        let folded = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = title.first(where: { !$0.isWhitespace }) else { return "#" }
+        let folded = String(first)
             .folding(options: [.diacriticInsensitive, .widthInsensitive], locale: locale)
             .uppercased(with: locale)
-        guard let first = folded.first, ("A"..."Z").contains(first) else { return "#" }
-        return String(first)
+        guard let character = folded.first else { return "#" }
+        if ("A"..."Z").contains(character) { return String(character) }
+        return latinLetters[character] ?? "#"
     }
 
+    /// The position of a title's letter in the index: "#" is 0, A is 1.
+    static func rank(of title: String) -> Int {
+        letters.firstIndex(of: letter(for: title)) ?? 0
+    }
+
+    /// Catalog order: by index letter, then the standard comparison. Plain
+    /// `localizedStandardCompare` puts Japanese, Korean and other non-Latin
+    /// titles after Z, so "#" (above A) jumped to the end of the list.
+    /// Ordering by letter first keeps each letter's titles together and in
+    /// the same order as the index.
+    static func compare(_ lhs: String, rank lhsRank: Int, _ rhs: String, rank rhsRank: Int) -> ComparisonResult {
+        if lhsRank != rhsRank { return lhsRank < rhsRank ? .orderedAscending : .orderedDescending }
+        return lhs.localizedStandardCompare(rhs)
+    }
+
+    static func compare(_ lhs: String, _ rhs: String) -> ComparisonResult {
+        compare(lhs, rank: rank(of: lhs), rhs, rank: rank(of: rhs))
+    }
+
+    /// The first entry for each letter. Entries without a title (such as
+    /// series with no credited writer, listed last) belong to no letter.
     static func targets<Item>(in values: [Item], title: (Item) -> String, id: (Item) -> String) -> [String: String] {
         values.reduce(into: [:]) { targets, item in
-            let letter = letter(for: title(item))
+            let title = title(item)
+            guard title.contains(where: { !$0.isWhitespace }) else { return }
+            let letter = letter(for: title)
             if targets[letter] == nil { targets[letter] = id(item) }
         }
+    }
+
+    /// The entry the first available letter jumps to, which is the first
+    /// entry of a list in catalog order. A jump to it should show the top of
+    /// the page rather than hide the header above it.
+    static func firstTarget(in targets: [String: String]) -> String? {
+        letters.lazy.compactMap { targets[$0] }.first
+    }
+
+    static let topAnchorID = "alphabetIndex.top"
+
+    /// Place first in an indexed page's scroll content.
+    static var topAnchor: some View {
+        Color.clear.frame(height: 0).id(topAnchorID)
+    }
+
+    /// Scrolls to an index target. The first entry has nothing before it, so
+    /// "#" or the first letter shows the whole page from its top, leaving
+    /// nothing above to scroll to.
+    @MainActor
+    static func scroll(_ proxy: ScrollViewProxy, to id: String, in targets: [String: String]) {
+        proxy.scrollTo(id == firstTarget(in: targets) ? topAnchorID : id, anchor: .top)
     }
 
     static func target(for letter: String, in targets: [String: String]) -> String? {
@@ -599,5 +815,91 @@ struct LibraryAlphabetIndex: View {
                 label.background(.regularMaterial, in: Circle())
             }
         }
+    }
+}
+
+private struct LibraryPage: Sendable {
+    let client: ServerClient
+    let result: Result<PageResult<Series>, Error>
+
+    static func fetch(_ client: ServerClient, page: Int, filter: CatalogLibraryFilter) async -> Self {
+        do {
+            try Task.checkCancellation()
+            let result = try await client.series(page: page, pageSize: 100, libraryID: filter.libraryID?.remoteID)
+            guard result.page == page, result.isLast || !result.content.isEmpty else {
+                throw ServerClientError.unsupported("The server returned inconsistent catalog pages. Please refresh and try again.")
+            }
+            return Self(client: client, result: .success(result))
+        } catch {
+            return Self(client: client, result: .failure(error))
+        }
+    }
+}
+
+/// Keep cached rows until that specific server has sent its final page.
+struct LibraryPageAccumulator {
+    private(set) var values: [SeriesKey: Series]
+    private var received: [ServerID: Set<SeriesKey>] = [:]
+
+    init(_ cached: [Series]) {
+        values = Dictionary(cached.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    mutating func merge(_ page: [Series], from server: ServerID, finished: Bool) {
+        for item in page {
+            values[item.key] = item
+            received[server, default: []].insert(item.key)
+        }
+        if finished {
+            let live = received.removeValue(forKey: server) ?? []
+            values = values.filter { $0.key.serverID != server || live.contains($0.key) }
+        }
+    }
+}
+
+struct LibrarySnapshot: Sendable {
+    let items: [Series]
+    let index: [String: String]
+
+    /// An unchanged cached catalog needs neither another sort nor a grid update.
+    @concurrent static func changed(_ values: [SeriesKey: Series], comparedWith displayed: [Series]) async -> Self? {
+        if values.count == displayed.count, displayed.allSatisfy({ values[$0.key] == $0 }) { return nil }
+        return await sorted(values)
+    }
+
+    @concurrent static func sorted(_ values: [SeriesKey: Series]) async -> Self {
+        let items = SeriesCatalogOrdering.sorted(Array(values.values))
+        return Self(items: items, index: LibraryAlphabet.targets(
+            in: items, title: SeriesCatalogOrdering.effectiveTitle, id: \.id
+        ))
+    }
+
+    @concurrent static func cached(container: ModelContainer, filter: CatalogLibraryFilter, servers: [String]) async -> Self {
+        let context = ModelContext(container)
+        let descriptor: FetchDescriptor<CachedSeriesRecord>
+        if let library = filter.libraryID {
+            let server = library.serverID.description
+            let remote = library.remoteID
+            descriptor = FetchDescriptor(predicate: #Predicate { $0.serverID == server && $0.libraryID == remote })
+        } else {
+            let ids = filter.serverID.map { [$0.description] } ?? servers
+            descriptor = FetchDescriptor(predicate: #Predicate { ids.contains($0.serverID) })
+        }
+        let decoder = JSONDecoder()
+        let items = ((try? context.fetch(descriptor)) ?? []).compactMap { try? decoder.decode(Series.self, from: $0.payload) }
+        return await sorted(LibraryPageAccumulator(items).values)
+    }
+}
+
+private struct AuthorSnapshot: Sendable {
+    let items: [Series]
+    let labels: [SeriesKey: String]
+    let index: [String: String]
+
+    @concurrent static func make(_ values: [AuthorCatalogItem]) async -> Self {
+        let sorted = AuthorCatalogItem.sorted(values)
+        return Self(items: sorted.map(\.series),
+                    labels: Dictionary(sorted.map { ($0.series.key, $0.displayName) }, uniquingKeysWith: { first, _ in first }),
+                    index: LibraryAlphabet.targets(in: sorted, title: \.sortName, id: \.series.id))
     }
 }

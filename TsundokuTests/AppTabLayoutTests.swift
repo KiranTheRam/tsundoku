@@ -3,6 +3,21 @@ import Testing
 @testable import Tsundoku
 
 struct AppTabLayoutTests {
+    @Test func eachSearchTabVisitRequestsFocusWithoutReapplyingAnOldSystemQuery() {
+        var activation = SearchActivation()
+        activation.activate(query: "Dune")
+        let requested = activation
+        #expect(requested.requestedQuery == "Dune")
+        activation.activate()
+        #expect(activation.id != requested.id)
+        #expect(activation.requestedQuery == nil)
+        let previous = activation.id
+        activation.activate()
+        #expect(activation.id != previous)
+        activation.activate(query: "")
+        #expect(activation.requestedQuery == "")
+    }
+
     @Test func identifiesPadTabLayoutByDeviceIdiom() {
         #expect(AppTabLayout.usesPadTabLayout(userInterfaceIdiom: .pad))
         #expect(!AppTabLayout.usesPadTabLayout(userInterfaceIdiom: .phone))

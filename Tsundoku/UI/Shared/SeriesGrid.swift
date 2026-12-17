@@ -2,18 +2,29 @@ import SwiftUI
 
 struct SeriesGrid: View {
     let series: [Series]
-    let onLoadMore: (() -> Void)?
+    var authorLabels: [SeriesKey: String] = [:]
+    /// Bumping a series' epoch gives its card a new identity, so a reorder
+    /// fades it out and in instead of sliding it (`LibrarySortAnimation`).
+    var identityEpochs: [SeriesKey: Int] = [:]
     @AppStorage(SeriesGridColumns.storageKey) private var columns = SeriesGridColumns.defaultCount
+
+    private struct Entry: Identifiable {
+        struct ID: Hashable {
+            let key: SeriesKey
+            let epoch: Int
+        }
+        let series: Series
+        let epoch: Int
+        var id: ID { ID(key: series.key, epoch: epoch) }
+    }
 
     var body: some View {
         LazyVGrid(columns: SeriesGridColumns.items(stored: columns), alignment: .leading, spacing: 22) {
-            ForEach(series) { item in
-                NavigationLink(value: item) { SeriesCard(series: item) }
+            ForEach(series.map { Entry(series: $0, epoch: identityEpochs[$0.key, default: 0]) }) { entry in
+                let item = entry.series
+                NavigationLink(value: item) { SeriesCard(series: item, authorLabel: authorLabels[item.key]) }
                     .buttonStyle(PressableCardButtonStyle())
                     .id(item.id)
-                    .onAppear {
-                        if item.id == series.last?.id { onLoadMore?() }
-                    }
             }
         }
         .navigationDestination(for: Series.self) { SeriesDetailView(series: $0) }
@@ -52,6 +63,7 @@ struct SeriesCard: View {
     @Environment(AppState.self) private var appState
     @Environment(\.colorScheme) private var colorScheme
     let series: Series
+    var authorLabel: String? = nil
     /// Marks content that can be read from this device. It sits in the top
     /// trailing corner, directly below the unread count when there is one.
     var showsDownloadBadge = false
@@ -105,8 +117,9 @@ struct SeriesCard: View {
                 }
             .aspectRatio(SeriesCardMetrics.coverAspectRatio, contentMode: .fit)
             VStack(alignment: .leading, spacing: 2) {
-                let server = appState.catalogProfiles.count > 1
-                    ? appState.catalogProfiles.first { $0.id == series.key.serverID } : nil
+                let profiles = appState.catalogProfiles
+                let server = profiles.count > 1
+                    ? profiles.first { $0.id == series.key.serverID } : nil
                 Text(titles.primary)
                     .font(.headline)
                     .lineLimit(titles.secondary == nil ? 2 : 1, reservesSpace: server == nil)
@@ -115,6 +128,9 @@ struct SeriesCard: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                }
+                if let authorLabel {
+                    Text(authorLabel).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
                 if let server {
                     Text(server.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)

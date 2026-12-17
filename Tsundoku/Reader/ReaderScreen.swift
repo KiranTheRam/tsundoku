@@ -287,6 +287,11 @@ struct ReaderScreen: View {
     var body: some View {
         readerWithLifecycle
         .readerRemoteControls(isActive: acceptsRemoteControls, perform: performRemoteAction)
+        .onChange(of: showsSettings) { _, shows in
+            // Time in settings is not reading; the next page report after
+            // the sheet closes starts a new session.
+            if shows { appState.endReadingSession() }
+        }
         .sheet(isPresented: $showsSettings, onDismiss: discardSettingsChanges) {
             ReaderSettingsView(
                 preferences: $preferences,
@@ -330,14 +335,7 @@ struct ReaderScreen: View {
                 }
                 .layoutPriority(1)
                 Spacer()
-                Button { toggleBookmark() } label: {
-                    Image(systemName: isCurrentPageBookmarked ? "bookmark.fill" : "bookmark")
-                        .readerTopBarSymbol()
-                        .frame(width: topControlSize, height: topControlSize)
-                        .contentShape(.rect)
-                }
-                .accessibilityLabel(isCurrentPageBookmarked ? "Remove bookmark" : "Add bookmark")
-                .accessibilityIdentifier("reader.bookmark")
+                ReaderBookmarkButton(book: book.key, page: currentPage, size: topControlSize, toggle: toggleBookmark)
 
                 Menu {
                     Button("Reader settings", systemImage: "gearshape") {
@@ -590,7 +588,8 @@ struct ReaderScreen: View {
     private var currentPageLabel: String {
         guard !pages.isEmpty else { return "Loading pages…" }
         let displayedPage = scrubPage ?? currentPage
-        if let range = displayUnits.first(where: { $0.segments.contains { $0.pageIndex == displayedPage } })?.pageRange,
+        if preferences.mode != .verticalContinuous,
+           let range = displayUnits.first(where: { $0.segments.contains { $0.pageIndex == displayedPage } })?.pageRange,
            range.lowerBound != range.upperBound {
             return "Pages \(range.lowerBound + 1)–\(range.upperBound + 1) of \(pages.count)"
         }
@@ -624,6 +623,7 @@ struct ReaderScreen: View {
         guard !didCloseReader else { return }
         didCloseReader = true
         if isResumePositionReady, progressConflict == nil { finishCheckpoint(event: .readerExit) }
+        appState.endReadingSession()
         if let onClose {
             onClose()
         } else {
@@ -883,9 +883,13 @@ struct ReaderScreen: View {
     private func visiblePageChanged(_ page: Int, hostedBookID: String) {
         guard ReaderBookCallbackGate.accepts(hostedBookID: hostedBookID, currentBookID: book.id) else { return }
         currentPage = page
+        if !showsSettings, !didCloseReader, scenePhase == .active {
+            appState.noteReadingActivity(book: book, seriesTitle: seriesTitle)
+        }
     }
 
     private func saveInterruptedProgress(_ phase: ScenePhase) {
+        if phase != .active { appState.endReadingSession() }
         guard phase != .active, !didCloseReader,
               let unsettledPage, unsettledPage.book == book.key else { return }
         pageSettled(unsettledPage.index, hostedBookID: book.id)
@@ -965,12 +969,6 @@ struct ReaderScreen: View {
         appState.client(for: book.key.serverID)
     }
 
-    private var isCurrentPageBookmarked: Bool {
-        let id = PageKey(book: book.key, index: currentPage).id
-        let descriptor = FetchDescriptor<BookmarkRecord>(predicate: #Predicate { $0.id == id })
-        return ((try? modelContext.fetchCount(descriptor)) ?? 0) > 0
-    }
-
     private func toggleBookmark() {
         let key = PageKey(book: book.key, index: currentPage)
         let id = key.id
@@ -979,6 +977,38 @@ struct ReaderScreen: View {
         else { modelContext.insert(BookmarkRecord(key: key, title: "\(seriesTitle) · \(book.displayTitle)")) }
         try? modelContext.save()
         bookmarkFeedbackTrigger &+= 1
+    }
+}
+
+/// Keep the query scoped to the book. Moving the reading line only changes
+/// the in-memory membership check, and synced edits still update the button.
+private struct ReaderBookmarkButton: View {
+    @Query private var bookmarks: [BookmarkRecord]
+    let page: Int
+    let size: CGFloat
+    let toggle: () -> Void
+
+    init(book: BookKey, page: Int, size: CGFloat, toggle: @escaping () -> Void) {
+        let serverID = book.serverID.description
+        let bookID = book.remoteID
+        _bookmarks = Query(filter: #Predicate<BookmarkRecord> {
+            $0.serverID == serverID && $0.bookID == bookID && $0.locator == nil
+        })
+        self.page = page
+        self.size = size
+        self.toggle = toggle
+    }
+
+    var body: some View {
+        let marked = bookmarks.contains { $0.page == page }
+        Button(action: toggle) {
+            Image(systemName: marked ? "bookmark.fill" : "bookmark")
+                .readerTopBarSymbol()
+                .frame(width: size, height: size)
+                .contentShape(.rect)
+        }
+        .accessibilityLabel(marked ? "Remove bookmark" : "Add bookmark")
+        .accessibilityIdentifier("reader.bookmark")
     }
 }
 

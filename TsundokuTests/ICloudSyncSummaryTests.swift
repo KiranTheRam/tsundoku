@@ -15,20 +15,20 @@ struct ICloudSyncSummaryTests {
         ICloudSyncSummary(cloud: cloud, setup: setup, problemCount: problems, isOn: isOn, lastSyncedAt: lastSyncedAt)
     }
 
-    @Test func healthyStateShowsWhenSettingsLastMoved() {
+    @Test func healthyStateShowsWhenThisDeviceLastSynced() {
         let value = summary(lastSyncedAt: now.addingTimeInterval(-30))
-        #expect(value.title == "Up to date")
+        #expect(value.title == "iCloud available")
         #expect(value.tone == .ok)
-        #expect(value.rowSubtitle(relativeTo: now) == "On · Synced just now")
+        #expect(value.rowSubtitle(relativeTo: now) == "Synced just now")
         #expect(value.cardDetail(relativeTo: now) == "Last synced just now")
         #expect(summary().rowSubtitle(relativeTo: now) == "On")
         #expect(summary().cardDetail(relativeTo: now) == nil)
     }
 
-    @Test func offOnThisDeviceSaysSo() {
+    @Test func statisticsAndSetupStillSyncWithEveryOptionOff() {
         let value = summary(isOn: false, lastSyncedAt: now)
-        #expect(value.rowSubtitle(relativeTo: now) == "Off")
-        #expect(value.cardDetail(relativeTo: now) == "Sync is off on this device")
+        #expect(value.rowSubtitle(relativeTo: now) == "Synced just now")
+        #expect(value.cardDetail(relativeTo: now) == "Last synced just now")
     }
 
     @Test func accountProblemsComeBeforeEverythingElse() {
@@ -47,6 +47,6 @@ struct ICloudSyncSummaryTests {
         #expect(summary(setup: .checking, problems: 1).title == "1 sync problem")
         #expect(summary(problems: 2).rowSubtitle(relativeTo: now) == "2 sync problems")
         #expect(summary(setup: .waitingForCredentials).title == "Syncing…")
-        #expect(summary(setup: .noSetupFound).title == "Up to date")
+        #expect(summary(setup: .noSetupFound).title == "iCloud available")
     }
 }
