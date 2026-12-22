@@ -188,8 +188,9 @@ Important UX preferences established through testing:
 
 ## Current state
 
-- Version 1.4. The latest TestFlight build is 199 (2026-12-16), on
-  `ram/home-layout` (customizable Home with a Reading Stats section in
+- Version 1.4. The latest TestFlight build is 201 (2026-12-22), on
+  `ram/ipad-mini-widgets`. Builds 185–199 shipped from `ram/home-layout`
+  (customizable Home with a Reading Stats section in
   185; Continue Reading ordered by most recent reading from any app in 186;
   Home Reading Calendar and Activity sections and widgets in 187;
   Settings menu pickers following a theme switch in 188, chart alignment,
@@ -749,9 +750,9 @@ Reader layout invariants:
   Home's Reading Stats card: goal ring, today, streak and the week. The
   calendar files, `ReadingPeriod.swift`, `ReadingActivityLayout.swift` and
   `ReadingActivityGrid.swift` are compiled into the widget extension, so
-  they must not use `AppState`. The Home Screen widgets
-  rely on the system's content margins and add no outer padding of their
-  own (build 183 removed it to enlarge their content). They
+  they must not use `AppState`. `ThemedWidget` applies the system's content
+  margins. On the iPad mini's smaller WidgetKit canvases it caps the margins
+  at 11 points and enables compact layouts so headers and rows fit. The widgets
   draw in the app's theme and Light/Dark choice (`ThemedWidget`): the app
   writes `AppAppearanceSettings` to the app group
   (`TsundokuSharedStore.saveAppearance`, from `AppState

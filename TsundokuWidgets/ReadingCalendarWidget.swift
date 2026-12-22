@@ -9,19 +9,21 @@ struct ReadingCalendarWidget: Widget {
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: TsundokuWidgetProvider()) { entry in
-            ThemedWidget(appearance: entry.appearance) {
+            ThemedWidget(entry: entry) {
                 ReadingCalendarWidgetView(statistics: entry.snapshot.statistics, today: entry.date)
             }
         }
         .configurationDisplayName("Reading Calendar")
         .description("See the days you read this month or year. The stronger the colour, the more pages.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
+        .contentMarginsDisabled()
     }
 }
 
 struct ReadingCalendarWidgetView: View {
     @Environment(\.widgetFamily) private var family
     @Environment(\.widgetDesign) private var design
+    @Environment(\.compactPadWidget) private var compactPad
     let statistics: ReadingStatistics
     let today: Date
 
@@ -39,8 +41,6 @@ struct ReadingCalendarWidgetView: View {
     // MARK: Sizes
 
     private var small: some View {
-        // The system's content margins pad every widget; the views add
-        // none of their own so the calendar and text can be larger.
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 Text(today.formatted(.dateTime.month(.abbreviated)))
@@ -69,7 +69,7 @@ struct ReadingCalendarWidgetView: View {
                 heatmap(style: .month)
                     .frame(maxHeight: .infinity)
             }
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: compactPad ? 3 : 6) {
                 stat(pagesToday, label: todayLabel)
                 stat(pagesThisWeek, label: "this week")
                 stat(currentStreak, label: currentStreak == 1 ? "day streak" : "days streak")
@@ -79,7 +79,7 @@ struct ReadingCalendarWidgetView: View {
     }
 
     private var large: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: compactPad ? 8 : 10) {
             HStack(alignment: .firstTextBaseline) {
                 WidgetHeader(title: today.formatted(.dateTime.month(.wide).year()), systemImage: "calendar")
                 Spacer(minLength: 4)
@@ -96,7 +96,7 @@ struct ReadingCalendarWidgetView: View {
                     .foregroundStyle(design.secondaryInk)
             }
             WeeklyBarGraph(days: week, compact: false)
-                .frame(height: 96)
+                .frame(height: compactPad ? 72 : 96)
         }
     }
 

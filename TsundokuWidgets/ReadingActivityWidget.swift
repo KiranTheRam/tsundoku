@@ -9,19 +9,21 @@ struct ReadingActivityWidget: Widget {
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: TsundokuWidgetProvider()) { entry in
-            ThemedWidget(appearance: entry.appearance) {
+            ThemedWidget(entry: entry) {
                 ReadingActivityWidgetView(statistics: entry.snapshot.statistics, today: entry.date)
             }
         }
         .configurationDisplayName("Activity")
         .description("See your recent weeks of reading. The stronger the colour, the more pages.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
+        .contentMarginsDisabled()
     }
 }
 
 struct ReadingActivityWidgetView: View {
     @Environment(\.widgetFamily) private var family
     @Environment(\.widgetDesign) private var design
+    @Environment(\.compactPadWidget) private var compactPad
     let statistics: ReadingStatistics
     let today: Date
 
@@ -111,7 +113,7 @@ struct ReadingActivityWidgetView: View {
     }
 
     private var stats: some View {
-        HStack(alignment: .top, spacing: 16) {
+        HStack(alignment: .top, spacing: compactPad ? 8 : 16) {
             stat(pagesToday, label: statistics.goal > 0 ? "of \(statistics.goal.formatted()) today" : "today")
             stat(pagesThisWeek, label: "this week")
             stat(activeDaysThisMonth, label: activeDaysThisMonth == 1 ? "day this month" : "days this month")
@@ -129,6 +131,7 @@ struct ReadingActivityWidgetView: View {
                 .font(.caption)
                 .foregroundStyle(design.secondaryInk)
                 .lineLimit(1)
+                .minimumScaleFactor(compactPad ? 0.85 : 1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
