@@ -749,9 +749,9 @@ Reader layout invariants:
   Home's Reading Stats card: goal ring, today, streak and the week. The
   calendar files, `ReadingPeriod.swift`, `ReadingActivityLayout.swift` and
   `ReadingActivityGrid.swift` are compiled into the widget extension, so
-  they must not use `AppState`. The Home Screen widgets
-  rely on the system's content margins and add no outer padding of their
-  own (build 183 removed it to enlarge their content). They
+  they must not use `AppState`. `ThemedWidget` applies the system's content
+  margins. On the iPad mini's smaller WidgetKit canvases it caps the margins
+  at 11 points and enables compact layouts so headers and rows fit. The widgets
   draw in the app's theme and Light/Dark choice (`ThemedWidget`): the app
   writes `AppAppearanceSettings` to the app group
   (`TsundokuSharedStore.saveAppearance`, from `AppState

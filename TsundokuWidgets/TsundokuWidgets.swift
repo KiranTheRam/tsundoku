@@ -8,12 +8,13 @@ struct TsundokuWidgetEntry: TimelineEntry {
     let date: Date
     let snapshot: TsundokuSystemSnapshot
     let isPlaceholder: Bool
+    let displaySize: CGSize
     var appearance = TsundokuSharedStore.loadAppearance()
 }
 
 struct TsundokuWidgetProvider: TimelineProvider {
     func placeholder(in context: Context) -> TsundokuWidgetEntry {
-        TsundokuWidgetEntry(date: .now, snapshot: .preview, isPlaceholder: true)
+        TsundokuWidgetEntry(date: .now, snapshot: .preview, isPlaceholder: true, displaySize: context.displaySize)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (TsundokuWidgetEntry) -> Void) {
@@ -21,13 +22,16 @@ struct TsundokuWidgetProvider: TimelineProvider {
         completion(TsundokuWidgetEntry(
             date: .now,
             snapshot: isPlaceholder ? .preview : TsundokuSharedStore.loadSnapshot(),
-            isPlaceholder: isPlaceholder
+            isPlaceholder: isPlaceholder,
+            displaySize: context.displaySize
         ))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<TsundokuWidgetEntry>) -> Void) {
         let snapshot = TsundokuSharedStore.loadSnapshot()
-        let entry = TsundokuWidgetEntry(date: .now, snapshot: snapshot, isPlaceholder: false)
+        let entry = TsundokuWidgetEntry(
+            date: .now, snapshot: snapshot, isPlaceholder: false, displaySize: context.displaySize
+        )
         let refreshInterval: TimeInterval = snapshot.generatedAt == .distantPast ? 60 : 30 * 60
         completion(Timeline(entries: [entry], policy: .after(.now.addingTimeInterval(refreshInterval))))
     }
@@ -38,13 +42,14 @@ struct ContinueReadingWidget: Widget {
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: TsundokuWidgetProvider()) { entry in
-            ThemedWidget(appearance: entry.appearance) {
+            ThemedWidget(entry: entry) {
                 ContinueReadingWidgetView(entry: entry)
             }
         }
         .configurationDisplayName("Continue Reading")
         .description("Resume your most recently read books at the exact saved position.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .contentMarginsDisabled()
     }
 }
 
@@ -80,6 +85,7 @@ private struct ContinueReadingWidgetView: View {
 
 private struct WidgetEmptyState: View {
     @Environment(\.widgetDesign) private var design
+    @Environment(\.compactPadWidget) private var compactPad
 
     var body: some View {
         VStack(spacing: 8) {
@@ -97,16 +103,58 @@ private struct WidgetEmptyState: View {
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(12)
+        .padding(compactPad ? 0 : 12)
         .accessibilityElement(children: .combine)
     }
 }
 
 private struct SmallResumeView: View {
     @Environment(\.widgetDesign) private var design
+    @Environment(\.compactPadWidget) private var compactPad
     let item: SystemResumeItem
 
     var body: some View {
+        Group {
+            if compactPad {
+                compactLayout
+            } else {
+                standardLayout
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Resume \(item.titles.primary), \(progressLabel(item))")
+    }
+
+    private var compactLayout: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(item.titles.primary)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(2)
+                .layoutPriority(1)
+            HStack(spacing: 7) {
+                WidgetCover(item: item, cornerRadius: design.cardCornerRadius / 2)
+                    .frame(width: 36, height: 54)
+                VStack(alignment: .leading, spacing: 3) {
+                    if let secondary = item.titles.secondary {
+                        Text(secondary)
+                            .lineLimit(1)
+                    }
+                    Text(compactProgressLabel(item))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    HStack(spacing: 5) {
+                        WidgetProgressBar(value: item.progress)
+                        WidgetPlayButton(size: 22)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(design.secondaryInk)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    private var standardLayout: some View {
         HStack(spacing: 8) {
             WidgetCover(item: item, cornerRadius: design.cardCornerRadius * 2 / 3)
                 .frame(width: 52)
@@ -134,17 +182,16 @@ private struct SmallResumeView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Resume \(item.titles.primary), \(progressLabel(item))")
     }
 }
 
 private struct ResumeListView: View {
+    @Environment(\.compactPadWidget) private var compactPad
     let items: [SystemResumeItem]
     let linksEnabled: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: compactPad ? 4 : 8) {
             WidgetHeader(title: "Continue Reading", systemImage: "book.fill")
             ForEach(items) { item in
                 if linksEnabled {
@@ -163,15 +210,18 @@ private struct ResumeListView: View {
 
 private struct ResumeRow: View {
     @Environment(\.widgetDesign) private var design
+    @Environment(\.compactPadWidget) private var compactPad
+    @Environment(\.widgetFamily) private var family
     let item: SystemResumeItem
 
     var body: some View {
+        let coverHeight: CGFloat = compactPad ? (family == .systemMedium ? 42 : 48) : 54
         HStack(spacing: 10) {
             WidgetCover(item: item, cornerRadius: design.cardCornerRadius / 2, shadowScale: 0.5)
-                .frame(width: 36, height: 54)
-            VStack(alignment: .leading, spacing: 3) {
+                .frame(width: coverHeight * 2 / 3, height: coverHeight)
+            VStack(alignment: .leading, spacing: compactPad ? 2 : 3) {
                 Text(item.titles.primary)
-                    .font(.headline)
+                    .font(compactPad && family == .systemMedium ? .subheadline.weight(.semibold) : .headline)
                     .lineLimit(1)
                 Text(item.detailLabel)
                     .font(.footnote)
@@ -180,7 +230,7 @@ private struct ResumeRow: View {
                 WidgetProgressBar(value: item.progress)
             }
             Spacer(minLength: 4)
-            WidgetPlayButton(size: 40)
+            WidgetPlayButton(size: compactPad ? 32 : 40)
         }
         .contentShape(.rect)
     }
@@ -331,13 +381,14 @@ struct ReadingStatisticsWidget: Widget {
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: TsundokuWidgetProvider()) { entry in
-            ThemedWidget(appearance: entry.appearance) {
+            ThemedWidget(entry: entry) {
                 ReadingStatisticsWidgetView(statistics: entry.snapshot.statistics, today: entry.date)
             }
         }
         .configurationDisplayName("Reading Stats")
         .description("See today against your goal, your streak and this week across your devices.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .contentMarginsDisabled()
     }
 }
 
@@ -665,6 +716,7 @@ extension EnvironmentValues {
     /// colour scheme (the app's Light or Dark choice, else the system's).
     @Entry var widgetTheme: AppThemeID = .defaultTheme
     @Entry var widgetDesign: AppThemeDesign = AppThemeID.defaultTheme.design(for: .light)
+    @Entry var compactPadWidget = false
 }
 
 /// Draws a widget in the theme chosen in the app: its background and print
@@ -672,17 +724,23 @@ extension EnvironmentValues {
 /// replace the background and colours as they do for every widget.
 struct ThemedWidget<Content: View>: View {
     @Environment(\.colorScheme) private var systemColorScheme
-    let appearance: AppAppearanceSettings
+    @Environment(\.widgetFamily) private var family
+    @Environment(\.widgetContentMargins) private var systemMargins
+    let entry: TsundokuWidgetEntry
     @ViewBuilder let content: () -> Content
 
     var body: some View {
+        let appearance = entry.appearance
         let colorScheme = appearance.appearance.preferredColorScheme ?? systemColorScheme
         let design = appearance.theme.design(for: colorScheme)
+        let compactPad = usesCompactPadLayout
         content()
+            .padding(contentMargins(compactPad: compactPad))
             .foregroundStyle(design.ink)
             .tint(design.accent)
             .environment(\.widgetTheme, appearance.theme)
             .environment(\.widgetDesign, design)
+            .environment(\.compactPadWidget, compactPad)
             .environment(\.colorScheme, colorScheme)
             .containerBackground(for: .widget) {
                 ZStack {
@@ -692,6 +750,27 @@ struct ThemedWidget<Content: View>: View {
                 }
                 .environment(\.colorScheme, colorScheme)
             }
+    }
+
+    private var usesCompactPadLayout: Bool {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return false }
+        // WidgetKit lays out the mini's widgets on these canvases before
+        // scaling them down for the Home Screen.
+        switch family {
+        case .systemSmall, .systemMedium: return entry.displaySize.height == 141
+        case .systemLarge, .systemExtraLarge: return entry.displaySize.height == 305.5
+        default: return false
+        }
+    }
+
+    private func contentMargins(compactPad: Bool) -> EdgeInsets {
+        guard compactPad else { return systemMargins }
+        return EdgeInsets(
+            top: min(systemMargins.top, 11),
+            leading: min(systemMargins.leading, 11),
+            bottom: min(systemMargins.bottom, 11),
+            trailing: min(systemMargins.trailing, 11)
+        )
     }
 }
 
