@@ -132,17 +132,14 @@ private struct HomeWeekBarsView: View {
             ForEach(Array(bars.enumerated()), id: \.element.id) { index, bar in
                 VStack(spacing: 4) {
                     GeometryReader { proxy in
-                        VStack(spacing: 0) {
-                            Spacer(minLength: 0)
-                            Capsule()
-                                .fill(bar.isToday ? palette.accent : palette.accent.opacity(0.45))
-                                .frame(height: max(bar.pages > 0 ? 4 : 0, proxy.size.height * (appeared ? fractions[index] : 0)))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .background(alignment: .bottom) {
-                            Capsule()
-                                .fill(palette.design.progressTrack.opacity(bar.isFuture ? 0.4 : 1))
-                        }
+                        Rectangle()
+                            .fill(palette.design.progressTrack.opacity(bar.isFuture ? 0.4 : 1))
+                            .overlay(alignment: .bottom) {
+                                Rectangle()
+                                    .fill(bar.isToday ? palette.accent : palette.accent.opacity(0.45))
+                                    .frame(height: max(bar.pages > 0 ? 4 : 0, proxy.size.height * (appeared ? fractions[index] : 0)))
+                            }
+                            .clipShape(.capsule)
                     }
                     Text(bar.initial)
                         .font(.caption2.weight(bar.isToday ? .bold : .regular))
