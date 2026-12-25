@@ -466,8 +466,10 @@ Reader layout invariants:
 
 - RTL units are reversed, but page identity remains chronological.
 - Do not report visibility until initial collection layout and positioning finish.
-- In vertical mode, the current page is sampled near the top reading line, not
-  viewport center, to avoid skipping short pages.
+- In vertical mode, sample the current page near the top reading line to avoid
+  skipping short pages. When the user reaches the bottom of a scrollable
+  book, including a pull into the next book, use the final page even if it
+  is too short to reach that line. Restore and resize remain silent.
 - Opening a vertical or RTL reader must not accidentally write the last page.
 - Paged preloading keeps two pages behind and six pages ahead. Vertical
   continuous preloading keeps three pages behind and ten pages ahead, and the

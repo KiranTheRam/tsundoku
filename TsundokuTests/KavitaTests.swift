@@ -480,6 +480,33 @@ final class KavitaTests: XCTestCase {
         XCTAssertNil(unread.locator)
     }
 
+    @MainActor
+    func testImageBookTransitionSendsCompletionAfterPenultimatePage() async throws {
+        KavitaMockURLProtocol.handler = { request in
+            if request.url?.path == "/api/Reader/get-progress" {
+                return KavitaMockURLProtocol.response(request, body:
+                    #"{"volumeId":4,"chapterId":5,"pageNum":8,"seriesId":3,"libraryId":2,"lastModifiedUtc":"2020-01-01T00:00:00Z"}"#)
+            }
+            return KavitaMockURLProtocol.response(request, body: "{}")
+        }
+        let kavita = makeClient()
+        let profile = await kavita.profile
+        let client = ServerClient(kavita: kavita, profile: profile)
+        let book = makeBook(mediaType: "application/zip", serverID: profile.id)
+        let coordinator = ProgressCoordinator(modelContainer: try AppModelContainer.make(inMemory: true))
+        let checkpoint = ReaderBookTransitionPolicy.outgoingCheckpoint(
+            book: book, currentPage: book.pageCount - 1, pageCount: book.pageCount
+        )
+        coordinator.saveReaderCheckpoint(checkpoint, client: client, event: .bookTransition)
+        await coordinator.flushAllImmediately(client: client)
+
+        let body = try XCTUnwrap(KavitaMockURLProtocol.requestBodies["/api/Reader/progress"])
+        let written = try JSONDecoder.kavita.decode(KavitaProgressDTO.self, from: body)
+        XCTAssertEqual(written.pageNum, book.pageCount)
+        XCTAssertNil(coordinator.pendingCheckpoint(for: book.key))
+        XCTAssertNil(coordinator.syncNotice)
+    }
+
     func testFinalEPUBSectionPayloadPreservesPartialProgressUntilCompleted() async throws {
         KavitaMockURLProtocol.handler = { request in KavitaMockURLProtocol.response(request, body: "{}") }
         let client = makeClient()

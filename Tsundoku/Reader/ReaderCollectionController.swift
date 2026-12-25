@@ -206,7 +206,9 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
               let frame = collectionView.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame else { return }
         let reference = ReaderVisiblePageReference.point(bounds: collectionView.bounds,
             contentOffset: collectionView.contentOffset, mode: preferences.mode)
-        positionAnchor = (segment, (reference.y - frame.minY) / max(1, frame.height))
+        // A short final page can start below the reading line. Anchor its
+        // top on resize instead of restoring a point on the preceding page.
+        positionAnchor = (segment, max(0, reference.y - frame.minY) / max(1, frame.height))
     }
 
     deinit {
@@ -257,7 +259,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
             contentOffset: collectionView.contentOffset,
             mode: preferences.mode
         )
-        let readingIndex = collectionView.indexPathForItem(at: reference)?.item
+        let readingIndex = verticalEndIndex ?? collectionView.indexPathForItem(at: reference)?.item
         guard centerVertically || readingIndex != index else { return }
         navigationIsUserInitiated = true
         collectionView.scrollToItem(
@@ -331,6 +333,18 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
         reportVisiblePage(settled: true)
     }
 
+    /// A short last page can never reach the reading line. Count it at
+    /// the bottom, including the pull before a book transition. Layout
+    /// alone can preserve that page but must never advance to it.
+    private var verticalEndIndex: Int? {
+        guard preferences.mode == .verticalContinuous,
+              let last = units.indices.last,
+              navigationIsUserInitiated || positionAnchor?.segment.pageIndex == units[last].firstPage,
+              collectionView.contentSize.height > collectionView.bounds.height,
+              collectionView.bounds.maxY >= collectionView.contentSize.height - 0.5 else { return nil }
+        return last
+    }
+
     private func reportVisiblePage(settled: Bool) {
         guard hasPositionedInitially, !isRestoringLayout,
               collectionView.bounds.size == laidOutSize else { return }
@@ -339,7 +353,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
             contentOffset: collectionView.contentOffset,
             mode: preferences.mode
         )
-        let directIndex = collectionView.indexPathForItem(at: reference)?.item
+        let directIndex = verticalEndIndex ?? collectionView.indexPathForItem(at: reference)?.item
         let candidate = directIndex ?? collectionView.indexPathsForVisibleItems.min { lhs, rhs in
             distanceFromReference(for: lhs, reference: reference) < distanceFromReference(for: rhs, reference: reference)
         }?.item
@@ -485,7 +499,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     @objc private func previousUnit() { moveUnit(by: preferences.mode == .pagedRightToLeft ? 1 : -1, next: false) }
 
     private func moveUnit(by delta: Int, next: Bool) {
-        let current = collectionView.indexPathsForVisibleItems.sorted().first?.item ?? 0
+        let current = verticalEndIndex ?? collectionView.indexPathsForVisibleItems.sorted().first?.item ?? 0
         let proposed = current + delta
         guard units.indices.contains(proposed) else {
             requestAdjacentBook(next: next)
