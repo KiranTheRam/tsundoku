@@ -132,6 +132,70 @@ struct ReaderPageNavigatorTests {
     }
 
     @MainActor
+    @Test("A short final image counts at the vertical bottom and during a pull to the next book")
+    func verticalShortLastPage() throws {
+        let book = makeBook(serverID: ServerID())
+        let pages = (1...3).map { number in
+            BookPage(number: number, fileName: "page.jpg", mediaType: "image/jpeg",
+                     width: 1_920, height: number == 3 ? 1_200 : 2_951, sizeBytes: nil)
+        }
+        let preferences = ReaderPreferences(mode: .verticalContinuous)
+        for size in [CGSize(width: 756, height: 1_158), CGSize(width: 402, height: 874)] {
+            let controller = ReaderCollectionController(
+                units: ReaderPagePlanner.units(pages: pages, preferences: preferences, landscape: false),
+                pages: pages, book: book, client: nil, loader: PageLoader(),
+                preferences: preferences, initialPage: 0, initialNavigationRequestID: 0
+            )
+            var reading = [Int](), settled = [Int]()
+            controller.onReadingPageChanged = { reading.append($0) }
+            controller.onPageSettled = { settled.append($0) }
+            controller.loadViewIfNeeded()
+            controller.view.frame = CGRect(origin: .zero, size: size)
+            controller.view.layoutIfNeeded()
+            let view = try #require(controller.collectionView)
+            let bottom = view.contentSize.height - view.bounds.height
+            // A layout callback at the bottom must not finish the book.
+            view.contentOffset.y = bottom
+            controller.scrollViewDidEndScrollingAnimation(view)
+            #expect(reading.isEmpty && settled.isEmpty)
+
+            controller.scrollViewWillBeginDragging(view)
+            view.contentOffset.y = bottom - 20
+            controller.scrollViewDidEndDragging(view, willDecelerate: false)
+            #expect(settled == [1])
+
+            controller.scrollViewWillBeginDragging(view)
+            view.contentOffset.y = bottom + ReaderBoundaryNavigation.overscrollThreshold
+            controller.scrollViewDidScroll(view)
+            // The outgoing checkpoint can be flushed before deceleration.
+            #expect(reading.last == 2)
+            #expect(settled == [1])
+            view.contentOffset.y = bottom
+            controller.scrollViewDidEndDecelerating(view)
+            #expect(settled == [1, 2])
+            let checkpoint = ReaderBookTransitionPolicy.outgoingCheckpoint(
+                book: book, currentPage: try #require(settled.last), pageCount: pages.count
+            )
+            #expect(checkpoint.completed)
+
+            // Scrolling away must still allow an intentional regression.
+            controller.scrollViewWillBeginDragging(view)
+            view.contentOffset.y = bottom - 80
+            controller.scrollViewDidEndDragging(view, willDecelerate: false)
+            #expect(settled == [1, 2, 1])
+
+            // A normal stop also works without pulling beyond the edge.
+            controller.scrollViewWillBeginDragging(view)
+            view.contentOffset.y = bottom
+            controller.scrollViewDidEndDragging(view, willDecelerate: false)
+            #expect(settled == [1, 2, 1, 2])
+            controller.navigate(toPage: 1, animated: false)
+            controller.scrollViewDidEndScrollingAnimation(view)
+            #expect(settled.last == 1)
+        }
+    }
+
+    @MainActor
     @Test("Folding retains the image page and vertical reading-line fraction without checkpoints")
     func foldingPreservesPositionWithoutProgress() throws {
         let sizes = [CGSize(width: 390, height: 844), CGSize(width: 740, height: 650),

@@ -188,7 +188,8 @@ Important UX preferences established through testing:
 
 ## Current state
 
-- Version 1.4. The latest TestFlight build is 201 (2026-12-22), on
+- Version 1.4. The latest TestFlight build is 202 (2026-12-25), on
+  `ram/vertical-last-page`. Builds 200–201 shipped from
   `ram/ipad-mini-widgets`. Builds 185–199 shipped from `ram/home-layout`
   (customizable Home with a Reading Stats section in
   185; Continue Reading ordered by most recent reading from any app in 186;
@@ -466,8 +467,10 @@ Reader layout invariants:
 
 - RTL units are reversed, but page identity remains chronological.
 - Do not report visibility until initial collection layout and positioning finish.
-- In vertical mode, the current page is sampled near the top reading line, not
-  viewport center, to avoid skipping short pages.
+- In vertical mode, sample the current page near the top reading line to avoid
+  skipping short pages. When the user reaches the bottom of a scrollable
+  book, including a pull into the next book, use the final page even if it
+  is too short to reach that line. Restore and resize remain silent.
 - Opening a vertical or RTL reader must not accidentally write the last page.
 - Paged preloading keeps two pages behind and six pages ahead. Vertical
   continuous preloading keeps three pages behind and ten pages ahead, and the
