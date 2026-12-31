@@ -27,6 +27,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
     private var boundaryRequestState = ReaderBoundaryRequestState()
     private var boundaryTask: Task<Void, Never>?
     private var isLiveTextActive = false
+    private let advanceTap = UITapGestureRecognizer()
     private var liveTextLongPress: UILongPressGestureRecognizer?
     var onPageChanged: ((Int) -> Void)?
     var onReadingPageChanged: ((Int) -> Void)?
@@ -82,6 +83,12 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
         tapGesture.cancelsTouchesInView = false
         tapGesture.delegate = self
         collectionView.addGestureRecognizer(tapGesture)
+        advanceTap.addTarget(self, action: #selector(tapped(_:)))
+        advanceTap.numberOfTapsRequired = 2
+        advanceTap.delegate = self
+        advanceTap.isEnabled = preferences.advancesOnDoubleTap
+        collectionView.addGestureRecognizer(advanceTap)
+        tapGesture.require(toFail: advanceTap)
         if ReaderLiveText.isSupported {
             let longPress = UILongPressGestureRecognizer(target: self, action: #selector(longPressed(_:)))
             longPress.delegate = self
@@ -98,6 +105,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
         let old = preferences
         guard newValue != old else { return }
         preferences = newValue
+        advanceTap.isEnabled = newValue.advancesOnDoubleTap
         guard ReaderLivePreferencePolicy.requiresRelayout(from: old, to: newValue) else { return }
         if let layout = collectionViewLayout as? UICollectionViewFlowLayout {
             layout.minimumLineSpacing = newValue.mode == .verticalContinuous ? newValue.pageGap : 0
@@ -280,6 +288,7 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
 
     override func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: ReaderPageCell.reuseIdentifier, for: indexPath) as! ReaderPageCell
+        cell.zoomTap.require(toFail: advanceTap)
         cell.configure(
             unit: units[indexPath.item],
             book: book,
@@ -481,6 +490,10 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
                 .compactMap { $0 as? ReaderPageCell }
                 .map { $0.clearLiveTextSelection() }
             if cleared.contains(true) { return }
+        }
+        if gesture === advanceTap {
+            nextUnit()
+            return
         }
         let contentX = gesture.location(in: collectionView).x
         let action = ReaderTapNavigation.action(
@@ -685,6 +698,7 @@ enum ReaderLivePreferencePolicy {
     static func onlyGapChanged(from old: ReaderPreferences, to new: ReaderPreferences) -> Bool {
         var adjusted = old
         adjusted.pageGap = new.pageGap
+        adjusted.doubleTapToAdvance = new.doubleTapToAdvance
         adjusted.brightness = new.brightness
         adjusted.showsStatusBar = new.showsStatusBar
         return old.pageGap != new.pageGap && adjusted == new
@@ -796,6 +810,7 @@ private final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
     private let scrollView = UIScrollView()
     private let stack = UIStackView()
     private var pageViews: [ReaderPageImageView] = []
+    let zoomTap = UITapGestureRecognizer()
     private var loadTasks: [Task<Void, Never>] = []
     fileprivate var configurationID = UUID()
 
@@ -820,9 +835,9 @@ private final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
             stack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor), stack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
             stack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor), stack.heightAnchor.constraint(equalTo: scrollView.frameLayoutGuide.heightAnchor)
         ])
-        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
-        doubleTap.numberOfTapsRequired = 2
-        scrollView.addGestureRecognizer(doubleTap)
+        zoomTap.addTarget(self, action: #selector(doubleTapped(_:)))
+        zoomTap.numberOfTapsRequired = 2
+        scrollView.addGestureRecognizer(zoomTap)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }

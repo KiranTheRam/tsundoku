@@ -1420,6 +1420,10 @@ final class EPUBTests: XCTestCase {
         let text = try await center(of: "#body")
         let plain = try await webView.evaluateJavaScript(EPUBLinkHitTest.script(x: text.x, y: text.y))
         XCTAssertNil(EPUBLinkHitTest.action(for: plain as? [String: Any]))
+
+        try await webView.evaluateJavaScript("getSelection().selectAllChildren(document.querySelector('#body'))")
+        let selected = try await webView.evaluateJavaScript(EPUBLinkHitTest.script(x: heading.x, y: heading.y))
+        XCTAssertEqual(EPUBLinkHitTest.action(for: selected as? [String: Any]), .selection)
     }
 
     @MainActor

@@ -1381,6 +1381,11 @@ struct ImageReaderSettingsSections: View {
         } footer: {
             Text("Automatic shows two-page spreads in landscape and one page in portrait. Wide pages set to Fit fill the spread. Vertical reading shows one page at a time.")
         }
+        DoubleTapAdvanceToggle(
+            isOn: $preferences.doubleTapToAdvance,
+            vertical: preferences.mode == .verticalContinuous,
+            hint: "In Vertical continuous mode, double-tap to advance one page instead of zooming."
+        )
         Section("Display") {
             if preferences.mode == .verticalContinuous {
                 LabeledContent("Page gap", value: "\(Int(preferences.pageGap)) pt")
@@ -1389,6 +1394,22 @@ struct ImageReaderSettingsSections: View {
             LabeledContent("Brightness", value: preferences.brightness.formatted(.percent.precision(.fractionLength(0))))
             Slider(value: $preferences.brightness, in: 0.15...1) { Text("Brightness") }
             Toggle("Show status bar", isOn: $preferences.showsStatusBar)
+        }
+    }
+}
+
+struct DoubleTapAdvanceToggle: View {
+    @Binding var isOn: Bool
+    let vertical: Bool
+    let hint: LocalizedStringKey
+
+    var body: some View {
+        Section {
+            Toggle("Double-tap to advance", isOn: $isOn)
+                .disabled(!vertical)
+                .accessibilityIdentifier("reader.doubleTapToAdvance")
+        } footer: {
+            Text(hint)
         }
     }
 }

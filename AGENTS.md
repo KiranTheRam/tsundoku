@@ -43,7 +43,10 @@ Important UX preferences established through testing:
 - Reader page content stays neutral; reader chrome must remain dark and legible
   regardless of the page artwork.
 - Reader taps: only the far left/right edges turn pages in paged modes. A center
-  tap toggles chrome. Top/bottom taps in vertical mode must never move position.
+  tap toggles chrome. Single taps in vertical mode must never move position.
+  Each reader has an opt-in Double-tap to advance setting for vertical mode.
+  It uses the next manga page (replacing double-tap zoom) or the EPUB
+  page turn. Paged modes ignore the saved switch.
 - In-reader content-server checkpoint writes are silent. Show a sync toast only
   for the final checkpoint after leaving the reader.
 - Manual Mark Read/Mark Unread actions always show completion or error toasts.
@@ -492,13 +495,14 @@ Reader layout invariants:
   book ID. Animate the incoming reader in the semantic reading direction,
   identify the destination with the Chapter/Volume transition card, and retain
   the outgoing book as the immediate reverse destination.
-- EPUB reader edge taps paginate only in paged mode; scrolling-mode taps only
+- EPUB reader edge taps paginate only in paged mode; scrolling-mode single taps only
   toggle dark chrome. Paged EPUB also supports horizontal swipes and its bottom
   arrows turn rendered pages, crossing spines only at page boundaries. Server
   HTML is sanitized and may load only same-origin resources through the
   `tsundoku-resource` scheme. Preserve percent-encoded Kavita `book-resources`
   file paths and derive response MIME types from their `file` query item.
-- EPUB taps hit-test links first (`EPUBLinkHitTest`). Kavita internal anchors
+- EPUB holds and text selections belong to WebKit and its system menu.
+  Other taps hit-test links first (`EPUBLinkHitTest`). Kavita internal anchors
   carry `kavita-page`/`kavita-part`; a link tap navigates and never toggles
   chrome or turns the page, even inside the paged edge zones. Relative links
   Kavita could not map open Sections. All WebKit `linkActivated` navigations

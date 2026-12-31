@@ -153,6 +153,7 @@ struct ReaderPreferences: ScopedReaderPreferences, Hashable {
     static var editableFields: [ReaderPreferenceField<Self>] {
         [
             .init("mode", \.mode),
+            .init("doubleTapToAdvance", \.doubleTapToAdvance),
             .init("spreadMode", \.spreadMode),
             .init("widePagePolicy", \.widePagePolicy),
             .init("cropPolicy", \.cropPolicy),
@@ -164,6 +165,8 @@ struct ReaderPreferences: ScopedReaderPreferences, Hashable {
     }
 
     var mode: ReaderMode
+    var doubleTapToAdvance: Bool
+    var advancesOnDoubleTap: Bool { mode == .verticalContinuous && doubleTapToAdvance }
     var spreadMode: SpreadMode
     var widePagePolicy: WidePagePolicy
     var cropPolicy: CropPolicy
@@ -174,6 +177,7 @@ struct ReaderPreferences: ScopedReaderPreferences, Hashable {
 
     init(
         mode: ReaderMode = .pagedRightToLeft,
+        doubleTapToAdvance: Bool = false,
         spreadMode: SpreadMode = .automatic,
         widePagePolicy: WidePagePolicy = .fit,
         cropPolicy: CropPolicy = .none,
@@ -183,6 +187,7 @@ struct ReaderPreferences: ScopedReaderPreferences, Hashable {
         brightness: Double = 1
     ) {
         self.mode = mode
+        self.doubleTapToAdvance = doubleTapToAdvance
         self.spreadMode = spreadMode
         self.widePagePolicy = widePagePolicy
         self.cropPolicy = cropPolicy
@@ -195,6 +200,7 @@ struct ReaderPreferences: ScopedReaderPreferences, Hashable {
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         mode = try values.decodeIfPresent(ReaderMode.self, forKey: .mode) ?? .pagedRightToLeft
+        doubleTapToAdvance = try values.decodeIfPresent(Bool.self, forKey: .doubleTapToAdvance) ?? false
         spreadMode = try values.decodeIfPresent(SpreadMode.self, forKey: .spreadMode) ?? .automatic
         widePagePolicy = try values.decodeIfPresent(WidePagePolicy.self, forKey: .widePagePolicy) ?? .fit
         cropPolicy = try values.decodeIfPresent(CropPolicy.self, forKey: .cropPolicy) ?? .none
@@ -1001,6 +1007,7 @@ struct EPUBReaderPreferences: ScopedReaderPreferences, Hashable {
         [
             .init("twoPageLandscape", \.twoPageLandscape),
             .init("mode", \.mode),
+            .init("doubleTapToAdvance", \.doubleTapToAdvance),
             .init("theme", \.theme),
             .init("fontFamily", \.fontFamily),
             .init("fontSize", \.fontSize),
@@ -1015,6 +1022,8 @@ struct EPUBReaderPreferences: ScopedReaderPreferences, Hashable {
 
     var twoPageLandscape: Bool
     var mode: EPUBReaderMode
+    var doubleTapToAdvance: Bool
+    var advancesOnDoubleTap: Bool { mode == .scrolling && doubleTapToAdvance }
     var theme: EPUBTheme
     var fontFamily: EPUBFontFamily
     var fontSize: Double
@@ -1030,6 +1039,7 @@ struct EPUBReaderPreferences: ScopedReaderPreferences, Hashable {
     init(
         twoPageLandscape: Bool = true,
         mode: EPUBReaderMode = .paged,
+        doubleTapToAdvance: Bool = false,
         theme: EPUBTheme = .dark,
         fontFamily: EPUBFontFamily = .publisher,
         fontSize: Double = 18,
@@ -1042,6 +1052,7 @@ struct EPUBReaderPreferences: ScopedReaderPreferences, Hashable {
     ) {
         self.twoPageLandscape = twoPageLandscape
         self.mode = mode
+        self.doubleTapToAdvance = doubleTapToAdvance
         self.theme = theme
         self.fontFamily = fontFamily
         self.fontSize = fontSize
@@ -1057,6 +1068,7 @@ struct EPUBReaderPreferences: ScopedReaderPreferences, Hashable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         twoPageLandscape = try values.decodeIfPresent(Bool.self, forKey: .twoPageLandscape) ?? true
         mode = try values.decodeIfPresent(EPUBReaderMode.self, forKey: .mode) ?? .paged
+        doubleTapToAdvance = try values.decodeIfPresent(Bool.self, forKey: .doubleTapToAdvance) ?? false
         theme = try values.decodeIfPresent(EPUBTheme.self, forKey: .theme) ?? .dark
         fontFamily = try values.decodeIfPresent(EPUBFontFamily.self, forKey: .fontFamily) ?? .publisher
         fontSize = try values.decodeIfPresent(Double.self, forKey: .fontSize) ?? 18

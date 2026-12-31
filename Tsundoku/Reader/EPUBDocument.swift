@@ -250,6 +250,7 @@ enum EPUBDocumentBuilder {
         a{color:\(colors.link)} img,svg,video{max-width:100%;height:auto} table{max-width:100%}
         \(fontRule)
         \(typographyRule)
+        html body .book-content,html body .book-content *{-webkit-user-select:text!important;user-select:text!important;-webkit-touch-callout:default!important}
         \(alignmentRule)
         \(paragraphRule)
         #tsundoku-page-cue{position:fixed;inset:0;z-index:2147483647;pointer-events:none;opacity:0;box-shadow:inset 0 0 18px rgba(0,0,0,.12)}
