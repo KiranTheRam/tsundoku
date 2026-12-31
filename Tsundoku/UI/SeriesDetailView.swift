@@ -107,8 +107,9 @@ struct SeriesDetailView: View {
                     .themedListRow()
             }
 
-            if singleBook == nil, !isSelecting, let book = SeriesBookOrdering.inProgressBook(in: books) {
-                Section("Continue Reading") {
+            if singleBook == nil, !isSelecting, let book = SeriesBookOrdering.readingTarget(in: books) {
+                let started = book.readPage != nil || books.contains(where: \.completed)
+                Section(started ? "Continue Reading" : "Start Reading") {
                     Button { presentReader(book) } label: {
                         HStack(spacing: 12) {
                             BookRow(book: book, download: downloads[book.id])
@@ -119,7 +120,9 @@ struct SeriesDetailView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("series.continueReading")
-                    .accessibilityHint("Resume \(book.displayTitle) at your saved position")
+                    .accessibilityHint(book.readPage == nil
+                        ? "Start \(book.displayTitle)"
+                        : "Resume \(book.displayTitle) at your saved position")
                 }
                 .themedListRow()
             }
@@ -613,7 +616,7 @@ struct SeriesDetailView: View {
             presentReader(preferred)
             return
         }
-        if let book = SeriesBookOrdering.inProgressBook(in: books) {
+        if let book = SeriesBookOrdering.readingTarget(in: books) {
             presentReader(book)
         }
     }
@@ -830,6 +833,10 @@ private struct TrackerLinkDestination: Identifiable {
 }
 
 enum SeriesBookOrdering {
+    static func readingTarget(in books: [Book]) -> Book? {
+        inProgressBook(in: books) ?? firstUnread(in: books)
+    }
+
     static func inProgressBook(in books: [Book]) -> Book? {
         books.reduce(nil) { latest, book in
             guard !book.completed, book.readPage != nil else { return latest }
