@@ -42,7 +42,8 @@ Important UX preferences established through testing:
   reader open. Reading progress persists independently of the presentation.
 - Reader page content stays neutral; reader chrome must remain dark and legible
   regardless of the page artwork.
-- Reader taps: only the far left/right edges turn pages in paged modes. A center
+- Reader taps: Tap edges to turn pages starts on for both readers. With it off,
+  paged edge taps toggle controls like a center tap. Swipes still turn pages. A center
   tap toggles chrome. Single taps in vertical mode must never move position.
   Each reader has an opt-in Double-tap to advance setting for vertical mode.
   It uses the next manga page (replacing double-tap zoom) or the EPUB

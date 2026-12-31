@@ -6,6 +6,7 @@ import WebKit
 private extension EPUBReaderPreferences {
     func hasSameLayoutAndStyle(as other: Self) -> Bool {
         var copy = self
+        copy.edgeTapPageTurns = other.edgeTapPageTurns
         copy.doubleTapToAdvance = other.doubleTapToAdvance
         return copy == other
     }
@@ -314,6 +315,7 @@ struct EPUBReaderScreen: View {
         safeArea: EdgeInsets
     ) -> some View {
         EPUBWebView(
+            edgeTapPageTurns: preferences.edgeTapPageTurns,
             advancesOnDoubleTap: preferences.advancesOnDoubleTap,
             html: presentation.html,
             resourceMap: presentation.resourceMap,
@@ -1698,6 +1700,7 @@ private struct EPUBSpineTransition {
 }
 
 private struct EPUBWebView: UIViewRepresentable {
+    let edgeTapPageTurns: Bool
     let advancesOnDoubleTap: Bool
     let html: String
     let resourceMap: [String: String]
@@ -1813,6 +1816,7 @@ private struct EPUBWebView: UIViewRepresentable {
                 action: #selector(Coordinator.scrollViewPanned(_:))
             )
         }
+        context.coordinator.edgeTapPageTurns = edgeTapPageTurns
         context.coordinator.webView = webView
         context.coordinator.contentInsets = contentInsets
         webView.loadHTMLString(contentInsets.applied(to: html), baseURL: URL(string: "about:blank"))
@@ -1820,6 +1824,7 @@ private struct EPUBWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
+        context.coordinator.edgeTapPageTurns = edgeTapPageTurns
         context.coordinator.advanceTap?.isEnabled = advancesOnDoubleTap
         context.coordinator.updateContentInsets(contentInsets)
         context.coordinator.handle(navigationRequest)
@@ -1827,6 +1832,7 @@ private struct EPUBWebView: UIViewRepresentable {
 
     @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UIGestureRecognizerDelegate {
         weak var webView: WKWebView?
+        var edgeTapPageTurns = true
         weak var advanceTap: UITapGestureRecognizer?
         var resourceHandler: EPUBResourceSchemeHandler?
         private let mode: EPUBReaderMode
@@ -1948,14 +1954,13 @@ private struct EPUBWebView: UIViewRepresentable {
         }
 
         private func handleTap(at point: CGPoint, in webView: WKWebView) {
-            guard mode == .paged else { onToggleChrome(); return }
-            let edge = min(64, max(44, webView.bounds.width * 0.15))
-            if point.x <= edge {
-                turnPage(next: false)
-            } else if point.x >= webView.bounds.width - edge {
-                turnPage(next: true)
-            } else {
-                onToggleChrome()
+            switch ReaderTapNavigation.action(
+                direction: mode == .paged ? .leftToRight : nil,
+                edgeTapPageTurns: edgeTapPageTurns, x: point.x, width: webView.bounds.width
+            ) {
+            case .previousPage: turnPage(next: false)
+            case .nextPage: turnPage(next: true)
+            case .toggleChrome: onToggleChrome()
             }
         }
 
@@ -2702,8 +2707,9 @@ struct EPUBReaderSettingsForm: View {
                 ForEach(EPUBFontFamily.allCases) { Text($0.title).tag($0) }
             }
         }
-        DoubleTapAdvanceToggle(
-            isOn: $preferences.doubleTapToAdvance,
+        ReaderGestureSettings(
+            edgeTapPageTurns: $preferences.edgeTapPageTurns,
+            doubleTapToAdvance: $preferences.doubleTapToAdvance,
             vertical: preferences.mode == .scrolling,
             hint: "In Vertical scroll mode, double-tap to move forward one page."
         )

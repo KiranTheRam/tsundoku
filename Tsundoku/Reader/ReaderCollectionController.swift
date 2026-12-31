@@ -497,7 +497,8 @@ final class ReaderCollectionController: UICollectionViewController, UICollection
         }
         let contentX = gesture.location(in: collectionView).x
         let action = ReaderTapNavigation.action(
-            mode: preferences.mode,
+            direction: preferences.mode.direction,
+            edgeTapPageTurns: preferences.edgeTapPageTurns,
             x: ReaderTapNavigation.viewportX(contentX: contentX, boundsMinX: collectionView.bounds.minX),
             width: collectionView.bounds.width
         )
@@ -654,14 +655,16 @@ enum ReaderTapNavigation {
         contentX - boundsMinX
     }
 
-    static func action(mode: ReaderMode, x: CGFloat, width: CGFloat) -> ReaderTapAction {
-        guard mode != .verticalContinuous, width > 0 else { return .toggleChrome }
+    static func action(
+        direction: PagedDirection?, edgeTapPageTurns: Bool, x: CGFloat, width: CGFloat
+    ) -> ReaderTapAction {
+        guard let direction, edgeTapPageTurns, width > 0 else { return .toggleChrome }
         let edgeWidth = min(64, max(44, width * 0.15))
         if x <= edgeWidth {
-            return mode == .pagedRightToLeft ? .nextPage : .previousPage
+            return direction == .rightToLeft ? .nextPage : .previousPage
         }
         if x >= width - edgeWidth {
-            return mode == .pagedRightToLeft ? .previousPage : .nextPage
+            return direction == .rightToLeft ? .previousPage : .nextPage
         }
         return .toggleChrome
     }
@@ -698,6 +701,7 @@ enum ReaderLivePreferencePolicy {
     static func onlyGapChanged(from old: ReaderPreferences, to new: ReaderPreferences) -> Bool {
         var adjusted = old
         adjusted.pageGap = new.pageGap
+        adjusted.edgeTapPageTurns = new.edgeTapPageTurns
         adjusted.doubleTapToAdvance = new.doubleTapToAdvance
         adjusted.brightness = new.brightness
         adjusted.showsStatusBar = new.showsStatusBar

@@ -153,6 +153,7 @@ struct ReaderPreferences: ScopedReaderPreferences, Hashable {
     static var editableFields: [ReaderPreferenceField<Self>] {
         [
             .init("mode", \.mode),
+            .init("edgeTapPageTurns", \.edgeTapPageTurns),
             .init("doubleTapToAdvance", \.doubleTapToAdvance),
             .init("spreadMode", \.spreadMode),
             .init("widePagePolicy", \.widePagePolicy),
@@ -165,6 +166,7 @@ struct ReaderPreferences: ScopedReaderPreferences, Hashable {
     }
 
     var mode: ReaderMode
+    var edgeTapPageTurns: Bool
     var doubleTapToAdvance: Bool
     var advancesOnDoubleTap: Bool { mode == .verticalContinuous && doubleTapToAdvance }
     var spreadMode: SpreadMode
@@ -177,6 +179,7 @@ struct ReaderPreferences: ScopedReaderPreferences, Hashable {
 
     init(
         mode: ReaderMode = .pagedRightToLeft,
+        edgeTapPageTurns: Bool = true,
         doubleTapToAdvance: Bool = false,
         spreadMode: SpreadMode = .automatic,
         widePagePolicy: WidePagePolicy = .fit,
@@ -187,6 +190,7 @@ struct ReaderPreferences: ScopedReaderPreferences, Hashable {
         brightness: Double = 1
     ) {
         self.mode = mode
+        self.edgeTapPageTurns = edgeTapPageTurns
         self.doubleTapToAdvance = doubleTapToAdvance
         self.spreadMode = spreadMode
         self.widePagePolicy = widePagePolicy
@@ -200,6 +204,7 @@ struct ReaderPreferences: ScopedReaderPreferences, Hashable {
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         mode = try values.decodeIfPresent(ReaderMode.self, forKey: .mode) ?? .pagedRightToLeft
+        edgeTapPageTurns = try values.decodeIfPresent(Bool.self, forKey: .edgeTapPageTurns) ?? true
         doubleTapToAdvance = try values.decodeIfPresent(Bool.self, forKey: .doubleTapToAdvance) ?? false
         spreadMode = try values.decodeIfPresent(SpreadMode.self, forKey: .spreadMode) ?? .automatic
         widePagePolicy = try values.decodeIfPresent(WidePagePolicy.self, forKey: .widePagePolicy) ?? .fit
@@ -1007,6 +1012,7 @@ struct EPUBReaderPreferences: ScopedReaderPreferences, Hashable {
         [
             .init("twoPageLandscape", \.twoPageLandscape),
             .init("mode", \.mode),
+            .init("edgeTapPageTurns", \.edgeTapPageTurns),
             .init("doubleTapToAdvance", \.doubleTapToAdvance),
             .init("theme", \.theme),
             .init("fontFamily", \.fontFamily),
@@ -1022,6 +1028,7 @@ struct EPUBReaderPreferences: ScopedReaderPreferences, Hashable {
 
     var twoPageLandscape: Bool
     var mode: EPUBReaderMode
+    var edgeTapPageTurns: Bool
     var doubleTapToAdvance: Bool
     var advancesOnDoubleTap: Bool { mode == .scrolling && doubleTapToAdvance }
     var theme: EPUBTheme
@@ -1039,6 +1046,7 @@ struct EPUBReaderPreferences: ScopedReaderPreferences, Hashable {
     init(
         twoPageLandscape: Bool = true,
         mode: EPUBReaderMode = .paged,
+        edgeTapPageTurns: Bool = true,
         doubleTapToAdvance: Bool = false,
         theme: EPUBTheme = .dark,
         fontFamily: EPUBFontFamily = .publisher,
@@ -1052,6 +1060,7 @@ struct EPUBReaderPreferences: ScopedReaderPreferences, Hashable {
     ) {
         self.twoPageLandscape = twoPageLandscape
         self.mode = mode
+        self.edgeTapPageTurns = edgeTapPageTurns
         self.doubleTapToAdvance = doubleTapToAdvance
         self.theme = theme
         self.fontFamily = fontFamily
@@ -1068,6 +1077,7 @@ struct EPUBReaderPreferences: ScopedReaderPreferences, Hashable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         twoPageLandscape = try values.decodeIfPresent(Bool.self, forKey: .twoPageLandscape) ?? true
         mode = try values.decodeIfPresent(EPUBReaderMode.self, forKey: .mode) ?? .paged
+        edgeTapPageTurns = try values.decodeIfPresent(Bool.self, forKey: .edgeTapPageTurns) ?? true
         doubleTapToAdvance = try values.decodeIfPresent(Bool.self, forKey: .doubleTapToAdvance) ?? false
         theme = try values.decodeIfPresent(EPUBTheme.self, forKey: .theme) ?? .dark
         fontFamily = try values.decodeIfPresent(EPUBFontFamily.self, forKey: .fontFamily) ?? .publisher
