@@ -9,7 +9,7 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
-    MARKETING_VERSION: "1.4"
+    MARKETING_VERSION: "1.4.1"
     # The build number is not committed. Release archives pass the next number
     # from App Store Connect: CURRENT_PROJECT_VERSION=$(swift Scripts/asc.swift next-build-number)
     CURRENT_PROJECT_VERSION: "1"
