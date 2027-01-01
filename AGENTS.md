@@ -192,7 +192,7 @@ Important UX preferences established through testing:
 
 ## Current state
 
-- Version 1.4.1. The latest TestFlight build is 209 (2026-12-31), on
+- Version 1.4.1. The latest TestFlight build is 210 (2026-12-31), on
   `ram/series-description`. Builds 203–208 shipped from `ram/reader-gestures`. Build 202 shipped from `ram/vertical-last-page`. Builds 200–201 shipped from
   `ram/ipad-mini-widgets`. Builds 185–199 shipped from `ram/home-layout`
   (customizable Home with a Reading Stats section in
