@@ -827,6 +827,9 @@ private struct SeriesDescription: View {
                             )
                         }
                 } keyframes: { _ in
+                    // A new trigger can start at the animator's initial zero.
+                    // Anchor both ends so collapse traverses the reveal in reverse.
+                    MoveKeyframe(expanded ? 0.0 : 1.0)
                     CubicKeyframe(expanded ? 1.0 : 0.0, duration: reduceMotion ? 0 : 0.38)
                 }
                 .contentShape(.rect)
