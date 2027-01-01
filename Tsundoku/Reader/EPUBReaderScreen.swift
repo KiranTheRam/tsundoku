@@ -2724,9 +2724,10 @@ struct EPUBReaderSettingsForm: View {
             }
             .accessibilityIdentifier("epub.preset.save")
         } header: {
-            Text("Presets")
-        } footer: {
-            Text("Presets include every EPUB reader option and sync through iCloud to your other devices.")
+            HStack(spacing: 0) {
+                Text("Presets")
+                ReaderSettingInfo(title: "presets", message: "Presets save all EPUB reader options. Turn on Reader Settings in iCloud Sync to share them across devices.")
+            }
         }
 
         Section("Reading") {
@@ -2746,13 +2747,14 @@ struct EPUBReaderSettingsForm: View {
             vertical: preferences.mode == .scrolling,
             hint: "In Vertical scroll mode, double-tap to move forward one page."
         )
-        Section {
-            Toggle("Two pages in landscape", isOn: $preferences.twoPageLandscape)
-                .accessibilityIdentifier("epub.twoPageLandscape")
-        } header: {
-            Text("iPad Layout")
-        } footer: {
-            Text("Paged reading shows two pages side by side in a wide iPad landscape window. Portrait and narrow windows show one page.")
+        Section("iPad Layout") {
+            ReaderSettingRow(
+                title: "Two pages in landscape",
+                message: "In paged mode, a wide iPad landscape window shows two pages side by side. Portrait and narrow windows show one page."
+            ) { title in
+                Toggle(title, isOn: $preferences.twoPageLandscape)
+                    .accessibilityIdentifier("epub.twoPageLandscape")
+            }
         }
         Section("Typography") {
             LabeledContent("Font size", value: "\(Int(preferences.fontSize)) pt")
@@ -2796,12 +2798,14 @@ struct EPUBReaderSettingsForm: View {
             }
         }
         Section {
-            Button("Reset to App Defaults", systemImage: "arrow.counterclockwise", role: .destructive) {
-                showsResetConfirmation = true
+            HStack(spacing: 0) {
+                Button("Reset to App Defaults", systemImage: "arrow.counterclockwise", role: .destructive) {
+                    showsResetConfirmation = true
+                }
+                .accessibilityIdentifier("epub.settings.reset")
+                .buttonStyle(.borderless)
+                ReaderSettingInfo(title: "Reset to App Defaults", message: "Restores every EPUB reader option. Your saved presets are kept.")
             }
-            .accessibilityIdentifier("epub.settings.reset")
-        } footer: {
-            Text("Restores every EPUB reader option. Your saved presets are kept.")
         }
     }
 }

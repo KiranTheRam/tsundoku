@@ -55,14 +55,15 @@ struct ReaderRemoteControlsSettingsView: View {
                     .multilineTextAlignment(.trailing)
             }
         } header: {
-            Text("Devices")
-        } footer: {
-            Text(devicesFooter)
+            HStack(spacing: 0) {
+                Text("Devices")
+                ReaderSettingInfo(title: "devices", message: devicesHelp)
+            }
         }
         .themedListRow()
     }
 
-    private var devicesFooter: String {
+    private var devicesHelp: String {
         var text = "Bluetooth page turners and pedals usually connect as keyboards. Bindings are saved on this device only."
         if isPad {
             text += " Apple Pencil double-tap and squeeze can also turn pages, unless they are set to Ignore in Settings > Apple Pencil."
@@ -85,10 +86,14 @@ struct ReaderRemoteControlsSettingsView: View {
             Button("Add Button", systemImage: "plus") { capturingAction = action }
                 .accessibilityIdentifier("pageTurn.add.\(action.rawValue)")
         } header: {
-            Label(action.title, systemImage: action.systemImage)
-        } footer: {
-            if action == .nextPage {
-                Text("Next and previous follow the reading direction, so in right-to-left manga Next Page moves left.")
+            HStack(spacing: 0) {
+                Label(action.title, systemImage: action.systemImage)
+                if action == .nextPage {
+                    ReaderSettingInfo(
+                        title: action.title,
+                        message: "Next and previous follow the reading direction. In right-to-left manga, Next Page moves left."
+                    )
+                }
             }
         }
         .themedListRow()
