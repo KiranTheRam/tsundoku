@@ -1363,23 +1363,88 @@ enum ReaderSettingsSaveScopePrompt {
     }
 }
 
+struct ReaderSettingInfo: View {
+    let title: String
+    let message: String
+    @State private var isPresented = false
+
+    var body: some View {
+        Button {
+            isPresented.toggle()
+        } label: {
+            Image(systemName: "info.circle")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(width: 36, height: 36)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, -7)
+        .accessibilityLabel("About \(title)")
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(idealWidth: 240, maxWidth: 260)
+                .padding()
+                .presentationCompactAdaptation(.popover)
+        }
+    }
+}
+
+/// Keep help independent of the control, including when its mode disables it.
+struct ReaderSettingRow<Control: View>: View {
+    let title: String
+    let message: String
+    @ViewBuilder let control: (String) -> Control
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Text(title)
+                .accessibilityHidden(true)
+            ReaderSettingInfo(title: title, message: message)
+            Spacer(minLength: 4)
+            control(title).labelsHidden()
+        }
+    }
+}
+
 struct ImageReaderSettingsSections: View {
     @Binding var preferences: ReaderPreferences
 
     var body: some View {
         Section {
             Picker("Mode", selection: $preferences.mode) { ForEach(ReaderMode.allCases) { Text($0.title).tag($0) } }
-            Picker("Pages", selection: $preferences.spreadMode) { ForEach(SpreadMode.allCases) { Text($0.title).tag($0) } }
+            ReaderSettingRow(
+                title: "Pages",
+                message: "Automatic shows two pages side by side in landscape and one in portrait. Vertical reading always shows one page at a time."
+            ) { title in
+                Picker(title, selection: $preferences.spreadMode) {
+                    ForEach(SpreadMode.allCases) { Text($0.title).tag($0) }
+                }
                 .disabled(preferences.mode == .verticalContinuous)
                 .accessibilityIdentifier("reader.spreads")
-            Picker("Wide pages", selection: $preferences.widePagePolicy) { ForEach(WidePagePolicy.allCases) { Text($0.rawValue.capitalized).tag($0) } }
+            }
+            ReaderSettingRow(
+                title: "Wide pages",
+                message: "Fit shows a wide image across the whole spread. Split shows each half as a page in reading order. Vertical reading keeps wide images together."
+            ) { title in
+                Picker(title, selection: $preferences.widePagePolicy) {
+                    ForEach(WidePagePolicy.allCases) { Text($0.rawValue.capitalized).tag($0) }
+                }
+            }
             Picker("Border crop", selection: $preferences.cropPolicy) { ForEach(CropPolicy.allCases) { Text($0.rawValue.capitalized).tag($0) } }
-            Toggle("Keep cover single", isOn: $preferences.keepsCoverSingle)
-                .disabled(preferences.mode == .verticalContinuous)
+            ReaderSettingRow(
+                title: "Keep cover single",
+                message: "In two-page view, show the cover alone, then pages 2 and 3 together. Turn this off to pair the cover with page 2."
+            ) { title in
+                Toggle(title, isOn: $preferences.keepsCoverSingle)
+                    .disabled(preferences.mode == .verticalContinuous)
+            }
         } header: {
             Text("Layout")
-        } footer: {
-            Text("Automatic shows two-page spreads in landscape and one page in portrait. Wide pages set to Fit fill the spread. Vertical reading shows one page at a time.")
         }
         ReaderGestureSettings(
             edgeTapPageTurns: $preferences.edgeTapPageTurns,
@@ -1403,21 +1468,22 @@ struct ReaderGestureSettings: View {
     @Binding var edgeTapPageTurns: Bool
     @Binding var doubleTapToAdvance: Bool
     let vertical: Bool
-    let hint: LocalizedStringKey
+    let hint: String
 
     var body: some View {
         Section {
-            Toggle("Tap edges to turn pages", isOn: $edgeTapPageTurns)
-                .disabled(vertical)
-                .accessibilityIdentifier("reader.edgeTapPageTurns")
-            Toggle("Double-tap to advance", isOn: $doubleTapToAdvance)
-                .disabled(!vertical)
-                .accessibilityIdentifier("reader.doubleTapToAdvance")
-        } footer: {
-            if vertical {
-                Text(hint)
-            } else {
-                Text("When edge taps are off, tap anywhere to show or hide controls. Swipe to turn pages.")
+            ReaderSettingRow(
+                title: "Tap edges to turn pages",
+                message: "In paged mode, tap either edge to turn pages. With this off, tap anywhere to show or hide controls. Swipes still turn pages."
+            ) { title in
+                Toggle(title, isOn: $edgeTapPageTurns)
+                    .disabled(vertical)
+                    .accessibilityIdentifier("reader.edgeTapPageTurns")
+            }
+            ReaderSettingRow(title: "Double-tap to advance", message: hint) { title in
+                Toggle(title, isOn: $doubleTapToAdvance)
+                    .disabled(!vertical)
+                    .accessibilityIdentifier("reader.doubleTapToAdvance")
             }
         }
     }

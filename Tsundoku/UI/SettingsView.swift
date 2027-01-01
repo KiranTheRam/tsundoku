@@ -506,9 +506,11 @@ private struct ImageReaderDefaultsView: View {
 
             if appState.readerPreferences() == nil {
                 Section {
-                    Button("Use These Defaults") { appState.setReaderPreferences(ReaderPreferences()) }
-                } footer: {
-                    Text("Until you save defaults here, the first title you open sets the reading mode from its series.")
+                    HStack(spacing: 0) {
+                        Button("Use These Defaults") { appState.setReaderPreferences(ReaderPreferences()) }
+                            .buttonStyle(.borderless)
+                        ReaderSettingInfo(title: "Use These Defaults", message: "Until you save defaults here, the first title you open sets the reading mode from its series.")
+                    }
                 }
                 .themedListRow()
             }
