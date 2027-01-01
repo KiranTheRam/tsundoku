@@ -1381,6 +1381,12 @@ struct ImageReaderSettingsSections: View {
         } footer: {
             Text("Automatic shows two-page spreads in landscape and one page in portrait. Wide pages set to Fit fill the spread. Vertical reading shows one page at a time.")
         }
+        ReaderGestureSettings(
+            edgeTapPageTurns: $preferences.edgeTapPageTurns,
+            doubleTapToAdvance: $preferences.doubleTapToAdvance,
+            vertical: preferences.mode == .verticalContinuous,
+            hint: "In Vertical continuous mode, double-tap to advance one page instead of zooming."
+        )
         Section("Display") {
             if preferences.mode == .verticalContinuous {
                 LabeledContent("Page gap", value: "\(Int(preferences.pageGap)) pt")
@@ -1389,6 +1395,30 @@ struct ImageReaderSettingsSections: View {
             LabeledContent("Brightness", value: preferences.brightness.formatted(.percent.precision(.fractionLength(0))))
             Slider(value: $preferences.brightness, in: 0.15...1) { Text("Brightness") }
             Toggle("Show status bar", isOn: $preferences.showsStatusBar)
+        }
+    }
+}
+
+struct ReaderGestureSettings: View {
+    @Binding var edgeTapPageTurns: Bool
+    @Binding var doubleTapToAdvance: Bool
+    let vertical: Bool
+    let hint: LocalizedStringKey
+
+    var body: some View {
+        Section {
+            Toggle("Tap edges to turn pages", isOn: $edgeTapPageTurns)
+                .disabled(vertical)
+                .accessibilityIdentifier("reader.edgeTapPageTurns")
+            Toggle("Double-tap to advance", isOn: $doubleTapToAdvance)
+                .disabled(!vertical)
+                .accessibilityIdentifier("reader.doubleTapToAdvance")
+        } footer: {
+            if vertical {
+                Text(hint)
+            } else {
+                Text("When edge taps are off, tap anywhere to show or hide controls. Swipe to turn pages.")
+            }
         }
     }
 }

@@ -3,6 +3,15 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
 
+private extension EPUBReaderPreferences {
+    func hasSameLayoutAndStyle(as other: Self) -> Bool {
+        var copy = self
+        copy.edgeTapPageTurns = other.edgeTapPageTurns
+        copy.doubleTapToAdvance = other.doubleTapToAdvance
+        return copy == other
+    }
+}
+
 enum EPUBPreferenceReloadPolicy {
     static func renderedPage(
         from oldValue: EPUBReaderPreferences,
@@ -171,7 +180,8 @@ struct EPUBReaderScreen: View {
 
     private var readerWithLifecycle: some View {
         readerWithTasks
-            .onChange(of: preferences) { _, value in
+            .onChange(of: preferences) { old, value in
+                guard !old.hasSameLayoutAndStyle(as: value) else { return }
                 reloadSettingsPreview(for: value)
             }
             .onChange(of: book) { _, _ in
@@ -305,6 +315,8 @@ struct EPUBReaderScreen: View {
         safeArea: EdgeInsets
     ) -> some View {
         EPUBWebView(
+            edgeTapPageTurns: preferences.edgeTapPageTurns,
+            advancesOnDoubleTap: preferences.advancesOnDoubleTap,
             html: presentation.html,
             resourceMap: presentation.resourceMap,
             resourceCache: resourceCache,
@@ -677,7 +689,7 @@ struct EPUBReaderScreen: View {
     }
 
     private func finishSettings(with saved: EPUBReaderPreferences) {
-        let needsReload = preferences != saved
+        let needsReload = !preferences.hasSameLayoutAndStyle(as: saved)
         preferences = saved
         if needsReload { reloadSettingsPreview(for: saved) }
         settingsPreview = nil
@@ -1599,11 +1611,13 @@ enum EPUBLinkHitTest {
     enum Action: Equatable {
         case navigate(EPUBLinkDestination)
         case external
+        case selection
     }
 
     static func script(x: CGFloat, y: CGFloat) -> String {
         """
         (() => {
+          if (window.getSelection()?.isCollapsed === false) return {selection: true};
           const target = document.elementFromPoint(\(Double(x)), \(Double(y)));
           const link = target && target.closest ? target.closest('a') : null;
           if (!link) return null;
@@ -1614,6 +1628,7 @@ enum EPUBLinkHitTest {
 
     static func action(for link: [String: Any]?) -> Action? {
         guard let link else { return nil }
+        if link["selection"] as? Bool == true { return .selection }
         let part = (link["part"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
         if let pageValue = link["page"] as? String,
            let page = Int(pageValue.trimmingCharacters(in: .whitespacesAndNewlines)), page >= 0 {
@@ -1685,6 +1700,8 @@ private struct EPUBSpineTransition {
 }
 
 private struct EPUBWebView: UIViewRepresentable {
+    let edgeTapPageTurns: Bool
+    let advancesOnDoubleTap: Bool
     let html: String
     let resourceMap: [String: String]
     let resourceCache: EPUBResourceCache
@@ -1764,23 +1781,44 @@ private struct EPUBWebView: UIViewRepresentable {
         tap.cancelsTouchesInView = false
         tap.delegate = context.coordinator
         webView.addGestureRecognizer(tap)
+        // Observe holds without cancelling WebKit's selection or edit menu.
+        let hold = UILongPressGestureRecognizer()
+        hold.minimumPressDuration = 0.35
+        hold.cancelsTouchesInView = false
+        hold.delaysTouchesEnded = false
+        hold.delegate = context.coordinator
+        webView.addGestureRecognizer(hold)
+        tap.require(toFail: hold)
         if mode == .paged {
             let previous = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.swiped(_:)))
             previous.direction = .right
+            previous.cancelsTouchesInView = false
             previous.delegate = context.coordinator
             let next = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.swiped(_:)))
             next.direction = .left
+            next.cancelsTouchesInView = false
             next.delegate = context.coordinator
+            previous.require(toFail: hold)
+            next.require(toFail: hold)
             tap.require(toFail: previous)
             tap.require(toFail: next)
             webView.addGestureRecognizer(previous)
             webView.addGestureRecognizer(next)
         } else {
+            let advance = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
+            advance.numberOfTapsRequired = 2
+            advance.delegate = context.coordinator
+            advance.isEnabled = advancesOnDoubleTap
+            webView.addGestureRecognizer(advance)
+            advance.require(toFail: hold)
+            tap.require(toFail: advance)
+            context.coordinator.advanceTap = advance
             webView.scrollView.panGestureRecognizer.addTarget(
                 context.coordinator,
                 action: #selector(Coordinator.scrollViewPanned(_:))
             )
         }
+        context.coordinator.edgeTapPageTurns = edgeTapPageTurns
         context.coordinator.webView = webView
         context.coordinator.contentInsets = contentInsets
         webView.loadHTMLString(contentInsets.applied(to: html), baseURL: URL(string: "about:blank"))
@@ -1788,12 +1826,16 @@ private struct EPUBWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
+        context.coordinator.edgeTapPageTurns = edgeTapPageTurns
+        context.coordinator.advanceTap?.isEnabled = advancesOnDoubleTap
         context.coordinator.updateContentInsets(contentInsets)
         context.coordinator.handle(navigationRequest)
     }
 
     @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UIGestureRecognizerDelegate {
         weak var webView: WKWebView?
+        var edgeTapPageTurns = true
+        weak var advanceTap: UITapGestureRecognizer?
         var resourceHandler: EPUBResourceSchemeHandler?
         private let mode: EPUBReaderMode
         private let documentID: Int
@@ -1807,6 +1849,7 @@ private struct EPUBWebView: UIViewRepresentable {
         private let onToggleChrome: () -> Void
         private let onLinkActivated: (EPUBLinkDestination) -> Void
         private let onBoundaryPull: (ReaderBoundaryPull?) -> Void
+        private var hasTextSelection = false
         private var didRestoreInitialLocation = false
         private var lastNavigationRequestID: Int?
         private var pendingNavigationRequest: EPUBPageNavigationRequest?
@@ -1878,7 +1921,13 @@ private struct EPUBWebView: UIViewRepresentable {
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard didRestoreInitialLocation, let body = message.body as? [String: Any] else { return }
+            guard let body = message.body as? [String: Any] else { return }
+            if let selected = body["selection"] as? Bool {
+                hasTextSelection = selected
+                if !selected { releaseKeyboardFocusIfClear() }
+                return
+            }
+            guard didRestoreInitialLocation else { return }
             let locator = body["locator"] as? String
             let percentage = min(1, max(0, body["percentage"] as? Double ?? 0))
             let page = max(1, (body["page"] as? NSNumber)?.intValue ?? 1)
@@ -1889,16 +1938,20 @@ private struct EPUBWebView: UIViewRepresentable {
             if settled { onLocationSettled(locator, percentage) }
         }
 
+        private func releaseKeyboardFocusIfClear() {
+            guard ReaderRemoteControls.shared.bindings.hasKeyBindings, let webView else { return }
+            // A handle drag can briefly collapse the range. Check the live selection
+            // before resigning focus so a new range keeps its system menu.
+            webView.evaluateJavaScript("window.getSelection()?.isCollapsed === true") { [weak self] result, _ in
+                guard let self, !self.hasTextSelection, result as? Bool == true else { return }
+                self.webView?.endEditing(true)
+            }
+        }
+
         @objc func tapped(_ gesture: UITapGestureRecognizer) {
             guard let webView else { return }
-            if ReaderRemoteControls.shared.bindings.hasKeyBindings {
-                // A tap can make WebKit the first responder, and WebKit then
-                // scrolls on arrow and space keys too. With keys bound, the
-                // reader alone turns pages, so hand focus back after the tap.
-                Task { @MainActor [weak webView] in webView?.endEditing(true) }
-            }
+            let advance = gesture === advanceTap
             let point = gesture.location(in: webView)
-            guard didRestoreInitialLocation else { handleTap(at: point, in: webView); return }
             // Content JavaScript is disabled, so the reader resolves links
             // itself. A tap on a link follows it instead of toggling chrome or
             // turning the page, wherever the link sits.
@@ -1908,28 +1961,32 @@ private struct EPUBWebView: UIViewRepresentable {
                 case .navigate(let destination):
                     self.onLinkActivated(destination)
                 case .external:
-                    // WebKit's own link activation opens the system browser.
+                    self.releaseKeyboardFocusIfClear()
+                case .selection:
+                    // The selectionchange event releases focus on dismissal.
                     break
                 case nil:
-                    self.handleTap(at: point, in: webView)
+                    // Relinquish keyboard focus only after ruling out selection.
+                    if ReaderRemoteControls.shared.bindings.hasKeyBindings { webView.endEditing(true) }
+                    if advance { self.turnPage(next: true) }
+                    else { self.handleTap(at: point, in: webView) }
                 }
             }
         }
 
         private func handleTap(at point: CGPoint, in webView: WKWebView) {
-            guard mode == .paged else { onToggleChrome(); return }
-            let edge = min(64, max(44, webView.bounds.width * 0.15))
-            if point.x <= edge {
-                turnPage(next: false)
-            } else if point.x >= webView.bounds.width - edge {
-                turnPage(next: true)
-            } else {
-                onToggleChrome()
+            switch ReaderTapNavigation.action(
+                direction: mode == .paged ? .leftToRight : nil,
+                edgeTapPageTurns: edgeTapPageTurns, x: point.x, width: webView.bounds.width
+            ) {
+            case .previousPage: turnPage(next: false)
+            case .nextPage: turnPage(next: true)
+            case .toggleChrome: onToggleChrome()
             }
         }
 
         @objc func swiped(_ gesture: UISwipeGestureRecognizer) {
-            turnPage(next: gesture.direction == .left)
+            turnPage(next: gesture.direction == .left, fromSwipe: true)
         }
 
         @objc func scrollViewPanned(_ gesture: UIPanGestureRecognizer) {
@@ -2003,15 +2060,17 @@ private struct EPUBWebView: UIViewRepresentable {
             turnPage(next: request.direction == .next)
         }
 
-        private func turnPage(next: Bool) {
+        private func turnPage(next: Bool, fromSwipe: Bool = false) {
             guard didRestoreInitialLocation else { return }
-            webView?.evaluateJavaScript("window.tsundokuTurnPage(\(next ? 1 : -1))") { [weak self] result, error in
+            webView?.evaluateJavaScript("window.tsundokuTurnPage(\(next ? 1 : -1), \(fromSwipe))") { [weak self] result, error in
                 guard error == nil, let moved = result as? Bool else { return }
                 if !moved { self?.onPageBoundary(next) }
             }
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            // A touch that starts on a selection belongs to WebKit through dismissal.
+            if hasTextSelection { return false }
             var view = touch.view
             while let current = view {
                 if current is UIControl { return false }
@@ -2162,7 +2221,17 @@ private struct EPUBWebView: UIViewRepresentable {
                 }
                 window.webkit.messageHandlers.readerEvent.postMessage({locator:xpath(stableAnchor?.node ?? target), percentage:stableAnchor?.percentage ?? percentage, page, pageCount, userInitiated:userScroll, settled:!!settled});
               };
-              window.tsundokuTurnPage = direction => {
+              let selectionActive = false;
+              document.addEventListener('selectionchange', () => {
+                const active = window.getSelection()?.isCollapsed === false;
+                if (active === selectionActive) return;
+                selectionActive = active;
+                window.webkit.messageHandlers.readerEvent.postMessage({selection:active});
+              });
+              window.tsundokuTurnPage = (direction, fromSwipe = false) => {
+                // Selection may begin after touch-down. Null ignores the swipe,
+                // whereas false would tell Swift to navigate to another section.
+                if (fromSwipe && window.getSelection()?.isCollapsed === false) return null;
                 if (restoringLayout || viewportChanged() || turnInProgress) return true;
                 const {root, horizontal} = horizontalMetrics();
                 const viewport = horizontal ? root.clientWidth : Math.max(1, root.clientHeight * .9);
@@ -2671,6 +2740,12 @@ struct EPUBReaderSettingsForm: View {
                 ForEach(EPUBFontFamily.allCases) { Text($0.title).tag($0) }
             }
         }
+        ReaderGestureSettings(
+            edgeTapPageTurns: $preferences.edgeTapPageTurns,
+            doubleTapToAdvance: $preferences.doubleTapToAdvance,
+            vertical: preferences.mode == .scrolling,
+            hint: "In Vertical scroll mode, double-tap to move forward one page."
+        )
         Section {
             Toggle("Two pages in landscape", isOn: $preferences.twoPageLandscape)
                 .accessibilityIdentifier("epub.twoPageLandscape")

@@ -42,8 +42,12 @@ Important UX preferences established through testing:
   reader open. Reading progress persists independently of the presentation.
 - Reader page content stays neutral; reader chrome must remain dark and legible
   regardless of the page artwork.
-- Reader taps: only the far left/right edges turn pages in paged modes. A center
-  tap toggles chrome. Top/bottom taps in vertical mode must never move position.
+- Reader taps: Tap edges to turn pages starts on for both readers. With it off,
+  paged edge taps toggle controls like a center tap. Swipes still turn pages. A center
+  tap toggles chrome. Single taps in vertical mode must never move position.
+  Each reader has an opt-in Double-tap to advance setting for vertical mode.
+  It uses the next manga page (replacing double-tap zoom) or the EPUB
+  page turn. Paged modes ignore the saved switch.
 - In-reader content-server checkpoint writes are silent. Show a sync toast only
   for the final checkpoint after leaving the reader.
 - Manual Mark Read/Mark Unread actions always show completion or error toasts.
@@ -188,8 +192,8 @@ Important UX preferences established through testing:
 
 ## Current state
 
-- Version 1.4. The latest TestFlight build is 202 (2026-12-25), on
-  `ram/vertical-last-page`. Builds 200–201 shipped from
+- Version 1.4.1. The latest TestFlight build is 207 (2026-12-31), on
+  `ram/reader-gestures`. Build 202 shipped from `ram/vertical-last-page`. Builds 200–201 shipped from
   `ram/ipad-mini-widgets`. Builds 185–199 shipped from `ram/home-layout`
   (customizable Home with a Reading Stats section in
   185; Continue Reading ordered by most recent reading from any app in 186;
@@ -492,13 +496,14 @@ Reader layout invariants:
   book ID. Animate the incoming reader in the semantic reading direction,
   identify the destination with the Chapter/Volume transition card, and retain
   the outgoing book as the immediate reverse destination.
-- EPUB reader edge taps paginate only in paged mode; scrolling-mode taps only
+- EPUB reader edge taps paginate only in paged mode; scrolling-mode single taps only
   toggle dark chrome. Paged EPUB also supports horizontal swipes and its bottom
   arrows turn rendered pages, crossing spines only at page boundaries. Server
   HTML is sanitized and may load only same-origin resources through the
   `tsundoku-resource` scheme. Preserve percent-encoded Kavita `book-resources`
   file paths and derive response MIME types from their `file` query item.
-- EPUB taps hit-test links first (`EPUBLinkHitTest`). Kavita internal anchors
+- EPUB holds and text selections belong to WebKit and its system menu.
+  Other taps hit-test links first (`EPUBLinkHitTest`). Kavita internal anchors
   carry `kavita-page`/`kavita-part`; a link tap navigates and never toggles
   chrome or turns the page, even inside the paged edge zones. Relative links
   Kavita could not map open Sections. All WebKit `linkActivated` navigations

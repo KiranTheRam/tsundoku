@@ -120,6 +120,31 @@ struct SeriesSelectionTests {
         #expect(SeriesBookOrdering.firstUnread(in: lists[0])?.key.remoteID == "2")
     }
 
+    @Test func automaticResumeRequiresAnExplicitBookOrProgress() {
+        let unread = book("1", sort: 1)
+        let finished = book("2", sort: 2, completed: true)
+        let active = book("3", sort: 3, page: 4)
+        #expect(SeriesBookOrdering.automaticResumeTarget(in: [unread], preferredBookID: nil) == nil)
+        #expect(SeriesBookOrdering.automaticResumeTarget(in: [finished, unread], preferredBookID: "missing") == nil)
+        #expect(SeriesBookOrdering.automaticResumeTarget(in: [unread, active], preferredBookID: nil) == active)
+        #expect(SeriesBookOrdering.automaticResumeTarget(in: [unread, active], preferredBookID: "1") == unread)
+    }
+
+    @Test func mixedSeriesFollowsReadingHistoryThenPicker() {
+        let volume = book("v1", sort: 1, unit: .volume)
+        let chapter = book("5", sort: 5)
+        let next = [volume, chapter]
+        #expect(SeriesBookOrdering.readingTarget(in: next, selectedKind: .chapter) == chapter)
+        #expect(SeriesBookOrdering.readingTarget(in: next, selectedKind: .volume) == volume)
+        let previous = book("4", sort: 4, completed: true)
+        #expect(SeriesBookOrdering.readingTarget(in: next + [previous], selectedKind: .volume) == chapter)
+        #expect(SeriesBookOrdering.readingTarget(in: [previous, volume], selectedKind: .volume) == nil)
+        let recent = book("v0", sort: 0, completed: true, unit: .volume, date: Date(timeIntervalSince1970: 100))
+        #expect(SeriesBookOrdering.readingTarget(in: [recent, previous] + next, selectedKind: .chapter) == volume)
+        let active = book("6", sort: 6, page: 2)
+        #expect(SeriesBookOrdering.readingTarget(in: next + [recent, active], selectedKind: .volume) == active)
+    }
+
     @Test("Mixed Kavita entries can be separated without changing their order")
     func mixedBookKinds() {
         let chapter = book("1", sort: 1)
@@ -203,7 +228,7 @@ struct SeriesSelectionTests {
         #expect(appState.cachedWantToReadSeriesIDs(for: other).isEmpty)
     }
 
-    private func book(_ id: String, sort: Double, page: Int? = nil, completed: Bool = false, unit: TrackerProgressUnit = .chapter) -> Book {
+    private func book(_ id: String, sort: Double, page: Int? = nil, completed: Bool = false, unit: TrackerProgressUnit = .chapter, date: Date? = nil) -> Book {
         Book(
             key: BookKey(serverID: serverID, remoteID: id),
             seriesKey: SeriesKey(serverID: serverID, remoteID: "series"),
@@ -216,7 +241,7 @@ struct SeriesSelectionTests {
             pageCount: 20,
             readPage: page,
             completed: completed,
-            readProgressModifiedAt: nil,
+            readProgressModifiedAt: date,
             lastModified: nil,
             contentKind: .images,
             trackerProgressUnit: unit

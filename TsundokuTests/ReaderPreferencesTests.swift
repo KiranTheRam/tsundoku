@@ -4,6 +4,47 @@ import Testing
 @testable import Tsundoku
 
 struct ReaderPreferencesTests {
+    @Test func edgeTurnsDefaultOnAndCanBeDisabledPerSeries() throws {
+        let legacy = Data(#"{"doubleTapToAdvance":true}"#.utf8)
+        var manga = try JSONDecoder().decode(ReaderPreferences.self, from: legacy)
+        var book = try JSONDecoder().decode(EPUBReaderPreferences.self, from: legacy)
+        #expect(manga.edgeTapPageTurns && book.edgeTapPageTurns)
+        #expect(ReaderPreferences().edgeTapPageTurns && EPUBReaderPreferences().edgeTapPageTurns)
+        manga.edgeTapPageTurns = false
+        book.edgeTapPageTurns = false
+        try checkSeriesGesture(manga, defaults: ReaderPreferences())
+        try checkSeriesGesture(book, defaults: EPUBReaderPreferences())
+    }
+
+    @Test func doubleTapIsOptInAndOnlyAdvancesInVerticalModes() throws {
+        let legacy = Data("{}".utf8)
+        var manga = try JSONDecoder().decode(ReaderPreferences.self, from: legacy)
+        var book = try JSONDecoder().decode(EPUBReaderPreferences.self, from: legacy)
+        #expect(!manga.doubleTapToAdvance && !book.doubleTapToAdvance)
+        manga.doubleTapToAdvance = true
+        book.doubleTapToAdvance = true
+        for mode in ReaderMode.allCases {
+            manga.mode = mode
+            #expect(manga.advancesOnDoubleTap == (mode == .verticalContinuous))
+        }
+        for mode in EPUBReaderMode.allCases {
+            book.mode = mode
+            #expect(book.advancesOnDoubleTap == (mode == .scrolling))
+        }
+        try checkSeriesGesture(manga, defaults: ReaderPreferences())
+        try checkSeriesGesture(book, defaults: EPUBReaderPreferences())
+    }
+
+    private func checkSeriesGesture<P: ScopedReaderPreferences>(_ draft: P, defaults: P) throws {
+        var global = defaults
+        var overrides = ReaderPreferenceOverrides(defaults: defaults)
+        overrides.save(draft, comparedTo: defaults, scope: .series, defaults: &global)
+        let data = try JSONEncoder().encode(overrides)
+        let saved = try JSONDecoder().decode(ReaderPreferenceOverrides<P>.self, from: data)
+        #expect(saved.applying(to: global) == draft)
+        #expect(global == defaults)
+    }
+
     @MainActor
     @Test func recentStatisticsSyncIndependentlyOfReaderSettings() throws {
         let cloud = TestReaderSettingsCloud()

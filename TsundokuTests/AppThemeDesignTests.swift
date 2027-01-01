@@ -5,6 +5,19 @@ import UIKit
 
 @MainActor
 struct AppThemeDesignTests {
+    @Test func inheritedColorsFollowTheReaderSheetAppearance() {
+        for theme in AppThemeID.allCases where theme != .defaultTheme {
+            let ink = UIColor(theme.adaptiveInk)
+            let accent = UIColor(theme.adaptiveAccent)
+            for scheme in [ColorScheme.light, .dark] {
+                let traits = UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light)
+                let palette = theme.design(for: scheme)
+                #expect(ink.resolvedColor(with: traits) == UIColor(palette.ink).resolvedColor(with: traits))
+                #expect(accent.resolvedColor(with: traits) == UIColor(palette.accent).resolvedColor(with: traits))
+            }
+        }
+    }
+
     @Test func onlyPrintThemesCarryABackgroundTexture() {
         for scheme in [ColorScheme.light, .dark] {
             #expect(AppThemeID.defaultTheme.design(for: scheme).backgroundTexture == .none)

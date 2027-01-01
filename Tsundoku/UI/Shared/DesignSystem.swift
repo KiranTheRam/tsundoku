@@ -13,6 +13,22 @@ enum DesignTokens {
 }
 
 extension AppThemeID {
+    // A reader sheet can force dark appearance inside a light app. Resolve
+    // inherited colours against the presenting view's local traits.
+    var adaptiveInk: Color {
+        guard self != .defaultTheme else { return .primary }
+        return Color(uiColor: UIColor { traits in
+            UIColor(self.design(for: traits.userInterfaceStyle == .dark ? .dark : .light).ink)
+        })
+    }
+
+    var adaptiveAccent: Color {
+        guard self != .defaultTheme else { return .tsundokuAccent }
+        return Color(uiColor: UIColor { traits in
+            UIColor(self.design(for: traits.userInterfaceStyle == .dark ? .dark : .light).accent)
+        })
+    }
+
     func accent(for destination: AppDestination, colorScheme: ColorScheme) -> Color {
         guard self == .spectrum else { return design(for: colorScheme).accent }
         let dark = colorScheme == .dark
@@ -55,8 +71,8 @@ struct AppThemeRoot<Content: View>: View {
         let settings = appState.appAppearanceSettings
         let design = settings.theme.design(for: colorScheme)
         content()
-            .tint(design.accent)
-            .foregroundStyle(design.ink)
+            .tint(settings.theme.adaptiveAccent)
+            .foregroundStyle(settings.theme.adaptiveInk)
             .background(design.background.ignoresSafeArea())
             .preferredColorScheme(settings.appearance.preferredColorScheme)
             .onChange(of: NavigationTitleTypography(theme: settings.theme, colorScheme: colorScheme), initial: true) { _, typography in
