@@ -107,7 +107,7 @@ struct SeriesDetailView: View {
                     .themedListRow()
             }
 
-            if singleBook == nil, !isSelecting, let book = SeriesBookOrdering.readingTarget(in: books) {
+            if singleBook == nil, !isSelecting, let book = SeriesBookOrdering.readingTarget(in: books, selectedKind: bookKind) {
                 let started = book.readPage != nil || books.contains(where: \.completed)
                 Section(started ? "Continue Reading" : "Start Reading") {
                     Button { presentReader(book) } label: {
@@ -611,12 +611,7 @@ struct SeriesDetailView: View {
     private func resumeIfRequested() {
         guard resumesReading, !didAttemptAutomaticResume else { return }
         didAttemptAutomaticResume = true
-        if let preferredBookID,
-           let preferred = books.first(where: { $0.key.remoteID == preferredBookID }) {
-            presentReader(preferred)
-            return
-        }
-        if let book = SeriesBookOrdering.readingTarget(in: books) {
+        if let book = SeriesBookOrdering.automaticResumeTarget(in: books, preferredBookID: preferredBookID) {
             presentReader(book)
         }
     }
@@ -833,8 +828,28 @@ private struct TrackerLinkDestination: Identifiable {
 }
 
 enum SeriesBookOrdering {
-    static func readingTarget(in books: [Book]) -> Book? {
-        inProgressBook(in: books) ?? firstUnread(in: books)
+    // Only the Series Details button offers to start an unread book.
+    static func automaticResumeTarget(in books: [Book], preferredBookID: String?) -> Book? {
+        if let preferredBookID, let preferred = books.first(where: { $0.key.remoteID == preferredBookID }) {
+            return preferred
+        }
+        return inProgressBook(in: books)
+    }
+
+    static func readingTarget(in books: [Book], selectedKind: SeriesBookKind) -> Book? {
+        if let active = inProgressBook(in: books) { return active }
+        guard SeriesBookKind.isMixed(books) else { return firstUnread(in: books) }
+
+        // Volume and chapter numbers are independent. Follow the latest completion,
+        // using the picker when neither format has a more recent checkpoint.
+        let latest = books.lazy.filter(\.completed).max { lhs, rhs in
+            let left = lhs.readProgressModifiedAt ?? .distantPast
+            let right = rhs.readProgressModifiedAt ?? .distantPast
+            if left != right { return left < right }
+            return !selectedKind.includes(lhs) && selectedKind.includes(rhs)
+        }
+        let kind = latest.map { $0.trackerProgressUnit == .volume ? SeriesBookKind.volume : .chapter } ?? selectedKind
+        return books.lazy.filter { !$0.completed && kind.includes($0) }.min(by: precedes)
     }
 
     static func inProgressBook(in books: [Book]) -> Book? {
