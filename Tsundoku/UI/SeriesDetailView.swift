@@ -783,44 +783,42 @@ struct SeriesDetailView: View {
 
 private struct SeriesDescription: View {
     let text: String
-    @State private var expanded = false
+    @State private var showsDescription = false
     @State private var previewHeight: CGFloat = 0
     @State private var fullHeight: CGFloat = 0
-
-    private let previewLines = 4
 
     var body: some View {
         let overflows = previewHeight > 0 && fullHeight > previewHeight
         VStack(alignment: .leading, spacing: 0) {
-            prose(limit: expanded ? nil : previewLines)
+            Text(text)
+                .lineLimit(4)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { previewHeight = $0 }
+                .background {
+                    Text(text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                        .hidden()
+                }
                 .mask {
-                    if overflows && !expanded {
-                        LinearGradient(
-                            stops: [
-                                .init(color: .black, location: 0.6),
-                                .init(color: .black.opacity(0.15), location: 1)
-                            ],
-                            startPoint: .top, endPoint: .bottom
-                        )
-                    } else {
-                        Color.black
-                    }
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black, location: 0.6),
+                            .init(color: .black.opacity(overflows ? 0.15 : 1), location: 1)
+                        ],
+                        startPoint: .top, endPoint: .bottom
+                    )
                 }
                 .accessibilityIdentifier("series.description")
 
             if overflows {
                 Button {
-                    // List animates a resizing row from its center, which
-                    // makes the first lines jump. Apply the new height at once.
-                    var transaction = Transaction(animation: nil)
-                    transaction.disablesAnimations = true
-                    withTransaction(transaction) {
-                        expanded.toggle()
-                    }
+                    showsDescription = true
                 } label: {
                     HStack(spacing: 5) {
-                        Text(expanded ? "Show less" : "Show more")
-                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        Text("Read more")
+                        Image(systemName: "chevron.right")
                             .font(.caption.weight(.bold))
                     }
                     .font(.subheadline.weight(.semibold))
@@ -832,24 +830,45 @@ private struct SeriesDescription: View {
                 .accessibilityIdentifier("series.description.toggle")
             }
         }
-        // Measure both versions at the row's actual width, independent of
-        // expansion, so rotation and Dynamic Type can change the affordance.
-        .background {
-            ZStack {
-                prose(limit: previewLines)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { previewHeight = $0 }
-                prose(limit: nil)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
-            }
-            .hidden()
+        // Keep the list row fixed so presenting the full text never shifts
+        // the preview or the reader's place among the books below it.
+        .sheet(isPresented: $showsDescription) {
+            SeriesDescriptionSheet(text: text)
         }
     }
+}
 
-    private func prose(limit: Int?) -> some View {
-        Text(text)
-            .lineLimit(limit)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
+private struct SeriesDescriptionSheet: View {
+    let text: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        AppThemeRoot {
+            NavigationStack {
+                ScrollView {
+                    Text(text)
+                        .lineSpacing(4)
+                        .frame(maxWidth: 560, alignment: .leading)
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 16)
+                        .accessibilityIdentifier("series.description.full")
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollEdgeEffectStyle(.hard, for: .top)
+                .themedScrollContent(grouped: false)
+                .navigationTitle("Description")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Close", systemImage: "xmark") { dismiss() }
+                            .accessibilityIdentifier("series.description.close")
+                    }
+                }
+            }
+        }
+        .presentationDetents([.fraction(0.72), .large])
+        .presentationContentInteraction(.scrolls)
+        .presentationDragIndicator(.visible)
     }
 }
 
