@@ -781,44 +781,68 @@ struct SeriesDetailView: View {
     }
 }
 
+enum SeriesDescriptionReveal {
+    // Start long descriptions at the same pace as shorter ones. Once the
+    // clipping edge is well below the preview it can cover more ground.
+    static func height(preview: CGFloat, full: CGFloat, progress: Double) -> CGFloat {
+        guard preview > 0, full > preview else { return full }
+        if progress <= 0 { return preview }
+        if progress >= 1 { return full }
+        return preview * pow(full / preview, CGFloat(progress))
+    }
+}
+
 private struct SeriesDescription: View {
     let text: String
-    @State private var showsDescription = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expanded = false
     @State private var previewHeight: CGFloat = 0
     @State private var fullHeight: CGFloat = 0
 
     var body: some View {
         let overflows = previewHeight > 0 && fullHeight > previewHeight
         VStack(alignment: .leading, spacing: 0) {
+            // Lay out the prose once. Animate the clipping edge inside the
+            // row instead of asking List to animate between two text layouts.
             Text(text)
-                .lineLimit(4)
+                .lineLimit(previewHeight == 0 ? 4 : nil)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { previewHeight = $0 }
-                .background {
-                    Text(text)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
-                        .hidden()
-                }
-                .mask {
-                    LinearGradient(
-                        stops: [
-                            .init(color: .black, location: 0.6),
-                            .init(color: .black.opacity(overflows ? 0.15 : 1), location: 1)
-                        ],
-                        startPoint: .top, endPoint: .bottom
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                .keyframeAnimator(initialValue: 0.0, trigger: expanded) { prose, progress in
+                    let fraction = reduceMotion ? (expanded ? 1.0 : 0.0) : progress
+                    let height = SeriesDescriptionReveal.height(
+                        preview: previewHeight, full: fullHeight, progress: fraction
                     )
+                    prose
+                        .frame(height: overflows ? height : nil, alignment: .top)
+                        .clipped()
+                        .mask {
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .black, location: 0.6),
+                                    .init(color: .black.opacity(overflows ? 0.15 + 0.85 * fraction : 1), location: 1)
+                                ],
+                                startPoint: .top, endPoint: .bottom
+                            )
+                        }
+                } keyframes: { _ in
+                    CubicKeyframe(expanded ? 1.0 : 0.0, duration: reduceMotion ? 0 : 0.38)
                 }
+                .contentShape(.rect)
+                .onTapGesture { expanded.toggle() }
+                .allowsHitTesting(overflows)
+                .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("series.description")
+                .accessibilityHint(overflows ? (expanded ? "Collapse description" : "Expand description") : "")
 
             if overflows {
                 Button {
-                    showsDescription = true
+                    expanded.toggle()
                 } label: {
                     HStack(spacing: 5) {
-                        Text("Read more")
-                        Image(systemName: "chevron.right")
+                        Text(expanded ? "Show less" : "Show more")
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
                             .font(.caption.weight(.bold))
                     }
                     .font(.subheadline.weight(.semibold))
@@ -830,45 +854,13 @@ private struct SeriesDescription: View {
                 .accessibilityIdentifier("series.description.toggle")
             }
         }
-        // Keep the list row fixed so presenting the full text never shifts
-        // the preview or the reader's place among the books below it.
-        .sheet(isPresented: $showsDescription) {
-            SeriesDescriptionSheet(text: text)
+        .background {
+            Text(text)
+                .lineLimit(4)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { previewHeight = $0 }
+                .hidden()
         }
-    }
-}
-
-private struct SeriesDescriptionSheet: View {
-    let text: String
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        AppThemeRoot {
-            NavigationStack {
-                ScrollView {
-                    Text(text)
-                        .lineSpacing(4)
-                        .frame(maxWidth: 560, alignment: .leading)
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 16)
-                        .accessibilityIdentifier("series.description.full")
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .scrollEdgeEffectStyle(.hard, for: .top)
-                .themedScrollContent(grouped: false)
-                .navigationTitle("Description")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("Close", systemImage: "xmark") { dismiss() }
-                            .accessibilityIdentifier("series.description.close")
-                    }
-                }
-            }
-        }
-        .presentationDetents([.fraction(0.72), .large])
-        .presentationContentInteraction(.scrolls)
-        .presentationDragIndicator(.visible)
     }
 }
 
