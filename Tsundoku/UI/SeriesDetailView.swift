@@ -783,7 +783,6 @@ struct SeriesDetailView: View {
 
 private struct SeriesDescription: View {
     let text: String
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
     @State private var previewHeight: CGFloat = 0
     @State private var fullHeight: CGFloat = 0
@@ -811,7 +810,11 @@ private struct SeriesDescription: View {
 
             if overflows {
                 Button {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                    // List animates a resizing row from its center, which
+                    // makes the first lines jump. Apply the new height at once.
+                    var transaction = Transaction(animation: nil)
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
                         expanded.toggle()
                     }
                 } label: {
