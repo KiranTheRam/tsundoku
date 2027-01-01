@@ -1792,9 +1792,11 @@ private struct EPUBWebView: UIViewRepresentable {
         if mode == .paged {
             let previous = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.swiped(_:)))
             previous.direction = .right
+            previous.cancelsTouchesInView = false
             previous.delegate = context.coordinator
             let next = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.swiped(_:)))
             next.direction = .left
+            next.cancelsTouchesInView = false
             next.delegate = context.coordinator
             previous.require(toFail: hold)
             next.require(toFail: hold)
@@ -1847,6 +1849,7 @@ private struct EPUBWebView: UIViewRepresentable {
         private let onToggleChrome: () -> Void
         private let onLinkActivated: (EPUBLinkDestination) -> Void
         private let onBoundaryPull: (ReaderBoundaryPull?) -> Void
+        private var hasTextSelection = false
         private var didRestoreInitialLocation = false
         private var lastNavigationRequestID: Int?
         private var pendingNavigationRequest: EPUBPageNavigationRequest?
@@ -1918,7 +1921,13 @@ private struct EPUBWebView: UIViewRepresentable {
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard didRestoreInitialLocation, let body = message.body as? [String: Any] else { return }
+            guard let body = message.body as? [String: Any] else { return }
+            if let selected = body["selection"] as? Bool {
+                hasTextSelection = selected
+                if !selected { releaseKeyboardFocusIfClear() }
+                return
+            }
+            guard didRestoreInitialLocation else { return }
             let locator = body["locator"] as? String
             let percentage = min(1, max(0, body["percentage"] as? Double ?? 0))
             let page = max(1, (body["page"] as? NSNumber)?.intValue ?? 1)
@@ -1927,6 +1936,16 @@ private struct EPUBWebView: UIViewRepresentable {
             let userInitiated = body["userInitiated"] as? Bool ?? false
             onLocationChanged(locator, percentage, page, pageCount, userInitiated)
             if settled { onLocationSettled(locator, percentage) }
+        }
+
+        private func releaseKeyboardFocusIfClear() {
+            guard ReaderRemoteControls.shared.bindings.hasKeyBindings, let webView else { return }
+            // A handle drag can briefly collapse the range. Check the live selection
+            // before resigning focus so a new range keeps its system menu.
+            webView.evaluateJavaScript("window.getSelection()?.isCollapsed === true") { [weak self] result, _ in
+                guard let self, !self.hasTextSelection, result as? Bool == true else { return }
+                self.webView?.endEditing(true)
+            }
         }
 
         @objc func tapped(_ gesture: UITapGestureRecognizer) {
@@ -1941,8 +1960,10 @@ private struct EPUBWebView: UIViewRepresentable {
                 switch EPUBLinkHitTest.action(for: result as? [String: Any]) {
                 case .navigate(let destination):
                     self.onLinkActivated(destination)
-                case .selection, .external:
-                    // WebKit owns the text menu and external links.
+                case .external:
+                    self.releaseKeyboardFocusIfClear()
+                case .selection:
+                    // The selectionchange event releases focus on dismissal.
                     break
                 case nil:
                     // Relinquish keyboard focus only after ruling out selection.
@@ -1965,7 +1986,7 @@ private struct EPUBWebView: UIViewRepresentable {
         }
 
         @objc func swiped(_ gesture: UISwipeGestureRecognizer) {
-            turnPage(next: gesture.direction == .left)
+            turnPage(next: gesture.direction == .left, fromSwipe: true)
         }
 
         @objc func scrollViewPanned(_ gesture: UIPanGestureRecognizer) {
@@ -2039,15 +2060,17 @@ private struct EPUBWebView: UIViewRepresentable {
             turnPage(next: request.direction == .next)
         }
 
-        private func turnPage(next: Bool) {
+        private func turnPage(next: Bool, fromSwipe: Bool = false) {
             guard didRestoreInitialLocation else { return }
-            webView?.evaluateJavaScript("window.tsundokuTurnPage(\(next ? 1 : -1))") { [weak self] result, error in
+            webView?.evaluateJavaScript("window.tsundokuTurnPage(\(next ? 1 : -1), \(fromSwipe))") { [weak self] result, error in
                 guard error == nil, let moved = result as? Bool else { return }
                 if !moved { self?.onPageBoundary(next) }
             }
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            // A touch that starts on a selection belongs to WebKit through dismissal.
+            if hasTextSelection { return false }
             var view = touch.view
             while let current = view {
                 if current is UIControl { return false }
@@ -2198,7 +2221,17 @@ private struct EPUBWebView: UIViewRepresentable {
                 }
                 window.webkit.messageHandlers.readerEvent.postMessage({locator:xpath(stableAnchor?.node ?? target), percentage:stableAnchor?.percentage ?? percentage, page, pageCount, userInitiated:userScroll, settled:!!settled});
               };
-              window.tsundokuTurnPage = direction => {
+              let selectionActive = false;
+              document.addEventListener('selectionchange', () => {
+                const active = window.getSelection()?.isCollapsed === false;
+                if (active === selectionActive) return;
+                selectionActive = active;
+                window.webkit.messageHandlers.readerEvent.postMessage({selection:active});
+              });
+              window.tsundokuTurnPage = (direction, fromSwipe = false) => {
+                // Selection may begin after touch-down. Null ignores the swipe,
+                // whereas false would tell Swift to navigate to another section.
+                if (fromSwipe && window.getSelection()?.isCollapsed === false) return null;
                 if (restoringLayout || viewportChanged() || turnInProgress) return true;
                 const {root, horizontal} = horizontalMetrics();
                 const viewport = horizontal ? root.clientWidth : Math.max(1, root.clientHeight * .9);

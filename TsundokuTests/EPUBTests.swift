@@ -669,6 +669,35 @@ final class EPUBTests: XCTestCase {
     }
 
     @MainActor
+    func testSelectionBlocksSwipesUntilWebKitReportsDismissal() async throws {
+        let handler = EPUBTestScriptMessageHandler()
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.add(handler, name: "readerEvent")
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 700), configuration: configuration)
+        let loaded = expectation(description: "Selection fixture loaded")
+        let delegate = EPUBTestNavigationDelegate { loaded.fulfill() }
+        webView.navigationDelegate = delegate
+        webView.loadHTMLString("<meta name='viewport' content='width=device-width'><p>Selectable text</p>", baseURL: nil)
+        await fulfillment(of: [loaded], timeout: Self.webViewLoadTimeout)
+        try await webView.evaluateJavaScript(EPUBReaderScriptTesting.observationScript())
+        try await waitUntil { handler.messages.contains { $0["page"] != nil } }
+        try await webView.evaluateJavaScript("getSelection().selectAllChildren(document.querySelector('p'))")
+        try await waitUntil { handler.messages.contains { $0["selection"] as? Bool == true } }
+        for direction in [-1, 1] {
+            let result = try await webView.evaluateJavaScript("window.tsundokuTurnPage(\(direction), true)")
+            XCTAssertTrue(result is NSNull, "A swipe must not signal a section boundary")
+        }
+        let text = try await webView.evaluateJavaScript("getSelection().toString()")
+        XCTAssertEqual(text as? String, "Selectable text")
+        try await webView.evaluateJavaScript("getSelection().removeAllRanges()")
+        try await waitUntil { handler.messages.contains { $0["selection"] as? Bool == false } }
+        XCTAssertEqual(handler.messages.compactMap { $0["selection"] as? Bool }, [true, false])
+        let boundary = try await webView.evaluateJavaScript("window.tsundokuTurnPage(-1, true)")
+        XCTAssertEqual(boundary as? Bool, false)
+    }
+
+    @MainActor
     func testLandscapeEPUBSpreadsHaveTwoColumnsAndWholeSpreadTurns() async throws {
         // Five forced pages exercise both full pairs and the odd final page.
         let fragment = "<style>p{margin:0}p+p{break-before:column}</style>"
