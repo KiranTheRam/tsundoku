@@ -98,7 +98,7 @@ struct SeriesDetailView: View {
                     }
                 }
                 let summary = CatalogDescription.plainText(series.summary)
-                if !summary.isEmpty { Text(summary) }
+                if !summary.isEmpty { SeriesDescription(text: summary) }
             }
             .themedListRow()
 
@@ -778,6 +778,75 @@ struct SeriesDetailView: View {
         books = ((try? appState.modelContainer.mainContext.fetch(descriptor)) ?? [])
             .compactMap { try? JSONDecoder().decode(Book.self, from: $0.payload) }
         books = SeriesBookOrdering.sorted(books)
+    }
+}
+
+private struct SeriesDescription: View {
+    let text: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expanded = false
+    @State private var previewHeight: CGFloat = 0
+    @State private var fullHeight: CGFloat = 0
+
+    private let previewLines = 4
+
+    var body: some View {
+        let overflows = previewHeight > 0 && fullHeight > previewHeight
+        VStack(alignment: .leading, spacing: 0) {
+            prose(limit: expanded ? nil : previewLines)
+                .mask {
+                    if overflows && !expanded {
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black, location: 0.6),
+                                .init(color: .black.opacity(0.15), location: 1)
+                            ],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                    } else {
+                        Color.black
+                    }
+                }
+                .accessibilityIdentifier("series.description")
+
+            if overflows {
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                        expanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(expanded ? "Show less" : "Show more")
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .font(.caption.weight(.bold))
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.tint)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("series.description.toggle")
+            }
+        }
+        // Measure both versions at the row's actual width, independent of
+        // expansion, so rotation and Dynamic Type can change the affordance.
+        .background {
+            ZStack {
+                prose(limit: previewLines)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { previewHeight = $0 }
+                prose(limit: nil)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+            }
+            .hidden()
+        }
+    }
+
+    private func prose(limit: Int?) -> some View {
+        Text(text)
+            .lineLimit(limit)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
