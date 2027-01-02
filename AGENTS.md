@@ -69,8 +69,8 @@ Important UX preferences established through testing:
   hide the navigation bar and draw their own large
   title row (`TabRootHeader`, applied with `tabRootNavigation(_:)`), so no
   empty bar row sits above the title. Controls sit at the trailing end,
-  level with the title: Downloads' Select/Done. `StatusBarScrim` fades content under the status
-  bar in place of the bar's scroll edge. Once the large title scrolls away,
+  level with the title: Downloads' Select/Done. `StatusBarScrim` keeps the theme texture behind the status
+  bar and compact title while fading scrolling content. Once the large title scrolls away,
   `tabRootCompactTitle(_:)` shows a small centred title at the top, as the
   system bar did. Pushed screens keep the system navigation bar.
   All refresh gestures (Home, Library, folder series, readlist books and
@@ -192,8 +192,8 @@ Important UX preferences established through testing:
 
 ## Current state
 
-- Version 1.4.1. The latest TestFlight build is 214 (2027-01-01), on
-  `ram/new-themes`. Builds 209–213 shipped from `ram/series-description`. Builds 203–208 shipped from `ram/reader-gestures`. Build 202 shipped from `ram/vertical-last-page`. Builds 200–201 shipped from
+- Version 1.4.1. The latest TestFlight build is 215 (2027-01-01), on
+  `ram/status-bar-texture`. Build 214 from `ram/new-themes` was submitted for App Review. Builds 209–213 shipped from `ram/series-description`. Builds 203–208 shipped from `ram/reader-gestures`. Build 202 shipped from `ram/vertical-last-page`. Builds 200–201 shipped from
   `ram/ipad-mini-widgets`. Builds 185–199 shipped from `ram/home-layout`
   (customizable Home with a Reading Stats section in
   185; Continue Reading ordered by most recent reading from any app in 186;
