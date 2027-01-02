@@ -487,62 +487,38 @@ extension View {
     /// accessibility rotor, and hides the navigation bar so the screen's own
     /// `TabRootHeader` is the first thing below the status bar.
     func tabRootNavigation(_ title: String) -> some View {
-        modifier(TabRootNavigationModifier(title: title))
-    }
-}
-
-private struct TabRootNavigationModifier: ViewModifier {
-    let title: String
-    @State private var statusBarHeight: CGFloat = 0
-
-    func body(content: Content) -> some View {
-        content
-            .navigationTitle(title)
+        navigationTitle(title)
             .toolbar(.hidden, for: .navigationBar)
-            .overlay(alignment: .top) {
-                StatusBarScrim(statusBarHeight: statusBarHeight)
-                    .ignoresSafeArea(edges: .top)
-            }
-            // The overlay cannot read the inset itself (it already sits under
-            // the status bar), so it comes from the window, re-read whenever
-            // the screen's size changes (rotation, split view).
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
-                statusBarHeight = Self.windowTopInset
-            }
-    }
-
-    private static var windowTopInset: CGFloat {
-        UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-            .first(where: \.isKeyWindow)?
-            .safeAreaInsets.top ?? 0
     }
 }
 
-/// Fades content out under the status bar on screens without a navigation
-/// bar, which would otherwise draw the system's soft scroll edge there.
-/// Invisible until content scrolls beneath it, because it uses the
-/// screen's own background colour.
+/// Keep the tile origin at the top of the screen, even when the compact
+/// title appears. Fade the whole textured background over scrolling content.
 private struct StatusBarScrim: View {
     @Environment(AppState.self) private var appState
     @Environment(\.colorScheme) private var colorScheme
-    let statusBarHeight: CGFloat
+    let solidHeight: CGFloat
+    let grouped: Bool
 
     var body: some View {
-        let background = appState.appAppearanceSettings.theme.design(for: colorScheme).background
-        let height = statusBarHeight + StatusBarScrimMetrics.fadeHeight
-        LinearGradient(
-            stops: [
-                .init(color: background, location: 0),
-                .init(color: background, location: statusBarHeight / height),
-                .init(color: background.opacity(0), location: 1),
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
+        let design = appState.appAppearanceSettings.theme.design(for: colorScheme)
+        let height = solidHeight + StatusBarScrimMetrics.fadeHeight
+        ZStack {
+            grouped ? design.groupedBackground : design.background
+            ThemeTextureLayer(design: design)
+        }
         .frame(height: height)
-        .frame(maxWidth: .infinity)
+        .mask {
+            LinearGradient(
+                stops: [
+                    .init(color: .black, location: 0),
+                    .init(color: .black, location: solidHeight / height),
+                    .init(color: .clear, location: 1),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -637,6 +613,8 @@ extension View {
 struct TabRootCompactTitleModifier: ViewModifier {
     let title: String
     var isEnabled = true
+    let grouped: Bool
+    @State private var statusBarHeight: CGFloat = 0
     @State private var showsCompactTitle = false
 
     func body(content: Content) -> some View {
@@ -650,11 +628,32 @@ struct TabRootCompactTitleModifier: ViewModifier {
                 withAnimation(.easeInOut(duration: 0.2)) { showsCompactTitle = shows }
             }
             .overlay(alignment: .top) {
+                StatusBarScrim(
+                    solidHeight: statusBarHeight + (isEnabled && showsCompactTitle ? TabRootHeaderMetrics.compactBarHeight : 0),
+                    grouped: grouped
+                )
+                .ignoresSafeArea(edges: .top)
+            }
+            .overlay(alignment: .top) {
                 if isEnabled && showsCompactTitle {
                     TabRootCompactTitle(title: title)
                         .transition(.opacity.combined(with: .offset(y: 4)))
                 }
             }
+            // The overlay cannot read the inset itself (it already sits under
+            // the status bar), so it comes from the window, re-read whenever
+            // the screen's size changes (rotation, split view).
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+                statusBarHeight = Self.windowTopInset
+            }
+    }
+
+    private static var windowTopInset: CGFloat {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)?
+            .safeAreaInsets.top ?? 0
     }
 }
 
@@ -672,7 +671,6 @@ private struct TabRootCompactTitle: View {
     var body: some View {
         let theme = appState.appAppearanceSettings.theme
         let design = theme.design(for: colorScheme)
-        let fade = StatusBarScrimMetrics.fadeHeight
         let height = TabRootHeaderMetrics.compactBarHeight
         Text(title)
             .font(.headline.weight(.semibold))
@@ -682,20 +680,6 @@ private struct TabRootCompactTitle: View {
             .padding(.horizontal, 60)
             .frame(maxWidth: .infinity)
             .frame(height: height)
-            .padding(.bottom, fade)
-            .background {
-                // Solid behind the title, fading out below it, in the screen's
-                // own background colour like the status bar scrim above.
-                LinearGradient(
-                    stops: [
-                        .init(color: design.background, location: 0),
-                        .init(color: design.background, location: height / (height + fade)),
-                        .init(color: design.background.opacity(0), location: 1),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -706,7 +690,7 @@ enum StatusBarScrimMetrics {
 }
 
 extension View {
-    func tabRootCompactTitle(_ title: String, isEnabled: Bool = true) -> some View {
-        modifier(TabRootCompactTitleModifier(title: title, isEnabled: isEnabled))
+    func tabRootCompactTitle(_ title: String, isEnabled: Bool = true, grouped: Bool = false) -> some View {
+        modifier(TabRootCompactTitleModifier(title: title, isEnabled: isEnabled, grouped: grouped))
     }
 }
