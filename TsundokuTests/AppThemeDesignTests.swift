@@ -27,7 +27,7 @@ struct AppThemeDesignTests {
             #expect(AppThemeID.tide.design(for: scheme).backgroundTexture == .waves)
             #expect(AppThemeID.circuit.design(for: scheme).backgroundTexture == .grid)
             #expect(AppThemeID.lantern.design(for: scheme).backgroundTexture == .diamonds)
-            #expect(AppThemeID.wisteria.design(for: scheme).backgroundTexture == .none)
+            #expect(AppThemeID.wisteria.design(for: scheme).backgroundTexture == .linen)
             for theme in AppThemeID.allCases {
                 let design = theme.design(for: scheme)
                 // Textures must stay a whisper behind content.
@@ -51,10 +51,8 @@ struct AppThemeDesignTests {
         for scheme in [ColorScheme.light, .dark] {
             let design = theme.design(for: scheme)
             #expect(design.textureOpacity <= 0.05)
-            if design.backgroundTexture != .none {
-                let tile = try #require(ThemeTextureTiles.tile(for: design.backgroundTexture))
-                #expect(tile === ThemeTextureTiles.tile(for: design.backgroundTexture))
-            }
+            let tile = try #require(ThemeTextureTiles.tile(for: design.backgroundTexture))
+            #expect(tile === ThemeTextureTiles.tile(for: design.backgroundTexture))
             for background in [design.background, design.groupedBackground, design.surface, design.elevatedSurface] {
                 #expect(contrast(design.ink, background) >= 4.5)
                 #expect(contrast(design.secondaryInk, background) >= 4.5)

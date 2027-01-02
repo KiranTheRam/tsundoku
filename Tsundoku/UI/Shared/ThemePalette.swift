@@ -26,7 +26,7 @@ enum AppBackgroundTexture: Equatable {
     case paperGrain
     /// A 45-degree halftone dot screen like printed manga tone (Screentone).
     case halftone
-    case waves, grid, diamonds
+    case waves, grid, diamonds, linen
 }
 
 enum AppProgressFillStyle {
@@ -270,19 +270,19 @@ extension AppThemeID {
             )
         case .wisteria:
             return AppThemeDesign(
-                background: Color(hex: dark ? 0x1B1B20 : 0xF8F7F5),
-                groupedBackground: Color(hex: dark ? 0x151519 : 0xEDECEB),
-                surface: Color(hex: dark ? 0x26262C : 0xFFFFFF),
-                elevatedSurface: Color(hex: dark ? 0x303037 : 0xFFFFFF),
-                ink: Color(hex: dark ? 0xF2EFF3 : 0x292832),
-                secondaryInk: Color(hex: dark ? 0xC1BEC8 : 0x595864),
-                tertiaryInk: Color(hex: dark ? 0xA29FAB : 0x706F7A),
-                accent: Color(hex: dark ? 0xC3B1DC : 0x72578D),
+                background: Color(hex: dark ? 0x241F2C : 0xF2EDF7),
+                groupedBackground: Color(hex: dark ? 0x1C1824 : 0xE8E1F0),
+                surface: Color(hex: dark ? 0x302A39 : 0xFCF9FF),
+                elevatedSurface: Color(hex: dark ? 0x3B3445 : 0xFFFEFF),
+                ink: Color(hex: dark ? 0xF3EFF7 : 0x30293A),
+                secondaryInk: Color(hex: dark ? 0xCAC0D6 : 0x60556D),
+                tertiaryInk: Color(hex: dark ? 0xABA0B9 : 0x786986),
+                accent: Color(hex: dark ? 0xCBB4E3 : 0x70508B),
                 accentInk: Color(hex: dark ? 0x231D2B : 0xFFFFFF),
                 badgeBackground: Color(hex: dark ? 0xE2CBA3 : 0x574936),
                 badgeInk: Color(hex: dark ? 0x302719 : 0xFFFFFF),
-                progressTrack: Color(hex: dark ? 0xC3B1DC : 0x72578D).opacity(0.2),
-                hairline: Color(hex: dark ? 0xF2EFF3 : 0x292832).opacity(0.16),
+                progressTrack: Color(hex: dark ? 0xCBB4E3 : 0x70508B).opacity(0.2),
+                hairline: Color(hex: dark ? 0xF3EFF7 : 0x30293A).opacity(0.16),
                 surfaceStyle: .solid,
                 cardCornerRadius: 14,
                 panelCornerRadius: 22,
@@ -290,7 +290,9 @@ extension AppThemeID {
                 displayWeight: .bold,
                 displayTracking: 0.45,
                 cardShadow: AppShadowStyle(color: Color(hex: 0x272331), opacity: 0.16, radius: 14, x: 0, y: 4),
-                floatingShadow: AppShadowStyle(color: Color(hex: 0x272331), opacity: 0.16, radius: 28, x: 0, y: 8)
+                floatingShadow: AppShadowStyle(color: Color(hex: 0x272331), opacity: 0.16, radius: 28, x: 0, y: 8),
+                backgroundTexture: .linen,
+                textureOpacity: dark ? 0.045 : 0.05
             )
         }
     }
@@ -348,6 +350,26 @@ enum ThemeTextureTiles {
                     CGPoint(x: 0, y: 12), CGPoint(x: 24, y: 12)
                 ])
                 cg.fill(CGRect(x: 10, y: 10, width: 4, height: 4))
+            }
+        case .linen:
+            // Alternate the direction of each thread. An even number of
+            // crossings keeps the weave continuous across tile boundaries.
+            image = patternTile(side: 48) { cg in
+                var rng = SeededGenerator(state: 0x4C69_6E65_6E)
+                cg.setLineCap(.round)
+                for row in 0..<12 {
+                    for column in 0..<12 {
+                        let x = CGFloat(column * 4 + 2)
+                        let y = CGFloat(row * 4 + 2)
+                        let horizontal = (row + column).isMultiple(of: 2)
+                        let dx: CGFloat = horizontal ? 1.5 : 0
+                        let dy: CGFloat = horizontal ? 0 : 1.5
+                        cg.setAlpha(CGFloat.random(in: 0.45...1, using: &rng))
+                        cg.move(to: CGPoint(x: x - dx, y: y - dy))
+                        cg.addLine(to: CGPoint(x: x + dx, y: y + dy))
+                        cg.strokePath()
+                    }
+                }
             }
         case .diamonds:
             image = patternTile(side: 40) { cg in
