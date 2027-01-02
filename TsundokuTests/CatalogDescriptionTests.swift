@@ -2,6 +2,16 @@ import Testing
 @testable import Tsundoku
 
 struct CatalogDescriptionTests {
+    @Test("The inline reveal opens slowly for long text and retraces the same heights on collapse")
+    func descriptionReveal() {
+        let heights = [0.0, 0.25, 0.5, 0.75, 1.0].map {
+            SeriesDescriptionReveal.height(preview: 80, full: 1280, progress: $0)
+        }
+        #expect(heights == [80, 160, 320, 640, 1280])
+        #expect(SeriesDescriptionReveal.height(preview: 80, full: 60, progress: 0.5) == 60)
+        #expect(SeriesDescriptionReveal.height(preview: 0, full: 60, progress: 0) == 60)
+    }
+
     @Test("Kavita's wrapped book description displays as prose")
     func kavitaDescription() {
         let prose = "Jane Austen's first published novel, \"Sense and Sensibility\" teaches a balance of reason and emotion."

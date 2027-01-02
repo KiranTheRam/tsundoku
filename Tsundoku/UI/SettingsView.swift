@@ -542,9 +542,11 @@ private struct AppThemePicker: View {
     @Environment(AppState.self) private var appState
     @Environment(\.colorScheme) private var colorScheme
     @Binding var selection: AppThemeID
+    @ScaledMetric(relativeTo: .caption2) private var previewWidth: CGFloat = 68
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        let column = GridItem(.adaptive(minimum: previewWidth), spacing: 10, alignment: .top)
+        LazyVGrid(columns: [column], spacing: 14) {
             ForEach(AppThemeID.allCases) { theme in
                 Button {
                     selection = theme
@@ -559,7 +561,7 @@ private struct AppThemePicker: View {
                         )
                         Text(theme.title)
                             .font(.caption2.weight(selection == theme ? .semibold : .regular))
-                            .lineLimit(1)
+                            .lineLimit(2)
                             .minimumScaleFactor(0.8)
                     }
                     .frame(maxWidth: .infinity)
@@ -608,8 +610,8 @@ private struct ThemeChoicePreview: View {
                 }
                 // Two covers using the theme's corner radius and card shadow.
                 HStack(spacing: 6) {
-                    miniCover(design: design, shade: 0.30)
-                    miniCover(design: design, shade: 0.18)
+                    miniCover(design: design, color: design.accent)
+                    miniCover(design: design, color: design.badgeBackground.opacity(0.65))
                 }
                 Capsule()
                     .fill(design.progressTrack)
@@ -630,11 +632,11 @@ private struct ThemeChoicePreview: View {
         .accessibilityHidden(true)
     }
 
-    private func miniCover(design: AppThemeDesign, shade: Double) -> some View {
+    private func miniCover(design: AppThemeDesign, color: Color) -> some View {
         let shadow = design.cardShadow
         let scale: CGFloat = 0.4
         return RoundedRectangle(cornerRadius: design.cardCornerRadius * scale, style: .continuous)
-            .fill(design.ink.opacity(shade))
+            .fill(color)
             .frame(width: 22, height: 31)
             .shadow(
                 color: shadow.color.opacity(shadow.opacity),

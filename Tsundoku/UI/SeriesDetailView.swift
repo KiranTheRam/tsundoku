@@ -98,7 +98,7 @@ struct SeriesDetailView: View {
                     }
                 }
                 let summary = CatalogDescription.plainText(series.summary)
-                if !summary.isEmpty { Text(summary) }
+                if !summary.isEmpty { SeriesDescription(text: summary) }
             }
             .themedListRow()
 
@@ -778,6 +778,92 @@ struct SeriesDetailView: View {
         books = ((try? appState.modelContainer.mainContext.fetch(descriptor)) ?? [])
             .compactMap { try? JSONDecoder().decode(Book.self, from: $0.payload) }
         books = SeriesBookOrdering.sorted(books)
+    }
+}
+
+enum SeriesDescriptionReveal {
+    // Start long descriptions at the same pace as shorter ones. Once the
+    // clipping edge is well below the preview it can cover more ground.
+    static func height(preview: CGFloat, full: CGFloat, progress: Double) -> CGFloat {
+        guard preview > 0, full > preview else { return full }
+        if progress <= 0 { return preview }
+        if progress >= 1 { return full }
+        return preview * pow(full / preview, CGFloat(progress))
+    }
+}
+
+private struct SeriesDescription: View {
+    let text: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expanded = false
+    @State private var previewHeight: CGFloat = 0
+    @State private var fullHeight: CGFloat = 0
+
+    var body: some View {
+        let overflows = previewHeight > 0 && fullHeight > previewHeight
+        VStack(alignment: .leading, spacing: 0) {
+            // Lay out the prose once. Animate the clipping edge inside the
+            // row instead of asking List to animate between two text layouts.
+            Text(text)
+                .lineLimit(previewHeight == 0 ? 4 : nil)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                .keyframeAnimator(initialValue: 0.0, trigger: expanded) { prose, progress in
+                    let fraction = reduceMotion ? (expanded ? 1.0 : 0.0) : progress
+                    let height = SeriesDescriptionReveal.height(
+                        preview: previewHeight, full: fullHeight, progress: fraction
+                    )
+                    prose
+                        .frame(height: overflows ? height : nil, alignment: .top)
+                        .clipped()
+                        .mask {
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .black, location: 0.6),
+                                    .init(color: .black.opacity(overflows ? 0.15 + 0.85 * fraction : 1), location: 1)
+                                ],
+                                startPoint: .top, endPoint: .bottom
+                            )
+                        }
+                } keyframes: { _ in
+                    // A new trigger can start at the animator's initial zero.
+                    // Anchor both ends so collapse traverses the reveal in reverse.
+                    MoveKeyframe(expanded ? 0.0 : 1.0)
+                    CubicKeyframe(expanded ? 1.0 : 0.0, duration: reduceMotion ? 0 : 0.38)
+                }
+                .contentShape(.rect)
+                .onTapGesture { expanded.toggle() }
+                .allowsHitTesting(overflows)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("series.description")
+                .accessibilityHint(overflows ? (expanded ? "Collapse description" : "Expand description") : "")
+
+            if overflows {
+                Button {
+                    expanded.toggle()
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(expanded ? "Show less" : "Show more")
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .font(.caption.weight(.bold))
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.tint)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("series.description.toggle")
+            }
+        }
+        .background {
+            Text(text)
+                .lineLimit(4)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { previewHeight = $0 }
+                .hidden()
+        }
     }
 }
 
