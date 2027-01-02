@@ -18,12 +18,16 @@ struct AppThemeDesignTests {
         }
     }
 
-    @Test func onlyPrintThemesCarryABackgroundTexture() {
+    @Test func themesUseTheirOwnBackgroundTextures() {
         for scheme in [ColorScheme.light, .dark] {
             #expect(AppThemeID.defaultTheme.design(for: scheme).backgroundTexture == .none)
             #expect(AppThemeID.spectrum.design(for: scheme).backgroundTexture == .none)
             #expect(AppThemeID.screentone.design(for: scheme).backgroundTexture == .halftone)
             #expect(AppThemeID.kissa.design(for: scheme).backgroundTexture == .paperGrain)
+            #expect(AppThemeID.tide.design(for: scheme).backgroundTexture == .waves)
+            #expect(AppThemeID.circuit.design(for: scheme).backgroundTexture == .grid)
+            #expect(AppThemeID.lantern.design(for: scheme).backgroundTexture == .diamonds)
+            #expect(AppThemeID.wisteria.design(for: scheme).backgroundTexture == .blossoms)
             for theme in AppThemeID.allCases {
                 let design = theme.design(for: scheme)
                 // Textures must stay a whisper behind content.
@@ -40,6 +44,31 @@ struct AppThemeDesignTests {
         #expect(grain.size.width == grain.size.height)
         let halftone = try #require(ThemeTextureTiles.tile(for: .halftone))
         #expect(halftone.size == CGSize(width: 6, height: 6))
+    }
+
+    @Test(arguments: [AppThemeID.tide, .circuit, .lantern, .wisteria])
+    func patternedThemesKeepTextAndBadgesLegible(theme: AppThemeID) throws {
+        for scheme in [ColorScheme.light, .dark] {
+            let design = theme.design(for: scheme)
+            let tile = try #require(ThemeTextureTiles.tile(for: design.backgroundTexture))
+            #expect(tile === ThemeTextureTiles.tile(for: design.backgroundTexture))
+            for background in [design.background, design.groupedBackground, design.surface, design.elevatedSurface] {
+                #expect(contrast(design.ink, background) >= 4.5)
+                #expect(contrast(design.secondaryInk, background) >= 4.5)
+                #expect(contrast(design.accent, background) >= 4.5)
+            }
+            #expect(contrast(design.accentInk, design.accent) >= 4.5)
+            #expect(contrast(design.badgeInk, design.badgeBackground) >= 4.5)
+        }
+    }
+
+    private func contrast(_ first: Color, _ second: Color) -> Double {
+        func luminance(_ color: Color) -> Double {
+            let rgb = color.resolve(in: EnvironmentValues())
+            return 0.2126 * Double(rgb.linearRed) + 0.7152 * Double(rgb.linearGreen) + 0.0722 * Double(rgb.linearBlue)
+        }
+        let a = luminance(first), b = luminance(second)
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
     }
 
     @Test func defaultThemeKeepsSystemNavigationTitles() {

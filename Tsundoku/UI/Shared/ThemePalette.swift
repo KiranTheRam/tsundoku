@@ -26,6 +26,7 @@ enum AppBackgroundTexture: Equatable {
     case paperGrain
     /// A 45-degree halftone dot screen like printed manga tone (Screentone).
     case halftone
+    case waves, grid, diamonds, blossoms
 }
 
 enum AppProgressFillStyle {
@@ -189,6 +190,110 @@ extension AppThemeID {
                 backgroundTexture: .paperGrain,
                 textureOpacity: dark ? 0.10 : 0.12
             )
+        case .tide:
+            return AppThemeDesign(
+                background: Color(hex: dark ? 0x031F2C : 0xE1F7FA),
+                groupedBackground: Color(hex: dark ? 0x031620 : 0xCBEAF0),
+                surface: Color(hex: dark ? 0x0B3241 : 0xF5FEFF),
+                elevatedSurface: Color(hex: dark ? 0x124453 : 0xFFFFFF),
+                ink: Color(hex: dark ? 0xDCFBFF : 0x07394A),
+                secondaryInk: Color(hex: dark ? 0x9ECFD9 : 0x336373),
+                tertiaryInk: Color(hex: dark ? 0x80ACB6 : 0x547987),
+                accent: Color(hex: dark ? 0x47E5F5 : 0x00677E),
+                accentInk: Color(hex: dark ? 0x032733 : 0xFFFFFF),
+                badgeBackground: Color(hex: dark ? 0xA7F4FF : 0x06435F),
+                badgeInk: Color(hex: dark ? 0x06354A : 0xFFFFFF),
+                progressTrack: Color(hex: dark ? 0x47E5F5 : 0x00677E).opacity(0.2),
+                hairline: Color(hex: dark ? 0xDCFBFF : 0x07394A).opacity(0.16),
+                surfaceStyle: .solid,
+                cardCornerRadius: 18,
+                panelCornerRadius: 24,
+                displayDesign: .rounded,
+                displayWeight: .semibold,
+                displayTracking: 0.2,
+                cardShadow: AppShadowStyle(color: Color(hex: 0x007B98), opacity: 0.21, radius: 10, x: 0, y: 5),
+                floatingShadow: AppShadowStyle(color: Color(hex: 0x007B98), opacity: 0.21, radius: 20, x: 0, y: 10),
+                backgroundTexture: .waves,
+                textureOpacity: 0.085
+            )
+        case .circuit:
+            return AppThemeDesign(
+                background: Color(hex: dark ? 0x121609 : 0xF2F6DF),
+                groupedBackground: Color(hex: dark ? 0x0C1005 : 0xE6EDCA),
+                surface: Color(hex: dark ? 0x202710 : 0xFBFFEE),
+                elevatedSurface: Color(hex: dark ? 0x303B18 : 0xFFFFF5),
+                ink: Color(hex: dark ? 0xEFFFC3 : 0x212B0C),
+                secondaryInk: Color(hex: dark ? 0xB8C995 : 0x485528),
+                tertiaryInk: Color(hex: dark ? 0x96A575 : 0x68764D),
+                accent: Color(hex: dark ? 0xC5FA38 : 0x496600),
+                accentInk: Color(hex: dark ? 0x162000 : 0xFFFFFF),
+                badgeBackground: Color(hex: dark ? 0xC5FA38 : 0x263505),
+                badgeInk: Color(hex: dark ? 0x142000 : 0xDCFF74),
+                progressTrack: Color(hex: dark ? 0xC5FA38 : 0x496600).opacity(0.2),
+                hairline: Color(hex: dark ? 0xEFFFC3 : 0x212B0C).opacity(0.16),
+                surfaceStyle: .solid,
+                cardCornerRadius: 3,
+                panelCornerRadius: 4,
+                displayDesign: .monospaced,
+                displayWeight: .bold,
+                displayTracking: -0.7,
+                cardShadow: AppShadowStyle(color: Color(hex: 0x84AF08), opacity: 0.85, radius: 0, x: 2, y: 2),
+                floatingShadow: AppShadowStyle(color: Color(hex: 0x84AF08), opacity: 0.85, radius: 0, x: 2, y: 4),
+                backgroundTexture: .grid,
+                textureOpacity: 0.095
+            )
+        case .lantern:
+            return AppThemeDesign(
+                background: Color(hex: dark ? 0x30130E : 0xFFE9D6),
+                groupedBackground: Color(hex: dark ? 0x220C08 : 0xFBD8BC),
+                surface: Color(hex: dark ? 0x452016 : 0xFFF6E9),
+                elevatedSurface: Color(hex: dark ? 0x58291B : 0xFFFBF4),
+                ink: Color(hex: dark ? 0xFFF0D5 : 0x4D1808),
+                secondaryInk: Color(hex: dark ? 0xEBB599 : 0x784128),
+                tertiaryInk: Color(hex: dark ? 0xCE9075 : 0x965E46),
+                accent: Color(hex: dark ? 0xFFA044 : 0xA13700),
+                accentInk: Color(hex: dark ? 0x3D1200 : 0xFFFFFF),
+                badgeBackground: Color(hex: dark ? 0xFFD365 : 0xFFC64B),
+                badgeInk: Color(hex: dark ? 0x482000 : 0x4C2000),
+                progressTrack: Color(hex: dark ? 0xFFA044 : 0xA13700).opacity(0.2),
+                hairline: Color(hex: dark ? 0xFFF0D5 : 0x4D1808).opacity(0.16),
+                surfaceStyle: .solid,
+                cardCornerRadius: 10,
+                panelCornerRadius: 14,
+                displayDesign: .default,
+                displayWeight: .black,
+                displayTracking: -0.9,
+                cardShadow: AppShadowStyle(color: Color(hex: 0xD95308), opacity: 0.34, radius: 4, x: 0, y: 4),
+                floatingShadow: AppShadowStyle(color: Color(hex: 0xD95308), opacity: 0.34, radius: 8, x: 0, y: 8),
+                backgroundTexture: .diamonds,
+                textureOpacity: 0.08
+            )
+        case .wisteria:
+            return AppThemeDesign(
+                background: Color(hex: dark ? 0x28132C : 0xF6E7FA),
+                groupedBackground: Color(hex: dark ? 0x1D0A21 : 0xEDD7F2),
+                surface: Color(hex: dark ? 0x3C1E43 : 0xFFF7FF),
+                elevatedSurface: Color(hex: dark ? 0x4B2A50 : 0xFFFEFF),
+                ink: Color(hex: dark ? 0xFBE6FF : 0x42174E),
+                secondaryInk: Color(hex: dark ? 0xDCB3E3 : 0x694172),
+                tertiaryInk: Color(hex: dark ? 0xBC8DC5 : 0x865E90),
+                accent: Color(hex: dark ? 0xEB9EFF : 0x802F91),
+                accentInk: Color(hex: dark ? 0x310839 : 0xFFFFFF),
+                badgeBackground: Color(hex: dark ? 0xF1C9FF : 0x5C226A),
+                badgeInk: Color(hex: dark ? 0x3B1446 : 0xFFFFFF),
+                progressTrack: Color(hex: dark ? 0xEB9EFF : 0x802F91).opacity(0.2),
+                hairline: Color(hex: dark ? 0xFBE6FF : 0x42174E).opacity(0.16),
+                surfaceStyle: .solid,
+                cardCornerRadius: 14,
+                panelCornerRadius: 22,
+                displayDesign: .serif,
+                displayWeight: .bold,
+                displayTracking: 0.45,
+                cardShadow: AppShadowStyle(color: Color(hex: 0x9F3EB9), opacity: 0.26, radius: 14, x: 0, y: 4),
+                floatingShadow: AppShadowStyle(color: Color(hex: 0x9F3EB9), opacity: 0.26, radius: 28, x: 0, y: 8),
+                backgroundTexture: .blossoms,
+                textureOpacity: 0.105
+            )
         }
     }
 }
@@ -222,9 +327,67 @@ enum ThemeTextureTiles {
         case .none: return nil
         case .paperGrain: image = paperGrainTile()
         case .halftone: image = halftoneTile()
+        case .waves:
+            image = patternTile(side: 48) { cg in
+                // Staggered fans of concentric arcs, clipped by the next row.
+                for y in stride(from: 0, through: 72, by: 12) {
+                    for x in stride(from: (y % 24 == 0 ? 0 : -24), through: 72, by: 48) {
+                        let center = CGPoint(x: x, y: y)
+                        cg.setBlendMode(.clear)
+                        cg.fillEllipse(in: CGRect(x: x - 24, y: y - 24, width: 48, height: 48))
+                        cg.setBlendMode(.normal)
+                        for radius in [6, 12, 18, 24] {
+                            cg.addArc(center: center, radius: CGFloat(radius), startAngle: .pi, endAngle: 2 * .pi, clockwise: false)
+                            cg.strokePath()
+                        }
+                    }
+                }
+            }
+        case .grid:
+            image = patternTile(side: 24) { cg in
+                cg.strokeLineSegments(between: [
+                    CGPoint(x: 12, y: 0), CGPoint(x: 12, y: 24),
+                    CGPoint(x: 0, y: 12), CGPoint(x: 24, y: 12)
+                ])
+                cg.fill(CGRect(x: 10, y: 10, width: 4, height: 4))
+            }
+        case .diamonds:
+            image = patternTile(side: 40) { cg in
+                for offset in [0, 3] {
+                    let d = CGFloat(offset)
+                    for x: CGFloat in [-40, 0, 40, 80] {
+                        cg.move(to: CGPoint(x: x + d, y: 0))
+                        cg.addLine(to: CGPoint(x: x + d + 40, y: 40))
+                        cg.move(to: CGPoint(x: x - d, y: 0))
+                        cg.addLine(to: CGPoint(x: x - d - 40, y: 40))
+                    }
+                }
+                cg.strokePath()
+            }
+        case .blossoms:
+            image = patternTile(side: 88) { cg in
+                for (x, y, scale): (CGFloat, CGFloat, CGFloat) in [(19, 18, 1), (64, 57, 0.72)] {
+                    cg.saveGState()
+                    cg.translateBy(x: x, y: y)
+                    cg.scaleBy(x: scale, y: scale)
+                    for _ in 0..<5 {
+                        cg.rotate(by: 2 * .pi / 5)
+                        cg.fillEllipse(in: CGRect(x: -3, y: 2, width: 6, height: 10))
+                    }
+                    cg.fillEllipse(in: CGRect(x: 10, y: 14, width: 4, height: 7))
+                    cg.restoreGState()
+                }
+            }
         }
         cache[texture] = image
         return image
+    }
+
+    private static func patternTile(side: CGFloat, draw: (CGContext) -> Void) -> UIImage {
+        UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { context in
+            context.cgContext.setLineWidth(0.85)
+            draw(context.cgContext)
+        }
     }
 
     /// Seeded so the grain is identical on every launch and device.

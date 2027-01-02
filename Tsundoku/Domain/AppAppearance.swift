@@ -8,6 +8,10 @@ enum AppThemeID: String, CaseIterable, Codable, Hashable, Sendable, Identifiable
     case screentone
     case spectrum
     case kissa
+    case tide
+    case circuit
+    case lantern
+    case wisteria
 
     var id: String { rawValue }
 
@@ -17,6 +21,10 @@ enum AppThemeID: String, CaseIterable, Codable, Hashable, Sendable, Identifiable
         case .screentone: "Screentone"
         case .spectrum: "Spectrum"
         case .kissa: "Kissa"
+        case .tide: "Tide"
+        case .circuit: "Circuit"
+        case .lantern: "Lantern"
+        case .wisteria: "Wisteria"
         }
     }
 }
